@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.1/gis-on-demand-tools/guide.md
+/:
+  en: 7581fe49282894bc
+  zh: f72bc15dabd7486c
+/activate-gis-library-tools-on-demand:
+  en: a6573f6e0c5957b0
+  zh: 53f74673ffb128ee
+/activate-gis-library-tools-on-demand/change:
+  en: ee970cd4a91e83c2
+  zh: 6643fb84a15a99bd
+/activate-gis-library-tools-on-demand/migration:
+  en: 24568ffcf2e63a7b
+  zh: 666f4d17ff48dc4e

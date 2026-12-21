@@ -9,6 +9,15 @@
   ],
   "references": [
     {
+      "path": "../../preset/agent-preset-registry"
+    },
+    {
+      "path": "../plugin-catalog"
+    },
+    {
+      "path": "../../core/scope"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

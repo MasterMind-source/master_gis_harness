@@ -28,6 +28,8 @@ The workbench targets Linux. Read-only Sessions can use the read tools. Publishi
 
 Place skills in `skills/<name>/SKILL.md` under the Session workspace. Mark user-only skills with `disable-model-invocation: true` and `user-invocable: true`. [Bundle membership](bundle.json) lists the scoped GIS plugins and eligible skills.
 
+The core profile provides local tools for vector and raster work. The Cartography Pro pack provides map production and map compliance tools on demand.
+
 ## Dev Note
 
 None.

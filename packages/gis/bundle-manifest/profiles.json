@@ -499,10 +499,13 @@
         },
         "frames": {
           "expression": "process.env.GIS_3D_FRAMES ? JSON.parse(process.env.GIS_3D_FRAMES) : []"
+        },
+        "surfaces": {
+          "expression": "JSON.parse(process.env.GIS_3D_SURFACES ?? \"[]\")"
         }
       },
       "disabled": {
-        "expression": "!process.env.GIS_3D_DATASETS || !process.env.GIS_3D_FRAMES"
+        "expression": "!process.env.GIS_3D_DATASETS || !process.env.GIS_3D_FRAMES || !process.env.GIS_3D_SURFACES"
       }
     },
     "gis-rs-spectral": {
@@ -537,6 +540,137 @@
         "inputs": {
           "expression": "process.env.GIS_3D_WEB_INPUTS ? JSON.parse(process.env.GIS_3D_WEB_INPUTS) : []"
         }
+      }
+    },
+    "gis-raster-grid": {
+      "id": "gis-raster-grid",
+      "name": "@deepseek-ai/dsh-gis-raster-grid",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "maxFileBytes": 536870912,
+        "maxCells": 100000000,
+        "memoryBytes": 1073741824,
+        "memoryTierGiB": 1,
+        "timeoutMs": 120000,
+        "maxBands": 8,
+        "maxTempBytes": 268435456,
+        "warpMemoryBytes": 16777216,
+        "gridTolerancePixels": 1e-09
+      }
+    },
+    "gis-ext-qgis-processing": {
+      "id": "gis-ext-qgis-processing",
+      "name": "@deepseek-ai/dsh-gis-ext-qgis-processing",
+      "disabled": {
+        "expression": "!process.env.GIS_QGIS_PROCESSING_SHA256"
+      },
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "executable": "/usr/bin/qgis_process",
+        "executableSha256": {
+          "expression": "process.env.GIS_QGIS_PROCESSING_SHA256"
+        },
+        "backendVersion": {
+          "expression": "process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'"
+        },
+        "assetRegistryRoot": { "expression": "process.env.GIS_ASSET_ROOT" }
+      }
+    },
+    "gis-hydro-watershed": {
+      "id": "gis-hydro-watershed",
+      "name": "@deepseek-ai/dsh-gis-hydro-watershed",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 536870912,
+        "maxCells": 262144,
+        "maxOutputBytes": 67108864,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000,
+        "pyshedsVersion": "0.5"
+      }
+    },
+    "gis-hydro-terrainflow": {
+      "id": "gis-hydro-terrainflow",
+      "name": "@deepseek-ai/dsh-gis-hydro-terrainflow",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "gdalVersion": {
+          "expression": "process.env.GIS_GDAL_VERSION ?? '3.11.5'"
+        },
+        "maxFileBytes": 536870912,
+        "maxCells": 262144,
+        "maxOutputBytes": 67108864,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000,
+        "pyshedsVersion": "0.5",
+        "flatEpsilonMetres": 1e-06
+      }
+    },
+    "gis-geoai-lab": {
+      "id": "gis-geoai-lab",
+      "name": "@deepseek-ai/dsh-gis-geoai-lab",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "inputBytes": 536870912,
+        "outputBytes": 16777216,
+        "stdoutBytes": 1048576,
+        "memoryBytes": 2147483648,
+        "timeoutMs": 120000
+      }
+    },
+    "gis-io-convert": {
+      "id": "gis-io-convert",
+      "name": "@deepseek-ai/dsh-gis-io-convert",
+      "disabled": {
+        "expression": "!process.env.GIS_IO_RUNTIME_MANIFEST"
+      },
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "runtimeManifest": {
+          "expression": "process.env.GIS_IO_RUNTIME_MANIFEST"
+        },
+        "maxFileBytes": 268435456,
+        "maxBatchBytes": 536870912,
+        "maxFeatures": 1000,
+        "maxCells": 64000000,
+        "maxOutputBytes": 268435456,
+        "timeoutMs": 120000
       }
     }
   },
@@ -587,6 +721,14 @@
           "expression": "process.env.GIS_DOCTOR_SNAPSHOT"
         }
       }
+    },
+    "gis-bundle-manifest": {
+      "id": "gis-bundle-manifest",
+      "name": "@deepseek-ai/dsh-gis-bundle-manifest"
+    },
+    "gis-job-management": {
+      "id": "gis-job-management",
+      "name": "@deepseek-ai/dsh-gis-job-management"
     }
   },
   "profiles": {
@@ -605,11 +747,14 @@
         "gis-vector-overlay",
         "gis-vector-topology",
         "gis-vector-spatial-join",
-        "gis-map-production",
-        "gis-map-compliance",
         "gis-delivery-export",
         "gis-project-session",
-        "gis-provenance-evidence"
+        "gis-provenance-evidence",
+        "gis-ext-gdal-ogr",
+        "gis-raster-io",
+        "gis-raster-grid",
+        "gis-ext-qgis-processing",
+        "gis-io-convert"
       ],
       "discovery": {
         "labels": [
@@ -639,7 +784,6 @@
           }
         ]
       },
-      "optional": [],
       "modelSkills": [
         "skill-geodata-intake",
         "skill-crs-and-measurements",
@@ -655,10 +799,7 @@
       "userOnly": [
         "skill-gis-environment-diagnosis"
       ],
-      "packs": [
-        "gis-pack-vector-data",
-        "gis-pack-cartography-pro"
-      ]
+      "packs": []
     },
     "gis-terrain-hydro": {
       "name": "GIS terrain and hydrology",
@@ -670,25 +811,13 @@
         "gis-data-workspace",
         "gis-metadata-index",
         "gis-coordinate",
-        "gis-terrain-derivatives",
-        "gis-terrain-surface-model",
-        "gis-terrain-visibility",
         "gis-raster-io",
-        "gis-raster-statistics",
-        "gis-stat-interpolation",
-        "gis-hydro-flood",
         "gis-ext-gdal-ogr",
-        "gis-map-production",
-        "gis-map-compliance",
         "gis-delivery-export",
         "gis-project-session",
         "gis-provenance-evidence"
       ],
       "discovery": null,
-      "optional": [
-        "gis-hydro-terrainflow",
-        "gis-hydro-watershed"
-      ],
       "modelSkills": [
         "skill-geodata-intake",
         "skill-crs-and-measurements",
@@ -706,6 +835,18 @@
         "gis-pack-cartography-pro",
         "gis-pack-terrain-hydro",
         "gis-pack-spatial-analytics"
+      ],
+      "thematic": [
+        "gis-terrain-derivatives",
+        "gis-terrain-surface-model",
+        "gis-terrain-visibility",
+        "gis-raster-statistics",
+        "gis-stat-interpolation",
+        "gis-hydro-flood",
+        "gis-map-production",
+        "gis-map-compliance",
+        "gis-hydro-terrainflow",
+        "gis-hydro-watershed"
       ]
     },
     "gis-remote-sensing": {
@@ -719,17 +860,12 @@
         "gis-metadata-index",
         "gis-coordinate",
         "gis-raster-io",
-        "gis-raster-statistics",
         "gis-ext-gdal-ogr",
         "gis-delivery-export",
         "gis-project-session",
-        "gis-provenance-evidence",
-        "gis-rs-spectral"
+        "gis-provenance-evidence"
       ],
       "discovery": null,
-      "optional": [
-        "gis-rs-spectral"
-      ],
       "modelSkills": [
         "skill-geodata-intake",
         "skill-crs-and-measurements",
@@ -748,6 +884,10 @@
       "packs": [
         "gis-pack-terrain-hydro",
         "gis-pack-remote-sensing"
+      ],
+      "thematic": [
+        "gis-raster-statistics",
+        "gis-rs-spectral"
       ]
     },
     "gis-3d-survey": {
@@ -762,15 +902,9 @@
         "gis-coordinate",
         "gis-delivery-export",
         "gis-project-session",
-        "gis-provenance-evidence",
-        "gis-3d-conversion",
-        "gis-3d-web"
+        "gis-provenance-evidence"
       ],
       "discovery": null,
-      "optional": [
-        "gis-3d-web",
-        "gis-3d-conversion"
-      ],
       "modelSkills": [
         "skill-geodata-intake",
         "skill-crs-and-measurements",
@@ -785,6 +919,10 @@
       ],
       "packs": [
         "gis-pack-3d-pointcloud"
+      ],
+      "thematic": [
+        "gis-3d-conversion",
+        "gis-3d-web"
       ]
     },
     "gis-dev-authoring": {
@@ -794,12 +932,9 @@
         "gis-workbench-policy",
         "skill-filesystem",
         "tool-skill",
-        "skill-gis-bundled",
-        "gis-geoai-vision-guide",
-        "gis-geoai-tabular-ml"
+        "skill-gis-bundled"
       ],
       "discovery": null,
-      "optional": [],
       "modelSkills": [
         "skill-dsh-native-gis-tool",
         "skill-agent-skill-authoring",
@@ -824,7 +959,42 @@
       ],
       "packs": [
         "gis-pack-geoai-dev"
-      ]
+      ],
+      "thematic": [
+        "gis-geoai-lab",
+        "gis-geoai-vision-guide",
+        "gis-geoai-tabular-ml"
+      ],
+      "developerAuthorization": {
+        "expression": "process.env.GIS_AUTHORIZE_GEOAI_DEV === '1'"
+      }
+    }
+  },
+  "activationRequirements": {
+    "gis-qgis-layout-bridge": [
+      "gis-qgis-studio"
+    ],
+    "gis-geoai-vision-guide": [
+      "gis-hardware-advisor"
+    ]
+  },
+  "packDeferredConfig": {
+    "workspaceRoot": {
+      "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+    },
+    "assetRegistryRoot": { "expression": "process.env.GIS_ASSET_ROOT" },
+    "inputs": {
+      "expression": "id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ?? []"
+    }
+  },
+  "qgisHosts": {
+    "gis-qgis-studio": {
+      "id": "gis-qgis-studio",
+      "name": "@deepseek-ai/dsh-gis-qgis-studio"
+    },
+    "gis-qgis-layout-bridge": {
+      "id": "gis-qgis-layout-bridge",
+      "name": "@deepseek-ai/dsh-gis-qgis-studio/layout-bridge"
     }
   }
 }

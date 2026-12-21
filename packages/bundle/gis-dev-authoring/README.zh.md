@@ -23,6 +23,8 @@ kind: package-bundle
 
 此配置提供六项技能，供开发和审查地理工具、技能、清单、资源包、MCP 集成与路由。用户可主动调用环境诊断。
 
+在可信启动环境中设置 `GIS_AUTHORIZE_GEOAI_DEV=1`，授予开发创作与 GeoAI 工具选择权限。执行 GeoAI Python 仍需针对每次调用独立审查。
+
 <a id="dev-note"></a>
 ## 开发备注
 

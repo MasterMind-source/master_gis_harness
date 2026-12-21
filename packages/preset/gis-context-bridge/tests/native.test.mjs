@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import inputs from '../../../../scripts/gis-e2e/g4-inputs.json' with { type: 'json' }
 
 const root = new URL('../../../../', import.meta.url)
 const load = path => import(new URL(path, root))
@@ -75,7 +76,7 @@ test('M2.1 public tool name is compatible across four provider declaration forma
 })
 
 const evidence = {}
-await test('real DSH GIS profiles', async t => {
+test('real DSH GIS profiles', async t => {
   const fixture = await mkdtemp(join(tmpdir(), 'm2gis-'))
   t.after(() => rm(fixture, { recursive: true, force: true }))
   const seen = new Map()
@@ -182,7 +183,7 @@ await test('real DSH GIS profiles', async t => {
         assert.ok(a.admittedTools.every(name => !a.candidateCapabilities.flatMap(card => card.tools).includes(name)))
         assert.doesNotMatch(JSON.stringify(a), /"parameters":/u)
         const view = await ctx.gisPluginCatalog.runtimeAggregate({ scope: agent, presetId: profile }, {})
-        assert.equal(view.sources.catalog.value.length, 108)
+        assert.equal(view.sources.catalog.value.length, 120)
         assert.equal(view.sources.installation.value.find(row => row.id === 'gis-coordinate').loader, 'active')
       })
       await t.test(`M2.2 ${profile}: unchanged steps preserve offline prefix and append zero context bytes`, async () => {
@@ -307,10 +308,9 @@ ds=None`, join(cwd, 'scene.tif')])
   const choices = ['gis-pack-remote-sensing', 'gis-pack-vector-data']
   const { deferredTools } = JSON.parse(execFileSync(process.execPath, [compiler, '--compose', ...choices]))
   const grants = join(deployment, 'grants.json')
-  await writeFile(grants, JSON.stringify({ 'gis-rs-app-flood': { workspaceRoot: deployment, inputs: [{
-    path: 'assets/EMSR123_AOI01_DEL_PRODUCT_observedEventA_v1.json', sha256: 'a'.repeat(64),
-    acquisitions: [{ sensor: 'fixture', acquiredAt: '2026-01-01T00:00:00Z' }],
-  }] } }))
+  await writeFile(grants, JSON.stringify(Object.fromEntries(['agriculture', 'flood'].map(id => [
+    'gis-rs-app-' + id, { workspaceRoot: cwd, ...inputs[id].config },
+  ]))))
   await writeFile(patch, execFileSync(process.execPath, [compiler, '--patch', ...choices], {
     env: { ...process.env, GIS_PACK_CONFIG: grants },
   }))
@@ -330,14 +330,14 @@ ds=None`, join(cwd, 'scene.tif')])
   }
   const adapter = new StagedReplay()
   ctx.llm.registerAdapter(['gis-fixture'], adapter)
-  let bodies = 0
   const register = name => ctx.tools.register(defineTool({
     name, description: 'Fixture', parameters: {},
     output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'ok' }] },
-    async execute() { bodies++; return 'ok' },
+    async execute() { return 'ok' },
   }))
   const flood = 'flood.cems.delineation_area'
-  for (const name of deferredTools.toReversed()) if (name !== flood) register(name)
+  const thematic = 'agriculture.nass.corn_calendar'
+  assert.ok(deferredTools.includes(thematic) && deferredTools.includes(flood))
   handle = await ctx.agents.create({
     sessionId: SessionId('gis-packs'), meta: { cwd },
     agentOptions: { provider: 'gis-fixture', model: 'gis-fixture' },
@@ -362,8 +362,9 @@ ds=None`, join(cwd, 'scene.tif')])
   assert.doesNotMatch(JSON.stringify(initial), /outside|untrusted|private/u)
   assert.ok(initial.files.some(row => row.path === 'assets/survey.csv'))
   assert.ok(initial.tools.includes('vector.buffer'))
-  assert.deepEqual(initial.deferred, deferredTools)
-  assert.deepEqual(first.tools.filter(row => row.deferLoading).map(row => row.name), deferredTools)
+  assert.deepEqual(initial.deferred, [])
+  assert.deepEqual(first.tools.filter(row => row.deferLoading), [])
+  for (const name of deferredTools) assert.equal(ctx.tools.get(name, agent), undefined)
   assert.deepEqual(bridges(await run()), bridges(first))
   const unregister = register('new_pack_tool')
   const changed = manifest(await run())
@@ -374,21 +375,29 @@ ds=None`, join(cwd, 'scene.tif')])
   const removed = await run()
   assert.equal(bridges(removed).length, 1)
   assert.doesNotMatch(JSON.stringify(removed.messages), /point\.geojson/u)
-  const thematic = deferredTools[0]
   const control = 'gis_set_active_tools'
   const activated = await run(control, { names: [flood, thematic] })
-  assert.deepEqual(activated.tools, first.tools)
+  assert.deepEqual(activated.tools.filter(row => !row.deferLoading), first.tools)
+  assert.deepEqual(activated.tools.filter(row => row.deferLoading).map(row => row.name), [thematic, flood])
+  assert.deepEqual(manifest(activated).deferred, [thematic, flood])
+  for (const name of [thematic, flood]) {
+    assert.ok(ctx.tools.get(name, agent))
+    assert.equal(ctx.tools.get(name), undefined)
+  }
   const additions = request => request.messages.filter(message => message.role === 'developer')
     .flatMap(message => message.content.filter(block => block.type === 'tool-addition').map(block => block.toolName))
   assert.deepEqual(additions(activated), [thematic, flood].sort())
-  await run(thematic)
-  assert.equal(bodies, 1)
+  const attempted = await run(thematic, { input: 'assets/other.json', state: 'IA', thresholdPercent: 50, output: 'runs/test' })
+  const refusal = attempted.messages.filter(message => message.role === 'tool').at(-1)
+  assert.equal(refusal.isError, true)
+  assert.match(refusal.content[0].text, /PATH_DENIED/u)
   const revoked = await run(control, { names: [] })
   assert.deepEqual(revoked.tools, first.tools)
   assert.deepEqual(additions(revoked), [])
   const denied = await run(thematic)
   assert.equal(denied.messages.filter(message => message.role === 'tool').at(-1).isError, true)
-  assert.equal(bodies, 1)
+  for (const name of [thematic, flood]) assert.equal(ctx.tools.get(name, agent), undefined)
+  assert.match(denied.messages.filter(message => message.role === 'tool').at(-1).content[0].text, /GIS thematic tool unavailable/u)
   for (let i = 0; i < 28; i++) await writeFile(join(cwd, '点'.repeat(75) + i + '.csv'), 'x,y')
   const bounded = await run()
   assert.ok(Buffer.byteLength(JSON.stringify(bridges(bounded).at(-1).content)) <= 4096)
@@ -433,7 +442,9 @@ test('flagship mounts the workbench without granting code execution or developer
   await agent.whenIdle()
   const request = adapter.requests[0]
   const names = request.tools.map(tool => tool.name)
-  assert.ok(names.includes('vector.buffer') && names.includes('map.produce') && names.includes('raster.inspect'))
+  assert.ok(names.includes('vector.buffer') && names.includes('gis_set_active_tools') && names.includes('raster.inspect'))
+  assert.ok(!names.includes('map.produce'))
+  assert.equal(ctx.tools.get('map.produce', agent), undefined)
   assert.deepEqual(names, [...names].sort())
   for (const name of ['gis_author_trial', 'run_code', 'bash', 'pwsh', 'shell', 'gis_geoai_lab']) {
     assert.ok(!names.includes(name))

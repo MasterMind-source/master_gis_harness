@@ -100,19 +100,6 @@
               memoryBytes: 1073741824
               memoryTierGiB: 1
               timeoutMs: 120000
-          - id: gis-raster-statistics
-            name: '@deepseek-ai/dsh-gis-raster-statistics'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 536870912
-              maxCells: 9007199254740991
-              maxOutputBytes: 8388608
-              memoryBytes: 2147483648
-              timeoutMs: 120000
-              maxZones: 16
-              maxComparisons: 100000000
           - id: gis-ext-gdal-ogr
             name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
             config:
@@ -157,15 +144,6 @@
               maxHashBytes: 16777216
               hashChunkBytes: 65536
               maxDepth: 16
-          - id: gis-rs-spectral
-            name: '@deepseek-ai/dsh-gis-rs-spectral'
-            disabled: !!js '!process.env.GIS_RS_APPROVED_ASSETS'
-            config:
-              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              memoryTierGiB: 1
-              assets: !!js >-
-                process.env.GIS_RS_APPROVED_ASSETS ? JSON.parse(process.env.GIS_RS_APPROVED_ASSETS)
-                : []
     - id: gis-asset-registry
       name: '@deepseek-ai/dsh-gis-asset-registry'
       disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
@@ -189,6 +167,147 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-remote-sensing
         modelSkillAllowlist: *ref_1
+        enabledPacks:
+          - gis-pack-foundation
+          - gis-pack-remote-sensing
+          - gis-pack-terrain-hydro
+        packRevision: effd830f85a6f8a780c65cf79c7ad3487faf321ea78a726878ff7d6d052857fa
+        deferredTools:
+          - agriculture.nass.corn_calendar
+          - atmosphere.aeronet.daily_aod500
+          - coastal_ocean.tide.compare
+          - cryosphere.ims.snow_retreat
+          - ecosystem.fluxnet.daily_nee
+          - flood.cems.delineation_area
+          - forestry.neon.canopy_structure
+          - geohazard.landslide.inventory
+          - geology.swir.aloh_depth
+          - inland_water.chlorophyll.two_band
+          - landcover.worldcover.harmonize
+          - raster.band_statistics
+          - raster.forest_mask
+          - raster.sample_points
+          - raster.spectral_index
+          - raster.zonal_statistics
+          - soil.soilgrids.soc_depth_mean
+          - urban.ghsl.built_surface
+          - wildfire.mtbs.severity_area
+        thematicActivation:
+          pluginConfigs:
+            gis-raster-statistics:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 536870912
+              maxCells: 9007199254740991
+              maxOutputBytes: 8388608
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+              maxZones: 16
+              maxComparisons: 100000000
+            gis-rs-app-agriculture:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-agriculture")
+            gis-rs-app-atmosphere:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-atmosphere")
+            gis-rs-app-coastal-ocean:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-coastal-ocean")
+            gis-rs-app-cryosphere:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-cryosphere")
+            gis-rs-app-ecosystem:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-ecosystem")
+            gis-rs-app-flood:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-flood")
+            gis-rs-app-forestry:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-forestry")
+            gis-rs-app-geohazard:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-geohazard")
+            gis-rs-app-geology:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-geology")
+            gis-rs-app-inland-water:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-inland-water")
+            gis-rs-app-landcover:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-landcover")
+            gis-rs-app-soil:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-soil")
+            gis-rs-app-urban:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-urban")
+            gis-rs-app-vegetation:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-vegetation")
+            gis-rs-app-wildfire:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+              inputs: !!js >-
+                (id => JSON.parse(process.env.GIS_RS_THEMATIC_INPUTS ?? '{}')[id] ??
+                [])("gis-rs-app-wildfire")
+            gis-rs-spectral:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              memoryTierGiB: 1
+              assets: !!js >-
+                process.env.GIS_RS_APPROVED_ASSETS ? JSON.parse(process.env.GIS_RS_APPROVED_ASSETS)
+                : []
+          isRevoked: !!js >-
+            (_agent, entry) => (entry.id === "gis-rs-spectral" &&
+            (!process.env.GIS_RS_APPROVED_ASSETS))
+    - id: gis-bundle-manifest
+      name: '@deepseek-ai/dsh-gis-bundle-manifest'
+    - id: gis-job-management
+      name: '@deepseek-ai/dsh-gis-job-management'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
@@ -250,26 +369,6 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-hydro-flood
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-hydro-terrainflow
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-hydro-watershed
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-io-convert
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-job-management
             binding: null
             requires: []
@@ -300,127 +399,12 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-raster-algebra
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-raster-classification
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-raster-grid
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-raster-io
             binding: null
             requires: []
             optional: []
             readiness: unknown
           - id: gis-raster-statistics
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-change
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-classification
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-detection
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-geometric
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-hyperspectral
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-lidar
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-products
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-quality
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-radiometry
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-sar
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-segmentation
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-spatial-features
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-spectral
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-thermal
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-rs-time-series
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-schema-clean
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-terrain-derivatives
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-terrain-surface-model
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-terrain-visibility
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-workflow-dag
             binding: null
             requires: []
             optional: []
@@ -496,6 +480,16 @@
             optional: []
             readiness: unknown
           - id: gis-rs-app-wildfire
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-rs-spectral
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-workflow-dag
             binding: null
             requires: []
             optional: []

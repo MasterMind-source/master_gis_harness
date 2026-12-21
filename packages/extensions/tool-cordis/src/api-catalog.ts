@@ -1824,9 +1824,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'gisPluginActivation',
-    summary: 'Plans native bundle selections and runs approved extension snapshots.',
-    description: 'Plans native bundle selections and runs approved extension snapshots.',
+    summary: 'Owns Agent tool mounts, native bundle selection and approved extension execution.',
+    description: 'Owns Agent tool mounts, native bundle selection and approved extension execution.',
     methods: [
+      {
+        signature: 'createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount',
+        description: 'Own the complete deferred selection until Agent, profile or explicit disposal.',
+        parameters: [{ name: 'agent', description: 'Live Agent whose context carries its own scope key.' }, { name: 'options', description: 'Trusted profile loader and live admission policy.' }],
+        returns: 'The exclusive controller. A second owner is rejected until cleanup completes.',
+      },
+      {
+        signature: 'serviceFor(agent: AdmissionAgent, name: \'gisViewerDelivery\'): object | undefined',
+        description: 'Read the private viewer service without searching inherited or sibling contexts.',
+        parameters: [{ name: 'agent', description: 'Exact Agent that owns the selection.' }, { name: 'name', description: 'Isolated service requested by the Host.' }],
+        returns: 'The live service, or undefined without admission, including during revocation and teardown.',
+      },
       {
         signature: 'async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]>',
         description: 'Read one active selection map and authenticate every enabled snapshot before returning matches.',
@@ -5497,6 +5509,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'exec', description: 'Tool invocation and cancellation signal.' }, { name: 'request', description: 'Project revision, source Session and linked call to verify.' }],
   },
   {
+    name: 'gis/revoke-thematic-tools',
+    mode: 'serial',
+    signature: '\'gis/revoke-thematic-tools\'(payload: { agent: Agent }): undefined | Promise<undefined>',
+    summary: 'Revoke an Agent\'s thematic tools when the selection is cleared or the Host withdraws access.',
+    description: 'Revoke an Agent\'s thematic tools when the selection is cleared or the Host withdraws access.',
+    parameters: [{ name: 'payload', description: 'The Agent whose selection to revoke and whose calls to drain.' }],
+  },
+  {
     name: 'goal/activation-changed',
     mode: 'emit',
     signature: '\'goal/activation-changed\'(payload: GoalActivationChanged): void',
@@ -6098,7 +6118,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovedExtensionDescriptor',
-    declaration: 'export type ApprovedExtensionDescriptor = z.infer<typeof descriptor>;',
+    declaration: 'export type ApprovedExtensionDescriptor = ExtensionDescriptor;',
   },
   {
     name: 'ApprovedExtensionFilter',
@@ -6941,10 +6961,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DiscoveryResult {\n    schemaVersion: 1;\n    snapshotRef: string;\n    status: \'MATCHES\' | \'NO_ADMITTED_MATCH\';\n    candidates: DiscoveryCandidate[];\n    truncated: boolean;\n}',
   },
   {
-    name: 'Domain',
-    declaration: 'export interface Domain<S extends DomainSpec> {\n    readonly name: string;\n    readonly global: DomainGlobalHandleOf<S>;\n    table<N extends keyof S[\'tables\'] & string>(name: N): KvTable<TableKeyOf<S, N>, TableValueOf<S, N>>;\n    close(): Promise<void>;\n}',
-  },
-  {
     name: 'DomainChanged',
     declaration: 'export type DomainChanged = DomainChangedPut | DomainChangedDeleted;',
   },
@@ -6963,10 +6979,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DomainGlobal',
     declaration: 'export interface DomainGlobal<G> {\n    get(): G;\n    set(value: G): Promise<void>;\n}',
-  },
-  {
-    name: 'DomainGlobalHandleOf',
-    declaration: 'export type DomainGlobalHandleOf<S extends DomainSpec> = S extends {\n    readonly global: DomainGlobalSpec<infer G>;\n} ? DomainGlobal<G> : never;',
   },
   {
     name: 'DomainGlobalSpec',
@@ -7055,6 +7067,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'Execution',
     declaration: 'export interface Execution {\n    sessionId: string;\n    workspaceRoot: string;\n    signal: AbortSignal;\n}',
+  },
+  {
+    name: 'ExtensionDescriptor',
+    declaration: 'export type ExtensionDescriptor = z.infer<typeof descriptorSchema>;',
   },
   {
     name: 'FeedbackCategory',
@@ -7307,6 +7323,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
+  },
+  {
+    name: 'GisAgentMount',
+    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    serviceFor(name: \'gisViewerDelivery\'): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
+  },
+  {
+    name: 'GisAgentMountOptions',
+    declaration: 'export interface GisAgentMountOptions {\n    readonly deferred: readonly string[];\n    load(moduleSpecifier: string, entry: GisCatalogEntry): Promise<{\n        plugin: Plugin;\n        config?: unknown;\n    }>;\n    isRevoked(entry: GisCatalogEntry): boolean;\n    hasSeparateAuthorization?(entry: GisCatalogEntry): boolean;\n}',
+  },
+  {
+    name: 'GisCatalogEntry',
+    declaration: 'export interface GisCatalogEntry {\n    readonly id: string;\n    readonly name: string;\n    readonly category: string;\n    readonly primaryClass: \'I\' | \'II\' | \'III\';\n    readonly professionalSubclass: \'III-A\' | \'III-B\' | null;\n    readonly designStatus: \'DESIGNED\' | \'REVIEWED\' | \'RESERVED\';\n    readonly source: GisCatalogSource;\n    readonly packageName: string;\n    readonly moduleSpecifier: string;\n    readonly tools: readonly string[];\n    readonly requiresSeparateAuthorization?: true;\n    readonly requiresIsolatedMount?: true;\n}',
+  },
+  {
+    name: 'GisCatalogSource',
+    declaration: 'export type GisCatalogSource = keyof typeof catalogSourceSummary;',
   },
   {
     name: 'GisPluginCatalog',
@@ -7994,7 +8026,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModeAStatus',
-    declaration: 'export type ModeAStatus = {\n    backend: \'xpra\';\n    display: \'xvfb\' | null;\n} & ({\n    available: true;\n    xpraVersion: string;\n    missingHelpers: Helper[];\n    reason: null;\n} | {\n    available: false;\n    xpraVersion: null;\n    missingHelpers: Helper[];\n    fallbackMode: \'mode-b\';\n    reason: {\n        code: \'MISSING_HELPERS\' | \'XPRA_VERSION_CHECK_FAILED\';\n        guidance: string;\n    };\n});',
+    declaration: 'export type ModeAStatus = {\n    backend: \'xpra\';\n    display: \'xvfb\' | null;\n} & ({\n    available: true;\n    xpraVersion: string;\n    missingHelpers: Helper[];\n    reason: null;\n} | {\n    available: false;\n    xpraVersion: null;\n    missingHelpers: Helper[];\n    fallbackMode: \'mode-b\';\n    reason: {\n        code: \'MISSING_HELPERS\' | \'XPRA_VERSION_CHECK_FAILED\' | \'XPRA_HTML5_UNAVAILABLE\';\n        guidance: string;\n    };\n});',
   },
   {
     name: 'ModeBWorker',
@@ -10319,14 +10351,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SystemPromptUpdate',
     declaration: 'export type SystemPromptUpdate = \'in-history\';',
-  },
-  {
-    name: 'TableKeyOf',
-    declaration: 'export type TableKeyOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<infer K> ? K : never;',
-  },
-  {
-    name: 'TableValueOf',
-    declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
   },
   {
     name: 'TeamId',

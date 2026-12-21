@@ -53,10 +53,6 @@ export function atlasFiles(spec: AtlasSpec, index: number) {
   return spec.formats.map(format => `page-${String(index).padStart(3, '0')}.${formats[format]}`)
 }
 
-
-/** Tool name for a joint vector and raster export. */
-export const pipelineTool = 'map.produce_cartography'
-
 /** Ordered local inputs, renderer specs and print and atlas composition. */
 export const pipelineParameters = {
   layers: { type: 'array', required: true, items: { ...labelingLayerSchema, properties: {

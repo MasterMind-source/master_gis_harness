@@ -7,14 +7,16 @@ import {
   assertExtensionKeyDomain, authentic, canonical, fingerprint, ReleaseError, sha, trustDomain, type TrustDomain,
 } from './extension-integrity.ts'
 
-/** @param root - Private extension store. Its trusted parent owns the log and checkpoint.
+/** Locate the revocation log beside the extension store.
+ * @param root - Private extension store. Its trusted parent owns the log and checkpoint.
  * @returns Absolute JSONL path. Append .checkpoint for the canonical JSON pin.
  */
 export function extensionRevocationPath(root: string): string {
   return resolve(root) + '.revocations.jsonl'
 }
 
-/** @param value - Operator-assigned release identifier.
+/** Check the identifier used to revoke an entire release.
+ * @param value - Operator-assigned release identifier.
  * @returns Whether the identifier is a canonical portable token.
  */
 export function releaseId(value: unknown): value is string {
@@ -144,7 +146,8 @@ export class RevocationReader {
     this.#read(minCheckpoint === undefined ? undefined : parsePin(minCheckpoint))
   }
 
-  /** @param path - Absolute log with a separately protected Host journal.
+  /** Verify the durable checkpoint against the signed log and Host journal.
+   * @param path - Absolute log with a separately protected Host journal.
    * @param key - Independently pinned revocation public key.
    * @param minCheckpoint - Independently retained chain prefix required on reopen.
    * @returns A reader pinned to the current durable checkpoint. Never initializes missing files.
@@ -155,15 +158,18 @@ export class RevocationReader {
     return new this(path, key, durablePin(path), minCheckpoint)
   }
 
-  /** @returns A fresh reader requiring the same authority and the previously verified chain prefix. */
+  /** Reopen the log without changing this reader's checkpoint.
+   * @returns A fresh reader requiring the same authority and the previously verified chain prefix. */
   refresh(): RevocationReader {
     return RevocationReader.open(this.#path, this.#key, this.#checkpoint)
   }
 
-  /** @returns The absolute log path for matching the Host's configured store. */
+  /** Identify the log bound to this reader.
+   * @returns The absolute log path for matching the Host's configured store. */
   get path(): string { return this.#path }
 
-  /** @returns The immutable pin for external storage or independent verification. */
+  /** Expose the last verified checkpoint without rereading the log.
+   * @returns The immutable pin for external storage or independent verification. */
   get checkpoint(): RevocationCheckpoint { return this.#checkpoint }
 
   /** @param checkpoint - Newly persisted pin to verify after an authorized append. */
@@ -215,7 +221,8 @@ export class RevocationReader {
     return { previous, targets, bytes }
   }
 
-  /** @param identity - Verified identity of a release or extension.
+  /** Revalidate the pinned log before matching the identity against revocation records.
+   * @param identity - Verified identity of a release or extension.
    * @returns Whether a ban applies. Invalid logs reject even historical inspection.
    */
   isRevoked(identity: RevocationIdentity): boolean {
@@ -226,7 +233,8 @@ export class RevocationReader {
       && (target.by !== 'snapshotId' || target.trustDomain === undefined || target.trustDomain === identity.trustDomain))
   }
 
-  /** @param identity - Verified release or snapshot identity.
+  /** Reject a revoked identity or a log that no longer matches the checkpoint.
+   * @param identity - Verified release or snapshot identity.
    * @returns Checkpoint used for this decision. Stale readers must refresh their trusted pin.
    */
   assertNotRevoked(identity: RevocationIdentity): RevocationCheckpoint {
@@ -241,14 +249,16 @@ export type SnapshotAccess =
   | { readonly mode: 'approval-resume'; readonly expectedManifestSha256: string }
   | { readonly mode: 'historical-audit' }
 
-/** @param mode - Requested Host operation.
+/** Identify requests to resume a previously approved snapshot.
+ * @param mode - Requested Host operation.
  * @returns Whether a manifest pin can authorize this operation.
  */
 export function isApprovalResume(mode: unknown): boolean {
   return mode === 'approval-resume'
 }
 
-/** @param mode - Requested Host operation.
+/** Recognize approval resumption and historical audit requests.
+ * @param mode - Requested Host operation.
  * @returns Whether the operation is allowed by metadata-only readers.
  */
 export function isInspectionMode(mode: unknown): boolean {
@@ -260,12 +270,21 @@ export interface SnapshotIdentity extends RevocationIdentity {
   readonly manifestSha256: string
 }
 
-/** @param identity - Authenticated fields and digest of the exact signed manifest bytes.
+type SnapshotEvidence = Readonly<Omit<SnapshotIdentity, 'releaseId'> & {
+  mode: SnapshotAccess['mode']
+  executable: boolean
+  revoked: boolean
+  checkpoint: RevocationCheckpoint
+}>
+
+/** Enforce live selection for execution and the approved manifest digest for resumption.
+ * @param identity - Authenticated fields and digest of the exact signed manifest bytes.
  * @param access - Host-supplied selection or approval evidence, never taken from the candidate.
  * @param store - Live pinned log.
  * @returns Frozen evidence without paths or payload. Only execution can authorize immediate use.
  */
-export function checkSnapshotAccess(identity: SnapshotIdentity, access: SnapshotAccess, store: RevocationReader) {
+export function checkSnapshotAccess(identity: SnapshotIdentity, access: SnapshotAccess,
+  store: RevocationReader): SnapshotEvidence {
   if (!hash.safeParse(identity.manifestSha256).success) throw new ReleaseError('INVALID_MANIFEST')
   assertExtensionKeyDomain(identity.keyFingerprint, identity.trustDomain)
   const revoked = store.isRevoked(identity)

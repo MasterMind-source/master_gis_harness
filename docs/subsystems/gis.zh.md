@@ -4,6 +4,8 @@
 
 每个配置选择一个 GIS 预设。目录记录静态声明，工具发现服务检查当前步骤的准入状态，执行时仍需会话授权。预览服务读取配置工作区根目录下的文件。部署详情见 [GIS 包](../../packages/gis/README.zh.md)。
 
+配置通过 `GisAgentMountOptions` 提供延迟加载的工具名称、插件加载器和实时权限检查。每个 agent（智能体）最多有一个 `GisAgentMount` 控制器。控制器为后续步骤准备完整的工具选择，准备失败时保留原有选择。
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.zh.md) 在会话所属的 `ModeBWorker` 中打开宿主批准的 `ProjectBinding`。布局桥接服务共用该工作进程。`ProjectLease` 标识当前模式和修订版本。桌面操作使用其中的 `LeaseKey` 核对会话、项目及租约代次。
 
 业务包选择、沙箱执行、交付和 GeoAI 参见 [GIS 产品指南](../../README.zh.md#packs)。[工作流指南](../gis/workflows.zh.md)介绍节点验证、审批和回读。
@@ -451,9 +453,25 @@ Source: [`packages/gis/metadata-index/src/index.ts`](../../packages/gis/metadata
 
 ### `ctx.gisPluginActivation` — `GisPluginActivation`
 
-Plans native bundle selections and runs approved extension snapshots.
+Owns Agent tool mounts, native bundle selection and approved extension execution.
 
 ```ts cordis-catalog
+/**
+ * Own the complete deferred selection until Agent, profile or explicit disposal.
+ * @param agent - Live Agent whose context carries its own scope key.
+ * @param options - Trusted profile loader and live admission policy.
+ * @returns The exclusive controller. A second owner is rejected until cleanup completes.
+ */
+createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount
+
+/**
+ * Read the private viewer service without searching inherited or sibling contexts.
+ * @param agent - Exact Agent that owns the selection.
+ * @param name - Isolated service requested by the Host.
+ * @returns The live service, or undefined without admission, including during revocation and teardown.
+ */
+serviceFor(agent: AdmissionAgent, name: 'gisViewerDelivery'): object | undefined
+
 /**
  * Read one active selection map and authenticate every enabled snapshot before returning matches.
  * @param filter - Optional kind and exact capability tag.
@@ -756,4 +774,23 @@ Ask the project owner to revalidate a linked output against the current grants a
 Types: [ToolRunContext](tools.zh.md)
 
 Source: [`packages/preset/gis-workbench-policy/src/receipt.ts`](../../packages/preset/gis-workbench-policy/src/receipt.ts)
+
+<a id="gisrevoke-thematic-tools--serial"></a>
+
+#### `gis/revoke-thematic-tools` — serial
+
+Revoke an Agent's thematic tools when the selection is cleared or the Host withdraws access.
+
+```ts cordis-catalog
+/**
+ * Revoke an Agent's thematic tools when the selection is cleared or the Host withdraws access.
+ * @mode serial
+ * @param payload - The Agent whose selection to revoke and whose calls to drain.
+ */
+'gis/revoke-thematic-tools'(payload: { agent: Agent }): undefined | Promise<undefined>
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/preset/gis-context-bridge/src/activation.ts`](../../packages/preset/gis-context-bridge/src/activation.ts)
 <!-- END GENERATED cordis-surface -->

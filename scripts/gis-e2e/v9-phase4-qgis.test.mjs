@@ -28,7 +28,10 @@ import * as Studio from '@deepseek-ai/dsh-gis-qgis-studio'
 import * as LayoutBridge from '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
 import Llm from '@deepseek-ai/dsh-llm'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import * as DesktopStudio from '../../packages/gis/qgis-studio/src/index.ts'
+import { resolveModeA } from '../../packages/gis/qgis-studio/src/mode-a-probe.ts'
 import { nativeHost, toolCaller } from '../gis-data-contracts/native-host.mjs'
+import { ticketTtlMs, verifyModeADesktop } from './verify-mode-a.mjs'
 
 const python = '/usr/bin/python3'
 const executable = '/usr/bin/qgis_process'
@@ -454,16 +457,17 @@ function frameBytes(reply) {
   return png(Buffer.from(reply.frame.png, 'base64'))
 }
 
-test('Mode B Host edits, selects, switches and recovers a killed Qt worker with Xpra absent', {
-  timeout: 65_000,
+test('Studio adapts to host Xpra and preserves Mode B editing and crash recovery', {
+  timeout: 125_000,
 }, async t => {
   const scope = await isolated(t)
-  const { workspace, ctx } = scope
+  const { workspace, scratch, ctx } = scope
+  const { status: probe } = await resolveModeA()
   assert.equal(runPython(scope, fixtures, 'projects'), backendVersion)
   for (const service of [Llm, AgentRegistry, AgentLoop, TypertRegistry, RemoteAccess]) await ctx.plugin(service)
   await ctx.plugin(SandboxedFileSystem, { cwd: workspace })
   await ctx.plugin(WorkspaceFiles)
-  await ctx.plugin(Studio, { trustedRoots: [workspace], python })
+  await ctx.plugin(DesktopStudio, { trustedRoots: [workspace], python, ticketTtlMs })
   await ctx.plugin(GisDataPreview, { workspaceRoot: workspace, python })
   await ctx.plugin(TypertGateway)
   const sessionId = 'studio'
@@ -487,16 +491,21 @@ test('Mode B Host edits, selects, switches and recovers a killed Qt worker with 
   const firstWorker = current()
   const firstPid = firstWorker.pid
   assert(Number.isInteger(firstPid))
-  const [probe, available, listing] = await Promise.all([
+  const [reportedProbe, available, listing] = await Promise.all([
     studio.modeA.probe(),
     remote('qgisFrame', { path: projectA, pixel: null }),
     project({ action: 'list_projects' }),
   ])
-  assert.deepEqual(listing, { ok: true, kind: 'projects', projects: [projectA, projectB], truncated: false, fallbackMode: 'mode-b' })
-  assert.equal(probe.available, false)
-  assert.equal(probe.fallbackMode, 'mode-b')
-  assert.equal(probe.reason.code, 'MISSING_HELPERS')
-  assert(probe.missingHelpers.includes('xpra'))
+  assert.deepEqual(reportedProbe, probe)
+  assert.deepEqual(listing, { ok: true, kind: 'projects', projects: [projectA, projectB], truncated: false,
+    ...(probe.available ? {} : { fallbackMode: 'mode-b' }) })
+  if (!probe.available) {
+    assert.equal(probe.fallbackMode, 'mode-b')
+    assert.equal(probe.xpraVersion, null)
+    assert(probe.reason.guidance)
+    assert.equal(probe.missingHelpers.length > 0, probe.reason.code === 'MISSING_HELPERS')
+    t.diagnostic(`Xpra live first frame pending. ${probe.reason.code}. ${probe.reason.guidance}`)
+  }
   assert.equal(available.ok, true)
   assert.deepEqual(frameBytes(available), frameBytes(initial))
   assert.equal(current().pid, firstPid)
@@ -648,4 +657,17 @@ test('Mode B Host edits, selects, switches and recovers a killed Qt worker with 
   await absent(draftFile)
   assert.deepEqual(frameBytes(saved), editedMap)
   assert.deepEqual((await readLayout(stored)).png, expectedLayout.png)
+
+  if (probe.available) {
+    const evidence = await verifyModeADesktop({ studio, sessionId, scratch, python, probe, signal: t.signal })
+    t.diagnostic(JSON.stringify(evidence))
+  } else {
+    const handover = await studio.beginModeAHandover(sessionId)
+    await assert.rejects(studio.modeA.start(handover), { code: 'MODE_A_UNAVAILABLE', cause: probe })
+    assert.equal((await studio.abortModeAHandover(handover)).mode, 'mode_b')
+    const resumed = await project({ action: 'status' })
+    assert.equal(state(resumed).sha256, stored.sha256)
+    assert.deepEqual(frameBytes(await remote('qgisFrame', { path: projectA, pixel: null })), frameBytes(resumed))
+    await absent(handover.privateCopyPath)
+  }
 })

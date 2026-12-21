@@ -1,17 +1,10 @@
+/** Dependency ordering for profile previews and live Agent selections. */
+import { gisCatalogEntries, getGisCatalogEntry, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { ActivationError } from './contract.ts'
 import type { ActivationDiagnostic, ActivationIntent, ActivationOperation, ActivationPreview, ActivationSnapshot, DiagnosticCode, Row } from './contract.ts'
 
-/** @param rows - normalized operator mapping. @param snapshot - current native facts. @param intent - validated selection request.
- * @returns Review-only bundle operations when every required selection is safe to propose. */
-export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: ActivationSnapshot,
-  intent: ActivationIntent): ActivationPreview {
-  const observed = new Map(snapshot.entries.map(entry => [entry.id, entry]))
-  const excluded = new Set(intent.disable)
-  const include = [...intent.enable].sort()
-  const disable = [...intent.disable].sort()
-  const diagnostics = new Map<string, ActivationDiagnostic>()
-  const note = (code: DiagnosticCode, id: string, related: string | null = null, level: ActivationDiagnostic['level'] = 'blocker') => {
-    diagnostics.set(JSON.stringify([code, id, related]), { code, id, related, level })
-  }
+function dependencyWalk(rows: ReadonlyMap<string, Row>,
+  note: (code: DiagnosticCode, id: string, related?: string | null) => void) {
   const ordered: string[] = []
   const visited = new Set<string>()
   const visiting = new Set<string>()
@@ -33,6 +26,44 @@ export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: Activ
     visited.add(id)
     ordered.push(id)
   }
+  return { ordered, visit }
+}
+
+/**
+ * Resolve exact tool owners and their required profile rows before importing any module.
+ * @param rows - Profile-approved dependency graph.
+ * @param names - Requested tool names.
+ * @returns Per-tool closures in dependency order for live authorization.
+ */
+export function planAgentTools(rows: ReadonlyMap<string, Row>, names: readonly string[]) {
+  const plan = new Map<string, GisCatalogEntry[]>()
+  for (const name of names) {
+    const owner = gisCatalogEntries.find(entry => entry.tools.includes(name))
+    if (!owner) throw new ActivationError('UNSUPPORTED_TOOL')
+    const { ordered, visit } = dependencyWalk(rows, () => { throw new ActivationError('INVALID_MAPPING') })
+    visit(owner.id)
+    plan.set(name, ordered.map((id) => {
+      const entry = getGisCatalogEntry(id)
+      if (!entry || entry.source === 'cloud') throw new ActivationError('UNSUPPORTED_TOOL')
+      return entry
+    }))
+  }
+  return plan
+}
+
+/** @param rows - normalized operator mapping. @param snapshot - current native facts. @param intent - validated selection request.
+ * @returns Review-only bundle operations when every required selection is safe to propose. */
+export function previewSelection(rows: ReadonlyMap<string, Row>, snapshot: ActivationSnapshot,
+  intent: ActivationIntent): ActivationPreview {
+  const observed = new Map(snapshot.entries.map(entry => [entry.id, entry]))
+  const excluded = new Set(intent.disable)
+  const include = [...intent.enable].sort()
+  const disable = [...intent.disable].sort()
+  const diagnostics = new Map<string, ActivationDiagnostic>()
+  const note = (code: DiagnosticCode, id: string, related: string | null = null, level: ActivationDiagnostic['level'] = 'blocker') => {
+    diagnostics.set(JSON.stringify([code, id, related]), { code, id, related, level })
+  }
+  const { ordered, visit } = dependencyWalk(rows, note)
   for (const id of include) visit(id)
   const requiredClosure = [...ordered]
   const enabling = new Set(requiredClosure)

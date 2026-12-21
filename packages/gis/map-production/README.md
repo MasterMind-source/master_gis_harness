@@ -43,7 +43,7 @@ Use a north-up, unrotated raster with at most eight million pixels. NoData is tr
 
 ### Unified cartography
 
-Enable `cartography: true` to add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities.
+Enable `cartography: true` to load the layout and atlas pipeline and add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities.
 
 Use `styles` for vector and raster renderers and optional QML on individual layer bindings. Graduated styles classify supplied observations using equal intervals, quantiles, Jenks or standard deviation. Declarative styles export reusable QML and a shared SLD. Point SVGs resolve through the asset registry at `registryRoot` or the built-in catalog. Supply `assetSnapshotDigest` to reproduce a registry selection. A workflow's pinned digest also applies to interactive symbol selection within that workflow.
 

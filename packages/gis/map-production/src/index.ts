@@ -53,10 +53,15 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().required(),
 })
 
-/** @param ctx - native tool providers. @param config - backend and workspace policy. */
-export function apply(ctx: Context, config: Config): void {
+/**
+ * @param ctx - Native tool providers.
+ * @param config - Backend and workspace policy.
+ * @returns Completion of tool registration, including the pipeline when enabled.
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const runner = new ProductionRunner(ctx, config, fileURLToPath(new URL('./backend.py', import.meta.url)))
-  if (config.cartography) registerCartographyPipeline(ctx, config)
+  ctx.effect(() => () => runner.dispose())
+  if (config.cartography) await registerCartographyPipeline(ctx, config)
   ctx.effect(() => {
     const stop = ctx.tools.register(withComposite(ctx, defineTool({
       name: productionTool,
@@ -82,6 +87,6 @@ export function apply(ctx: Context, config: Config): void {
       maxOutputBytes: config.maxOutputBytes, memoryBytes: config.memoryBytes, timeoutMs: config.timeoutMs,
       maxFeatures: config.maxZones,
     }))
-    return async () => { stop(); await runner.dispose() }
+    return stop
   })
 }

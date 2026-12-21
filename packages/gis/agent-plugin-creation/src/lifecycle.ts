@@ -246,7 +246,8 @@ export function signPlugin(tree: PluginTree, audit: ReturnType<typeof auditPlugi
 type PluginEvidence = ReturnType<typeof checkSnapshotAccess>
 type ExecutablePlugin = { files: PluginTree; receipt: ReleaseReceipt }
 
-/** @param release - Untrusted JSON release.
+/** Authenticate the selected release and reject revoked or inactive snapshots.
+ * @param release - Untrusted JSON release.
  * @param key - Independently pinned public Ed25519 key.
  * @param store - Live revocation log.
  * @param access - Active snapshot ID from the trusted Host selection.
@@ -255,7 +256,8 @@ type ExecutablePlugin = { files: PluginTree; receipt: ReleaseReceipt }
  */
 export function verifyPlugin(release: SignedRelease, key: KeyObject, store: RevocationStore,
   access: Extract<SnapshotAccess, { mode: 'execution' }>, domain?: TrustDomain): ExecutablePlugin
-/** @param release - Untrusted JSON release.
+/** Authenticate a release for approval resumption or historical audit without granting execution.
+ * @param release - Untrusted JSON release.
  * @param key - Independently pinned public Ed25519 key.
  * @param store - Live revocation log.
  * @param access - Approval digest or historical inspection.

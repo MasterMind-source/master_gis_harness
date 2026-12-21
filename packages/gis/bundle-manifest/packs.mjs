@@ -24,6 +24,18 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 const entries = new Map(catalog.entries.map(row => [row.id, row]))
 
 /**
+ * Resolve the exclusive owner and pack activation tier of each local catalog entry.
+ * @param packs - Checked pack declarations.
+ * @returns Ownership keyed by canonical plugin ID.
+ */
+export function packOwnership(packs) {
+  return new Map(Object.values(packs).flatMap(({ id: packId, plugins = [], deferred = [] }) => [
+    ...plugins.map(id => [id, { packId, deferred: false }]),
+    ...deferred.map(id => [id, { packId, deferred: true }]),
+  ]))
+}
+
+/**
  * Check ownership against the full canonical inventory, including explicitly deferred providers.
  * @param remote - Remote IDs excluded from every local deployment.
  * @returns Validated declarations keyed by stable ID.
@@ -56,12 +68,16 @@ export function compilePacks(remote) {
     }
     for (const plugin of [...pack.plugins, ...pack.deferred ?? []]) {
       if (!entries.has(plugin) || excluded.has(plugin) || owners.has(plugin)
-        || (developmentPlugins.includes(plugin) && id !== developer)) throw new Error('Invalid local owner for ' + plugin)
+        || Boolean(entries.get(plugin).requiresSeparateAuthorization) !== Boolean(pack.requiresSeparateAuthorization)
+        || (pack.deferred?.includes(plugin) && entries.get(plugin).source !== 'lib')) {
+        throw new Error('Invalid local owner for ' + plugin)
+      }
       owners.add(plugin)
     }
   }
   const rows = Object.values(packs)
-  if (owners.size + excluded.size !== entries.size || [...excluded].some(id => !entries.has(id))
+  if (rows.length !== 20 || rows.flatMap(row => row.deferred ?? []).length !== 15
+    || owners.size + excluded.size !== entries.size || [...excluded].some(id => !entries.has(id))
     || !packs[foundation] || !packs[flagship] || !packs[developer]) {
     throw new Error('Incomplete local GIS pack inventory')
   }

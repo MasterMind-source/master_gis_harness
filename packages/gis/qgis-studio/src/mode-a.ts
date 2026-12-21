@@ -35,7 +35,7 @@ export interface ModeAConfig {
 
 /** Check the prerequisites for a managed Xpra desktop without starting a display.
  * @param config - Trusted executable overrides.
- * @returns Xpra availability after a bounded version check, with path-free Mode B fallback guidance.
+ * @returns Xpra availability after a bounded version check and HTML5 asset discovery, with path-free Mode B fallback guidance.
  */
 export async function probeModeA(config: ModeAConfig = {}): Promise<ModeAStatus> {
   return (await resolveModeA(modeAConfig.parse(config).helpers)).status

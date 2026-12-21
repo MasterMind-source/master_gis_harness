@@ -4,7 +4,9 @@ import type { AssetRegistryErrorCode } from './types.ts'
 /** A failure with a stable code and an optional affected relative path. */
 export class AssetRegistryError extends Error {
   override readonly name = 'AssetRegistryError'
+  /** Stable identifier for handling this failure independently of its message. */
   readonly code: AssetRegistryErrorCode
+  /** Relative path of the affected asset, when known. */
   readonly path?: string
 
   /**

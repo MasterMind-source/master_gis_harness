@@ -305,5 +305,3773 @@
         }
       ]
     }
+  ],
+  "domains": [
+    {
+      "id": "gis-3d-analysis",
+      "name": "三维测量与空间分析",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-analysis",
+      "tools": [
+        "three_d.analyze"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-analysis",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "three_d.analyze",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "model_a",
+              "dataType": "registered-point-z",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            },
+            {
+              "name": "model_b",
+              "dataType": "registered-point-z",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output_artifact_ref",
+              "dataType": "point-distance-report",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-conversion",
+      "name": "三维格式与地理定位",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-conversion",
+      "tools": [
+        "three_d.convert",
+        "three_d.convert_surface"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-conversion",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "three_d.convert",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "registered-model",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "artifact_ref",
+              "dataType": "converted-model",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        },
+        {
+          "toolName": "three_d.convert_surface",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dataset_ref",
+              "dataType": "registered-elevation-raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "artifact_ref",
+              "dataType": "local-static-glb",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-digital-twin",
+      "name": "数字孪生对象与状态关联",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-digital-twin",
+      "tools": [
+        "three_d.twin.project_state"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-digital-twin",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "three_d.twin.project_state",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "mapping_ref",
+              "dataType": "registered-twin-observation-bundle",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "projection_ref",
+              "dataType": "twin-state-projection",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-modeling",
+      "name": "三维模型加工",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-modeling",
+      "tools": [
+        "mesh.clean_triangles"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-modeling",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "mesh.clean_triangles",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "registered-triangle-obj",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "any_declared",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "meshRef",
+              "dataType": "triangle-obj",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-scene",
+      "name": "三维场景组织",
+      "category": "III-A-08 · 三维地理信息与点云 / D2_三维建模与空间分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-scene",
+      "tools": [
+        "three_d.scene.compose"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-scene",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "three_d.scene.compose",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "scene_ref",
+              "dataType": "registered-local-scene",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "scene_ref",
+              "dataType": "local-scene-manifest",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-tiles",
+      "name": "三维瓦片与流式数据",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-tiles",
+      "tools": [
+        "three_d.tiles.validate"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-tiles",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "three_d.tiles.validate",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "tileset_ref",
+              "dataType": "registered-local-tileset",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "artifact_ref",
+              "dataType": "local-tileset-bounds-report",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-3d-web",
+      "name": "Web三维展示与交互",
+      "category": "III-A-08 · 三维地理信息与点云 / D3_Web三维与数字孪生",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-3d-web",
+      "tools": [
+        "three_d.web.prepare_viewer"
+      ],
+      "requiresIsolatedMount": true,
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-3d-web",
+      "requiresSeparateAuthorization": false,
+      "contracts": [
+        {
+          "toolName": "three_d.web.prepare_viewer",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "model_ref",
+              "dataType": "local-static-glb",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "viewer_ref",
+              "dataType": "offline-glb-viewer",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-ext-colmap",
+      "name": "COLMAP",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-colmap",
+      "tools": [
+        "ext.colmap.match_database"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-colmap",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-grass-gis",
+      "name": "GRASS GIS 模块体系",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-grass-gis",
+      "tools": [
+        "gis_ext_grass_gis.run"
+      ],
+      "packId": "gis-pack-ext-engines",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-grass-gis",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-opendronemap",
+      "name": "OpenDroneMap",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-opendronemap",
+      "tools": [
+        "ext.opendronemap.inspect_dataset"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-opendronemap",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-otb",
+      "name": "Orfeo ToolBox",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-otb",
+      "tools": [
+        "gis_ext_otb.run"
+      ],
+      "packId": "gis-pack-ext-engines",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-otb",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-pdal",
+      "name": "PDAL Pipeline",
+      "category": "III-B-02｜遥感、点云与摄影测量后端",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-pdal",
+      "tools": [
+        "gis_ext_pdal.run"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-pdal",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-postgis",
+      "name": "PostGIS 专业空间处理",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-postgis",
+      "tools": [
+        "gis_ext_postgis.query"
+      ],
+      "packId": "gis-pack-vector-data",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-postgis",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-rtklib",
+      "name": "RTKLIB",
+      "category": "III-B-03｜测量、空间数据库与远端计算 Provider",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-rtklib",
+      "tools": [
+        "ext.rtklib.submit"
+      ],
+      "packId": "gis-pack-geodesy-survey",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-rtklib",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-saga-gis",
+      "name": "SAGA GIS 算法模块",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-saga-gis",
+      "tools": [
+        "gis_ext_saga_gis.run"
+      ],
+      "packId": "gis-pack-ext-engines",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-saga-gis",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-ext-whitebox",
+      "name": "WhiteboxTools",
+      "category": "III-B-01｜通用 GIS 与空间分析 Provider",
+      "primaryClass": "III",
+      "professionalSubclass": "III-B",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-ext-whitebox",
+      "tools": [
+        "gis_ext_whitebox.run"
+      ],
+      "packId": "gis-pack-ext-engines",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-ext-whitebox",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-geoai-lab",
+      "name": "GeoAI 空间实验室",
+      "category": "I · 适配与增强",
+      "primaryClass": "I",
+      "professionalSubclass": null,
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-geoai-lab",
+      "tools": [
+        "geoai.run_python"
+      ],
+      "requiresSeparateAuthorization": true,
+      "requiresIsolatedMount": true,
+      "packId": "gis-pack-geoai-dev",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-geoai-lab",
+      "contracts": []
+    },
+    {
+      "id": "gis-geoai-tabular-ml",
+      "name": "GeoAI 空间表格学习",
+      "category": "I · 适配与增强",
+      "primaryClass": "I",
+      "professionalSubclass": null,
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-geoai-lab",
+      "tools": [
+        "geoai.scaffold_tabular"
+      ],
+      "requiresSeparateAuthorization": true,
+      "packId": "gis-pack-geoai-dev",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-geoai-lab/tabular-ml",
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "geoai.scaffold_tabular",
+          "contractVersion": "1",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "plan",
+              "dataType": "geoai-tabular-plan",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "session_tool",
+          "resourceClass": "standard",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-geoai-vision-guide",
+      "name": "GeoAI 视觉任务指南",
+      "category": "I · 适配与增强",
+      "primaryClass": "I",
+      "professionalSubclass": null,
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-geoai-lab",
+      "tools": [
+        "geoai.plan_hardware",
+        "geoai.scaffold_vision"
+      ],
+      "requiresSeparateAuthorization": true,
+      "packId": "gis-pack-geoai-dev",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-geoai-lab/vision-guide",
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "geoai.plan_hardware",
+          "contractVersion": "1",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "plan",
+              "dataType": "geoai-hardware-plan",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "session_tool",
+          "resourceClass": "standard",
+          "idempotent": true
+        },
+        {
+          "toolName": "geoai.scaffold_vision",
+          "contractVersion": "1",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "plan",
+              "dataType": "geoai-vision-plan",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "session_tool",
+          "resourceClass": "standard",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-geodesy-reference",
+      "name": "大地参考框架与测量基准",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-geodesy-reference",
+      "tools": [
+        "geodesy.reference.geoid18_height"
+      ],
+      "packId": "gis-pack-geodesy-survey",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-geodesy-reference",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-gnss-processing",
+      "name": "GNSS观测与定位处理",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-gnss-processing",
+      "tools": [
+        "gnss.inspect_observation"
+      ],
+      "packId": "gis-pack-geodesy-survey",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-gnss-processing",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "gnss.inspect_observation",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input_path",
+              "dataType": "rinex-observation",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "inspectionRef",
+              "dataType": "gnss-inspection",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-hydro-flood",
+      "name": "地形淹没情景",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-hydro-flood",
+      "tools": [
+        "hydro.flood_scenario"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-hydro-flood",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "hydro.flood_scenario",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dem",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "meter",
+              "sameAsInput": "dem"
+            },
+            {
+              "name": "wetMask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-hydro-terrainflow",
+      "name": "水文地形流向",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-hydro-terrainflow",
+      "tools": [
+        "hydro.terrainflow"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-hydro-terrainflow",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "hydro.terrainflow",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dem",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "hydro-flow-bundle",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-hydro-watershed",
+      "name": "流域与河网",
+      "category": "III-A-09 · 空间分析与专业专题 / E5_水文与流域专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-hydro-watershed",
+      "tools": [
+        "hydro.watershed"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-hydro-watershed",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "hydro.watershed",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "flow_bundle",
+              "dataType": "hydro-flow-bundle",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            },
+            {
+              "name": "outlet",
+              "dataType": "point",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "flow_bundle",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "watershed-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-assets",
+      "name": "制图素材与标准符号",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-assets",
+      "tools": [
+        "map.assets.import_maki",
+        "map.assets.resolve_symbols"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-assets",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.assets.import_maki",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "zip",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "symbols",
+              "dataType": "symbol-id[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "symbol-import",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.assets.resolve_symbols",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "symbols",
+              "dataType": "symbol-id[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "symbol-manifest",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-atlas",
+      "name": "地图图集",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-atlas",
+      "tools": [
+        "map.atlas.export"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-atlas",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.atlas.export",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "layers",
+              "dataType": "cartography-layer[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "spec",
+              "dataType": "atlas-spec",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "atlas-manifest",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-compliance",
+      "name": "地图规范与合规预检查",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-compliance",
+      "tools": [
+        "map.compliance_check"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-compliance",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.compliance_check",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "map",
+              "dataType": "map-png",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "metadata",
+              "dataType": "json",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "rules",
+              "dataType": "json",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "report",
+              "dataType": "map-compliance-report",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-labeling",
+      "name": "地图标注",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-labeling",
+      "tools": [
+        "map.labeling.render"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-labeling",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.labeling.render",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "layers",
+              "dataType": "cartography-layer[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "preview",
+              "dataType": "label-preview",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "map-png",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "qmlFiles",
+              "dataType": "qml-artifact[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-layout",
+      "name": "地图布局",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-layout",
+      "tools": [
+        "map.export_layout",
+        "map.layout.render"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-layout",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.export_layout",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "zones",
+              "dataType": "vector",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "statistics",
+              "dataType": "zonal-statistics",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "style",
+              "dataType": "map-style",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "map-png",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.layout.render",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "layers",
+              "dataType": "cartography-layer[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "spec",
+              "dataType": "layout-spec",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "template",
+              "dataType": "qpt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "map-png",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "template",
+              "dataType": "qpt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-production",
+      "name": "核心地图制作",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-production",
+      "tools": [
+        "map.produce",
+        "map.produce_cartography"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-production",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.produce",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "raster",
+              "dataType": "raster",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "overlay",
+              "dataType": "vector",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "raster"
+            },
+            {
+              "name": "qaRaster",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "raster"
+            },
+            {
+              "name": "style",
+              "dataType": "map-style",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "map-png",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.produce_cartography",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "layers",
+              "dataType": "cartography-layer[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "layout",
+              "dataType": "layout-spec",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "atlas",
+              "dataType": "atlas-spec",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "cartography-manifest",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-statistics",
+      "name": "制图辅助统计",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-statistics",
+      "tools": [
+        "map.statistics.area_legend",
+        "map.statistics.chart",
+        "map.statistics.classify"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-statistics",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.statistics.area_legend",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "zip",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "thematic-legend",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.statistics.chart",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "chart",
+              "dataType": "chart-data",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "source",
+              "dataType": "chart-source",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "sourcePath",
+              "dataType": "zonal-statistics",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "outputs",
+              "dataType": "chart-artifact[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "chartMetadata",
+              "dataType": "chart-metadata",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.statistics.classify",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "values",
+              "dataType": "numeric-series",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "input",
+              "dataType": "vector",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "thematic-legend",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-map-styling",
+      "name": "地图样式",
+      "category": "III-A-05 · 地图学与规范制图",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-map-styling",
+      "tools": [
+        "map.create_style",
+        "map.styling.export",
+        "map.styling.inspect"
+      ],
+      "packId": "gis-pack-cartography-pro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-map-styling",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "map.create_style",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "upperBounds",
+              "dataType": "number[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "classes",
+              "dataType": "map-class[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "map-style",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.styling.export",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "layers",
+              "dataType": "layer-style[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "qgis-style",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "qmlFiles",
+              "dataType": "qml-artifact[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "qgis_render",
+          "idempotent": false
+        },
+        {
+          "toolName": "map.styling.inspect",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "qgis-style",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "style-inspection",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "session_tool",
+          "resourceClass": "qgis_render",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-network-access",
+      "name": "网络可达性",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-network-access",
+      "tools": [
+        "network.access"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-network-access",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "network.access",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "graphManifest",
+              "dataType": "network-graph-manifest",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "access_ref",
+              "dataType": "network-access",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "graphManifest"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "vector_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-network-build",
+      "name": "空间网络构建",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-network-build",
+      "tools": [
+        "network.build"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-network-build",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "network.build",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "vector",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "manifest_path",
+              "dataType": "network-graph-manifest",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "vector_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-network-route",
+      "name": "网络路由与优化",
+      "category": "III-A-09 · 空间分析与专业专题 / E3_通用空间网络分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-network-route",
+      "tools": [
+        "network.route"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-network-route",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "network.route",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "graphManifest",
+              "dataType": "network-graph-manifest",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "route_ref",
+              "dataType": "network-route",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "graphManifest"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "vector_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-photo-camera",
+      "name": "相机模型与摄影几何",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-photo-camera",
+      "tools": [
+        "photo.camera.inspect"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-photo-camera",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "photo.camera.inspect",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "images",
+              "dataType": "jpeg-observation[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "pixel",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "camera-inspection",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "workspace",
+          "resourceClass": "photogrammetry",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-photo-ortho",
+      "name": "正射影像与DOM生产",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-photo-ortho",
+      "tools": [
+        "photo.ortho_process"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-photo-ortho",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "photo.ortho_process",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dataset_ref",
+              "dataType": "approved-ortho-dataset",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "mosaic_ref",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dataset_ref"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "photogrammetry",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-photo-quality",
+      "name": "摄影测量独立质量检查",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-photo-quality",
+      "tools": [
+        "photo.quality.pose_audit"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-photo-quality",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-photo-reconstruction",
+      "name": "影像三维重建",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-photo-reconstruction",
+      "tools": [
+        "photo.prepare_mvs"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-photo-reconstruction",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "photo.prepare_mvs",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dataset_ref",
+              "dataType": "approved-colmap-dataset",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "workspace_ref",
+              "dataType": "colmap-mvs-workspace",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "photogrammetry",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-photo-solver",
+      "name": "摄影测量解算",
+      "category": "III-A-06 · 摄影测量与影像重建",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-photo-solver",
+      "tools": [
+        "photo.match_features"
+      ],
+      "packId": "gis-pack-photogrammetry",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-photo-solver",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "photo.match_features",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dataset_ref",
+              "dataType": "approved-jpeg-pair",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "pixel",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "points_ref",
+              "dataType": "image-tie-points",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "pixel"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "photogrammetry",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-pointcloud-io",
+      "name": "点云格式与空间组织",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-pointcloud-io",
+      "tools": [
+        "pointcloud.io"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-pointcloud-io",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "pointcloud.io",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "pointcloud",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "bounds",
+              "dataType": "bounds",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input",
+              "crsFromParam": "bounds_crs"
+            },
+            {
+              "name": "origin",
+              "dataType": "point",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "pointcloud-io-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-pointcloud-processing",
+      "name": "通用点云处理",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-pointcloud-processing",
+      "tools": [
+        "pointcloud.filter"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-pointcloud-processing",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "pointcloud.filter",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "las-unreferenced",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "las-unreferenced",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-pointcloud-surface",
+      "name": "点云表面产品",
+      "category": "III-A-08 · 三维地理信息与点云 / D1_点云处理",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-pointcloud-surface",
+      "tools": [
+        "pointcloud.surface"
+      ],
+      "packId": "gis-pack-3d-pointcloud",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-pointcloud-surface",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "pointcloud.surface",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "pointcloud",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "crsFromParam": "crs",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "pointcloud_3d",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-raster-algebra",
+      "name": "栅格代数与掩膜运算",
+      "category": "III-A-03 · 通用栅格分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-raster-algebra",
+      "tools": [
+        "raster.algebra",
+        "raster.mask_reclass"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-raster-algebra",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.algebra",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "inputs",
+              "dataType": "raster-band[]",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "explicitMask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "inputs"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "inputs"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        },
+        {
+          "toolName": "raster.mask_reclass",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "raster-band",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "mask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-raster-classification",
+      "name": "通用栅格分级与区域化",
+      "category": "III-A-03 · 通用栅格分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-raster-classification",
+      "tools": [
+        "raster.classify_regions"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-raster-classification",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.classify_regions",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "raster",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-raster-statistics",
+      "name": "栅格统计与分区汇总",
+      "category": "III-A-03 · 通用栅格分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-raster-statistics",
+      "tools": [
+        "raster.band_statistics",
+        "raster.sample_points",
+        "raster.zonal_statistics"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-raster-statistics",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.band_statistics",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            },
+            {
+              "name": "mask",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster-statistics",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        },
+        {
+          "toolName": "raster.sample_points",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "raster",
+              "dataType": "raster",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "table",
+              "dataType": "point-table",
+              "crsPolicy": "geographic",
+              "unitPolicy": "degree",
+              "required": true,
+              "crsFromParam": "tableEpsg"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "point-samples",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        },
+        {
+          "toolName": "raster.zonal_statistics",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "raster",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            },
+            {
+              "name": "zones",
+              "dataType": "vector",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "raster",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "zonal-statistics",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-app-agriculture",
+      "name": "农业专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-agriculture",
+      "tools": [
+        "agriculture.nass.corn_calendar"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-agriculture",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-atmosphere",
+      "name": "大气专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-atmosphere",
+      "tools": [
+        "atmosphere.aeronet.daily_aod500"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-atmosphere",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-coastal-ocean",
+      "name": "海岸与海洋专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-coastal-ocean",
+      "tools": [
+        "coastal_ocean.tide.compare"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-coastal-ocean",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-cryosphere",
+      "name": "冰雪冻土专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-cryosphere",
+      "tools": [
+        "cryosphere.ims.snow_retreat"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-cryosphere",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-ecosystem",
+      "name": "生态系统专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-ecosystem",
+      "tools": [
+        "ecosystem.fluxnet.daily_nee"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-ecosystem",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-flood",
+      "name": "洪涝专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-flood",
+      "tools": [
+        "flood.cems.delineation_area"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-flood",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-forestry",
+      "name": "林业专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-forestry",
+      "tools": [
+        "forestry.neon.canopy_structure"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-forestry",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-geohazard",
+      "name": "地质灾害专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-geohazard",
+      "tools": [
+        "geohazard.landslide.inventory"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-geohazard",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-geology",
+      "name": "地质专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-geology",
+      "tools": [
+        "geology.swir.aloh_depth"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-geology",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-inland-water",
+      "name": "内陆水体专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-inland-water",
+      "tools": [
+        "inland_water.chlorophyll.two_band"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-inland-water",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-landcover",
+      "name": "土地覆盖专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-landcover",
+      "tools": [
+        "landcover.worldcover.harmonize"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-landcover",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-soil",
+      "name": "土壤专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-soil",
+      "tools": [
+        "soil.soilgrids.soc_depth_mean"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-soil",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-urban",
+      "name": "城市专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-urban",
+      "tools": [
+        "urban.ghsl.built_surface"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-urban",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-vegetation",
+      "name": "植被专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-vegetation",
+      "tools": [
+        "raster.forest_mask"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-vegetation",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-app-wildfire",
+      "name": "野火专题",
+      "category": "III-A · 遥感 / RS-APP",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-app-wildfire",
+      "tools": [
+        "wildfire.mtbs.severity_area"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": true,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-app-wildfire",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-change",
+      "name": "变化检测、变化类型及变化区域分析",
+      "category": "III-A · 遥感 / RS-04",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-change",
+      "tools": [
+        "raster.change_detect"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-change",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.change_detect",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "before",
+              "dataType": "ndvi-raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "after",
+              "dataType": "ndvi-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "before",
+              "required": true
+            },
+            {
+              "name": "mask",
+              "dataType": "quality-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "before",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "deltaRaster",
+              "dataType": "ndvi-delta-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "before"
+            },
+            {
+              "name": "classRaster",
+              "dataType": "change-class-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "before"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-classification",
+      "name": "监督/非监督及对象/像元分类",
+      "category": "III-A · 遥感 / RS-03",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-classification",
+      "tools": [
+        "raster.classification.agreement",
+        "raster.reference_mask.prepare"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-classification",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.classification.agreement",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "caseRef",
+              "dataType": "approved-classification-case",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "classification-agreement-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "session_tool",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        },
+        {
+          "toolName": "raster.reference_mask.prepare",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "inputRaster",
+              "dataType": "raster",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "inputRaster"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "session_tool",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-detection",
+      "name": "遥感目标检测及实例识别",
+      "category": "III-A · 遥感 / RS-03",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-detection",
+      "tools": [
+        "raster.detect_template"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-detection",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.detect_template",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "landsat-template-declaration",
+              "crsPolicy": "projected",
+              "unitPolicy": "any_declared",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "detectionsTable",
+              "dataType": "pixel-box-table",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "pixel"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-geometric",
+      "name": "影像配准、几何校正、正射处理及精度评价",
+      "category": "III-A · 遥感 / RS-01",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-geometric",
+      "tools": [
+        "raster.registration.evaluate"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-geometric",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.registration.evaluate",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "reference",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "target",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "reference",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "diagnostic_ref",
+              "dataType": "registration-diagnostic",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "pixel"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-hyperspectral",
+      "name": "高光谱成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-hyperspectral",
+      "tools": [
+        "spectral.match_angle"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-hyperspectral",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-lidar",
+      "name": "激光雷达成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-lidar",
+      "tools": [
+        "lidar.gedi.rx_waveform"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-lidar",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-products",
+      "name": "遥感产品、传感器和元数据",
+      "category": "III-A · 遥感 / RS-01",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-products",
+      "tools": [
+        "rs.inspect_landsat_product"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-products",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-quality",
+      "name": "云、云影、有效像元、饱和及质量掩膜",
+      "category": "III-A · 遥感 / RS-01",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-quality",
+      "tools": [
+        "raster.quality_mask"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-quality",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.quality_mask",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "raster",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            },
+            {
+              "name": "qaMask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "quality-mask-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "numericValidMask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            },
+            {
+              "name": "qualityStateMask",
+              "dataType": "raster-mask",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "session_tool",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-radiometry",
+      "name": "辐射定标、大气校正与反射率处理",
+      "category": "III-A · 遥感 / RS-01",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-radiometry",
+      "tools": [
+        "raster.radiometry.decode_surface_reflectance"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-radiometry",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-sar",
+      "name": "SAR成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-sar",
+      "tools": [
+        "raster.sar.gamma0_to_db"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-sar",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-segmentation",
+      "name": "通用影像与对象分割",
+      "category": "III-A · 遥感 / RS-03",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-segmentation",
+      "tools": [
+        "raster.segment_regions"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-segmentation",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.segment_regions",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "ndvi-quality-declaration",
+              "crsPolicy": "projected",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "segmentRaster",
+              "dataType": "segment-label-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "input"
+            },
+            {
+              "name": "objectsTable",
+              "dataType": "segment-object-table",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            },
+            {
+              "name": "adjacencyTable",
+              "dataType": "segment-adjacency-table",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-spatial-features",
+      "name": "纹理、局部统计、边缘和空间特征",
+      "category": "III-A · 遥感 / RS-02",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-spatial-features",
+      "tools": [
+        "raster.texture.glcm_contrast"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-spatial-features",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.texture.glcm_contrast",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "ndvi-quality-declaration",
+              "crsPolicy": "projected",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "textureRaster",
+              "dataType": "glcm-contrast-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-spectral",
+      "name": "光谱特征、波段运算与光谱指数",
+      "category": "III-A · 遥感 / RS-02",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-spectral",
+      "tools": [
+        "raster.spectral_index"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-spectral",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.spectral_index",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "reflectance-raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "indexRaster",
+              "dataType": "spectral-index-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-rs-thermal",
+      "name": "热红外成像机理专项",
+      "category": "III-A · 遥感 / RS-05",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "RESERVED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-thermal",
+      "tools": [
+        "raster.thermal.decode_surface_temperature"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-thermal",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-rs-time-series",
+      "name": "多时相序列、趋势、周期与异常分析",
+      "category": "III-A · 遥感 / RS-04",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-rs-time-series",
+      "tools": [
+        "raster.time_series.summarize"
+      ],
+      "packId": "gis-pack-remote-sensing",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-rs-time-series",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "raster.time_series.summarize",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "series_ref",
+              "dataType": "ndvi-series-declaration",
+              "crsPolicy": "projected",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slopeRaster",
+              "dataType": "ndvi-slope-per-year-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "any_declared",
+              "sameAsInput": "series_ref"
+            },
+            {
+              "name": "medianRaster",
+              "dataType": "ndvi-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "series_ref"
+            },
+            {
+              "name": "countRaster",
+              "dataType": "observation-count-raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "unitless",
+              "sameAsInput": "series_ref"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-spatial-db",
+      "name": "空间数据库处理",
+      "category": "III-A-01 · 地理数据与空间参考",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-spatial-db",
+      "tools": [
+        "gis_spatial_db.query"
+      ],
+      "packId": "gis-pack-vector-data",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-spatial-db",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-stat-interpolation",
+      "name": "空间插值与地统计",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-stat-interpolation",
+      "tools": [
+        "spatial.interpolate"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-stat-interpolation",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "spatial.interpolate",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "vector",
+              "crsPolicy": "projected",
+              "unitPolicy": "any_declared",
+              "required": true,
+              "crsFromParam": "crs"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "prediction",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "input"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-stat-pattern",
+      "name": "空间模式与热点",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-stat-pattern",
+      "tools": [
+        "spatial.pattern.analyze",
+        "spatial.weights.inspect"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-stat-pattern",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "spatial.pattern.analyze",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input_ref",
+              "dataType": "polygon-dataset-id",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "receipt_path",
+              "dataType": "spatial-pattern-json",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "vector_heavy",
+          "idempotent": false
+        },
+        {
+          "toolName": "spatial.weights.inspect",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input_ref",
+              "dataType": "polygon-dataset-id",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "spatial-weights-summary",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "workspace",
+          "resourceClass": "vector_heavy",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-stat-regression",
+      "name": "空间回归与解释",
+      "category": "III-A-09 · 空间分析与专业专题 / E1_通用空间统计",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-stat-regression",
+      "tools": [
+        "spatial.regression.fit",
+        "spatial.regression.prepare_from_samples",
+        "spatial.regression.validate"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-stat-regression",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": []
+    },
+    {
+      "id": "gis-survey-adjustment",
+      "name": "测量控制网平差",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-survey-adjustment",
+      "tools": [
+        "survey.adjust_network"
+      ],
+      "packId": "gis-pack-geodesy-survey",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-survey-adjustment",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "survey.adjust_network",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "leveling-network",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "adjustmentRef",
+              "dataType": "leveling-adjustment",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-survey-engineering",
+      "name": "工程测设与变形计算",
+      "category": "III-A-07 · 大地测量与工程测量",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "DESIGNED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-survey-engineering",
+      "tools": [
+        "survey.setout_points"
+      ],
+      "packId": "gis-pack-geodesy-survey",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-survey-engineering",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "survey.setout_points",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input",
+              "dataType": "setout-design",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "setoutRef",
+              "dataType": "setout-table",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "meter"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "standard",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-temporal-query",
+      "name": "时间与时空查询",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-temporal-query",
+      "tools": [
+        "temporal.query_features"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-temporal-query",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "temporal.query_features",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dataset_ref",
+              "dataType": "registered-dataset-id",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "window",
+              "dataType": "utc-time-window",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "temporal_predicate",
+              "dataType": "temporal-predicate",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "features",
+              "dataType": "temporal-feature[]",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "read_only",
+          "authScope": "session_tool",
+          "resourceClass": "standard",
+          "idempotent": true
+        }
+      ]
+    },
+    {
+      "id": "gis-terrain-derivatives",
+      "name": "地形因子",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-terrain-derivatives",
+      "tools": [
+        "terrain.derive"
+      ],
+      "requiresIsolatedMount": true,
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-terrain-derivatives",
+      "requiresSeparateAuthorization": false,
+      "contracts": [
+        {
+          "toolName": "terrain.derive",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dem",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-terrain-surface-model",
+      "name": "地形表面量测",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-terrain-surface-model",
+      "tools": [
+        "terrain.surface_model"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-terrain-surface-model",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "terrain.surface_model",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "observations",
+              "dataType": "vector",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter"
+            },
+            {
+              "name": "dem",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter"
+            },
+            {
+              "name": "surface_a",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter"
+            },
+            {
+              "name": "surface_b",
+              "dataType": "raster",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "surface_a"
+            },
+            {
+              "name": "profile_line",
+              "dataType": "vector",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "terrain-surface-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-terrain-visibility",
+      "name": "地形可视性",
+      "category": "III-A-09 · 空间分析与专业专题 / E4_地形地貌专题",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-terrain-visibility",
+      "tools": [
+        "terrain.visibility"
+      ],
+      "packId": "gis-pack-terrain-hydro",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-terrain-visibility",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "terrain.visibility",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "dem",
+              "dataType": "raster",
+              "crsPolicy": "projected",
+              "unitPolicy": "meter",
+              "required": true
+            },
+            {
+              "name": "observer",
+              "dataType": "point",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem",
+              "required": true
+            },
+            {
+              "name": "target",
+              "dataType": "point",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "dem"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "terrain-visibility-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-time-cube",
+      "name": "时空数据立方体",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-time-cube",
+      "tools": [
+        "cube.aggregate_rasters"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-time-cube",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "cube.aggregate_rasters",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "observations",
+              "dataType": "raster-qa-observation[]",
+              "crsPolicy": "any_declared",
+              "unitPolicy": "any_declared",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "cube",
+              "dataType": "netcdf-cube",
+              "crsPolicy": "same_as_input",
+              "unitPolicy": "same_as_input",
+              "sameAsInput": "observations"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "workspace",
+          "resourceClass": "raster_heavy",
+          "idempotent": false
+        }
+      ]
+    },
+    {
+      "id": "gis-trajectory",
+      "name": "轨迹分析",
+      "category": "III-A-09 · 空间分析与专业专题 / E2_通用时空分析",
+      "primaryClass": "III",
+      "professionalSubclass": "III-A",
+      "designStatus": "REVIEWED",
+      "source": "lib",
+      "packageName": "@deepseek-ai/dsh-gis-trajectory",
+      "tools": [
+        "trajectory.prepare"
+      ],
+      "packId": "gis-pack-spatial-analytics",
+      "deferred": false,
+      "moduleSpecifier": "@deepseek-ai/dsh-gis-trajectory",
+      "requiresSeparateAuthorization": false,
+      "requiresIsolatedMount": false,
+      "contracts": [
+        {
+          "toolName": "trajectory.prepare",
+          "contractVersion": "1",
+          "inputs": [
+            {
+              "name": "input_ref",
+              "dataType": "registered-trajectory-id",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            },
+            {
+              "name": "fields",
+              "dataType": "trajectory-field-mapping",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "dataType": "trajectory-receipt",
+              "crsPolicy": "not_spatial",
+              "unitPolicy": "unitless"
+            }
+          ],
+          "sideEffects": "workspace_write",
+          "authScope": "session_tool",
+          "resourceClass": "vector_heavy",
+          "idempotent": false
+        }
+      ]
+    }
   ]
 }

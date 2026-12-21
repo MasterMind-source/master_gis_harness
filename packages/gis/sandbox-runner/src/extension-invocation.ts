@@ -5,7 +5,8 @@ import { containsPrivateKey } from './extension-files.ts'
 import { isPayloadPath, type ExtensionCandidate } from './extension-manifest.ts'
 import { canonical, ReleaseError } from './extension-integrity.ts'
 
-/** @param input - Candidate JSON text.
+/** Parse an object schema within the byte and nesting limits for extensions.
+ * @param input - Candidate JSON text.
  * @returns A supported object schema, or undefined on invalid or excessive input.
  */
 export function parseContract(input: string): ObjectJsonSchema | undefined {
@@ -41,10 +42,14 @@ export interface ExtensionInvocation {
 
 const leaf = z.string().regex(/^[\w-][\w.-]{0,127}$/u).refine(isPayloadPath)
 
-/** @param descriptor - Validated candidate or pinned snapshot descriptor.
+/** Reject a descriptor if either declared schema is unsupported.
+ * @param descriptor - Validated candidate or pinned snapshot descriptor.
  * @returns The supported object schemas for parameters and optional return value.
  */
-export function extensionSchemas(descriptor: ExtensionCandidate) {
+export function extensionSchemas(descriptor: ExtensionCandidate): {
+  input: ObjectJsonSchema
+  value: ObjectJsonSchema | undefined
+} {
   const input = parseContract(canonical(descriptor.schema))
   const output = descriptor.contract.output_schema
   const value = output === undefined ? undefined : parseContract(canonical(output))

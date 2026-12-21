@@ -26,6 +26,8 @@ Read and summarize local raster datasets. Set `GIS_RS_APPROVED_ASSETS` to the JS
 
 [Bundle membership](bundle.json) lists the selected capabilities and Skills. Invoke `/skill-gis-environment-diagnosis` for environment diagnosis.
 
+Select spectral and thematic tools with `gis_set_active_tools`. Configure approved thematic inputs in `GIS_RS_THEMATIC_INPUTS` as a JSON object keyed by catalog plugin ID.
+
 ## Dev Note
 
 None.

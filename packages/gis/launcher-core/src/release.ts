@@ -238,7 +238,7 @@ export function installRelease(source: string, store: string, domain: Domain = '
  * @param domain - Trusted build selection.
  * @returns Authenticated runtime, pack index and audit digest.
  */
-export function openRelease(directory: string, domain: Domain = 'release') {
+export function openRelease(directory: string, domain: Domain = 'release'): ReturnType<typeof validate> {
   if (!isAbsolute(directory) || realpathSync(directory) !== directory) throw new Refusal('UNSAFE_RELEASE')
   checkStore(dirname(directory))
   const result = validate(directory, domain, true)

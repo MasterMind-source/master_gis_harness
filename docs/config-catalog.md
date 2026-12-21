@@ -1719,6 +1719,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-agent-planning`
 
 - `inject`: `agents` · `tools`
+- `refs`: `z` (`zod`)
 - `source`: [`packages/gis/agent-planning/src/index.ts:271`](../packages/gis/agent-planning/src/index.ts)
 
 ```ts config-catalog
@@ -1728,13 +1729,8 @@ interface Config {
   extensions?: WorkflowExtensionConfig | undefined
 }
 
-/** The trusted extension store and independently pinned public key. */
-export interface WorkflowExtensionConfig {
-  /** Extension store root. Falls back to GIS_EXTENSION_STORE_ROOT. */
-  storeRoot?: string | undefined
-  /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
-  publicKeyPath?: string | undefined
-}
+/** Trusted signing domain, store and independently pinned public keys. */
+export type WorkflowExtensionConfig = z.infer<typeof workflowExtensionConfigSchema>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-planning -->
 
@@ -1776,9 +1772,9 @@ export interface ToolLabel {
 
 ## `@deepseek-ai/dsh-gis-context-bridge`
 
-- `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery`
-- `refs`: [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · [`Session`](subsystems/session.md)
-- `source`: [`packages/preset/gis-context-bridge/src/index.ts:18`](../packages/preset/gis-context-bridge/src/index.ts)
+- `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery` · `gisPluginActivation` · `loader`
+- `refs`: [`Agent`](subsystems/core.md) · [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · `GisCatalogEntry` (`@deepseek-ai/dsh-gis-plugin-catalog/contracts`) · `Plugin` (`@deepseek-ai/cordis`) · [`Session`](subsystems/session.md)
+- `source`: [`packages/preset/gis-context-bridge/src/index.ts:19`](../packages/preset/gis-context-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -1793,6 +1789,8 @@ export interface Config extends ContextConfig {
   doctorSnapshot?: string
   /** Lifetime of the environment check in milliseconds. */
   doctorTtlMs?: number
+  /** Host module configuration and authorization for deferred GIS tools. */
+  thematicActivation?: ThematicActivationConfig
 }
 
 /** Session authorization and candidate sources for GIS context. */
@@ -1809,6 +1807,33 @@ export interface ContextConfig {
   candidates?: (session: Session, signal: AbortSignal) => Promise<readonly ContextCandidate[]>
   /** Checks access before exposing a context item. */
   authorize?: (session: Session, candidate: ContextCandidate | null, signal: AbortSignal) => boolean | Promise<boolean>
+}
+
+/** Trusted deployment inputs for thematic modules and live grants. */
+export interface ThematicActivationConfig {
+  /** Plugin configuration by canonical catalog ID. */
+  pluginConfigs?: Readonly<Record<string, unknown>>
+  /**
+   * Optional resolver for an approved export. The profile Loader supplies the default.
+   * @param moduleSpecifier - Exact catalog export, including its subpath.
+   * @param entry - Verified library entry.
+   * @returns Plugin to mount in the requesting Agent's scope.
+   */
+  resolvePlugin?: (moduleSpecifier: string, entry: GisCatalogEntry) => Promise<Plugin>
+  /**
+   * Check live revocation policy for the selected tool and its dependencies.
+   * @param agent - Owner of the selection.
+   * @param entry - Target entry or dependency.
+   * @returns Whether live policy denies the entry.
+   */
+  isRevoked?: (agent: Agent, entry: GisCatalogEntry) => boolean
+  /**
+   * Check the Agent's separate development grant for a restricted entry.
+   * @param agent - Owner of the selection.
+   * @param entry - Entry that requires independent development authorization.
+   * @returns Whether the entry has a live grant. Omission denies the entry.
+   */
+  hasSeparateAuthorization?: (agent: Agent, entry: GisCatalogEntry) => boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-context-bridge -->
@@ -2222,7 +2247,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-ext-qgis-processing`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:22`](../packages/gis/ext-qgis-processing/src/index.ts)
+- `source`: [`packages/gis/ext-qgis-processing/src/index.ts:23`](../packages/gis/ext-qgis-processing/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2245,6 +2270,10 @@ export interface Config {
   extensionStoreRoot?: string
   /** Independently pinned Ed25519 public PEM outside the store. */
   extensionPublicKeyPath?: string
+  /** Host-selected signing domain. Defaults to local-authoring. */
+  extensionTrustDomain?: 'release' | 'dev-test' | 'local-authoring'
+  /** Pinned revocation authority. Local stores may use their signing key. */
+  extensionRevocationPublicKeyPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-ext-qgis-processing -->
@@ -2549,6 +2578,10 @@ export interface FormatDecodeExtensionConfig {
   storeRoot?: string
   /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
   publicKeyPath?: string
+  /** Independently configured signing domain. Defaults to local authoring. */
+  trustDomain?: 'release' | 'dev-test' | 'local-authoring'
+  /** Independent revocation authority PEM. Required for release and dev-test. */
+  revocationPublicKeyPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-io-convert -->
@@ -4276,7 +4309,7 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-terrain-derivatives`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/terrain-derivatives/src/index.ts:20`](../packages/gis/terrain-derivatives/src/index.ts)
+- `source`: [`packages/gis/terrain-derivatives/src/index.ts:21`](../packages/gis/terrain-derivatives/src/index.ts)
 
 ```ts config-catalog
 /** Required runtime, authorized workspace roots and resource ceilings. */

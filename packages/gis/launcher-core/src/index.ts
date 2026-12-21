@@ -46,7 +46,7 @@ function policy(root: string) {
  * @param memory - Headless Linux opt-in to the file named by `GIS_LAUNCHER_ENV_FILE`.
  * @returns Command handler, host-only Messages transport for running instances and shutdown method.
  */
-export function launcher(root: string, memory = false) {
+export function launcher(root: string, memory = false): ReturnType<typeof serve> {
   return serve(root, memory, 'release')
 }
 
@@ -55,7 +55,7 @@ export function launcher(root: string, memory = false) {
  * @param memory - Explicit Linux memory credential opt-in.
  * @returns Launcher bound exclusively to the public fixture build.
  */
-export function testLauncher(root: string, memory = false) {
+export function testLauncher(root: string, memory = false): ReturnType<typeof serve> {
   return serve(root, memory, 'dev-test')
 }
 

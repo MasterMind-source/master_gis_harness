@@ -22,10 +22,11 @@ export const activeSchema = z.strictObject({
 }).readonly()
 
 /**
+ * Read the committed selection map and reject malformed metadata.
  * @param root - Host extension store.
  * @returns The validated active map, empty before first selection.
  */
-export async function readExtensionActive(root: string) {
+export async function readExtensionActive(root: string): Promise<z.infer<typeof activeSchema>> {
   return snapshotIO(async () => {
     let bytes: Buffer
     try {
@@ -39,7 +40,8 @@ export async function readExtensionActive(root: string) {
   })
 }
 
-/** @param input - Validated metadata and approval.
+/** Bind the approved payload inventory and Python entry point to a snapshot ID.
+ * @param input - Validated metadata and approval.
  * @param files - Complete ordered payload inventory.
  * @param domain - Signing domain included in the snapshot ID and manifest signature.
  * @returns The reviewed manifest with a content-derived identity.
@@ -57,7 +59,8 @@ export function extensionManifest(input: ExtensionSnapshotInput, files: readonly
   return { format: 'gis.extension.snapshot.v1', descriptor: { ...descriptor, snapshot_id }, files: [...files], payload_sha256 }
 }
 
-/** @param manifest - Parsed manifest whose canonical encoding has been checked.
+/** Rebuild the snapshot from the scanned files and reject any mismatch with the signed inventory.
+ * @param manifest - Parsed manifest whose canonical encoding has been checked.
  * @param source - Payload directory under a checked parent.
  * @param destination - Optional fresh path in a private stage for the verified payload.
  * @returns When all files, payload digest and snapshot identity have been verified.

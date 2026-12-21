@@ -29,7 +29,7 @@ GIS terrain and hydrology 工作台组合。
 
 将 Skill 放入会话工作区下的 `skills/<name>/SKILL.md`。为仅用户调用的 Skill 设置 `disable-model-invocation: true` 和 `user-invocable: true`。[Bundle 成员清单](bundle.json)列出作用域内的 GIS 插件和可用 Skill。
 
-内置洪涝工具使用 GRASS GIS 8.4.1。此组合默认禁用可选的 PySheds 地形水流和流域插件。
+通过 `gis_set_active_tools` 选择地形、水文和制图工具。洪涝工具使用 GRASS GIS 8.4.1。地形水流和流域工具需要 PySheds。
 
 <a id="dev-note"></a>
 ## 开发备注

@@ -22,7 +22,7 @@ GIS 3D survey workbench composition.
 
 Run `dsh --profile gis-3d-survey --no-open` from your workspace. Set `GIS_WORKSPACE_ROOT` to select a different deployment root.
 
-Convert approved static meshes on a CPU. Set GIS_3D_DATASETS and GIS_3D_FRAMES to deployment-approved JSON tables. Set `GIS_3D_WEB_INPUTS` to the JSON table of approved GLB inputs to enable Web viewer export.
+Select 3D tools with `gis_set_active_tools`. Set `GIS_3D_DATASETS`, `GIS_3D_FRAMES` and `GIS_3D_SURFACES` to deployment-approved JSON tables for CPU conversion. Set `GIS_3D_WEB_INPUTS` to approved GLB inputs for Web viewer export.
 
 [Bundle membership](bundle.json) lists the selected capabilities and Skills. Invoke `/skill-gis-environment-diagnosis` for environment diagnosis.
 

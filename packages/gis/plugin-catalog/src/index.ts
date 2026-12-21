@@ -19,6 +19,8 @@ const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 const rowSchema = z.object({
   id: idSchema, name: z.string().min(1).max(160), category: z.string().min(1).max(160), primaryClass: classSchema,
   professionalSubclass: z.enum(['III-A', 'III-B']).nullable(), designStatus,
+  source: z.enum(['core', 'lib', 'cloud']),
+  requiresSeparateAuthorization: z.literal(true).optional(), requiresIsolatedMount: z.literal(true).optional(),
   packageName: z.string().max(120).regex(/^@deepseek-ai\/dsh-gis-[a-z0-9-]+$/).nullable(),
   tools: z.array(z.string().min(1).max(128).regex(/^[a-z][A-Za-z0-9_.-]*$/)).max(32),
 }).strict().refine(row => (row.primaryClass === 'III') === (row.professionalSubclass !== null)

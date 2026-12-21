@@ -5,7 +5,8 @@ import {
   assertExtensionKeyDomain, authenticBytes, canonical, extensionKeyDomain, fingerprint, ReleaseError, sha, trustDomain, type TrustDomain,
 } from './extension-integrity.ts'
 
-/** @param path - Proposed POSIX-relative payload path.
+/** Screen payload names for unsafe segments and credential filenames.
+ * @param path - Proposed POSIX-relative payload path.
  * @returns Whether every segment is portable and permitted in a payload.
  */
 export function isPayloadPath(path: string): boolean {
@@ -85,7 +86,8 @@ export type ExtensionDescriptor = z.infer<typeof descriptorSchema>
 export type ExtensionManifest = z.infer<typeof manifestSchema>
 /** Detached Ed25519 signature and exact manifest byte digest. */
 export type ExtensionSignature = z.infer<typeof signatureSchema>
-/** @param pem - Independently pinned Ed25519 SPKI PEM.
+/** Load the pinned public key and enforce its trust domain.
+ * @param pem - Independently pinned Ed25519 SPKI PEM.
  * @param domain - Expected domain. Local authoring is the only implicit domain.
  * @returns Public-only Ed25519 key.
  */
@@ -102,7 +104,8 @@ export function extensionVerificationKey(pem: string, domain: TrustDomain = 'loc
   }
 }
 
-/** @param bytes - UTF-8 metadata from a checked file.
+/** Reject metadata that fails validation or differs from its canonical JSON encoding.
+ * @param bytes - UTF-8 metadata from a checked file.
  * @param schema - Exact persisted field validator.
  * @param code - Refusal on invalid bytes.
  * @returns Validated data matching the canonical encoding byte for byte.
@@ -120,7 +123,8 @@ export function parseCanonical<T>(bytes: Buffer, schema: z.ZodType<T>,
   }
 }
 
-/** @param input - Host-supplied metadata and approval.
+/** Validate the reviewed descriptor before assigning a snapshot ID.
+ * @param input - Host-supplied metadata and approval.
  * @returns Validated metadata detached from the caller's objects.
  */
 export function parseExtensionInput(input: ExtensionSnapshotInput): ExtensionSnapshotInput {
@@ -129,14 +133,16 @@ export function parseExtensionInput(input: ExtensionSnapshotInput): ExtensionSna
   return parsed.data
 }
 
-/** @param bytes - Exact canonical manifest bytes.
+/** Decode the signed inventory without reading payload files.
+ * @param bytes - Exact canonical manifest bytes.
  * @returns The validated manifest before payload verification.
  */
 export function parseExtensionManifest(bytes: Buffer): ExtensionManifest {
   return parseCanonical(bytes, manifestSchema, 'INVALID_MANIFEST')
 }
 
-/** @param bytes - Exact canonical manifest bytes.
+/** Authenticate the manifest bytes against the pinned key and trust domain.
+ * @param bytes - Exact canonical manifest bytes.
  * @param signature - Checked signature file contents.
  * @param key - Ed25519 verification key.
  * @param domain - Host-selected domain for the signature and key.

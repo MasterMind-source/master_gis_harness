@@ -94,7 +94,8 @@ export function extensionKeyDomain(keyFingerprint: string): TrustDomain {
   return keyFingerprint === publisher ? 'release' : keyFingerprint === fixture ? 'dev-test' : 'local-authoring'
 }
 
-/** @param keyFingerprint - SHA-256 of the pinned Ed25519 SPKI DER.
+/** Reject malformed fingerprints and keys assigned to another trust domain.
+ * @param keyFingerprint - SHA-256 of the pinned Ed25519 SPKI DER.
  * @param domain - Host-selected authority, independent of the manifest and bundle.
  * @returns The fingerprint if the key belongs to exactly this domain.
  */

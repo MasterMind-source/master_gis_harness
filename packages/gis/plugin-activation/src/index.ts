@@ -16,12 +16,14 @@ import { admittedTool, gateTool, type AdmissionAgent, type SessionToolAdmission 
 import { ApprovedExtensionError, type ApprovedExtension, type ApprovedExtensionFilter } from './approved-extensions.ts'
 import { executeOperator, operatorTool, resolveOperatorConfig, type OperatorRequest, type OperatorResult } from './operator.ts'
 import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
+import { mountAgentTools, type GisAgentMount, type GisAgentMountOptions } from './dynamic-mount.ts'
 import { previewSelection } from './planner.ts'
 
 export type {
   ActivationDiagnostic, ActivationIntent, ActivationOperation, ActivationPreview, ActivationSnapshot,
   ActivationState, Config, DiagnosticCode, ProfileScope,
 } from './contract.ts'
+export type { GisAgentMount, GisAgentMountOptions } from './dynamic-mount.ts'
 export type { AdmissionAgent, SessionToolAdmission } from './admission.ts'
 export type { ProfileCompensation, ProfileMutationReceipt } from './profile-mutation.ts'
 export { ActivationError } from './contract.ts'
@@ -94,7 +96,7 @@ function normalizedMapping(value: unknown) {
   return { rows, revision: parsed.data.revision, extensions: parsed.data.extensions }
 }
 
-/** Plans native bundle selections and runs approved extension snapshots. */
+/** Owns Agent tool mounts, native bundle selection and approved extension execution. */
 export default class GisPluginActivation extends Service {
   static inject = ['profileContext', 'loader', 'pluginManager', 'sessions', 'tools']
   static Config = schema.object({
@@ -117,6 +119,7 @@ export default class GisPluginActivation extends Service {
   private readonly key = randomBytes(32)
   private readonly mappingSha256: string
   private readonly receipts = new WeakSet<ProfileMutationReceipt>()
+  private readonly mounts = new Map<AdmissionAgent, GisAgentMount>()
   private readonly shadows = new WeakMap<object, object>()
   private mutating = false
   private readonly lifetime = new AbortController()
@@ -133,12 +136,39 @@ export default class GisPluginActivation extends Service {
     })).digest('hex')
     ctx.effect(() => async () => {
       this.lifetime.abort()
+      await Promise.all([...this.mounts.values()].map(owner => owner.dispose()))
       await Promise.allSettled(this.operatorCalls)
     }, 'settle GIS activation operations on disposal')
     if (this.extensions) {
       const tool = operatorTool((args, cwd, signal) => this.invokeOperator(args, cwd, signal))
       ctx.effect(() => ctx.tools.register(tool))
     }
+  }
+
+  /**
+   * Own the complete deferred selection until Agent, profile or explicit disposal.
+   * @param agent - Live Agent whose context carries its own scope key.
+   * @param options - Trusted profile loader and live admission policy.
+   * @returns The exclusive controller. A second owner is rejected until cleanup completes.
+   */
+  createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount {
+    this.check()
+    if (agent.ctx.root !== this.ctx.root) throw new ActivationError('UNSUPPORTED_SCOPE')
+    if (this.mounts.has(agent)) throw new ActivationError('PROFILE_BUSY')
+    const owner = mountAgentTools(agent, this.mapping.rows, options, () => this.mounts.delete(agent))
+    this.mounts.set(agent, owner)
+    return owner
+  }
+
+  /**
+   * Read the private viewer service without searching inherited or sibling contexts.
+   * @param agent - Exact Agent that owns the selection.
+   * @param name - Isolated service requested by the Host.
+   * @returns The live service, or undefined without admission, including during revocation and teardown.
+   */
+  serviceFor(agent: AdmissionAgent, name: 'gisViewerDelivery'): object | undefined {
+    if (this.lifetime.signal.aborted) return
+    return this.mounts.get(agent)?.serviceFor(name)
   }
 
   private check(signal?: AbortSignal) {

@@ -2,6 +2,7 @@
   "extensions": [
     {
       "id": "gis-asset-registry",
+      "source": "core",
       "stage": 1,
       "status": "active",
       "packagePath": "packages/gis/asset-registry",
@@ -12,6 +13,7 @@
     },
     {
       "id": "gis-hardware-advisor",
+      "source": "core",
       "stage": 1,
       "status": "active",
       "packagePath": "packages/gis/sandbox-runner",
@@ -23,6 +25,7 @@
     },
     {
       "id": "gis-workflow-dag",
+      "source": "core",
       "stage": 1,
       "status": "active",
       "packagePath": "packages/gis/agent-planning",
@@ -34,6 +37,7 @@
     },
     {
       "id": "gis-qgis-studio",
+      "source": "core",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/qgis-studio",
@@ -44,6 +48,7 @@
     },
     {
       "id": "gis-qgis-layout-bridge",
+      "source": "core",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/qgis-studio",
@@ -55,6 +60,7 @@
     },
     {
       "id": "gis-map-styling",
+      "source": "lib",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/map-styling",
@@ -65,6 +71,7 @@
     },
     {
       "id": "gis-map-layout",
+      "source": "lib",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/map-layout",
@@ -75,6 +82,7 @@
     },
     {
       "id": "gis-map-labeling",
+      "source": "lib",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/map-labeling",
@@ -85,6 +93,7 @@
     },
     {
       "id": "gis-map-atlas",
+      "source": "lib",
       "stage": 2,
       "status": "active",
       "packagePath": "packages/gis/map-atlas",
@@ -95,6 +104,8 @@
     },
     {
       "id": "gis-geoai-vision-guide",
+      "source": "lib",
+      "requiresSeparateAuthorization": true,
       "stage": 3,
       "status": "active",
       "packagePath": "packages/gis/geoai-lab",
@@ -112,6 +123,8 @@
     },
     {
       "id": "gis-geoai-tabular-ml",
+      "source": "lib",
+      "requiresSeparateAuthorization": true,
       "stage": 3,
       "status": "active",
       "packagePath": "packages/gis/geoai-lab",

@@ -1,7 +1,8 @@
 /** Native GDAL terrain derivative tool. @module */
 import type { Context } from '@deepseek-ai/cordis'
 
-import type {} from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-api-job-controller'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -54,10 +55,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (ctx.get('jobs') && ctx.get('jobController')) await controllerBinding
   const recoveryBinding = ctx.inject(['sessionProjections', 'jobs'], async (scope) => {
     const recovery = await scope.sessionProjections.register(terrainRecovery)
-    scope.on('agent/created', ({ agent }) => {
-      try { reconcileTerrainJobs(scope.jobs, agent.session, recovery.stateOf(agent.session).interrupted) }
-      catch (error) { scope.logger.warn('Terrain job reconciliation unavailable', error) }
-    })
+    const owner = scopeOf(ctx) as Agent | undefined
+    const recovered = new WeakSet<Agent>()
+    function reconcile(agent: Agent) {
+      if ((owner && owner !== agent) || recovered.has(agent)) return
+      try {
+        reconcileTerrainJobs(scope.jobs, agent.session, recovery.stateOf(agent.session).interrupted)
+        recovered.add(agent)
+      } catch (error) { scope.logger.warn('Terrain job reconciliation unavailable', error) }
+    }
+    scope.on('agent/created', ({ agent }) => { reconcile(agent) })
+    if (owner) reconcile(owner)
   })
   if (ctx.get('sessionProjections') && ctx.get('jobs')) await recoveryBinding
   ctx.effect(() => {

@@ -7,12 +7,13 @@ import { installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import { isModelInvocable } from '@deepseek-ai/dsh-skill'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { installActivation } from './activation.ts'
+import { installActivation, type ThematicActivationConfig } from './activation.ts'
 import { installContext, type ContextConfig } from './context.ts'
 
 export const name = 'gis-context-bridge'
 export const inject = ['agents', 'tools', 'sessions', 'skills', 'systemPrompt', 'sessionProjections',
-  'sandboxPolicy', 'workspaceFiles', 'gisAgentContext', 'gisPluginCatalog', 'gisAgentToolDiscovery']
+  'sandboxPolicy', 'workspaceFiles', 'gisAgentContext', 'gisPluginCatalog', 'gisAgentToolDiscovery',
+  'gisPluginActivation', 'loader']
 
 /** Host deployment settings for this plugin. */
 export interface Config extends ContextConfig {
@@ -26,6 +27,8 @@ export interface Config extends ContextConfig {
   doctorSnapshot?: string
   /** Lifetime of the environment check in milliseconds. */
   doctorTtlMs?: number
+  /** Host module configuration and authorization for deferred GIS tools. */
+  thematicActivation?: ThematicActivationConfig
 }
 
 const report = z.object({
@@ -76,7 +79,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       .map(skill => skill.name).sort() : undefined
   }
   await installContext(ctx, config, readSkills)
-  installActivation(ctx, config.deferredTools ?? [])
+  installActivation(ctx, config.deferredTools ?? [], config.thematicActivation)
   installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
     const [skills, doctor] = await Promise.all([
       readSkills(agent, signal),

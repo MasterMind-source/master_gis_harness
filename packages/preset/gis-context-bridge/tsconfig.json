@@ -12,10 +12,16 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../../vendor/loader"
+    },
+    {
       "path": "../../gis/agent-tool-discovery"
     },
     {
       "path": "../../gis/plugin-catalog"
+    },
+    {
+      "path": "../../gis/plugin-activation"
     },
     {
       "path": "../../gis/agent-context"

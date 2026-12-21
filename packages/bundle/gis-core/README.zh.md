@@ -29,6 +29,8 @@ GIS core 工作台组合。
 
 将 Skill 放入会话工作区下的 `skills/<name>/SKILL.md`。为仅用户调用的 Skill 设置 `disable-model-invocation: true` 和 `user-invocable: true`。[Bundle 成员清单](bundle.json)列出作用域内的 GIS 插件和可用 Skill。
 
+核心配置提供本地矢量和栅格工具。专业制图包按需提供地图制作和制图合规工具。
+
 <a id="dev-note"></a>
 ## 开发备注
 

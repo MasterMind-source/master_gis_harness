@@ -24,7 +24,7 @@ const schema = z.strictObject({
 })
 
 /**
- * Resolve required tools and model Skills against one business profile.
+ * Resolve required mounted or on-demand tools and model Skills against one business profile.
  * @param input Parsed manifest data.
  * @returns The validated task, or throws on an incompatible reference.
  */
@@ -35,9 +35,13 @@ export function validateTask(input) {
     throw new Error(`Invalid business pack for ${task.profile}`)
   }
   for (const { plugin, tool } of task.steps) {
+    const entry = catalog.entries.find(item => item.id === plugin)
     const row = profile.preset.plugins.find(item => item.id === plugin)
-    if (!profile.bundle.includes_plugins.includes(plugin) || !row || row.disabled
-      || !catalog.entries.some(item => item.id === plugin && item.packageName === row.name && item.tools.includes(tool))) {
+    const mounted = profile.bundle.includes_plugins.includes(plugin)
+      && row && !row.disabled && row.name === entry?.packageName
+    const onDemand = entry?.source === 'lib' && !entry.requiresSeparateAuthorization
+      && profile.bundle.optional_plugins.includes(plugin)
+    if (!entry?.tools.includes(tool) || !(mounted || onDemand)) {
       throw new Error(`${task.profile} does not provide ${plugin} / ${tool}`)
     }
   }

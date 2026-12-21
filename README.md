@@ -19,7 +19,7 @@ Master GIS Harness is an open-source geospatial engineering workbench built on [
 ### 1.1 · Spatial agent loop, planning and self-extension
 
 - **Spatial context and on-demand tool discovery.** Automatically manages project sessions and authorized workspace metadata, discovering tools on demand across a static catalog of **158 spatial tools** (bounded by active profile and authorization). Users can pick features on 2D maps or static GLB models in the embedded WebGL2 viewer and attach those selections directly to conversation drafts.
-- **Spatial pre-checks and verifiable sandboxed execution.** Applicable tools and workflows pre-check CRS, units, and host hardware/memory budgets before launch. Compute paths run in network-isolated disposable sandboxes (`L1_BWRAP` or `L1_OCI`), perform independent readback checks before atomic publication, and record traceable `gis.receipt.v2` provenance with deterministic `verifiedFacts`.
+- **Spatial pre-checks and verifiable sandboxed execution.** Applicable tools and workflows pre-check CRS, units, and host hardware/memory budgets before launch. Compute paths run in network-isolated disposable sandboxes (`L1_BWRAP` or `L1_OCI`), perform independent readback checks before atomic publication, and issue `gis.receipt.v2` receipts that identify the producing plugin and include deterministic `verifiedFacts`.
 - **Self-extensible Creator Mode.** When a new format or operator is not built in, developer-authorized workflows let the AI draft candidate codecs or operators, run static audits and offline sample trials, and—after human approval and host Ed25519 signing—activate snapshots on the next resolution with zero restart.
 
 ### 1.2 · Broad spatial formats, domain operators and cartography
@@ -32,7 +32,7 @@ Master GIS Harness is an open-source geospatial engineering workbench built on [
 
 - **Visual node workflow canvas.** Provides a ComfyUI-style DAG canvas covering **110 audited workflow contracts** to chain spatial analysis, professional cartography, QGIS processing and signed custom operators end to end, with downstream invalidation on input changes, incremental recomputation reusing verified outputs, and single-node execution/receipt inspection.
 - **Table-driven multi-dimensional batch processing.** Accepts CSV or typed manifests with composite keys (such as product × year × region/station) for paired batch runs with checkpoint resume and JSON/CSV summaries. Only explicitly permitted pre-publication business errors may be skipped; system failures or unknown publication states halt scheduling for review.
-- **Dual engineering and research delivery.** Exports completed host workflows either as an **engineering delivery ZIP** (data, maps/atlas, charts, QC and provenance) or as a lightweight **RO-Crate 1.1 research ZIP** locking the workflow graph, sanitized parameters, receipts, small artifacts, SHA-256 data digests, and recorded image/extension snapshot identities.
+- **Dual engineering and research delivery.** Exports completed host workflows either as an **engineering delivery ZIP** (data, maps/atlas, charts, QC reports and a manifest linking files to source paths and step receipt digests) or as a lightweight **RO-Crate 1.1 research ZIP** locking the workflow graph, sanitized parameters, receipts, small artifacts, SHA-256 data digests, and recorded image/extension snapshot identities.
 
 ### 1.4 · Hardware-adaptive GeoAI training and offline evaluation
 
@@ -56,7 +56,7 @@ The launcher verifies pack signatures, isolates instances, and keeps model crede
 
 ### Plugin catalog
 
-The [plugin catalog](packages/gis/plugin-catalog/README.md) registers **120 canonical GIS plugins, 158 tools, 110 workflow contracts and 27 bundled skills** (up to 10 model-visible skills per profile). It covers **118 locally deployable plugins** (15 marked for deferred activation in balanced packs) plus two deferred cloud connectors, `gis-ext-earth-engine` and `gis-ext-ogc-processes`. Runtime tool availability depends on the selected profile, local engine readiness and Session authorization.
+The [plugin catalog](packages/gis/plugin-catalog/README.md) registers **120 canonical GIS plugins, 158 tools, 110 workflow contracts and 27 bundled skills** (up to 10 model-visible skills per profile). It classifies **30 core entries**, **88 on-demand library entries**, and two deferred cloud connectors, `gis-ext-earth-engine` and `gis-ext-ogc-processes`. The default `gis-core` profile starts with zero library plugins mounted. [`lib/index.json`](lib/index.json) is the single official index for the on-demand entries and bundled library assets.
 
 <a id="packs"></a>
 
@@ -115,7 +115,7 @@ export DSH_FS_READ_ROOTS="$GIS_WORKSPACE_ROOT"
 pnpm dsh --profile gis-core
 ```
 
-Available source profiles: `gis-core` (vector & mapping), `gis-terrain-hydro` (DEM, drainage & flood), `gis-remote-sensing` (spectral & change), `gis-3d-survey` (3D meshes & surveying), and `gis-dev-authoring` (sandboxed plugin/skill/extension authoring with `gis_author_trial`). Open the local URL printed by `dsh`, select your workspace, configure your provider under **Settings → Models**, and start prompting.
+Choose `gis-core` for core GIS work, `gis-terrain-hydro` for DEM, drainage and flood analysis, `gis-remote-sensing` for spectral and change analysis, or `gis-3d-survey` for 3D meshes and surveying. GeoAI and extension authoring require separate developer authorization. Open the local URL printed by `dsh`, select your workspace, and configure your provider under **Settings → Models**. See the [GIS operations guide](docs/gis/operations.md#activate-domain-tools).
 
 **Example prompts:**
 - *Vector (`gis-core`)*: “Check the CRS and units of `entrances.gpkg`. If projected in metres, create 50 m buffers around each entrance, intersect with `flood.gpkg`, and package a mixed delivery ZIP.”

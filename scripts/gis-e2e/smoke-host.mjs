@@ -4,10 +4,11 @@ import { photoHost } from './photography.mjs'
 import { engineHost } from './engines.mjs'
 import { geospatialHost } from './geospatial.mjs'
 import { analyticsHost } from './analytics.mjs'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import * as Policy from '@deepseek-ai/dsh-gis-workbench-policy'
 import { createHash, randomUUID } from 'node:crypto'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -18,8 +19,47 @@ import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { nativeHost } from '../gis-data-contracts/native-host.mjs'
 
+// These paths are interpreted by the Linux worker, including in an OCI image on Windows.
+const worker = { python: '/usr/bin/python3', projDatabase: '/usr/share/proj/proj.db', qgisPrefix: '/usr', grass: '/usr/bin/grass' }
+
+/** Select the host interpreter command, independently of the sandbox entrypoint. */
+export function hostPythonCommand(platform = process.platform, env = process.env) {
+  return env.GIS_HOST_PYTHON ?? (platform === 'win32' ? 'python.exe' : worker.python)
+}
+
+/** Convert repository paths to ESM URLs, preserving directory and Windows drive semantics. */
+export function smokeFileUrl(path, { directory = false, platform = process.platform } = {}) {
+  const paths = platform === 'win32' ? win32 : posix
+  return pathToFileURL(directory ? paths.join(path, paths.sep) : path, { windows: platform === 'win32' })
+}
+
+/** Locate configured host files. On Windows, these two solvers use the OCI image's deployments. */
+export function smokeHostPaths(lane, platform = process.platform, env = process.env) {
+  if (platform === 'win32') {
+    const imageRuntime = win32.join(lane, 'image-runtime')
+    return {
+      regression: win32.resolve(env.GIS_REGRESSION_RUNTIME ?? win32.join(imageRuntime, 'stat-regression')),
+      gama: win32.resolve(env.GIS_GAMA_BINARY ?? win32.join(imageRuntime, 'gama-local')),
+    }
+  }
+  return {
+    regression: posix.resolve(env.GIS_REGRESSION_RUNTIME ?? '/opt/venvs/stat-regression'),
+    gama: posix.resolve(env.GIS_GAMA_BINARY ?? '/usr/bin/gama-local'),
+  }
+}
+
 export async function smokeHost(lane, after, root = join(lane, 'workspace'), rows) {
+  const windows = process.platform === 'win32'
+  const wanted = new Set(rows?.flatMap(row => row.tools.map(t => t.name)))
+  if (windows && (!rows || wanted.has('hydro.flood_scenario'))) {
+    throw new Error('The flood adapter requires a Linux host to configure the GRASS worker path. Select explicit Windows-compatible smoke rows.')
+  }
+  const python = resolve(execFileSync(hostPythonCommand(), ['-I', '-B', '-X', 'utf8', '-c', 'import sys; print(sys.executable)'], {
+    encoding: 'utf8', windowsHide: true, timeout: 5000,
+  }).trim())
+  const hostPaths = smokeHostPaths(lane)
   await mkdir(root, { recursive:true })
+  if (windows) root = await realpath(root)
   await mkdir(join(root, 'runs'))
   const gis = resolve(import.meta.dirname, '../../packages/gis')
   const files = ['style.json','points.csv','wkt.csv','sites.xlsx','later.geojson','observations.json','network.json',
@@ -42,18 +82,16 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
   await ctx.plugin(SandboxedFileSystem, {cwd: root})
   await ctx.plugin(Typert)
   await ctx.plugin(WorkspaceFiles)
-  const python = '/usr/bin/python3'
   const limits = {python, maxFileBytes: 2**24, maxOutputBytes: 2**24, maxCells: 262144, timeoutMs: 60000}
   const raster = {...limits, trustedRoots: [root], memoryBytes: 2**31}
   await ctx.plugin(Policy,{workspaceRoot:root})
-  const wanted = new Set(rows?.flatMap(row => row.tools.map(t=>t.name)))
   const terrain = {...raster, gdalVersion:'3.11.5'}
   const vector = {python, workspaceRoot:root, maxFileBytes:2**24, maxOutputBytes:2**24,
     maxFeatures:1000, maxFields:64, timeoutMs:30000}
   const extra = photo ? await photoHost(root,rows) : engines ? await engineHost(root,lane,rows) : remote ? await remoteSensingHost(root,rows) : geospatial ? await geospatialHost(root) : isolated ? await analyticsHost(root,raster,approved) : {}
   const config = {
-    coordinate:{python,workspaceRoot:root,projDatabase:'/usr/share/proj/proj.db'},
-    'vector-overlay':{...vector,qgisPrefix:'/usr',qgisVersion:'3.44.12-Solothurn',gdalVersion:'3.11.5',
+    coordinate:{python:worker.python,workspaceRoot:root,projDatabase:worker.projDatabase},
+    'vector-overlay':{...vector,qgisPrefix:worker.qgisPrefix,qgisVersion:'3.44.12-Solothurn',gdalVersion:'3.11.5',
       geosVersion:'3.14.1',maxComparisons:10000,qcAbsoluteAreaTolerance:0,qcRelativeAreaTolerance:0},
     'vector-geometry':{...vector,maxVertices:100000,maxTotalVertices:200000,maxMemoryBytes:2**31},
     'raster-statistics':{...raster,maxOutputBytes:1048576,maxZones:256,maxComparisons:1000000},
@@ -61,16 +99,16 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
     'raster-classification':{...raster,maxRegions:10000,maxTempBytes:2**26,timeoutMs:30000},
     'terrain-surface-model':terrain,
     'terrain-visibility':terrain,
-    'hydro-flood':{...terrain,maxCells:65536,maxFileBytes:2**23,maxOutputBytes:2**23,grassBinary:'/usr/bin/grass',grassVersion:'8.4.1'},
+    'hydro-flood':{...terrain,maxCells:65536,maxFileBytes:2**23,maxOutputBytes:2**23,grassBinary:worker.grass,grassVersion:'8.4.1'},
     'data-workspace':{},
     'io-convert': {...limits, workspaceRoot: root, maxBatchBytes: 2**25, maxFeatures: 1000, runtimeManifest: join(root, 'assets/runtime.json')},
-    'map-production': {...raster, maxZones: 100, qgisPrefix: '/usr', qgisVersion: '3.44.12-Solothurn'},
+    'map-production': {...raster, python: worker.python, maxZones: 100, qgisPrefix: worker.qgisPrefix, qgisVersion: '3.44.12-Solothurn'},
     'raster-algebra': {...raster, maxTempBytes: 2**26},
     'hydro-watershed': {...raster, gdalVersion: '3.11.5', pyshedsVersion: '0.5'},
     'rs-change': isolated ? {} : {workspaceRoot: root, pairs: [{before: await approved('before.tif'), after: await approved('after.tif'),
       mask: await approved('mask.tif'), declaration: await approved('pair.json')}]},
-    'stat-regression': {workspaceRoot: root, runtimeRoot: resolve(process.env.GIS_REGRESSION_RUNTIME ?? '/opt/venvs/stat-regression'), timeoutMs: 15000},
-    'survey-adjustment': isolated ? {} : {workspaceRoot: root, backendPath: resolve(process.env.GIS_GAMA_BINARY ?? '/usr/bin/gama-local'),
+    'stat-regression': {workspaceRoot: root, runtimeRoot: hostPaths.regression, timeoutMs: 15000},
+    'survey-adjustment': isolated ? {} : {workspaceRoot: root, backendPath: hostPaths.gama,
       backendSha256: '1e1a8cf304216a24b56feaf8302a024a8ddf6f4d53c2ff2cf2b2f29c5de7a3a9',
       inputs: [{...await approved('network.json'), source:'W4', sourceVersion:'1', license:'CC0', verticalDatum:'local', heightType:'LOCAL'}]},
     'delivery-export': {workspaceRoot: root, python, maxSourceBytes: 2**24, timeoutMs: 30000},
@@ -105,7 +143,7 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
     config['project-session'] = {roots:{site:root,newSite:join(root,'survey')},grants,maxResultBytes:32768,maxSessionBytes:4194304,
       maxEvents:2000,maxFileBytes:16777216,maxAssociations:32,maxProjects:16,pageSize:2}
   }
-  ctx.baseUrl = pathToFileURL(lane + '/').href
+  ctx.baseUrl = smokeFileUrl(lane, { directory: true }).href
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const entries = []
@@ -114,7 +152,7 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
       const {dshGis} = JSON.parse(await readFile(join(gis,id,'package.json'),'utf8'))
       if (!dshGis.capabilities.some(c => wanted.has(c.tool))) continue
     }
-    const plugin = await import(join(gis, id, 'src/index.ts'))
+    const plugin = await import(smokeFileUrl(join(gis, id, 'src/index.ts')).href)
     ctx.loader.builtins[id] = plugin.default ?? plugin
     entries.push({id, name: 'cordis:' + id, required: true, config: options})
   }
@@ -125,7 +163,7 @@ export async function smokeHost(lane, after, root = join(lane, 'workspace'), row
   for (const [index, group] of groups.entries()) {
     const profile = join(lane, index === 0 ? 'cordis.yml' : group[0].id + '.yml')
     await writeFile(profile, JSON.stringify(group))
-    await ctx.loader.create({ name:'cordis:include', config:{path:pathToFileURL(profile).href} })
+    await ctx.loader.create({ name:'cordis:include', config:{path:smokeFileUrl(profile).href} })
     await ctx.loader.await()
     await Promise.all([...ctx.loader.entries()].map(entry => entry.fiber?.await()))
   }

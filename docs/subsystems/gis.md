@@ -4,6 +4,8 @@ English | [中文](gis.zh.md)
 
 A profile selects one GIS preset. The catalog records static declarations. Tool discovery checks the active step, and execution still requires Session authorization. The preview service reads files under the configured workspace root. See the [GIS packages](../../packages/gis/README.md) for deployment details.
 
+The profile supplies `GisAgentMountOptions` with deferred tool names, a plugin loader and live permission checks. An Agent can have at most one `GisAgentMount` controller. It stages a complete selection for subsequent steps and retains the previous selection if preparation fails.
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.md) opens a Host-approved `ProjectBinding` in a Session-owned `ModeBWorker`. The layout bridge shares that worker. A `ProjectLease` identifies the current mode and revision. Desktop operations use its `LeaseKey` to check the Session, project and lease generation.
 
 See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
@@ -451,9 +453,25 @@ Source: [`packages/gis/metadata-index/src/index.ts`](../../packages/gis/metadata
 
 ### `ctx.gisPluginActivation` — `GisPluginActivation`
 
-Plans native bundle selections and runs approved extension snapshots.
+Owns Agent tool mounts, native bundle selection and approved extension execution.
 
 ```ts cordis-catalog
+/**
+ * Own the complete deferred selection until Agent, profile or explicit disposal.
+ * @param agent - Live Agent whose context carries its own scope key.
+ * @param options - Trusted profile loader and live admission policy.
+ * @returns The exclusive controller. A second owner is rejected until cleanup completes.
+ */
+createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount
+
+/**
+ * Read the private viewer service without searching inherited or sibling contexts.
+ * @param agent - Exact Agent that owns the selection.
+ * @param name - Isolated service requested by the Host.
+ * @returns The live service, or undefined without admission, including during revocation and teardown.
+ */
+serviceFor(agent: AdmissionAgent, name: 'gisViewerDelivery'): object | undefined
+
 /**
  * Read one active selection map and authenticate every enabled snapshot before returning matches.
  * @param filter - Optional kind and exact capability tag.
@@ -756,4 +774,23 @@ Ask the project owner to revalidate a linked output against the current grants a
 Types: [ToolRunContext](tools.md)
 
 Source: [`packages/preset/gis-workbench-policy/src/receipt.ts`](../../packages/preset/gis-workbench-policy/src/receipt.ts)
+
+<a id="gisrevoke-thematic-tools--serial"></a>
+
+#### `gis/revoke-thematic-tools` — serial
+
+Revoke an Agent's thematic tools when the selection is cleared or the Host withdraws access.
+
+```ts cordis-catalog
+/**
+ * Revoke an Agent's thematic tools when the selection is cleared or the Host withdraws access.
+ * @mode serial
+ * @param payload - The Agent whose selection to revoke and whose calls to drain.
+ */
+'gis/revoke-thematic-tools'(payload: { agent: Agent }): undefined | Promise<undefined>
+```
+
+Types: [Agent](core.md)
+
+Source: [`packages/preset/gis-context-bridge/src/activation.ts`](../../packages/preset/gis-context-bridge/src/activation.ts)
 <!-- END GENERATED cordis-surface -->

@@ -14,6 +14,16 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def read_design(path):
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError(f'duplicate design field: {path.name}')
+        return fields
+
+    return json.loads(path.read_text(), object_pairs_hook=unique_fields)
+
+
 def registrations(matrix, release_hosts):
     owners = {}
     for row in json.loads(matrix.read_text()):
@@ -38,13 +48,21 @@ def registrations(matrix, release_hosts):
 INTERNAL = ['map-layout', 'map-styling', 'raster-runtime']
 ALIASES = {'spatial-join': 'gis-vector-spatial-join'}
 PACKAGE = Path(__file__).resolve().parents[1]
+SOURCE_COUNTS = {
+    'core': dict(entries=30, packages=28, tools=53, workflowContracts=43),
+    'lib': dict(entries=88, packages=86, tools=104, workflowContracts=67),
+    'cloud': dict(entries=2, packages=2, tools=1, workflowContracts=0),
+}
+PLACEMENT_FLAGS = ('requiresSeparateAuthorization', 'requiresIsolatedMount')
 
 
 def active_extensions(path, worktree, baseline_ids):
     active, seen, skill_ids = {}, set(baseline_ids), set()
-    for slot in json.loads(path.read_text())['extensions']:
+    for slot in read_design(path)['extensions']:
         plugin, stage, status, directory = (slot[key] for key in ('id', 'stage', 'status', 'packagePath'))
-        if (not re.fullmatch(r'gis-[a-z0-9]+(?:-[a-z0-9]+)*', plugin) or plugin in seen
+        if plugin in seen:
+            raise ValueError(f'duplicate canonical ID: {plugin}')
+        if (not re.fullmatch(r'gis-[a-z0-9]+(?:-[a-z0-9]+)*', plugin)
                 or type(stage) is not int or stage < 1 or status not in ('reserved', 'active')
                 or not re.fullmatch(r'packages/gis/[a-z0-9]+(?:-[a-z0-9]+)*', directory)):
             raise ValueError(f'invalid V8 slot: {plugin}')
@@ -83,15 +101,67 @@ def extension_module(slot, package, primary):
     return dict(specifier=package['name'] + entrypoint[1:], file=slot['packagePath'] + target[1:])
 
 
+def validate_sources(design):
+    counts = dict.fromkeys(SOURCE_COUNTS, 0)
+    for row in design:
+        source = row.get('source')
+        if not isinstance(source, str) or source not in counts:
+            raise ValueError(f'missing or invalid catalog source: {row["id"]}')
+        if any(flag in row and row[flag] is not True for flag in PLACEMENT_FLAGS):
+            raise ValueError(f'invalid catalog placement flag: {row["id"]}')
+        if (source == 'cloud' and 'requiresSeparateAuthorization' in row
+                or source != 'lib' and 'requiresIsolatedMount' in row):
+            raise ValueError(f'catalog placement flag disagrees with source: {row["id"]}')
+        counts[source] += 1
+    for source, expected in SOURCE_COUNTS.items():
+        if counts[source] != expected['entries']:
+            raise ValueError(f'{source} catalog entry count: expected {expected["entries"]}, got {counts[source]}')
+
+
+def summarize_sources(entries, modules, workflows, capabilities):
+    summary = {source: dict(entries=0, packages=0, tools=0, workflowContracts=0) for source in SOURCE_COUNTS}
+    package_placements, module_owners, tool_owners = {}, {}, {}
+    for row in entries:
+        owner, source, package = (row[key] for key in ('id', 'source', 'packageName'))
+        counts = summary[source]
+        counts['entries'] += 1
+        if package not in package_placements:
+            counts['packages'] += 1
+        authorization = row.get('requiresSeparateAuthorization', False)
+        package_source, package_authorization = package_placements.setdefault(package, (source, authorization))
+        if package_source != source:
+            raise ValueError(f'GIS package spans catalog sources: {package}')
+        if package_authorization != authorization:
+            raise ValueError(f'inconsistent developer authorization for GIS package: {package}')
+        specifier = modules[owner]['specifier'] if owner in modules else package
+        if specifier in module_owners:
+            raise ValueError(f'duplicate module owner: {specifier} ({module_owners[specifier]}, {owner})')
+        module_owners[specifier] = owner
+        for tool in row['tools']:
+            if tool in tool_owners or capabilities.get(tool, {}).get('id') != owner:
+                raise ValueError(f'duplicate or mismatched tool owner: {owner}/{tool}')
+            tool_owners[tool] = owner
+            counts['tools'] += 1
+            counts['workflowContracts'] += tool in workflows
+    if missing := workflows.keys() - tool_owners.keys():
+        raise ValueError(f'workflow contracts lack a canonical tool owner: {sorted(missing)}')
+    for source, expected in SOURCE_COUNTS.items():
+        if summary[source] != expected:
+            raise ValueError(f'{source} catalog counts: expected {expected}, got {summary[source]}')
+    return summary
+
+
 def generate(registry_file, worktree, matrix=None, release_hosts=()):
-    registry = json.loads(registry_file.read_text())
+    registry = read_design(registry_file)
+    if registry.keys() != {'generation', 'canonicalPlugins'}:
+        raise ValueError('invalid canonical baseline fields')
     baseline = registry['canonicalPlugins']
     baseline_ids = {row['id'] for row in baseline}
-    remote = registry['deferredRemote']
-    if not baseline_ids or len(baseline) != len(baseline_ids) or len(set(remote)) != len(remote) or not set(remote) <= baseline_ids:
-        raise ValueError('invalid canonical baseline or remote inventory')
+    if len(baseline) != len(baseline_ids):
+        raise ValueError('duplicate canonical ID in baseline')
     active = active_extensions(registry_file.with_name('v8-extensions.json'), worktree, baseline_ids)
     design = [*baseline, *active.values()]
+    validate_sources(design)
     all_ids = baseline_ids | active.keys()
     cartography = json.loads((worktree/'packages/gis/agent-planning/src/workflow-cartography.json').read_text())
     if not cartography.keys() <= all_ids:
@@ -159,34 +229,30 @@ def generate(registry_file, worktree, matrix=None, release_hosts=()):
     audit(connector, imports, capabilities)
     if packages.keys() != all_ids or not set(INTERNAL) <= static.keys():
         raise ValueError(f'manifest/registry mismatch: {all_ids ^ packages.keys()}')
-    for field in ('specifier', 'file'):
-        if len({module[field] for module in modules.values()}) != len(modules):
-            raise ValueError(f'duplicate V8 module export {field}')
+    if len({module['file'] for module in modules.values()}) != len(modules):
+        raise ValueError('duplicate V8 module export file')
     if matrix:
         for plugin, names in registrations(matrix, release_hosts).items():
             if plugin not in observed or not names.issubset(observed[plugin]):
                 raise ValueError(f'host evidence disagrees with static declarations: {plugin}')
-    seen = set()
     entries = []
     for row in sorted(design, key=lambda item: item['id']):
         plugin = row['id']
-        tools = observed[plugin]
-        if len(set(tools)) != len(tools) or seen.intersection(tools):
-            raise ValueError(f'duplicate tool owner: {plugin}')
-        seen.update(tools)
         subtype = row['subtype']
         entries.append(dict(id=plugin, name=row['name'], category=row['category'],
                             primaryClass=subtype.split('-')[0], professionalSubclass=subtype if subtype in ('III-A','III-B') else None,
-                            designStatus=row['designStatus'], packageName=packages[plugin], tools=tools))
-    if not seen:
-        raise ValueError('empty static tool inventory')
+                            designStatus=row['designStatus'], source=row['source'], packageName=packages[plugin],
+                            tools=observed[plugin], **{flag: row[flag] for flag in PLACEMENT_FLAGS if flag in row}))
+    remote = [row['id'] for row in entries if row['source'] == 'cloud']
+    workflows = workflow_contracts(capabilities, workflows)
+    summary = summarize_sources(entries, modules, workflows, capabilities)
     static_digest = hashlib.sha256(json.dumps(observed, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     catalog = dict(schema=1, registryGeneration=registry['generation'], registrySha256=digest(registry_file),
                    packageBaseline=hashlib.sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest(),
                    toolSource='static', registrationSha256=[static_digest], entries=entries)
     return (catalog, capabilities, sorted(internal), remote, dict(sorted(modules.items())),
-            workflow_contracts(capabilities, workflows), dict(sorted(resources.items())), dict(sorted(services.items())),
-            dict(sorted(workflow_versions.items())))
+            workflows, dict(sorted(resources.items())), dict(sorted(services.items())),
+            dict(sorted(workflow_versions.items())), summary)
 
 
 def literal(value):
@@ -214,17 +280,19 @@ def wrapped_literal(value, prefix, suffix=''):
             + indent + '}' + suffix + '\n')
 
 
-def render(catalog, internal, remote, modules):
+def render(catalog, internal, remote, modules, summary):
     prefix = {key: value for key, value in catalog.items() if key != 'entries'}
     return ('/** Generated from pinned GIS designs, manifests and static Cordis tool declarations. */\n'
             f'export const internalLibraries = {literal(internal)}\n'
             f'export const directoryAliases = {literal(ALIASES)}\n'
             f'export const deferredRemote = {literal(remote)}\n' +
+            '/** Audited counts of canonical entries, distinct packages, tools and tool workflow contracts by source. */\n' +
+            wrapped_literal(summary, 'export const catalogSourceSummary = ', ' as const') +
             wrapped_literal(modules, 'export const extensionModules = ') +
             '/** Static declarations by canonical owner. Runtime admission is evaluated separately. */\n'
             'export default {\n' +
             ''.join(f'  {key}: {literal(value)},\n' for key, value in prefix.items()) +
-            wrapped_literal(catalog['entries'], '  entries: ', ',') + '}\n')
+            wrapped_literal(catalog['entries'], '  entries: ', ',') + '} as const\n')
 
 
 def render_workflows(rows):
@@ -254,14 +322,14 @@ if __name__ == '__main__':
     parser.add_argument('release_hosts', nargs='*', type=Path)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    catalog, capabilities, internal, remote, modules, workflows, resources, services, versions = generate(
+    catalog, capabilities, internal, remote, modules, workflows, resources, services, versions, summary = generate(
         args.registry, args.worktree, args.registration_matrix, args.release_hosts)
     table = ('/** Generated from audited GIS capabilities by generate-catalog.py. */\n'
              'export default {\n'
              + ''.join(wrapped_literal(row, f'  {literal(tool)}: ', ',') for tool, row in sorted(capabilities.items()))
              + '} as const\n')
     for target, content in [
-        (PACKAGE/'src/catalog.generated.ts', render(catalog, internal, remote, modules)),
+        (PACKAGE/'src/catalog.generated.ts', render(catalog, internal, remote, modules, summary)),
         (PACKAGE/'src/capabilities.generated.ts', table),
         (PACKAGE/'src/governance.generated.ts', render_governance(resources, services, versions)),
         (PACKAGE.parent/'agent-planning/src/workflow-contracts.generated.ts', render_workflows(workflows)),
@@ -275,4 +343,5 @@ if __name__ == '__main__':
                           canonical=len(catalog['entries']), local=len(catalog['entries']) - len(remote),
                           tools=sum(len(row['tools']) for row in catalog['entries']),
                           workflowContracts=len(workflows),
+                          sources=summary,
                           registrySha256=catalog['registrySha256'])))

@@ -40,6 +40,8 @@ A duplicate bundle name or Loader entry identity makes the inventory ambiguous. 
 
 ## Session tool admission
 
+The Host can call `serviceFor(agent, 'gisViewerDelivery')` while the Agent’s viewer tool and its dependencies remain active. Revocation closes access immediately, even while earlier calls drain.
+
 Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based access to an existing unconditional global tool. The handle starts revoked. `confirm(signal)` admits future steps, `revoke()` invalidates pending calls, and `restore()` restores inherited access. A second confirmation invalidates the prior registration. Native scope ownership binds the admission to the Agent.
 
 `workflowAdmission(agent, pluginId, name, toolSet, signal)` checks the mapped canonical owner and existing Session admission. A bundle binding also requires a selected, started bundle and an active Loader entry. The returned function rechecks the Session, route revision and registration identity before dispatch. Stop on `undefined` or a failed recheck. The check leaves revoked grants in place. The service recognizes only wrappers it confirmed itself. A standalone caller’s private map cannot grant workflow access.

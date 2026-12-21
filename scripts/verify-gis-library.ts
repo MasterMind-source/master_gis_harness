@@ -1,10 +1,11 @@
-/** Validate the physical asset catalog and all files under the root GIS library. */
+/** Validate the official GIS domain and asset inventories and their physical payloads. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { libraryAssets, parseLibraryTemplate } from '../packages/gis/asset-registry/src/library-templates.ts'
 import { hostPython, sanitizeAsset } from '../packages/gis/asset-registry/src/sanitize.ts'
 import { readBytes, requireDirectory } from '../packages/gis/asset-registry/src/storage.ts'
@@ -14,6 +15,7 @@ import { validRulePack } from '../packages/gis/map-compliance/src/rules.ts'
 
 const qgisWorkers = fileURLToPath(new URL('../packages/gis/qgis-studio/workers/', import.meta.url))
 const registryHost = fileURLToPath(new URL('../packages/gis/asset-registry/host/', import.meta.url))
+const compiler = fileURLToPath(new URL('../packages/gis/bundle-manifest/compile.mjs', import.meta.url))
 const checkQgisXml = `import sys
 sys.path.insert(0, sys.argv[1])
 from resolve_assets import checked_xml
@@ -70,12 +72,12 @@ async function verifyTemplate(path: string, absolute: string, bytes: Buffer) {
   if (extension === '.json') assert(validRulePack(parseJson(bytes)), `Invalid rule template ${path}`)
 }
 
-/** Verify index metadata, file coverage, expected bytes, and admission of data-only templates.
+/** Verify physical file coverage, expected bytes, and admission of data-only templates.
  * @param root - GIS library directory containing index.json.
+ * @param entries - Parsed physical asset records from the index.
  */
-export async function verifyGisLibrary(root: string): Promise<void> {
+export async function verifyGisLibraryFiles(root: string, entries: readonly unknown[]): Promise<void> {
   await requireDirectory(root)
-  const entries = libraryAssets(parseJson(await readBytes(join(root, 'index.json'), indexLimit)))
   assert(entries.length > 0, 'Empty GIS library index')
   const ids = new Set<string>()
   const paths = new Set<string>()
@@ -145,4 +147,21 @@ export async function verifyGisLibrary(root: string): Promise<void> {
     }
   }
   assert.equal(disk.size, 0, `Unindexed library files: ${[...disk].sort().join(', ')}`)
+}
+
+/** Verify catalog domains, pinned asset records and all files in the shipped library.
+ * @param root - GIS library directory containing index.json.
+ */
+export async function verifyGisLibrary(root: string): Promise<void> {
+  await requireDirectory(root)
+  const index = parseJson(await readBytes(join(root, 'index.json'), indexLimit))
+  const assets = libraryAssets(index)
+  assert(index && typeof index === 'object' && 'domains' in index, 'Missing GIS library domains')
+  const expected = parseJson(execFileSync(process.execPath, [compiler, '--library-index'],
+    { maxBuffer: indexLimit, timeout: 15_000, windowsHide: true }))
+  assert(fields(expected, ['schemaVersion', 'assets', 'domains']), 'Invalid compiled GIS library index')
+  assert(isDeepStrictEqual(index.domains, expected.domains), 'GIS library domains differ from catalog and packs')
+  assert(isDeepStrictEqual(assets, expected.assets), 'GIS library assets differ from the pinned inventory')
+  assert(fields(index, ['schemaVersion', 'assets', 'domains']), 'Unexpected GIS library index fields')
+  await verifyGisLibraryFiles(root, assets)
 }

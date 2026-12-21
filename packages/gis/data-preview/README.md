@@ -29,6 +29,8 @@ Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its pa
 
 ## Implementation
 
+For a 3D preview, the Host checks the Session’s live Agent and workspace before and after reading the file. It queries the Agent’s active viewer mount first, then its retained preset. A changed grant blocks delivery.
+
 After rendering in [QGIS Studio](../qgis-studio/README.md), open the same Session’s `.qgz` or `.qgs` to view the current map and its last pick. The Sidebar uses `verifiedQgisPick` to check the sandbox window, load credentials, frame sequence, revision, visible layer and data digest. Choose **Attach selection** to add the hit to the draft. The Host checks the project and feature IDs at issuance and submission. Render and pick again after project or data changes.
 
 Use the layer picker to change the color ramp, classification and opacity. For vector layers, apply or clear a subset expression and check the matching feature count. Toggle features in the sortable attribute table or click or drag on the map to replace the active visible vector layer’s selection. The table can show selected features only. The Host checks the project path and displayed frame before dispatching a command and redraws the current extent after a successful edit or selection. Style and filter changes apply in Studio before saving the project.

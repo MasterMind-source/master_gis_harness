@@ -8,9 +8,19 @@ Use the launcher to compose a local GIS instance from verified packs. The workbe
 
 The 20 balanced offline `.dspack` archives give each of the 118 local plugins exactly one owning pack. The foundation supplies the common workspace, workflow and runtime services. Domain and extension packs own their plugins. Scenario packs, the full-workbench pack and the cartography compatibility alias reference owning packs directly. Five legacy packs remain available for their respective distributions.
 
-For professional map production, select `gis-pack-cartography-pro`. Add `gis-pack-qgis` for QGIS Studio, Processing and the opt-in Desktop MCP connector. Select `gis-pack-geoai-dev` directly and authorize it separately for GeoAI authoring. The full-workbench composition excludes that developer extension. The two deferred cloud connectors have no offline execution path. See the [pack compiler](../../packages/gis/bundle-manifest/README.md#business-profile-compiler).
+For professional map production, select `gis-pack-cartography-pro`. Add `gis-pack-qgis` for QGIS Studio, Processing and the opt-in Desktop MCP connector. The two deferred cloud connectors have no offline execution path. See the [pack compiler](../../packages/gis/bundle-manifest/README.md#business-profile-compiler).
 
 Provision the launcher with the signed index, its archives and an independently trusted Ed25519 public key. The launcher verifies the index signature and checks the SHA-256 digests before composing an instance. Install the required local engines or OCI images, then check the selected profile with host diagnostics. Pack verification establishes distribution integrity. The live Session still checks tool and file authorization. See the [launcher setup](../../packages/gis/launcher-core/README.md#host-policy).
+
+<a id="activate-domain-tools"></a>
+
+## Activate domain tools
+
+The GIS catalog classifies 30 entries as core and 88 as on-demand library entries. The default `gis-core` profile starts with zero of the 88 mounted. [`lib/index.json`](../../lib/index.json) is the single official index for the on-demand entries, their owning packs and the bundled library assets.
+
+Choose a profile or pack that declares the domain you need. The agent can pass canonical tool names to `gis_set_active_tools` to replace its selection. The workbench mounts eligible plugins for that agent and exposes the selected tools on its next model step. An empty selection immediately blocks new calls to those tools. The workbench waits for admitted calls to settle before unloading their plugins.
+
+For GeoAI and extension authoring, select `gis-pack-geoai-dev` directly and grant separate developer authorization. The full-workbench composition excludes developer services. The source profile `gis-dev-authoring` requires `GIS_AUTHORIZE_GEOAI_DEV=1`. GeoAI Python execution also requires a separate review for each run.
 
 ## Execute and deliver
 

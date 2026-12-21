@@ -5,25 +5,27 @@
   "name": "GIS 3D survey",
   "version": "1.0.0",
   "includes_plugins": [
-    "gis-workbench-policy",
     "gis-data-workspace",
     "gis-metadata-index",
     "gis-coordinate",
     "gis-delivery-export",
     "gis-project-session",
     "gis-provenance-evidence",
-    "gis-data-preview",
     "gis-plugin-catalog",
-    "gis-agent-context",
-    "gis-agent-tool-discovery",
-    "gis-plugin-activation",
     "gis-asset-registry",
     "gis-hardware-advisor",
-    "gis-workflow-dag"
+    "gis-workflow-dag",
+    "gis-agent-context",
+    "gis-agent-tool-discovery",
+    "gis-agent-planning",
+    "gis-bundle-manifest",
+    "gis-job-management",
+    "gis-data-preview",
+    "gis-plugin-activation"
   ],
   "optional_plugins": [
-    "gis-3d-web",
-    "gis-3d-conversion"
+    "gis-3d-conversion",
+    "gis-3d-web"
   ],
   "includes_skills": [
     "skill-geodata-intake",

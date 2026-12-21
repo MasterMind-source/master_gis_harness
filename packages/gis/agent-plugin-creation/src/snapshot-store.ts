@@ -148,7 +148,8 @@ export class ExtensionSnapshotStore {
     })
   }
 
-  /** @param snapshotId - Exact snapshot requested for execution.
+  /** Verify the signed payload and check the live selection and revocation log.
+   * @param snapshotId - Exact snapshot requested for execution.
    * @returns Paths only for the currently enabled, unrevoked snapshot of its signed extension.
    */
   async verifySnapshot(snapshotId: string): Promise<VerifiedExtensionSnapshot> {
@@ -160,11 +161,14 @@ export class ExtensionSnapshotStore {
     return verified
   }
 
-  /** @param snapshotId - Pinned snapshot, including disabled or uninstalled versions.
+  /** Inspect a verified snapshot without exposing its payload.
+   * @param snapshotId - Pinned snapshot, including disabled or uninstalled versions.
    * @param access - Inspection purpose. Approval requires an independently retained manifest SHA-256.
    * @returns Immutable metadata only. Neither decision grants execution or returns a payload path.
    */
-  async inspectSnapshot(snapshotId: string, access: Exclude<SnapshotAccess, { mode: 'execution' }>) {
+  async inspectSnapshot(snapshotId: string, access: Exclude<SnapshotAccess, { mode: 'execution' }>): Promise<
+    Readonly<ReturnType<typeof checkSnapshotAccess> & { extensionId: string; version: string; reviewDigest: string }>
+  > {
     const { manifest } = await this.#verify(snapshotId)
     if (!isInspectionMode(access.mode)) throw new ReleaseError('APPROVAL_REQUIRED')
     const evidence = checkSnapshotAccess(identity(manifest, this.#fingerprint), access, this.#log())

@@ -14,7 +14,7 @@
             name: '@deepseek-ai/dsh-gis-workbench-policy'
             config:
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              authoring: true
+              authoring: !!js process.env.GIS_AUTHORIZE_GEOAI_DEV === '1'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
             config:
@@ -54,10 +54,6 @@
               skillsRoot: !!js process.env.GIS_SKILLS_ROOT
               profileDirectory: !!js ctx.get('profileContext')?.dir
               allowlist: *ref_0
-          - id: gis-geoai-vision-guide
-            name: '@deepseek-ai/dsh-gis-geoai-lab/vision-guide'
-          - id: gis-geoai-tabular-ml
-            name: '@deepseek-ai/dsh-gis-geoai-lab/tabular-ml'
     - id: gis-asset-registry
       name: '@deepseek-ai/dsh-gis-asset-registry'
       disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
@@ -81,6 +77,34 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-dev-authoring
         modelSkillAllowlist: *ref_1
+        enabledPacks:
+          - gis-pack-foundation
+          - gis-pack-geoai-dev
+        packRevision: 5ad68a3b386898fb27252eb7e81bf52cd3057369d3b7f20d4c26b844c65959a9
+        deferredTools:
+          - geoai.plan_hardware
+          - geoai.run_python
+          - geoai.scaffold_tabular
+          - geoai.scaffold_vision
+        thematicActivation:
+          pluginConfigs:
+            gis-geoai-lab:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              inputBytes: 536870912
+              outputBytes: 16777216
+              stdoutBytes: 1048576
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+          hasSeparateAuthorization: !!js >-
+            (_agent, entry) => (process.env.GIS_AUTHORIZE_GEOAI_DEV === '1') &&
+            ["gis-geoai-lab","gis-geoai-tabular-ml","gis-geoai-vision-guide"].includes(entry.id)
+    - id: gis-bundle-manifest
+      name: '@deepseek-ai/dsh-gis-bundle-manifest'
+    - id: gis-job-management
+      name: '@deepseek-ai/dsh-gis-job-management'
+    - id: gis-agent-plugin-creation
+      name: '@deepseek-ai/dsh-gis-agent-plugin-creation'
+      disabled: !!js '!(process.env.GIS_AUTHORIZE_GEOAI_DEV === ''1'')'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
@@ -117,27 +141,7 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-coordinate
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-data-preview
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-data-workspace
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-delivery-export
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-ext-gdal-ogr
             binding: null
             requires: []
             optional: []
@@ -163,17 +167,7 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-io-convert
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-job-management
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-metadata-index
             binding: null
             requires: []
             optional: []
@@ -184,21 +178,6 @@
             optional: []
             readiness: unknown
           - id: gis-plugin-catalog
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-project-session
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-provenance-evidence
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-schema-clean
             binding: null
             requires: []
             optional: []

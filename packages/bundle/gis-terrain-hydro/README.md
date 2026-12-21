@@ -28,7 +28,7 @@ The workbench targets Linux. Read-only Sessions can use the read tools. Publishi
 
 Place skills in `skills/<name>/SKILL.md` under the Session workspace. Mark user-only skills with `disable-model-invocation: true` and `user-invocable: true`. [Bundle membership](bundle.json) lists the scoped GIS plugins and eligible skills.
 
-The bundled flood tool uses GRASS GIS 8.4.1. PySheds terrain flow and watershed plugins are optional and disabled in this assembly.
+Select terrain, hydrology and cartography tools with `gis_set_active_tools`. The flood tool uses GRASS GIS 8.4.1. Terrain flow and watershed tools require PySheds.
 
 ## Dev Note
 

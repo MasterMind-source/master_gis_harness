@@ -23,7 +23,7 @@ kind: package-bundle
 
 在工作区运行 `dsh --profile gis-3d-survey --no-open`。设置 `GIS_WORKSPACE_ROOT` 可选择其他部署根目录。
 
-在 CPU 上转换获批的静态网格。将 GIS_3D_DATASETS 和 GIS_3D_FRAMES 设为部署批准的 JSON 表。将 `GIS_3D_WEB_INPUTS` 设为获批 GLB 输入的 JSON 表，以启用网页查看器导出。
+通过 `gis_set_active_tools` 选择 3D 工具。设置 `GIS_3D_DATASETS`、`GIS_3D_FRAMES` 和 `GIS_3D_SURFACES` 为部署批准的 JSON 表，以使用 CPU 转换。将 `GIS_3D_WEB_INPUTS` 设为获批的 GLB 输入，以使用 Web 查看器导出。
 
 [组合清单](bundle.json)列出所选能力和技能。输入 `/skill-gis-environment-diagnosis` 可诊断环境。
 

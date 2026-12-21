@@ -158,32 +158,6 @@
               maxPairs: 100000
               maxCandidates: 10000
               maxOutputRows: 1000
-          - id: gis-map-production
-            name: '@deepseek-ai/dsh-gis-map-production'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
-              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
-              maxFileBytes: 16777216
-              maxZones: 16
-              maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
-          - id: gis-map-compliance
-            name: '@deepseek-ai/dsh-gis-map-compliance'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
-              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
-              maxFileBytes: 16777216
-              maxZones: 16
-              maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
           - id: gis-delivery-export
             name: '@deepseek-ai/dsh-gis-delivery-export'
             config:
@@ -216,6 +190,67 @@
               maxHashBytes: 16777216
               hashChunkBytes: 65536
               maxDepth: 16
+          - id: gis-ext-gdal-ogr
+            name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+              maxFeatures: 1000
+          - id: gis-raster-io
+            name: '@deepseek-ai/dsh-gis-raster-io'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              memoryBytes: 1073741824
+              memoryTierGiB: 1
+              timeoutMs: 120000
+          - id: gis-raster-grid
+            name: '@deepseek-ai/dsh-gis-raster-grid'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              memoryBytes: 1073741824
+              memoryTierGiB: 1
+              timeoutMs: 120000
+              maxBands: 8
+              maxTempBytes: 268435456
+              warpMemoryBytes: 16777216
+              gridTolerancePixels: 1.e-9
+          - id: gis-ext-qgis-processing
+            name: '@deepseek-ai/dsh-gis-ext-qgis-processing'
+            disabled: !!js '!process.env.GIS_QGIS_PROCESSING_SHA256'
+            config:
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              executable: /usr/bin/qgis_process
+              executableSha256: !!js process.env.GIS_QGIS_PROCESSING_SHA256
+              backendVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              assetRegistryRoot: !!js process.env.GIS_ASSET_ROOT
+          - id: gis-io-convert
+            name: '@deepseek-ai/dsh-gis-io-convert'
+            disabled: !!js '!process.env.GIS_IO_RUNTIME_MANIFEST'
+            config:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              runtimeManifest: !!js process.env.GIS_IO_RUNTIME_MANIFEST
+              maxFileBytes: 268435456
+              maxBatchBytes: 536870912
+              maxFeatures: 1000
+              maxCells: 64000000
+              maxOutputBytes: 268435456
+              timeoutMs: 120000
     - id: gis-asset-registry
       name: '@deepseek-ai/dsh-gis-asset-registry'
       disabled: !!js '!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT'
@@ -259,11 +294,15 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-core
         modelSkillAllowlist: *ref_1
+    - id: gis-bundle-manifest
+      name: '@deepseek-ai/dsh-gis-bundle-manifest'
+    - id: gis-job-management
+      name: '@deepseek-ai/dsh-gis-job-management'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
         schemaVersion: 1
-        revision: 4ac69663902f8a2e4f6281795927db3d846762bfcb4e94d5e3538c5ff8aece52
+        revision: 43994a40864592792dd9ff36c7b2808596bea248a5b536b81cc307c7d20ddf06
         entries:
           - id: gis-agent-context
             binding: null
@@ -271,6 +310,11 @@
             optional: []
             readiness: unknown
           - id: gis-agent-planning
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-agent-plugin-creation
             binding: null
             requires: []
             optional: []
@@ -315,7 +359,7 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-ext-postgis
+          - id: gis-ext-qgis-processing
             binding: null
             requires: []
             optional: []
@@ -331,46 +375,6 @@
             optional: []
             readiness: unknown
           - id: gis-job-management
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-assets
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-atlas
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-compliance
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-labeling
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-layout
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-production
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-statistics
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-styling
             binding: null
             requires: []
             optional: []
@@ -400,12 +404,28 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-schema-clean
+          - id: gis-qgis-layout-bridge
+            binding: null
+            requires:
+              - gis-qgis-studio
+            optional: []
+            readiness: unknown
+          - id: gis-qgis-studio
             binding: null
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-spatial-db
+          - id: gis-raster-grid
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-raster-io
+            binding: null
+            requires: []
+            optional: []
+            readiness: unknown
+          - id: gis-schema-clean
             binding: null
             requires: []
             optional: []
@@ -435,3 +455,11 @@
             requires: []
             optional: []
             readiness: unknown
+    - id: qgis-core-hosts
+      name: cordis:group
+      group: true
+      config:
+        - id: gis-qgis-studio
+          name: '@deepseek-ai/dsh-gis-qgis-studio'
+        - id: gis-qgis-layout-bridge
+          name: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'

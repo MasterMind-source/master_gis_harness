@@ -5,19 +5,24 @@
   "name": "GIS developer authoring",
   "version": "1.0.0",
   "includes_plugins": [
-    "gis-workbench-policy",
-    "gis-geoai-vision-guide",
-    "gis-geoai-tabular-ml",
-    "gis-data-preview",
     "gis-plugin-catalog",
-    "gis-agent-context",
-    "gis-agent-tool-discovery",
-    "gis-plugin-activation",
     "gis-asset-registry",
     "gis-hardware-advisor",
-    "gis-workflow-dag"
+    "gis-workflow-dag",
+    "gis-agent-context",
+    "gis-agent-tool-discovery",
+    "gis-agent-planning",
+    "gis-bundle-manifest",
+    "gis-job-management",
+    "gis-agent-plugin-creation",
+    "gis-data-preview",
+    "gis-plugin-activation"
   ],
-  "optional_plugins": [],
+  "optional_plugins": [
+    "gis-geoai-lab",
+    "gis-geoai-tabular-ml",
+    "gis-geoai-vision-guide"
+  ],
   "includes_skills": [
     "skill-dsh-native-gis-tool",
     "skill-agent-skill-authoring",

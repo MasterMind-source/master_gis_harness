@@ -25,7 +25,11 @@ kind: package-reference
 
 首次模型请求前，桥接器记录当前配置、整合包、分层工具、可调用技能与已授权文件。默认检查工作区根目录及 `assets/`、`inputs/` 下的直接文件。预览服务按可得信息提供首层几何类型、坐标参考系、栅格波段数和范围。缺失字段表示未知。部署方可按会话提供候选、观测和授权。
 
-修订号覆盖文件版本、可见元数据、启用包、准入工具声明和技能。变化后替换模型可见的旧桥接消息，日志保留原始事件。授权失败时返回不含路径的拒绝提示。整合包声明专题工具后，`gis_set_active_tools` 接受希望激活的完整延迟工具名称列表，传入空列表即可撤销。
+修订号覆盖文件版本、可见元数据、启用包、准入工具声明和技能。变化后替换模型可见的旧桥接消息，日志保留原始事件。授权失败时返回不含路径的拒绝提示。
+
+整合包声明专题工具后，`gis_set_active_tools` 接受希望激活的完整延迟工具名称列表。桥接器为发起请求的 Agent 按需加载获准的库模块，并从下一步开始提供工具。传入空列表会触发 `gis/revoke-thematic-tools` 事件，立即拒绝新调用，并等待已开始的调用结束。
+
+宿主可通过 `thematicActivation.pluginConfigs` 按目录 ID 提供配置，并通过 `thematicActivation.resolvePlugin` 解析已获准的模块导出。默认由 Profile 加载器解析导出。标记为需要独立开发授权的条目必须得到 `thematicActivation.hasSeparateAuthorization` 的明确授权。更新实时权限后，宿主可以等待受影响 Agent 的 `gis/revoke-thematic-tools` 事件处理完成，以撤销选择并释放挂载。
 
 将 `GIS_DOCTOR_SNAPSHOT` 设为该 Profile 原子发布的 `gis-doctor --json` 报告的绝对路径。桥接使用报告的修改时间及所配置的 TTL，默认 60 秒。能力发现不返回过期的就绪值。MCP 工具必须同时通过 Profile 白名单检查并处于注册状态。技能可见性遵循工作台模型白名单与原生技能调用策略。
 

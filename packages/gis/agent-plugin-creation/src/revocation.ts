@@ -75,7 +75,10 @@ export class RevocationStore extends RevocationReader {
    * @param authority - Operator's private revocation key.
    * @returns New checkpoint and signed-record receipt.
    */
-  revoke(target: Revocation, authority: KeyObject) {
+  revoke(target: Revocation, authority: KeyObject): {
+    checkpoint: RevocationCheckpoint
+    receipt: ReturnType<typeof receipt<{ target: Revocation; checkpoint: RevocationCheckpoint }>>
+  } {
     const parsed = targetSchema.safeParse(target)
     if (!parsed.success || fingerprint(authority, 'private') !== this.checkpoint.authority)
       throw new ReleaseError('REVOCATION_INVALID')

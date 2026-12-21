@@ -27,6 +27,8 @@ kind: package-bundle
 
 [组合清单](bundle.json)列出所选能力和技能。输入 `/skill-gis-environment-diagnosis` 可诊断环境。
 
+通过 `gis_set_active_tools` 选择光谱和专题工具。使用 `GIS_RS_THEMATIC_INPUTS` 配置获批的专题输入，以目录中的插件 ID 为 JSON 对象键。
+
 <a id="dev-note"></a>
 ## 开发备注
 

@@ -8,9 +8,19 @@
 
 20 个均衡离线 `.dspack` 归档覆盖全部 118 个本地插件，每个插件恰好由一个包拥有。基础包提供公共工作区、工作流和运行时服务。领域包与扩展包拥有各自的插件。场景包、全工作台包和制图兼容别名直接引用这些所有者。另有五个传统包，供相应发行配置使用。
 
-专业制图选择 `gis-pack-cartography-pro`。如需 QGIS Studio、Processing 和显式启用的 Desktop MCP 连接器，再添加 `gis-pack-qgis`。GeoAI 开发需直接选择并单独授权 `gis-pack-geoai-dev`。全工作台组合排除此开发扩展。两个延后开放的云连接器没有离线执行路径。参见[业务包编译器](../../packages/gis/bundle-manifest/README.zh.md#business-profile-compiler)。
+专业制图选择 `gis-pack-cartography-pro`。如需 QGIS Studio、Processing 和显式启用的 Desktop MCP 连接器，再添加 `gis-pack-qgis`。两个延后开放的云连接器没有离线执行路径。参见[业务包编译器](../../packages/gis/bundle-manifest/README.zh.md#business-profile-compiler)。
 
 为启动器提供签名索引、对应归档和独立受信的 Ed25519 公钥。启动器组合实例前验证索引签名并核对 SHA-256 摘要。配置所需本地引擎或 OCI 镜像，再通过宿主诊断检查所选配置。包验证确认发行内容的完整性。运行中的 Session 仍会检查工具与文件授权。参见[启动器配置](../../packages/gis/launcher-core/README.zh.md#host-policy)。
+
+<a id="activate-domain-tools"></a>
+
+## 激活领域工具
+
+GIS 目录包含 30 个核心条目和 88 个按需库条目。默认 `gis-core` 配置启动时，88 个库插件均未挂载。[`lib/index.json`](../../lib/index.json) 是按需条目、归属业务包和随附库资产的唯一官方索引。
+
+选择声明了所需领域能力的配置或业务包。智能体可将规范工具名传给 `gis_set_active_tools`，替换当前工具选集。工作台为该智能体挂载符合授权的插件，在下一次模型调用时开放所选工具。清空选集会立即阻止这些工具的新调用。工作台等待已获准执行的调用结束，再卸载相应插件。
+
+如需 GeoAI 或编写扩展，直接选择 `gis-pack-geoai-dev` 并授予独立开发权限。全工作台组合排除开发服务。源码配置 `gis-dev-authoring` 需要 `GIS_AUTHORIZE_GEOAI_DEV=1`。每次执行 GeoAI Python 还需要单独审查。
 
 ## 执行并交付成果
 

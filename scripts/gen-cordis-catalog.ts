@@ -362,6 +362,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   Execution: 'gis.md',
   ExecutionContext: 'gis.md',
   FrameKey: 'gis.md',
+  GisAgentMount: 'gis.md',
+  GisAgentMountOptions: 'gis.md',
   GisPluginCatalog: 'gis.md',
   IndexedIdentity: 'gis.md',
   LeaseKey: 'gis.md',

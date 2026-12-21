@@ -22,6 +22,8 @@ GIS developer authoring profile composition.
 
 The profile exposes six skills for developing and reviewing GIS tools, skills, manifests, resource packs, MCP integrations, and routes. Environment diagnosis is available through user invocation.
 
+Set `GIS_AUTHORIZE_GEOAI_DEV=1` in the trusted launch environment to grant developer authoring and GeoAI tool selection. GeoAI Python execution still requires an independent review for the specific invocation.
+
 ## Dev Note
 
 None.

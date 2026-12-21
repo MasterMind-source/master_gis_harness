@@ -9,14 +9,14 @@
   en: d3cd99c72c54b99c
   zh: 8780f81c74a16c89
 /master-gis-harness/1-core-capabilities/1-1-spatial-agent-loop-planning-and-self-extension:
-  en: 50c87d0e5e32b781
-  zh: 51bb81189e9d48a2
+  en: 2e61275669b3e2d9
+  zh: c727546146f1aaba
 /master-gis-harness/1-core-capabilities/1-2-broad-spatial-formats-domain-operators-and-cartography:
   en: 23a6394e6a668284
   zh: 703d8428e6b132b6
 /master-gis-harness/1-core-capabilities/1-3-visual-node-workflows-multi-dimensional-batching-and-reproducible-delivery:
-  en: 67a233bad81391ed
-  zh: 1aa32d1097f8f1cd
+  en: 3687e0760d65e6b5
+  zh: ba73280d6287344f
 /master-gis-harness/1-core-capabilities/1-4-hardware-adaptive-geoai-training-and-offline-evaluation:
   en: b22660ef7d3875f6
   zh: 69ffbdbbe4b4b78b
@@ -27,8 +27,8 @@
   en: 955c14c1d3b65519
   zh: c48945195b498777
 /master-gis-harness/2-architecture-catalog-and-offline-packs/plugin-catalog:
-  en: 418d270fa25b9e6d
-  zh: d0ab31db7a65d7e3
+  en: 59a51dbf1831094b
+  zh: a952d8007cc0c5dc
 /master-gis-harness/2-architecture-catalog-and-offline-packs/offline-packs:
   en: 2aa4c6d0f6eb1e7d
   zh: 95026268a2324217
@@ -42,8 +42,8 @@
   en: 9a25b531d3b84ef9
   zh: c21464d0b51164a9
 /master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
-  en: 9ec1fa1e3d5c786c
-  zh: d0210e1cff56b7e2
+  en: 286ed200cd65c4de
+  zh: 0104572b6d92d5b7
 /master-gis-harness/4-representative-live-showcase:
   en: fa9c996596e84275
   zh: 07fb9678b8cba2c3

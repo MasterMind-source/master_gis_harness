@@ -1,7 +1,9 @@
-/** Offline acceptance of the Wave 2 ownership partition and launcher policy. */
+/** Offline acceptance of GIS pack ownership and profile activation. */
 import assert from 'node:assert/strict'
+import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { compileProfiles, launcherPatch } from '../compile.mjs'
+import { fileURLToPath } from 'node:url'
+import { compileLibraryIndex, compileProfiles, launcherPatch } from '../compile.mjs'
 import { compilePacks, compose } from '../packs.mjs'
 import source from '../profiles.json' with { type: 'json' }
 import catalog from '../../plugin-catalog/src/catalog.generated.ts'
@@ -16,6 +18,9 @@ const rs = 'gis-pack-remote-sensing'
 const pro = 'gis-pack-cartography-pro'
 const alias = 'gis-pack-cartography'
 const qgis = 'gis-pack-qgis'
+const profiles = compileProfiles()
+const entries = new Map(catalog.entries.map(entry => [entry.id, entry]))
+const bridgeFor = (patch) => patch.flatMap(row => row.insert ?? [row]).find(row => row.id === 'gis-context-bridge').config
 
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
@@ -29,13 +34,94 @@ test('local packs partition the catalog and exclude remote providers', () => {
   assert.throws(() => compilePacks([]), /remote/u)
 })
 
+test('the default composition declares all core entries and its runtime closure contains no library or developer packages', () => {
+  const core = profiles['gis-core']
+  const hosts = core.patch.flatMap(row => row.insert ?? [])
+  const expected = catalog.entries.filter(entry => entry.source === 'core').map(entry => entry.id)
+  const inventory = hosts.find(row => row.id === 'gis-plugin-activation').config.entries.map(entry => entry.id)
+  assert.equal(expected.length, 30)
+  assert.deepEqual(inventory, expected)
+  const authoring = 'gis-agent-plugin-creation'
+  assert.deepEqual(core.bundle.includes_plugins.toSorted(), expected.filter(id => id !== authoring))
+  assert.deepEqual(core.bundle.optional_plugins, [])
+  assert.equal(bridgeFor(core.patch).deferredTools, undefined)
+
+  const root = fileURLToPath(new URL('../../../../', import.meta.url))
+  const manifests = new Map(globSync('packages/*/*/package.json', { cwd: root }).map(path => {
+    const manifest = JSON.parse(readFileSync(new URL('../../../../' + path, import.meta.url), 'utf8'))
+    return [manifest.name, manifest]
+  }))
+  const pending = new Set(Object.keys(core.dependencies))
+  for (const name of pending) {
+    const manifest = manifests.get(name)
+    if (!manifest) continue
+    Object.keys(manifest.dependencies ?? {}).forEach(dep => pending.add(dep))
+    Object.keys(manifest.peerDependencies ?? {}).filter(dep => !manifest.peerDependenciesMeta?.[dep]?.optional)
+      .forEach(dep => pending.add(dep))
+  }
+  const forbidden = catalog.entries.filter(entry => entry.source === 'lib' || entry.requiresSeparateAuthorization)
+  assert.deepEqual(forbidden.filter(entry => pending.has(entry.packageName)), [])
+})
+
+test('the library index preserves canonical module exports, contracts and exclusive pack tiers', async () => {
+  const { domains } = await compileLibraryIndex()
+  const deferred = new Set(rows.flatMap(row => row.deferred ?? []))
+  assert.equal(domains.length, 88)
+  assert.deepEqual(domains.filter(row => row.deferred).map(row => row.id).sort(), [...deferred].sort())
+  assert.equal(domains.flatMap(row => row.contracts).length, 67)
+  for (const domain of domains) {
+    const entry = entries.get(domain.id)
+    assert.equal(entry.source, 'lib')
+    assert.equal(domain.moduleSpecifier, extensionModules[domain.id]?.specifier ?? entry.packageName)
+    assert.equal(domain.requiresIsolatedMount, entry.requiresIsolatedMount === true)
+    assert.equal(domain.requiresSeparateAuthorization, domain.packId === dev)
+    assert.ok((domain.deferred ? packs[domain.packId].deferred : packs[domain.packId].plugins).includes(domain.id))
+    assert.deepEqual(domain.tools, entry.tools)
+    assert.ok(domain.contracts.every(contract => domain.tools.includes(contract.toolName)))
+  }
+})
+
+test('each business profile lists thematic tools and dependencies without any eager library registration', () => {
+  for (const [id, profile] of Object.entries(profiles).filter(([id]) => id !== 'gis-core')) {
+    const bridge = bridgeFor(profile.patch)
+    const activeRows = profile.patch.flatMap(row => row.insert ?? [])
+    const mapped = activeRows.find(row => row.id === 'gis-plugin-activation').config.entries
+    const statics = [...activeRows, ...profile.preset.plugins]
+    const thematicIds = profile.bundle.optional_plugins
+    assert.ok(thematicIds.length > 0)
+    assert.deepEqual(bridge.deferredTools, thematicIds.flatMap(id => entries.get(id).tools).sort())
+    const staticIds = new Set(statics.map(row => row.id))
+    assert.ok(statics.every(row => entries.get(row.id)?.source !== 'lib'))
+    for (const plugin of thematicIds) {
+      assert.ok(!staticIds.has(plugin))
+      assert.equal(profile.dependencies[entries.get(plugin).packageName], 'workspace:*')
+      assert.ok(mapped.some(row => row.id === plugin))
+    }
+    assert.equal(Boolean(bridge.thematicActivation.hasSeparateAuthorization), id === 'gis-dev-authoring')
+    assert.equal(staticIds.has('gis-agent-plugin-creation'), id === 'gis-dev-authoring')
+  }
+  const devProfile = profiles['gis-dev-authoring']
+  const authorization = bridgeFor(devProfile.patch).thematicActivation.hasSeparateAuthorization.expression
+  const grant = env => Function('process', 'return ' + authorization)({ env })
+  assert.equal(grant({})(null, { id: 'gis-geoai-lab' }), false)
+  assert.equal(grant({ GIS_AUTHORIZE_GEOAI_DEV: '1' })(null, { id: 'gis-geoai-lab' }), true)
+  assert.equal(grant({ GIS_AUTHORIZE_GEOAI_DEV: '1' })(null, { id: 'gis-map-production' }), false)
+  const mapping = devProfile.patch.flatMap(row => row.insert ?? [])
+    .find(row => row.id === 'gis-plugin-activation').config.entries
+  assert.deepEqual(mapping.find(row => row.id === 'gis-geoai-vision-guide').requires, ['gis-hardware-advisor'])
+})
+
 test('raster budgets reach the terrain profile and both launcher platforms', () => {
   const selection = compose(packs, ['gis-pack-terrain-hydro'])
-  const profile = compileProfiles()['gis-terrain-hydro'].preset.plugins
-  const launcherProfiles = ['linux', 'win32'].map(platform => launcherPatch(selection, {}, platform)
-    .find(row => row.id === 'preset-gis-core').config.plugins)
-  for (const plugins of [profile, ...launcherProfiles]) {
-    const configs = new Map(plugins.map(({ id, config }) => [id, config]))
+  const profile = profiles['gis-terrain-hydro']
+  const launcherProfiles = ['linux', 'win32'].map(platform => launcherPatch(selection, {}, platform))
+  const configurations = [
+    [profile.preset.plugins, bridgeFor(profile.patch)],
+    ...launcherProfiles.map(patch => [patch.find(row => row.id === 'preset-gis-core').config.plugins, bridgeFor(patch)]),
+  ]
+  for (const [plugins, bridge] of configurations) {
+    const configs = new Map([...plugins.map(({ id, config }) => [id, config]),
+      ...Object.entries(bridge.thematicActivation.pluginConfigs)])
     const inspection = configs.get('gis-raster-io')
     const statistics = configs.get('gis-raster-statistics')
     const surface = configs.get('gis-terrain-surface-model')
@@ -64,16 +150,17 @@ test('GeoAI planning tools and on-demand guides have bounded profile and pack ad
   assert.deepEqual(bundledSkills.filter(planned).sort(), expected)
   assert.deepEqual(patch.find(row => row.id === 'gis-context-bridge').config.modelSkillAllowlist, modelSkills)
   assert.equal(modelSkills.length, 10)
-  const profiles = Object.values(compileProfiles())
-  assert.ok(profiles.every(row => row.packProfile.modelSkills.length <= 10))
-  assert.deepEqual([...new Set(profiles.flatMap(row => row.packProfile.modelSkills).filter(planned))].sort(), expected)
+  const legacy = Object.values(profiles)
+  assert.ok(legacy.every(row => row.packProfile.modelSkills.length <= 10))
+  assert.deepEqual([...new Set(legacy.flatMap(row => row.packProfile.modelSkills).filter(planned))].sort(), expected)
+  const bridge = bridgeFor(patch)
   for (const { id } of geoai) {
     assert.ok(packs[dev].plugins.includes(id))
     assert.ok(developer.plugins.includes(id))
     assert.equal(compose(packs, [all]).plugins.includes(id), false)
-    const row = preset.plugins.find(row => row.id === id)
-    assert.equal(row.disabled, undefined)
-    assert.ok(row.name.endsWith(extensionModules[id].file))
+    assert.ok(!preset.plugins.some(row => row.id === id))
+    assert.ok(entries.get(id).tools.every(tool => bridge.deferredTools.includes(tool)))
+    assert.ok(bridge.thematicActivation.resolvePlugin.expression.includes(extensionModules[id].file))
   }
   assert.deepEqual(developer.tools.filter(name => name.startsWith('geoai.')).sort(),
     ['geoai.plan_hardware', 'geoai.run_python', 'geoai.scaffold_tabular', 'geoai.scaffold_vision'])
@@ -110,7 +197,9 @@ test('flagship and every micro-preset exclude free execution and development gra
     const selected = compose(packs, [id], true)
     assert.equal(selected.freeCodeExecution, false)
     assert.equal(selected.enabledPacks.includes(dev), false)
-    assert.doesNotMatch(JSON.stringify(launcherPatch(selected)), /geoai-lab|agent-plugin-creation|authoring":true|run_code|tool-shell/u)
+    const patch = launcherPatch(selected)
+    assert.doesNotMatch(JSON.stringify(patch.filter(row => row.id !== 'gis-plugin-activation')),
+      /geoai-lab|agent-plugin-creation|authoring":true|run_code|tool-shell|hasSeparateAuthorization/u)
   }
   const selection = compose(packs, [all])
   const entitled = rows.filter(row => row.plugins && !row.requiresSeparateAuthorization)
@@ -132,7 +221,8 @@ test('flagship and every micro-preset exclude free execution and development gra
   const explicit = compose(packs, [dev], true)
   assert.ok(explicit.tools.includes('geoai.run_python'))
   const preset = launcherPatch(explicit).find(row => row.id === 'preset-gis-core')
-  assert.equal(preset.config.plugins.find(row => row.id === 'gis-geoai-lab').disabled, true)
+  assert.ok(!preset.config.plugins.some(row => row.id === 'gis-geoai-lab'))
+  assert.ok(bridgeFor(launcherPatch(explicit)).deferredTools.includes('geoai.run_python'))
   const developerHosts = launcherPatch(explicit).flatMap(row => row.insert ?? [])
   assert.ok(developerHosts.some(row => row.id === 'gis-agent-plugin-creation'))
   assert.ok(!preset.config.plugins.some(row => row.id === 'gis-agent-plugin-creation'))
@@ -151,9 +241,10 @@ test('selections are order independent and remote sensing defers only the 15 the
   assert.ok(mixed.tools.includes('raster.classification.agreement'))
   assert.ok(mixed.deferredTools.every(name => !mixed.tools.includes(name)))
   const patch = launcherPatch(mixed)
-  assert.deepEqual(patch.find(row => row.id === 'gis-context-bridge').config.deferredTools, mixed.deferredTools)
+  assert.deepEqual(bridgeFor(patch).deferredTools,
+    [...mixed.plugins.filter(id => entries.get(id).source === 'lib').flatMap(id => entries.get(id).tools), ...mixed.deferredTools].sort())
   assert.ok(patch.find(row => row.id === 'preset-gis-core').config.plugins
-    .filter(row => mixed.deferred.includes(row.id)).every(row => row.disabled === true))
+    .every(row => entries.get(row.id)?.source !== 'lib'))
 })
 
 void test('compatibility resolves directly to the same flat cartography suite', () => {
@@ -172,44 +263,48 @@ void test('pack selection enables reviewed cartography configs and keeps QGIS co
   const choice = compose(packs, [pro])
   const map = launcherPatch(choice)
   const tools = map.find(row => row.id === 'preset-gis-core').config.plugins
+  const configs = bridgeFor(map).thematicActivation.pluginConfigs
   for (const plugin of packs[pro].plugins) {
-    const row = tools.find(row => row.id === plugin)
-    assert.equal(row.disabled, undefined)
-    assert.ok(row.config)
+    assert.ok(!tools.some(row => row.id === plugin))
+    assert.ok(configs[plugin])
   }
-  assert.equal(tools.find(row => row.id === 'gis-map-production').config.cartography, true)
-  assert.equal(compileProfiles()['gis-core'].preset.plugins.find(row => row.id === 'gis-map-production').config.cartography, undefined)
-  assert.doesNotMatch(JSON.stringify(map), /gis-qgis-studio|gis-ext-qgis-processing|mcp-qgis-desktop/u)
+  assert.equal(configs['gis-map-production'].cartography, true)
+  assert.ok(!profiles['gis-core'].preset.plugins.some(row => row.id === 'gis-map-production'))
+  assert.doesNotMatch(JSON.stringify(map), /mcp-qgis-desktop/u)
   const selected = compose(packs, [qgis])
   assert.deepEqual(selected.mcpConnectors, ['mcp-qgis-desktop'])
   assert.deepEqual(packs[qgis].plugins.toSorted(), ['gis-ext-qgis-processing', 'gis-qgis-layout-bridge', 'gis-qgis-studio'])
   assert.ok(compose(packs, [all]).enabledPacks.includes(qgis))
   const patch = launcherPatch(selected)
-  const hosts = patch.flatMap(row => row.insert ?? [])
+  const hosts = patch.find(row => row.id === 'qgis-core-hosts').config
   assert.match(hosts.find(row => row.id === 'gis-qgis-studio').name, /qgis-studio\/lib\/index\.js$/u)
   assert.match(hosts.find(row => row.id === 'gis-qgis-layout-bridge').name, /qgis-studio\/lib\/layout-bridge\.js$/u)
   const bridge = patch.find(row => row.id === 'gis-plugin-activation').config.entries.find(row => row.id === 'gis-qgis-layout-bridge')
   assert.deepEqual(bridge.requires, ['gis-qgis-studio'])
   const processing = rows => rows.find(row => row.id === 'preset-gis-core').config.plugins.find(row => row.id === 'gis-ext-qgis-processing')
-  assert.equal(processing(patch).disabled, true)
+  assert.match(processing(patch).disabled.expression, /GIS_QGIS_PROCESSING_SHA256/u)
   assert.equal(processing(launcherPatch(selected, { 'gis-ext-qgis-processing': {} })).disabled, undefined)
   assert.doesNotMatch(JSON.stringify(patch), /gis-map-production|mcp-qgis-desktop/u)
 })
 
 void test('Windows launcher budgets apply only to built-in settings and leave Linux profile limits intact', () => {
   const selection = compose(packs, [pro, 'gis-pack-vector-data'])
-  const rowsFor = (platform, configs) => launcherPatch(selection, configs, platform)
-    .find(row => row.id === 'preset-gis-core').config.plugins
-  const windows = rowsFor('win32')
+  const configsFor = (platform, configs) => {
+    const patch = launcherPatch(selection, configs, platform)
+    return Object.fromEntries([
+      ...patch.find(row => row.id === 'preset-gis-core').config.plugins.map(({ id, config }) => [id, config]),
+      ...Object.entries(bridgeFor(patch).thematicActivation.pluginConfigs),
+    ])
+  }
+  const windows = configsFor('win32')
   for (const [id, key] of [['gis-map-production', 'memoryBytes'], ['gis-vector-geometry', 'maxMemoryBytes']]) {
-    const config = windows.find(row => row.id === id).config
+    const config = windows[id]
     assert.equal(config[key], 2 ** 31)
     assert.equal(config.timeoutMs, 60_000)
-    const linux = rowsFor('linux').find(row => row.id === id).config
+    const linux = configsFor('linux')[id]
     assert.equal(linux[key], source.rows[id].config[key])
     assert.equal(linux.timeoutMs, source.rows[id].config.timeoutMs)
     const overrides = { [id]: { ...linux, timeoutMs: 20_000 } }
-    assert.deepEqual(rowsFor('win32', overrides).find(row => row.id === id).config,
-      rowsFor('linux', overrides).find(row => row.id === id).config)
+    assert.deepEqual(configsFor('win32', overrides)[id], configsFor('linux', overrides)[id])
   }
 })

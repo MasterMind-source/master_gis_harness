@@ -38,7 +38,12 @@ async function fixture(native = false) {
     await ctx.fiber.dispose()
     await rm(workspaceRoot, { recursive: true, force: true })
   })
-  const helper = join(workspaceRoot, 'helper')
+  const helper = join(workspaceRoot, 'bin', 'helper')
+  const html = join(workspaceRoot, 'share', 'xpra', 'www')
+  await mkdir(dirname(helper))
+  await mkdir(join(html, 'js'), { recursive: true })
+  await writeFile(join(html, 'index.html'), '<title>Xpra fixture</title>')
+  await writeFile(join(html, 'js', 'Client.js'), '// Xpra fixture')
   await copyFile(join(import.meta.dirname, 'stream-helper.py'), helper)
   await chmod(helper, 0o700)
   const cwd = join(workspaceRoot, 'maps')
@@ -166,6 +171,21 @@ it('bounds the version check and rejects executables that do not identify as Xpr
   const hung = await plugin.probeModeA({ helpers: { xpra: helper } })
   expect(performance.now() - start).toBeLessThan(4000)
   expect(hung).toEqual(wrong)
+})
+
+it('reports Mode B fallback when Xpra identifies itself but its HTML5 client is unavailable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-no-html-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const xpra = join(root, 'bin', 'xpra')
+  const html = join(root, 'share', 'xpra', 'www')
+  await mkdir(dirname(xpra))
+  await mkdir(html, { recursive: true })
+  await writeFile(xpra, '#!/bin/sh\nprintf "xpra v6.3.1\\n"\n', { mode: 0o700 })
+  await writeFile(join(html, 'index.html'), '<title>Xpra fixture</title>')
+  const status = await plugin.probeModeA({ helpers: { xpra, Xvfb: python, qgis: python } })
+  expect(status).toMatchObject({ available: false, fallbackMode: 'mode-b', missingHelpers: [],
+    reason: { code: 'XPRA_HTML5_UNAVAILABLE' } })
+  expect(JSON.stringify(status)).not.toContain(root)
 })
 
 it('rejects alternate desktop backends at the config boundary', async () => {

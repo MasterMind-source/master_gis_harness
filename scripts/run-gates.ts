@@ -852,6 +852,22 @@ function docSyncLeafGates(options: {
     pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
     pnpmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
     pnpmScript('config-catalog', 'verify-config-catalog', { label: 'config catalog' }),
+    {
+      id: 'gis-catalog',
+      label: 'GIS catalog freshness',
+      displayCommand: 'python3 -B packages/gis/plugin-catalog/scripts/generate-catalog.py --check',
+      command: 'python3',
+      args: ['-B', 'packages/gis/plugin-catalog/scripts/generate-catalog.py', '--check'],
+    },
+    pnpmExec('gis-profile-metadata', ['node', 'packages/gis/bundle-manifest/compile.mjs', '--check'], {
+      label: 'GIS profile and library index freshness',
+      needs: ['gis-catalog'],
+    }),
+    pnpmExec('gis-library', ['node', '--test', '--test-concurrency=1',
+      'scripts/verify-gis-library.test.mjs', 'packages/gis/bundle-manifest/tests/packs.test.mjs'], {
+      label: 'GIS library integrity, default zero-load and unique pack ownership',
+      needs: ['gis-profile-metadata'],
+    }),
     // Retired plugin-packages (verify-plugin-packages). Its sole output was references/packages.md
     // inside the removed cordis-composition-reference skill. GIS uses the config and tool catalogs.
     pnpmScript('dependency-catalog', 'verify-dependency-catalog', { label: 'npm dependency catalog', quick: true }),

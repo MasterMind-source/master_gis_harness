@@ -340,10 +340,13 @@ export class GisDataPreview extends TypertRemoteService {
       if (!agent || agent.id !== sessionId || agent.session?.id !== sessionId || !agent.ctx
         || agent.session !== this.ctx.get('sessions')?.get(sessionId)
         || agent.session.header.cwd !== workspaceRoot) return
-      const presets = this.ctx.get('agentPresets') as {
-        serviceFor?(agent: ViewerAgent, name: 'gisViewerDelivery'): ViewerDelivery | undefined
-      } | undefined
-      const delivery = presets?.serviceFor?.(agent, 'gisViewerDelivery')
+      const lookup = (key: 'gisPluginActivation' | 'agentPresets') => {
+        const provider = this.ctx.get(key) as {
+          serviceFor?(agent: ViewerAgent, name: 'gisViewerDelivery'): ViewerDelivery | undefined
+        } | undefined
+        return provider?.serviceFor?.(agent, 'gisViewerDelivery')
+      }
+      const delivery = lookup('gisPluginActivation') ?? lookup('agentPresets')
       if (typeof delivery?.deliver === 'function') return { agent, delivery }
     }
     const grant = resolveGrant()
@@ -351,7 +354,7 @@ export class GisDataPreview extends TypertRemoteService {
     const result = await grant.delivery.deliver(sessionId, workspaceRoot, artifactRef, expectedSha256, signal)
     if (!result.ok) return result
     if (signal.aborted) return { ok: false, code: 'CANCELLED' }
-    // Do not return bytes after a Session closes or switches presets during the read.
+    // Do not return bytes after revocation, Session closure or a preset switch during the read.
     const live = resolveGrant()
     return live?.agent === grant.agent && live.delivery === grant.delivery
       ? result : { ok: false, code: 'SESSION_DENIED' }

@@ -4,24 +4,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runProfile } from '../../../../apps/cli/lib/profile-boot.js'
-import { loadLayeredEnv } from '../../../boot/app-boot/lib/index.js'
 import { SessionId } from '../../../core/session/lib/index.js'
 import { projectToolSchema } from '../../../core/tools/lib/index.js'
+import { createLaunchEnvironmentSnapshot } from '../../../util/launch-environment/lib/index.js'
 import { toolSchemaSha256 } from '../../agent-tool-discovery/lib/index.js'
 import { planningToolSchemaSha256 } from '../lib/index.js'
 import catalog from '../../plugin-catalog/lib/types/catalog.generated.js'
-import manifest from '../../bundle-manifest/profiles.json' with { type: 'json' }
+import core from '../../../bundle/gis-core/bundle.json' with { type: 'json' }
+import terrainHydro from '../../../bundle/gis-terrain-hydro/bundle.json' with { type: 'json' }
 
-function expectedTools(profile, assets) {
-  const plugins = new Set([...manifest.profiles[profile].tools, ...Object.keys(manifest.hosts)])
+function expectedTools(bundle, assets) {
+  const plugins = new Set(bundle.includes_plugins)
   if (!assets) plugins.delete('gis-asset-registry')
-  const gis = catalog.entries.filter(entry => plugins.has(entry.id)).flatMap(entry => {
-    if (entry.id !== 'gis-map-production') return entry.tools
-    assert.ok(entry.tools.includes('map.produce_cartography'))
-    return manifest.rows[entry.id].config.cartography
-      ? entry.tools : entry.tools.filter(tool => tool !== 'map.produce_cartography')
-  })
-  return [...gis, 'skill', 'working_directory'].sort()
+  plugins.delete('gis-io-convert')
+  plugins.delete('gis-ext-qgis-processing')
+  const gis = catalog.entries.filter(entry => plugins.has(entry.id)).flatMap(entry => entry.tools)
+    .filter(name => name !== 'gis_extension_run_operator') // Requires an approved extension store.
+  const selectionTools = bundle.optional_plugins.length ? ['gis_set_active_tools'] : []
+  return [...gis, 'skill', 'working_directory', ...selectionTools].sort()
 }
 
 const geoPackage = 'geo-package'
@@ -41,18 +41,25 @@ function compatibility(declaration) {
 test('mounted profiles expose Host planning and validate the scalar reprojection and simplification chain', async t => {
   const work = await mkdtemp(join(tmpdir(), 'gis-mounted-planning-'))
   t.after(() => rm(work, { recursive: true, force: true }))
+  const patch = join(work, 'test.yml')
+  await writeFile(patch, JSON.stringify([{ id: 'web-runtime', config: { openBrowser: false, printUrl: false } }]))
   const matrix = {}
-  const cases = ['gis-core', 'gis-terrain-hydro'].flatMap(profile => [{ profile, assets: false }, { profile, assets: true }])
-  for (const { profile, assets } of cases) {
+  const cases = [core, terrainHydro].flatMap(bundle => [{ bundle, assets: false }, { bundle, assets: true }])
+  for (const { bundle, assets } of cases) {
+    const profile = bundle.id
     const label = assets ? profile + '-with-assets' : profile
     await t.test(label, async () => {
-      const keys = ['GIS_WORKSPACE_ROOT', 'DSH_HOME', 'GIS_ASSET_ROOT', 'GIS_ASSET_IMPORT_ROOT']
+      const keys = ['GIS_WORKSPACE_ROOT', 'DSH_HOME', 'DSH_TELEMETRY_DISABLED', 'GIS_ASSET_ROOT', 'GIS_ASSET_IMPORT_ROOT',
+        'GIS_IO_RUNTIME_MANIFEST', 'GIS_QGIS_PROCESSING_SHA256']
       const previous = keys.map(key => process.env[key])
       let ctx
       let handle
       try {
         process.env.GIS_WORKSPACE_ROOT = work
         process.env.DSH_HOME = join(work, label)
+        process.env.DSH_TELEMETRY_DISABLED = '1'
+        delete process.env.GIS_IO_RUNTIME_MANIFEST
+        delete process.env.GIS_QGIS_PROCESSING_SHA256
         if (assets) {
           const imports = join(work, label + '-imports')
           await mkdir(imports)
@@ -62,8 +69,9 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
           delete process.env.GIS_ASSET_ROOT
           delete process.env.GIS_ASSET_IMPORT_ROOT
         }
-        ;({ ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [],
-          args: ['--port', '0', '--no-open'] }))
+        const environment = createLaunchEnvironmentSnapshot([])
+        ;({ ctx } = await runProfile({ environment, profile, patchFiles: [patch],
+          args: ['--host', '127.0.0.1', '--port', '0', '--no-open'] }))
         handle = await ctx.agents.create({
           sessionId: SessionId('gis-mounted-planning'),
           meta: { cwd: work },
@@ -77,8 +85,17 @@ test('mounted profiles expose Host planning and validate the scalar reprojection
           const definitions = ctx.tools.definitions(agent, admission)
           const declarations = definitions.map(def => projectToolSchema(def, false))
           const names = declarations.map(item => item.name)
-          assert.deepEqual(names.sort(), expectedTools(profile, assets))
-          if (profile === 'gis-terrain-hydro') assert.ok(declarations.some(item => item.name === 'raster.sample_points'))
+          assert.deepEqual(names.sort(), expectedTools(bundle, assets))
+          const onDemand = catalog.entries.filter(entry => bundle.optional_plugins.includes(entry.id))
+          assert.equal(onDemand.length, bundle.optional_plugins.length)
+          for (const entry of onDemand) {
+            assert.equal(entry.source, 'lib')
+            for (const name of entry.tools) assert.equal(ctx.tools.get(name, agent), undefined, name)
+          }
+          if (profile === 'gis-terrain-hydro') {
+            assert.ok(bundle.optional_plugins.includes('gis-terrain-derivatives'))
+            assert.ok(bundle.optional_plugins.includes('gis-hydro-flood'))
+          }
           assert.equal(declarations.some(item => /planning/u.test(item.name)), false)
           assert.equal(typeof ctx.gisAgentPlanning.prepare, 'function')
           if (assets) return

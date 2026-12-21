@@ -85,42 +85,6 @@
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               projDatabase: !!js process.env.GIS_PROJ_DATABASE ?? '/usr/share/proj/proj.db'
-          - id: gis-terrain-derivatives
-            name: '@deepseek-ai/dsh-gis-terrain-derivatives'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 536870912
-              maxCells: 100000000
-              maxOutputBytes: 536870912
-              memoryBytes: 2147483648
-              timeoutMs: 120000
-          - id: gis-terrain-surface-model
-            name: '@deepseek-ai/dsh-gis-terrain-surface-model'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 536870912
-              maxCells: 33554432
-              maxOutputBytes: 536870912
-              memoryBytes: 4294967296
-              timeoutMs: 120000
-          - id: gis-terrain-visibility
-            name: '@deepseek-ai/dsh-gis-terrain-visibility'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 536870912
-              maxCells: 16777216
-              maxOutputBytes: 536870912
-              memoryBytes: 2147483648
-              timeoutMs: 120000
           - id: gis-raster-io
             name: '@deepseek-ai/dsh-gis-raster-io'
             config:
@@ -132,47 +96,6 @@
               memoryBytes: 1073741824
               memoryTierGiB: 1
               timeoutMs: 120000
-          - id: gis-raster-statistics
-            name: '@deepseek-ai/dsh-gis-raster-statistics'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 536870912
-              maxCells: 9007199254740991
-              maxOutputBytes: 8388608
-              memoryBytes: 2147483648
-              timeoutMs: 120000
-              maxZones: 16
-              maxComparisons: 100000000
-          - id: gis-stat-interpolation
-            name: '@deepseek-ai/dsh-gis-stat-interpolation'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 134217728
-              maxCells: 2000000
-              maxOutputBytes: 8388608
-              memoryBytes: 2147483648
-              memoryTierGiB: 2
-              timeoutMs: 120000
-              maxSamples: 1000
-              maxHullChecks: 1000000
-          - id: gis-hydro-flood
-            name: '@deepseek-ai/dsh-gis-hydro-flood'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 33554432
-              maxCells: 65536
-              maxOutputBytes: 33554432
-              memoryBytes: 1073741824
-              timeoutMs: 120000
-              grassBinary: !!js process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'
-              grassVersion: 8.4.1
           - id: gis-ext-gdal-ogr
             name: '@deepseek-ai/dsh-gis-ext-gdal-ogr'
             config:
@@ -185,32 +108,6 @@
               memoryBytes: 2147483648
               timeoutMs: 120000
               maxFeatures: 1000
-          - id: gis-map-production
-            name: '@deepseek-ai/dsh-gis-map-production'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
-              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
-              maxFileBytes: 16777216
-              maxZones: 16
-              maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
-          - id: gis-map-compliance
-            name: '@deepseek-ai/dsh-gis-map-compliance'
-            config:
-              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
-              trustedRoots:
-                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
-              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
-              maxFileBytes: 16777216
-              maxZones: 16
-              maxOutputBytes: 8388608
-              memoryBytes: 1073741824
-              timeoutMs: 30000
           - id: gis-delivery-export
             name: '@deepseek-ai/dsh-gis-delivery-export'
             config:
@@ -266,6 +163,145 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-terrain-hydro
         modelSkillAllowlist: *ref_1
+        enabledPacks:
+          - gis-pack-cartography-pro
+          - gis-pack-foundation
+          - gis-pack-spatial-analytics
+          - gis-pack-terrain-hydro
+        packRevision: 87cd6a54d268ef45b99020adf8ee5e22f20981becf4a0799ab0d0214901f3a2c
+        deferredTools:
+          - hydro.flood_scenario
+          - hydro.terrainflow
+          - hydro.watershed
+          - map.compliance_check
+          - map.produce
+          - map.produce_cartography
+          - raster.band_statistics
+          - raster.sample_points
+          - raster.zonal_statistics
+          - spatial.interpolate
+          - terrain.derive
+          - terrain.surface_model
+          - terrain.visibility
+        thematicActivation:
+          pluginConfigs:
+            gis-hydro-flood:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 33554432
+              maxCells: 65536
+              maxOutputBytes: 33554432
+              memoryBytes: 1073741824
+              timeoutMs: 120000
+              grassBinary: !!js process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'
+              grassVersion: 8.4.1
+            gis-hydro-terrainflow:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 262144
+              maxOutputBytes: 67108864
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+              pyshedsVersion: '0.5'
+              flatEpsilonMetres: 0.000001
+            gis-hydro-watershed:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 262144
+              maxOutputBytes: 67108864
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+              pyshedsVersion: '0.5'
+            gis-map-compliance:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
+              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              maxFileBytes: 16777216
+              maxZones: 16
+              maxOutputBytes: 8388608
+              memoryBytes: 1073741824
+              timeoutMs: 30000
+              registryRoot: !!js process.env.GIS_ASSET_ROOT
+            gis-map-production:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              qgisPrefix: !!js process.env.GIS_QGIS_PREFIX ?? '/usr'
+              qgisVersion: !!js process.env.GIS_QGIS_VERSION ?? '3.44.12-Solothurn'
+              maxFileBytes: 16777216
+              maxZones: 16
+              maxOutputBytes: 8388608
+              memoryBytes: 1073741824
+              timeoutMs: 30000
+              cartography: true
+              registryRoot: !!js process.env.GIS_ASSET_ROOT
+            gis-raster-statistics:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 536870912
+              maxCells: 9007199254740991
+              maxOutputBytes: 8388608
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+              maxZones: 16
+              maxComparisons: 100000000
+            gis-stat-interpolation:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              maxFileBytes: 134217728
+              maxCells: 2000000
+              maxOutputBytes: 8388608
+              memoryBytes: 2147483648
+              memoryTierGiB: 2
+              timeoutMs: 120000
+              maxSamples: 1000
+              maxHullChecks: 1000000
+            gis-terrain-derivatives:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 100000000
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+            gis-terrain-surface-model:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 33554432
+              maxOutputBytes: 536870912
+              memoryBytes: 4294967296
+              timeoutMs: 120000
+            gis-terrain-visibility:
+              python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
+              trustedRoots:
+                - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
+              gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
+              maxFileBytes: 536870912
+              maxCells: 16777216
+              maxOutputBytes: 536870912
+              memoryBytes: 2147483648
+              timeoutMs: 120000
+    - id: gis-bundle-manifest
+      name: '@deepseek-ai/dsh-gis-bundle-manifest'
+    - id: gis-job-management
+      name: '@deepseek-ai/dsh-gis-job-management'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
       config:
@@ -342,22 +378,7 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-io-convert
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-job-management
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-assets
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-atlas
             binding: null
             requires: []
             optional: []
@@ -367,47 +388,12 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-map-labeling
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-layout
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-map-production
             binding: null
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-map-statistics
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-map-styling
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-metadata-index
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-network-access
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-network-build
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-network-route
             binding: null
             requires: []
             optional: []
@@ -432,21 +418,6 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-raster-algebra
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-raster-classification
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-raster-grid
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-raster-io
             binding: null
             requires: []
@@ -457,27 +428,7 @@
             requires: []
             optional: []
             readiness: unknown
-          - id: gis-schema-clean
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
           - id: gis-stat-interpolation
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-stat-pattern
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-stat-regression
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-temporal-query
             binding: null
             requires: []
             optional: []
@@ -493,16 +444,6 @@
             optional: []
             readiness: unknown
           - id: gis-terrain-visibility
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-time-cube
-            binding: null
-            requires: []
-            optional: []
-            readiness: unknown
-          - id: gis-trajectory
             binding: null
             requires: []
             optional: []

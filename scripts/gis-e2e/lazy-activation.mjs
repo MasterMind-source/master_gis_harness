@@ -1,4 +1,7 @@
-/** Live G4 routing benchmark on the built gis-core profile with an isolated Messages proxy. */
+/**
+ * Live routing benchmark on the built gis-core profile with an isolated Messages proxy.
+ * Run lazy-activation.test.mjs for keyless coverage of the compiled profiles and Agent lifecycle.
+ */
 import assert from 'node:assert/strict'
 import {execFileSync,fork} from 'node:child_process'
 import {hash,randomUUID} from 'node:crypto'
@@ -68,10 +71,10 @@ class LiveRouting extends LlmAdapter {
   async *stream(options) {
     assert.equal(options.purpose,undefined)
     const tools=options.tools.filter(t=>t.name===control || catalog.includes(t.name))
-    assert.deepEqual(tools.filter(t=>t.deferLoading).map(t=>t.name),catalog)
+    const mounted=tools.filter(t=>t.deferLoading).map(t=>t.name)
     const bridge=options.messages.find(m=>m.source?.kind==='gis-agent-context' && !m.source.superseded)
     const deferred=JSON.parse(bridge.content[0].text.split('\n')[1]).deferred
-    assert.deepEqual(deferred,catalog)
+    assert.deepEqual(deferred,mounted)
     const history=options.messages.filter(m=>m.role==='assistant'||m.role==='tool'||
       (m.role==='user' && m.source.kind==='user')||m.role==='developer').map(m=>m.role==='developer'
         ? {...m,content:m.content.filter(b=>b.type==='tool-addition'||b.type==='tool-removal')} : m)
@@ -79,7 +82,7 @@ class LiveRouting extends LlmAdapter {
     const round=this.round
     const turn=round.id
     const connection={models:[{id:model}],defaults:{thinking:'disabled'},maxTokens:8192}
-    const directory=tools.filter(t=>t.deferLoading).map(t=>[t.name,t.description])
+    const directory=this.reference.map(t=>[t.name,t.description])
     const params={model,tools,temperature:0,system:policy+'\nDeferred catalog: '+JSON.stringify(directory)}
     const names=new ToolNames(tools,history)
     const body=serialize(params,connection,history,new Map())
@@ -88,10 +91,10 @@ class LiveRouting extends LlmAdapter {
     const previous=history.at(-1)
     const phase=previous.role==='tool'||previous.role==='developer' ? 'result' : 'selection'
     const result=await ask(body,'lazy',turn)
-    const step={phase,additions,requestId:result.requestId}
+    const step={phase,additions,mounted,requestId:result.requestId}
     round.steps.push(step)
     if (round.compare) {
-      const eager=serialize({...params,tools:tools.map(t=>({...t,deferLoading:false}))},
+      const eager=serialize({...params,tools:[tools.find(t=>t.name===control),...this.reference]},
         connection,history.filter(m=>m.role!=='developer'),new Map())
       step.baselineId=(await ask(eager,'eager',turn)).requestId
     }
@@ -110,9 +113,30 @@ class LiveRouting extends LlmAdapter {
     yield {type:'finish',reason:{kind:calls.length?'tool-calls':'stop'}}
   }
 }
-async function scenario(id,prompt,expected,kind) {
-  const handle=await ctx.agents.create({sessionId:SessionId(randomUUID()),meta:{cwd:process.env.GIS_WORKSPACE_ROOT},
+function createAgent() {
+  return ctx.agents.create({sessionId:SessionId(randomUUID()),meta:{cwd:process.env.GIS_WORKSPACE_ROOT},
     agentOptions:{provider:'gis-live',model},setup:scope=>ctx.agentPresets.mount(scope).then(()=>undefined)})
+}
+// Collect the eager comparison on a separate Agent and release it before the lazy trials.
+async function referenceSchemas() {
+  const handle=await createAgent()
+  try {
+    const {agent}=handle
+    const signal=new AbortController().signal
+    const step=await ctx.tools.resolve({agent,signal,modelSelection:{provider:'gis-live',model}})
+    try {
+      const {results}=await ctx.tools.execute({agent,signal,toolSet:step,calls:[{
+        type:'tool-call',id:randomUUID(),name:control,arguments:JSON.stringify({names:catalog}),
+      }]})
+      assert.deepEqual(results[0].result.value,{status:'STAGED',active:catalog})
+    } finally {step.dispose()}
+    const schemas=ctx.tools.schemas(agent).filter(t=>catalog.includes(t.name)).sort((a,b)=>a.name.localeCompare(b.name,'en'))
+    assert.deepEqual(schemas.map(t=>t.name),catalog)
+    return schemas
+  } finally {await handle.dispose()}
+}
+async function scenario(id,prompt,expected,kind) {
+  const handle=await createAgent()
   const {agent}=handle
   const signal=new AbortController().signal
   const resolveSet=()=>ctx.tools.resolve({agent,signal,modelSelection:{provider:'gis-live',model}})
@@ -145,7 +169,7 @@ async function scenario(id,prompt,expected,kind) {
       const name=expected[0]
       assert(ctx.tools.executable(name,agent,old))
       const revoked=await run('revoke','撤销全部专题工具授权，清空当前选择。',[])
-      assert(revoked.events.some(event=>event.type==='request/header' && event.reason==='series'))
+      assert(revoked.events.some(event=>event.type==='request/header' && event.startsSeries && event.reason==='change'))
       assert.deepEqual(revoked.steps[0].additions,expected)
       async function denial(set) {
         const item=cases.find(r=>r.tools[0].name===name).tools[0]
@@ -183,21 +207,18 @@ async function main() {
     await mkdir(process.env.GIS_WORKSPACE_ROOT)
     const config=Object.fromEntries(Object.entries(inputs).map(([id,row])=>['gis-rs-app-'+id,
       {workspaceRoot:process.env.GIS_WORKSPACE_ROOT,...row.config}]))
+    const grants=join(lane,'grants.json')
+    await writeFile(grants,JSON.stringify(config))
     const patch=join(lane,'selection.yml')
     await writeFile(patch,execFileSync(process.execPath,['packages/gis/bundle-manifest/compile.mjs','--patch','gis-pack-remote-sensing'],
-      {env:{...process.env,GIS_PACK_CONFIG:''}}))
+      {env:{...process.env,GIS_PACK_CONFIG:grants}}))
     const silent=join(lane,'silent.yml')
     await writeFile(silent,JSON.stringify([{id:'web-runtime',config:{openBrowser:false,printUrl:false,surfaceContext:true}}]))
     ;({ctx}=await runProfile({environment:loadLayeredEnv('dsh'),profile:'gis-core',patchFiles:[patch,silent],
       args:['--host','127.0.0.1','--port','0','--no-open']}))
-    // Mount one backend at a time so native startup probes cannot overlap.
-    for (const [id,settings] of Object.entries(config)) {
-      const plugin=await import('../../packages/gis/'+id.slice(4)+'/lib/index.js')
-      const fiber=ctx.plugin(plugin,settings)
-      await fiber.await()
-    }
     adapter=new LiveRouting()
     ctx.llm.registerAdapter(['gis-live'],adapter)
+    adapter.reference=await referenceSchemas()
     const {PATH,HOME}=process.env
     host=fork(new URL('./live-host.mjs',import.meta.url),[root,'','activation',model],
       {env:{PATH,HOME},execArgv:[],stdio:['ignore','ignore','ignore','ipc']})
@@ -208,11 +229,15 @@ async function main() {
     for (const [i,text] of negative.entries()) await scenario('negative-'+i,text,[],'negative')
     for (const [id,text] of boundaries) await scenario('boundary-'+id,text,[name(id)],'boundary')
     await scenario('activate',cases[0].prompt,[name(cases[0].id)],'cycle')
-    for (const mode of ['lazy','eager']) {
-      assert.equal(new Set(requests.filter(r=>r.mode===mode).map(r=>r.schemaHash)).size,1)
-    }
+    assert.equal(new Set(requests.filter(r=>r.mode==='eager').map(r=>r.schemaHash)).size,1)
+    const emptyHashes=new Set()
     for (const trial of trials) {
       assert.deepEqual(trial.active,trial.expected)
+      assert.deepEqual(trial.steps.at(-1).mounted,trial.expected)
+      if (trial.id!=='revoke') {
+        assert.deepEqual(trial.steps[0].mounted,[])
+        emptyHashes.add(requests.find(r=>r.requestId===trial.steps[0].requestId).schemaHash)
+      }
       assert.deepEqual(trial.steps.at(-1).additions,trial.expected)
       if (trial.kind==='negative') {
         assert.equal(trial.steps.length,1)
@@ -223,6 +248,7 @@ async function main() {
         assert.deepEqual(trial.steps[0].selected,trial.expected)
       }
     }
+    assert.equal(emptyHashes.size,1)
   } finally {
     try {await ctx?.fiber.dispose()} finally {
       await rm(lane,{recursive:true,force:true})

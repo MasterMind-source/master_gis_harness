@@ -4,10 +4,13 @@ import JobController, { type JobFollowFrame } from '@deepseek-ai/dsh-api-job-con
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import Activation from '@deepseek-ai/dsh-gis-plugin-activation'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import Tools, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, expect, it } from 'vitest'
-import { reconcileTerrainJobs, runTerrainJob, terrainRecovery } from '../src/jobs.ts'
+import * as terrain from '../src/index.ts'
+import { runTerrainJob } from '../src/jobs.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -35,7 +38,7 @@ const exec = (): ToolRunContext => ({ signal: new AbortController().signal,
   callId: 'terrain-fixture' as ToolRunContext['callId'],
   rootCallId: 'terrain-fixture' as ToolRunContext['rootCallId'] } as ToolRunContext)
 
-it('streams cancellation and reconciles interrupted native terrain history in a fresh host', async () => {
+it('recovers one interrupted terrain job when mounted after Agent creation, including after remount', async () => {
   const ctx = await host()
   const session = ctx.sessions.create()
   await register(ctx, session)
@@ -60,15 +63,37 @@ it('streams cancellation and reconciles interrupted native terrain history in a 
       if (stopping.done) throw new Error('Missing cancellation')
       expect(stopping.value.jobs[0]).toMatchObject({ status: 'stopping' })
       const restart = await host()
-      const projection = await restart.sessionProjections.register(terrainRecovery)
+      restart.provide('systemPrompt', { tools() {} })
+      restart.provide('sandboxPolicy', {})
+      await restart.plugin(Tools)
       const resumed = restart.sessions.prepare(session.id, {
         seed: [...session.snapshotEvents()], eventState: 'shared-frozen', meta: session.header,
         inheritedEventCount: session.inheritedEventCount,
       })
       restart.effect(() => restart.sessions.enter(resumed))
       restart.sessions.announce(resumed)
-      await register(restart, resumed)
-      reconcileTerrainJobs(restart.jobs, resumed, projection.stateOf(resumed).interrupted)
+      const agent = { id: resumed.id, session: resumed, status: 'idle', ctx: restart } as Agent
+      Object.assign(agent, { ctx: createScope(restart, agent).ctx })
+      await restart.agents.register(agent)
+      const activation = new Activation(restart, {
+        schemaVersion: 1, revision: 'terrain',
+        entries: [{ id: 'gis-terrain-derivatives', requires: [], optional: [], binding: null, readiness: 'not-required' }],
+      })
+      const owner = activation.createAgentMount(agent, {
+        deferred: ['terrain.derive'], isRevoked: () => false,
+        async load() {
+          return { plugin: terrain, config: {
+            python: process.execPath, trustedRoots: [process.cwd()], gdalVersion: '3.9.0', maxFileBytes: 1024,
+            maxCells: 100, maxOutputBytes: 1024, memoryBytes: 2 ** 30, timeoutMs: 1000,
+          } }
+        },
+      })
+      expect(restart.jobs.list(resumed.id)).toHaveLength(0)
+      await owner.stage(['terrain.derive'])
+      expect(restart.jobs.list(resumed.id)).toHaveLength(1)
+      await owner.revoke()
+      await owner.stage(['terrain.derive'])
+      expect(restart.jobs.list(resumed.id)).toHaveLength(1)
       const recovery = restart.jobs.list(resumed.id)[0]!
       await restart.jobs.wait(recovery.id, 1000, resumed.id)
       const recovered = restart.jobController.list({ sessionId: resumed.id }, AbortSignal.timeout(5000))[Symbol.asyncIterator]()

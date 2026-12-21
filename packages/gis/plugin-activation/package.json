@@ -27,7 +27,10 @@
     "README.i18n.yaml"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
+    "@deepseek-ai/dsh-gis-plugin-catalog": "workspace:*",
     "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
+    "@deepseek-ai/dsh-scope": "workspace:*",
     "zod": "4.4.3"
   },
   "peerDependencies": {
@@ -45,6 +48,7 @@
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-app-boot": "workspace:*",
     "@deepseek-ai/dsh-gis-agent-plugin-creation": "workspace:*",
+    "@deepseek-ai/dsh-gis-data-preview": "workspace:*",
     "@deepseek-ai/dsh-host-plugin-inventory": "workspace:*",
     "@deepseek-ai/dsh-plugin-manager": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",

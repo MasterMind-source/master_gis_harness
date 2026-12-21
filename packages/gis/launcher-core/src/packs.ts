@@ -54,6 +54,8 @@ export function packOptions(release: Release, domain: Domain = 'release'): PackO
   }
 }
 
+type LaunchOverlay = { patch: string; digest: string }
+
 /** Compile the launch patch and bind it to the executable paths from the same verified version.
  * @param release - Installed version.
  * @param choices - Selected pack identifiers.
@@ -61,7 +63,10 @@ export function packOptions(release: Release, domain: Domain = 'release'): PackO
  * @param domain - Trusted entry selection.
  * @returns Patch, manifest digest and verified runtime directory.
  */
-export function prepare(release: Release, choices: string[], authorize: boolean, domain: Domain) {
+export function prepare(release: Release, choices: string[], authorize: boolean, domain: Domain): {
+  overlay: LaunchOverlay
+  verified: ReturnType<typeof openRelease>
+} {
   if (choices.includes('gis-pack-geoai-dev') && (!authorize || choices.includes('gis-pack-workbench-all'))) {
     throw new Refusal('DEVELOPER_GRANT_REQUIRED')
   }
@@ -84,6 +89,6 @@ export function prepare(release: Release, choices: string[], authorize: boolean,
  * @param domain - Explicit test callers may opt into the fixture build.
  * @returns YAML patch and signed manifest digest.
  */
-export function compose(release: Release, choices: string[], authorize: boolean, domain: Domain = 'release') {
+export function compose(release: Release, choices: string[], authorize: boolean, domain: Domain = 'release'): LaunchOverlay {
   return prepare(release, choices, authorize, domain).overlay
 }
