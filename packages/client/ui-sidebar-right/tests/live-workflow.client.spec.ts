@@ -26,6 +26,7 @@ it('provides authenticated Session-local controller callbacks from the GIS Host 
   const getHardwareStatus = vi.fn<Remote['getHardwareStatus']>().mockResolvedValue({ ok: true, value: hardware })
   const remote: Remote = {
     approveRun, startRun, getHardwareStatus,
+    compareRuns: vi.fn<Remote['compareRuns']>(), exportRunComparison: vi.fn<Remote['exportRunComparison']>(),
     controlRun: vi.fn<Remote['controlRun']>(), createRun: vi.fn<Remote['createRun']>(),
     getRunSnapshot: vi.fn<Remote['getRunSnapshot']>(), listRuns: vi.fn<Remote['listRuns']>(),
     runSingleNode: vi.fn<Remote['runSingleNode']>(), saveRevision: vi.fn<Remote['saveRevision']>(),

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import type { Config } from './index.ts'
 import type { manifestSchema, pipelineParameters, PlannedPages } from './pipeline-spec.ts'
 import { selectedFeatures } from './selection.ts'
+import { matchesVisualQa, visualQaFacts, visualQaRoundLimit } from './visual-qa.ts'
 
 const plugin = 'gis-map-production'
 const worker = fileURLToPath(new URL('./pipeline.py', import.meta.url))
@@ -146,6 +147,10 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
           if ((!print && !args.atlas) || (args.layout && args.layoutTemplate) || (args.atlasTemplate && !args.atlas)) {
             throw new CartographyError('INVALID_REQUEST', 'Supply a print layout or template, an atlas with optional template, or both.')
           }
+          const maxRounds = visualQaRoundLimit(args.visualQa)
+          if (maxRounds === undefined) {
+            throw new CartographyError('INVALID_VISUAL_QA', 'Use only maxRounds from 1 to 3. Other adjustments require human approval.')
+          }
           const changes = tweaks(args)
           const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)
           const labeled = labelIds(args.layers)
@@ -181,6 +186,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             ...(xml.length && { boundAssets, assetFiles: xml.map(({ name, metadata }) => ({ name, sha256: metadata.sha256 })),
               layoutTemplate: args.layoutTemplate ? 'registry-layout.qpt' : undefined,
               atlasTemplate: args.atlasTemplate ? 'registry-atlas.qpt' : undefined }),
+            visualQa: { maxRounds },
             qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion, outputBytes: runtime.maxOutputBytes }
           const payload = JSON.stringify(request)
           const requestBytes = Buffer.byteLength(payload)
@@ -200,13 +206,15 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
           const atlas = args.atlas
           const formats = atlas?.formats ?? []
           const atlasPages = atlas ? pages.map(page => atlasFiles(atlas, page.pageIndex)) : []
+          const qaPng = print ? 'layout.png' : 'atlas-preview.png'
           const files = [
             ...styles.layers.map(row => row.id + '.qml'),
             ...(styles.layers.length ? ['style.sld'] : []),
             ...symbols.rows.map((_row, i) => `symbol-${i}.svg`),
             ...labeled.map(id => 'labels-' + id + '.qml'),
             ...changes.map(row => 'tweak-' + row.target + '.qml'),
-            ...(print ? ['layout.png', 'layout.qpt'] : []),
+            qaPng,
+            ...(print ? ['layout.qpt'] : []),
             ...atlasPages.flat(),
           ]
           if (new Set(files.map(file => file.toLowerCase())).size !== files.length) {
@@ -254,6 +262,9 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
               if (!expected.delete(file.file) || !observed || file.bytes <= 0
                 || observed.bytes !== file.bytes || observed.sha256 !== file.sha256) return qc()
             }
+            const observedPng = outputs[qaPng]
+            if (!observedPng || !matchesVisualQa(manifest.visualQa, { file: qaPng, ...observedPng }, maxRounds,
+              print ? !args.layoutTemplate : !args.atlasTemplate)) return qc()
             for (const [i, page] of manifest.pages.entries()) {
               const expectedPage = pages[i]
               if (!expectedPage || page.pageIndex !== expectedPage.pageIndex || page.featureId !== expectedPage.featureId
@@ -278,6 +289,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
               ['layoutPlacedLabelCount', manifest.placedLabelCount, 'labels', 'Checked label placements on the print layout'],
               ['atlasPageCount', pages.length, 'pages', 'Coverage pages verified against the plan'],
               ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
+              ...visualQaFacts(manifest.visualQa),
             ]) }
           })
         })

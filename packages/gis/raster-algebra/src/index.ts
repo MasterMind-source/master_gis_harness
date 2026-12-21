@@ -1,7 +1,7 @@
 /** Finite block algebra on inspected, already aligned raster bands. @module */
 import { withComposite } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import type { MemoryTierGiB } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
@@ -25,7 +25,7 @@ export interface Config {
   /** Virtual address-space budget for the cold GDAL worker. */
   memoryBytes: number
   /** Optional physical memory tier for sandbox admission. */
-  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  memoryTierGiB?: MemoryTierGiB | null
   /** Optional aggregate sandbox scratch quota in bytes. */
   stagingBytes?: number | null
   /** Maximum private staging bytes used before atomic publication. */

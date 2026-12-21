@@ -60,6 +60,8 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 **面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化、待重算节点和端口。QGIS Processing 预览按 `algorithmId` 选择输入约束和输出端口。等待 `createRun` 和 `saveRevision` 完成后，可分别取得已提交的快照和修订计数。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
 
+从 `@deepseek-ai/dsh-schedule/workflow-types` 导入 `gisWorkflowDag.compareRuns` 的返回类型 `WorkflowComparison`。首个运行作为基准。只有基准运行与对比运行在同一指标组内各有一条数值观测时，才会计算差值。节点和样本快照保留数据集与划分标签。聚合比较要求每个已完成输入恰好对应一条测量事实，且各项的指标名、定义、单位和公式版本一致。聚合公式版本包含父指标公式版本、聚合策略及其版本。
+
 `WorkflowRevMonitor.review(runId, fence, observation)` 优先处理可信硬故障，停止状态落盘后取消正在执行的本地调用。存储层在校验提议的工作流前核对已存审批。摘要不匹配时，运行以 `APPROVAL_DIGEST_MISMATCH` 失败，审批信息清空，本宿主取消排队中的调度。过期观测会报告并发检查失败。每个获准的 AI 提案提交一个后继修订及审计记录，包含理由、改动参数和前后摘要。执行预算仍有余量且图、资产和预算上限一致时，白名单编辑可沿用审批。其他通过校验的改动进入 `awaiting_approval` 并等待人工确认。提案额度用尽时返回 `MONITOR_BUDGET_EXHAUSTED`。宿主重启后需要重新发起仅在进程内排队的调度。
 
 宿主在每次沙箱重命名前记录发布意图。获取租约和恢复执行时会自动核对未决意图。恢复时按 SHA-256 核对全部沙箱文件，匹配则确认发布，否则记录回滚。即使文件匹配，缺少已验证的回执也需人工复核。宿主单独调用 `publishArtifact` 时可用完整暂存文件恢复缺失的目标。存储应保持私有，等待调度结束后关闭执行器。

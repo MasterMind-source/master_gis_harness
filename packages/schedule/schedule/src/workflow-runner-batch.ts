@@ -1,7 +1,13 @@
 /** Sample identity and rendered destinations for a table-driven DAG. */
-import type { CompiledWorkflowBatch, CompiledWorkflowNode, CompiledWorkflowSample } from '@deepseek-ai/dsh-gis-agent-planning'
-import { receiptHash } from './workflow-receipts.ts'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { workflowReduceBusinessCode, type CompiledWorkflowBatch, type CompiledWorkflowNode, type CompiledWorkflowSample,
+  type WorkflowNodeResult, type WorkflowReduceInput } from '@deepseek-ai/dsh-gis-agent-planning'
+import {
+  checkpointPorts, readReceipt, receiptHash, reductionDigest, reductionMetric, WorkflowReceiptError, type WorkflowStepReceipt,
+} from './workflow-receipts.ts'
 import { WorkflowRunError } from './workflow-run-error.ts'
+import type { WorkflowRunId } from './workflow-store.ts'
 
 /** One collection, indexed by its compiled key. */
 export type IndexedBatch = {
@@ -104,4 +110,86 @@ export function keyedBatchScopes(compiled: { nodePlans: readonly CompiledWorkflo
 export function batchPaths(batch: CompiledWorkflowBatch): string[] {
   return [...new Set(batch.samples.flatMap(({ inputs }) => Object.entries(inputs)
     .flatMap(([port, path]) => batch.slots[port]?.type === 'path' ? [path] : [])))].sort()
+}
+
+const skippedError = z.object({ code: workflowReduceBusinessCode })
+
+/** Resolve one collection against current sample rows and their sealed receipts.
+ * @param db - Connection holding the dispatch or export transaction.
+ * @param runId - Run owning the parent checkpoints.
+ * @param plan - Compiled collection or reduction.
+ * @param batches - Tables defining the expected keys. Positional collections have none.
+ * @returns Values and receipts in the same order, with separate classified skips and optional reduction inputs.
+ */
+export function collectBatch(db: DatabaseSync, runId: WorkflowRunId, plan: CompiledWorkflowNode,
+  batches: readonly IndexedBatch[]): Collection {
+  const [edge] = plan.incoming
+  if (!edge) throw new WorkflowRunError('INVALID_BINDINGS')
+  const { fromNodeId: parentNodeId, fromPort } = edge
+  const rows = db.prepare(`SELECT s.item_key AS key,s.state AS status,s.outputs_json AS ports,s.verified_facts_json AS facts,
+    s.error_json AS failure,s.input_digest AS input,s.receipt_digest AS checkpoint,n.revision AS current_revision,r.*
+    FROM workflow_samples s JOIN workflow_nodes n USING(run_id,node_id)
+    LEFT JOIN workflow_step_receipts r ON r.receipt_digest=s.receipt_digest
+    WHERE s.run_id=? AND s.node_id=? AND n.state='completed' AND n.verified=1 ORDER BY s.sample_index`).all(runId, parentNodeId)
+  if (!rows.length) throw new WorkflowRunError('NODE_NOT_READY')
+  const byKey = new Map(rows.map(row => [String(row.key), row]))
+  const first = batches[0]
+  if (first && rows.length !== first.samples.size) throw new WorkflowRunError('UNMATCHED_BATCH_KEY')
+  const values: WorkflowNodeResult['value'][] = []
+  const parents: WorkflowStepReceipt[] = []
+  const skippedBatchItems = []
+  const measurements: { value: unknown; facts: unknown }[] = []
+  for (const itemKey of first?.samples.keys() ?? byKey.keys()) {
+    const row = byKey.get(itemKey)
+    if (!row) throw new WorkflowRunError('UNMATCHED_BATCH_KEY')
+    const { key, status, ports, facts, failure, input, checkpoint, current_revision: revision, ...raw } = row
+    if (first && input !== batchSample(batches, itemKey).inputDigest) throw new WorkflowReceiptError()
+    if (status === 'skipped_business_error' && first && checkpoint === null) {
+      const { code } = skippedError.parse(JSON.parse(String(failure)))
+      skippedBatchItems.push({ itemKey, code })
+      continue
+    }
+    const parent = readReceipt(raw)
+    if (status !== 'completed' || parent.stepStatus !== 'completed' || parent.runId !== runId ||
+      parent.stepId !== parentNodeId || parent.itemKey !== key || parent.revision > Number(revision) ||
+      (first && parent.metadata.batchInputDigest !== input)) throw new WorkflowReceiptError()
+    const value = checkpointPorts(parent, ports, facts)[fromPort]
+    if (value == null) throw new WorkflowRunError('INVALID_BINDINGS')
+    if (plan.node.kind === 'reduce') {
+      const { valueField } = plan.node.params
+      const measured = valueField === undefined ? value :
+        typeof value === 'object' && !Array.isArray(value) ? value[valueField] : undefined
+      measurements.push({ value: measured, facts: JSON.parse(String(facts)) })
+    }
+    parents.push(parent)
+    values.push(value)
+  }
+  const collection = { values, parents, skippedBatchItems }
+  if (plan.node.kind !== 'reduce') return { ...collection, reduction: undefined }
+  if (!plan.reduce || first?.nodeId !== plan.reduce.batchNodeId) throw new WorkflowReceiptError()
+  const parentMetric = reductionMetric(plan.node.params.valueField ?? fromPort, measurements)
+  const source = { ...plan.reduce, parentNodeId, fromPort, params: plan.node.params, ...(parentMetric && { parentMetric }) }
+  const completed = parents.map(({ itemKey, metadata }, index) => {
+    const value = values[index]
+    const fields = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+    return {
+      itemKey, value, sampled: fields.sampled === true || metadata.coverage?.sampled === true,
+      truncated: fields.truncated === true || metadata.coverage?.truncated === true,
+    }
+  })
+  const input = { completed, skipped: skippedBatchItems }
+  const inputDigest = reductionDigest(source, completed, skippedBatchItems, parents.map(parent => parent.receiptDigest))
+  return { ...collection, reduction: { source, input, inputDigest } }
+}
+
+/** Verified parent receipts and resolved values from one collection edge. */
+export type Collection = {
+  values: WorkflowNodeResult['value'][]
+  parents: WorkflowStepReceipt[]
+  skippedBatchItems: NonNullable<WorkflowStepReceipt['metadata']['skippedBatchItems']>
+  reduction: {
+    source: Omit<NonNullable<WorkflowStepReceipt['metadata']['reduce']>, 'outputs'>
+    input: WorkflowReduceInput
+    inputDigest: string
+  } | undefined
 }

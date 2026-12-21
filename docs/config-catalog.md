@@ -1720,7 +1720,7 @@ export interface Config {
 
 - `inject`: `agents` · `tools`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/agent-planning/src/index.ts:277`](../packages/gis/agent-planning/src/index.ts)
+- `source`: [`packages/gis/agent-planning/src/index.ts:279`](../packages/gis/agent-planning/src/index.ts)
 
 ```ts config-catalog
 /** Trusted configuration for planning and workflow dispatch. */
@@ -3438,7 +3438,7 @@ type Helper = typeof modeAHelpers[number]
 ## `@deepseek-ai/dsh-gis-raster-algebra`
 
 - `inject`: `tools`
-- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
 - `source`: [`packages/gis/raster-algebra/src/index.ts:16`](../packages/gis/raster-algebra/src/index.ts)
 
 ```ts config-catalog
@@ -3455,7 +3455,7 @@ export interface Config {
   /** Virtual address-space budget for the cold GDAL worker. */
   memoryBytes: number
   /** Optional physical memory tier for sandbox admission. */
-  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  memoryTierGiB?: MemoryTierGiB | null
   /** Optional aggregate sandbox scratch quota in bytes. */
   stagingBytes?: number | null
   /** Maximum private staging bytes used before atomic publication. */
@@ -3505,7 +3505,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-raster-grid`
 
 - `inject`: `tools`
-- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
 - `source`: [`packages/gis/raster-grid/src/index.ts:13`](../packages/gis/raster-grid/src/index.ts)
 
 ```ts config-catalog
@@ -3526,7 +3526,7 @@ export interface Config {
   /** Worker address space limit in bytes. */
   memoryBytes: number
   /** Optional physical memory tier for sandbox admission. */
-  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  memoryTierGiB?: MemoryTierGiB | null
   /** Optional aggregate sandbox scratch quota in bytes. */
   stagingBytes?: number | null
   /** GDAL warp buffer budget in bytes. */
@@ -3545,7 +3545,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-raster-io`
 
 - `inject`: `tools`
-- `refs`: [`SandboxSpec`](../packages/gis/sandbox-runner/src/index.ts)
+- `refs`: [`MemoryTierGiB`](../packages/gis/sandbox-runner/src/index.ts)
 - `source`: [`packages/gis/raster-io/src/index.ts:13`](../packages/gis/raster-io/src/index.ts)
 
 ```ts config-catalog
@@ -3562,7 +3562,7 @@ export interface Config {
   /** Memory budget in bytes. */
   memoryBytes: number
   /** Optional physical memory tier for sandbox admission. */
-  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  memoryTierGiB?: MemoryTierGiB | null
   /** Optional aggregate sandbox scratch quota in bytes. */
   stagingBytes?: number | null
   /** Execution deadline in milliseconds. */
@@ -6096,7 +6096,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:91`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:92`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */

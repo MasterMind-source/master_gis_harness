@@ -4,7 +4,8 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { z } from 'zod'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import type { GisWorkflowV2, WorkflowNodeV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { WorkflowDraftNode } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { WorkflowNodeId, WorkflowPanelController, WorkflowRunSnapshotView } from '../../../workflow-types.ts'
 import { approvalKeys, canSubmit, invoke, type WorkflowCommand } from '../panel.ts'
 import { Graph } from './Graph.tsx'
@@ -15,10 +16,10 @@ const parameters = z.record(z.string(), z.json())
 type Translate = TranslateNS<'sidebarRightWorkflow'>
 
 function Parameters({ node, disabled, t, apply }: {
-  node: WorkflowNodeV2
+  node: WorkflowDraftNode
   disabled: boolean
   t: Translate
-  apply: (value: WorkflowNodeV2['params']) => void
+  apply: (value: WorkflowDraftNode['params']) => void
 }) {
   const [text, setText] = useState(() => JSON.stringify(node.params, null, 2))
   const [invalid, setInvalid] = useState(false)

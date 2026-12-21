@@ -1,6 +1,6 @@
 /** DOM nodes and pointer gestures over an SVG wire plane. */
 import { useEffect, useRef, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { WorkflowDraftNode } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkflowCanvasPort } from '../../../workflow-types.ts'
 import { nodeHeader, nodeWidth, portHeight, wirePath, type createCanvasStore, type Point, type PortAddress } from './store.ts'
@@ -8,7 +8,6 @@ import css from './WorkflowCanvas.module.css'
 
 type Store = ReturnType<typeof createCanvasStore>
 type Translate = TranslateNS<'sidebarRightWorkflow'>
-type Node = GisWorkflowV2['nodes'][number]
 
 const clampZoom = (value: number) => Math.max(0.15, Math.min(2.5, value))
 
@@ -95,7 +94,7 @@ export function Graph({ store, t, editable, onConnect }: {
     })
   }
 
-  function drag(event: PointerEvent, node: Node) {
+  function drag(event: PointerEvent, node: WorkflowDraftNode) {
     start(event, () => {
       store.update({ selectedNodeId: node.nodeId, selectedEdgeId: null, draggingNode: {
         nodeId: node.nodeId, pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: node.ui ?? { x: 0, y: 0 },
@@ -130,7 +129,7 @@ export function Graph({ store, t, editable, onConnect }: {
 
   const source = connectingPort && anchor(connectingPort, 'outputs')
 
-  function renderPorts(node: Node, items: readonly WorkflowCanvasPort[], direction: 'inputs' | 'outputs'): ReactNode {
+  function renderPorts(node: WorkflowDraftNode, items: readonly WorkflowCanvasPort[], direction: 'inputs' | 'outputs'): ReactNode {
     const input = direction === 'inputs'
     return <div className={css.ports}>
       {items.map(port => <button key={port.name} type="button" className={css.port}

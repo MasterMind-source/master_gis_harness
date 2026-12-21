@@ -20,6 +20,7 @@ import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import {
   ExtensionSnapshotStore, RevocationStore, extensionRevocationPath, initializeExtensionSigningKey, inspectExtensionPayload,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
+import { extractVerifiedFacts } from '@deepseek-ai/dsh-gis-agent-planning'
 import { AssetRegistry } from '@deepseek-ai/dsh-gis-asset-registry'
 import GisDataPreview from '@deepseek-ai/dsh-gis-data-preview'
 import * as Processing from '@deepseek-ai/dsh-gis-ext-qgis-processing'
@@ -28,6 +29,10 @@ import * as Studio from '@deepseek-ai/dsh-gis-qgis-studio'
 import * as LayoutBridge from '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
 import Llm from '@deepseek-ai/dsh-llm'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import { cartographyFacts } from '../../packages/gis/plugin-catalog/src/cartography-facts.ts'
+import { receiptHash } from '../../packages/schedule/schedule/src/workflow-receipts.ts'
+import { GisWorkflowRunner } from '../../packages/schedule/schedule/src/workflow-runner.ts'
+import { GisWorkflowStore } from '../../packages/schedule/schedule/src/workflow-store.ts'
 import * as DesktopStudio from '../../packages/gis/qgis-studio/src/index.ts'
 import { resolveModeA } from '../../packages/gis/qgis-studio/src/mode-a-probe.ts'
 import { nativeHost, toolCaller } from '../gis-data-contracts/native-host.mjs'
@@ -350,6 +355,46 @@ test('signed Processing Python and model snapshots run in offline OCI and refuse
   t.diagnostic('Two Ed25519 snapshots completed OCI compute and independent readback. Four refusals preceded sandbox admission.')
 })
 
+async function checkCartographyCheckpoint({ root, workspace }, params, value) {
+  const { tool: toolName, sessionId, callId, manifest } = value
+  const card = cartographyFacts(value, toolName)
+  assert.deepEqual(card.verifiedFacts, value.verifiedFacts)
+  assert.equal(card.deliveryCard, value.deliveryCard)
+  const evidence = extractVerifiedFacts({ value }, { toolName, sessionId, callId })
+  assert.ok(evidence.verified)
+  const path = join(root, 'cartography.sqlite')
+  const runner = new GisWorkflowRunner(path, { session: { header: { cwd: workspace } } }, (_, { compiled }) =>
+    ({ ...evidence, value, callId, nodeFingerprint: compiled.nodePlans[0].nodeFingerprint }))
+  let runId
+  try {
+    const { workflow } = await runner.prepareWorkflow({
+      schemaVersion: 'gis-workflow.v2', workflowId: 'print', name: 'Print', revision: 1,
+      assetSnapshotDigest: manifest.assetSnapshotDigest,
+      budget: { maxNodes: 1, maxFanOutItems: 1, maxWallClockSec: 30, maxCpuThreads: 4, maxRamMiB: 2048, allowGpu: false },
+      nodes: [{ nodeId: 'print', kind: 'tool', toolName, params }], edges: [],
+    }, { workspaceRoot: workspace })
+    runId = runner.createRun(workflow, sessionId)
+    const { run, fence } = runner.getRunSnapshot(runId)
+    runner.approveRun(runId, { ...run, ...fence, approvedBy: 'reviewer' })
+    await runner.startRun(runId, runner.acquireLease(runId, 'printer', fence))
+  } finally {
+    runner.close()
+  }
+  const store = new GisWorkflowStore(path)
+  try {
+    const { nodes: [node] } = store.getRunSnapshot(runId)
+    const { metadata } = store.getStepReceipt(runId, 'print')
+    assert.equal(node.state, 'completed')
+    assert.deepEqual(metadata.visualQa, manifest.visualQa)
+    assert.deepEqual(node.verifiedFacts, evidence.verifiedFacts)
+    assert.ok(node.verifiedFacts.some(fact => fact.name === 'visualQa.passed'))
+    assert.ok(node.verifiedFacts.every(fact => ['number', 'boolean'].includes(typeof fact.value)))
+    assert.equal(receiptHash(node.verifiedFacts), metadata.verifiedFactsDigest)
+  } finally {
+    store.close()
+  }
+}
+
 test('the live Studio and production tools bind QML and QPT across activation and rollback', {
   timeout: 65_000,
 }, async t => {
@@ -411,10 +456,13 @@ test('the live Studio and production tools bind QML and QPT across activation an
     const canvas = png((await worker.render(view)).png)
 
     const output = 'runs/' + name
-    const { manifest } = await call('map.produce_cartography', {
+    const params = {
       layers: [{ id: 'places', title: 'Places', source: 'places.geojson', styleAsset: { assetId: 'places' } }],
       layoutTemplate: { assetId: 'sheet' }, output,
-    })
+    }
+    const value = await call('map.produce_cartography', params)
+    const { manifest } = value
+    await checkCartographyCheckpoint(scope, params, value)
     assert.equal(manifest.assetSnapshotDigest, snapshot_digest)
     assert.equal(manifest.frameCount, 1)
     assert.equal(manifest.styledLayerCount, 1)

@@ -2095,6 +2095,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.',
       },
       {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) compareRuns(sessionId: SessionId, runIds: string[]): WorkflowComparison',
+        description: 'Read a verified metric comparison for runs owned by this Session.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'runIds', description: 'Distinct run IDs, starting with the numeric delta baseline.' }],
+        returns: 'Redacted metric groups from a shared read snapshot. Invalid checkpoint evidence refuses the entire comparison.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) exportRunComparison(sessionId: SessionId, runIds: string[], format: \'json\' | \'csv\'): string',
+        description: 'Export a redacted comparison from one read snapshot.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'runIds', description: 'Distinct run IDs, starting with the numeric delta baseline.' }, { name: 'format', description: 'JSON or spreadsheet-safe CSV.' }],
+        returns: 'Serialized table. The same evidence checks apply as for compareRuns.',
+      },
+      {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) listRuns(sessionId: SessionId): WorkflowRunSummary[]',
         description: 'List runs owned by the authorized Session with their dispatch status.',
         parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }],
@@ -6590,7 +6602,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CompiledWorkflowNode',
-    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly batch?: CompiledWorkflowBatch;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly extensionBinding?: WorkflowExtensionBinding;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly collect?: true;\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+    declaration: 'export interface CompiledWorkflowNode {\n    readonly node: WorkflowNodeV2;\n    readonly batch?: CompiledWorkflowBatch;\n    readonly workflowContract?: WorkflowToolContract;\n    readonly extensionBinding?: WorkflowExtensionBinding;\n    readonly incoming: readonly WorkflowEdgeV2[];\n    readonly collect?: true;\n    readonly reduce?: CompiledWorkflowReduce;\n    readonly outputs: Readonly<Record<string, WorkflowPortValue>>;\n    readonly nodeFingerprint: string;\n}',
+  },
+  {
+    name: 'CompiledWorkflowReduce',
+    declaration: 'export interface CompiledWorkflowReduce {\n    readonly fanOutNodeId: string;\n    readonly batchNodeId: string;\n}',
   },
   {
     name: 'CompiledWorkflowSample',
@@ -11173,6 +11189,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowBatchSummaryRow {\n    itemKey: string;\n    dimensions: Record<string, string | number | boolean>;\n    status: WorkflowBatchStatus;\n    inputDigest: string;\n    error: BatchError | null;\n    outputs: Output[];\n    steps: Step[];\n}',
   },
   {
+    name: 'WorkflowComparison',
+    declaration: 'export interface WorkflowComparison {\n    runIds: string[];\n    rows: WorkflowComparisonRow[];\n}',
+  },
+  {
+    name: 'WorkflowComparisonCell',
+    declaration: 'export type WorkflowComparisonCell = {\n    runId: string;\n    observations: WorkflowComparisonObservation[];\n    delta: number | null;\n};',
+  },
+  {
+    name: 'WorkflowComparisonMetric',
+    declaration: 'export type WorkflowComparisonMetric = {\n    dataset: string;\n    split: string;\n    metric: string;\n    definition: string;\n    unit: string;\n    formulaVersion: string;\n};',
+  },
+  {
+    name: 'WorkflowComparisonObservation',
+    declaration: 'export type WorkflowComparisonObservation = {\n    nodeId: string;\n    itemKey: string;\n    receiptDigest: string;\n    sourceField: string;\n    readbackHash: string;\n    value: number | boolean;\n};',
+  },
+  {
+    name: 'WorkflowComparisonRow',
+    declaration: 'export type WorkflowComparisonRow = WorkflowComparisonMetric & {\n    group: number;\n    incompatible: boolean;\n    cells: WorkflowComparisonCell[];\n};',
+  },
+  {
     name: 'WorkflowContent',
     declaration: 'export type WorkflowContent = z.infer<typeof workflowContentSchema>;',
   },
@@ -11197,8 +11233,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowCsvScan = {\n    readonly entries: readonly {\n        readonly path: string;\n        readonly type: \'file\' | \'directory\';\n    }[];\n    readonly truncated?: boolean;\n} & ({\n    readonly nextCursor: string | null;\n    readonly nextOffset?: number | null;\n} | {\n    readonly nextCursor?: string | null;\n    readonly nextOffset: number | null;\n});',
   },
   {
+    name: 'WorkflowDraft',
+    declaration: 'export type WorkflowDraft = Omit<GisWorkflowV2, \'nodes\'> & {\n    nodes: WorkflowDraftNode[];\n};',
+  },
+  {
+    name: 'WorkflowDraftNode',
+    declaration: 'export type WorkflowDraftNode = Exclude<WorkflowNodeV2, {\n    kind: \'reduce\';\n}> | (Omit<Extract<WorkflowNodeV2, {\n    kind: \'reduce\';\n}>, \'params\'> & {\n    params: Record<string, JsonValue>;\n});',
+  },
+  {
     name: 'WorkflowDraftRequest',
-    declaration: 'export interface WorkflowDraftRequest extends WorkflowRunRequest {\n    workflow: GisWorkflowV2;\n}',
+    declaration: 'export interface WorkflowDraftRequest extends WorkflowRunRequest {\n    workflow: WorkflowDraft;\n}',
   },
   {
     name: 'WorkflowEdgeV2',
@@ -11238,7 +11282,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNodeResult',
-    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    imageDigest?: string;\n    value: ToolExecutionSuccess[\'value\'];\n    outputPorts?: Record<string, ToolExecutionSuccess[\'value\']>;\n    qgisProcessing?: {\n        artifactSha256: string;\n        outputs: {\n            path: string;\n            crs: string;\n            layer: string;\n            featureCount: number;\n        }[];\n    };\n}',
+    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    imageDigest?: string;\n    value: ToolExecutionSuccess[\'value\'];\n    verifiedFacts: (WorkflowEvidence[\'verifiedFacts\'][number] & ({\n        dataset: string;\n        split: string;\n    } | {\n        dataset?: never;\n        split?: never;\n    }))[];\n    outputPorts?: Record<string, ToolExecutionSuccess[\'value\']>;\n    qgisProcessing?: {\n        artifactSha256: string;\n        outputs: {\n            path: string;\n            crs: string;\n            layer: string;\n            featureCount: number;\n        }[];\n    };\n}',
   },
   {
     name: 'WorkflowNodeV2',
@@ -11266,7 +11310,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowRemoteFact',
-    declaration: 'export type WorkflowRemoteFact = {\n    name: string;\n    value: number | boolean;\n    unit: string;\n    definition: string;\n    formulaVersion: string;\n    sourceField: string;\n    readbackHash: string;\n    sources: (\'content\' | \'value\')[];\n};',
+    declaration: 'export type WorkflowRemoteFact = {\n    dataset?: string;\n    split?: string;\n    name: string;\n    value: number | boolean;\n    unit: string;\n    definition: string;\n    formulaVersion: string;\n    sourceField: string;\n    readbackHash: string;\n    sources: (\'content\' | \'value\')[];\n};',
   },
   {
     name: 'WorkflowRemoteNode',
@@ -11306,7 +11350,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowSnapshot',
-    declaration: 'export interface WorkflowSnapshot {\n    run: Omit<Run, \'runId\' | \'workflow\'> & {\n        runId: WorkflowRunId;\n        workflow: GisWorkflowV2;\n    };\n    nodes: (z.output<typeof rows.node> & {\n        toolName: string | null;\n        dirty: boolean;\n    })[];\n    samples: z.output<typeof rows.sample>[];\n    artifacts: z.output<typeof rows.artifact>[];\n    revisionAudit: z.output<typeof rows.revision>[];\n    verifiedFacts: z.output<typeof rows.node>[\'verifiedFacts\'];\n    activeLease: {\n        ownerId: string;\n        revision: number;\n        leaseGeneration: number;\n    } | null;\n    fence: WorkflowFence;\n}',
+    declaration: 'export interface WorkflowSnapshot {\n    run: Omit<Run, \'runId\' | \'workflow\'> & {\n        runId: WorkflowRunId;\n        workflow: GisWorkflowV2;\n    };\n    nodes: (z.output<typeof snapshotNode> & {\n        toolName: string | null;\n        dirty: boolean;\n    })[];\n    samples: z.output<typeof snapshotSample>[];\n    artifacts: z.output<typeof rows.artifact>[];\n    revisionAudit: z.output<typeof rows.revision>[];\n    verifiedFacts: z.output<typeof snapshotNode>[\'verifiedFacts\'];\n    activeLease: {\n        ownerId: string;\n        revision: number;\n        leaseGeneration: number;\n    } | null;\n    fence: WorkflowFence;\n}',
   },
   {
     name: 'WorkflowStartRequest',

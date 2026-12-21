@@ -38,6 +38,8 @@ kind: package-bundle
 
 包提供 `LabelingLayer`、`LabelStyle`、`LabelPreview` 及其模式供制图调用方使用。调用方可将 `qmlFiles[].path` 作为 [地图图册](../map-atlas/README.zh.md) 的 `labelingQml`。导入器检查静态 UTF-8 XML，再从带版本的数据配置重建原生标注设置。
 
+制图流程复用同一套原生标注占用区域，计算与其他标注相交的已落位标注占比。同一曲线标注的多个分片按一个标注计数。
+
 <a id="model-experience"></a>
 ## 模型体验
 

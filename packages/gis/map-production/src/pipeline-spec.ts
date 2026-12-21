@@ -4,6 +4,7 @@ import { labelingLayerSchema } from '@deepseek-ai/dsh-gis-map-labeling'
 import { layoutSpecSchema } from '@deepseek-ai/dsh-gis-map-layout'
 import { cartographyReceiptFields, layerStyleSchema } from '@deepseek-ai/dsh-gis-map-styling'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
+import { visualQaOptions, visualQaSchema } from './visual-qa.ts'
 
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
@@ -77,6 +78,7 @@ export const pipelineParameters = {
   layoutTemplate: { ...assetRef, description: 'Approved registry QPT for the print layout. Omit layout when supplying a template.' },
   atlas,
   atlasTemplate: { ...assetRef, description: 'Approved registry QPT with map items named main and index.' },
+  visualQa: visualQaOptions,
   output: { ...text, description: 'New runs/name directory. Supply a layout, an atlas, or both.' },
 } as const
 
@@ -98,6 +100,7 @@ export const manifestSchema = { ...object, properties: {
   labeledLayerCount: integer,
   placedLabelCount: integer,
   frameCount: integer,
+  visualQa: visualQaSchema,
   selections: { type: 'array', required: true, items: { ...object, properties: {
     ...snapshot, target: text, mode: { ...text, enum: ['feature', 'layer'] },
     fid: text, fids: { type: 'array', items: { type: 'string' }, required: true },

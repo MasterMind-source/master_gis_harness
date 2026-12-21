@@ -103,6 +103,8 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'gisAssetRegistry/verifySnapshot': 'owner-only',
   'gisWorkflowDag/listRuns': 'owner-only',
   'gisWorkflowDag/getRunSnapshot': 'owner-only',
+  'gisWorkflowDag/compareRuns': 'owner-only',
+  'gisWorkflowDag/exportRunComparison': 'owner-only',
   'gisWorkflowDag/validateDraft': 'owner-only',
   // Hardware probes report Host-wide reservations and device identities.
   'gisWorkflowDag/getHardwareStatus': 'owner-only',

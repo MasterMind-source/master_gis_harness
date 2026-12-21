@@ -16,7 +16,7 @@ import type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export {
   gisWorkflowV2Schema, workflowExtensionBindingSchema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
-  type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
+  type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding, type WorkflowReduceNode,
 } from './workflow-schema.ts'
 export {
   resolveWorkflowContent, type WorkflowContent, type WorkflowContentOptions, type WorkflowExpectedInput,
@@ -39,6 +39,12 @@ export interface WorkflowCompilerOptions {
   historicalEvidence?: boolean
 }
 
+/** The single keyed scope whose checkpoints are collected for a reduce node's input edge. */
+export interface CompiledWorkflowReduce {
+  readonly fanOutNodeId: string
+  readonly batchNodeId: string
+}
+
 /** A topologically ordered node with its validated bindings and reuse identity. */
 export interface CompiledWorkflowNode {
   readonly node: WorkflowNodeV2
@@ -47,8 +53,10 @@ export interface CompiledWorkflowNode {
   readonly workflowContract?: WorkflowToolContract
   readonly extensionBinding?: WorkflowExtensionBinding
   readonly incoming: readonly WorkflowEdgeV2[]
-  /** A terminal collection input gathers all checkpoints from its sampled parent. */
+  /** Gather the source port's checkpoints across the input edge's fan-out scope. */
   readonly collect?: true
+  /** Keyed fan-out and manifest selected for a reduce node. */
+  readonly reduce?: CompiledWorkflowReduce
   readonly outputs: Readonly<Record<string, WorkflowPortValue>>
   readonly nodeFingerprint: string
 }
@@ -161,7 +169,8 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
 
   const plans = new Map<string, CompiledWorkflowNode>()
   const targets: BatchOutputOwners = new Map()
-  const sampled = new Set<string>()
+  const fanOutScopes = new Map<string, ReadonlySet<string>>()
+  const keyedFans = new Map<string, string>()
   for (const graph of orderGraph(workflow)) {
     const { node, incoming, outgoing } = graph
     if (node.kind === 'tool') {
@@ -214,10 +223,25 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
     }
     const input = incoming.get('input')
     const source = input && plans.get(input.fromNodeId)?.outputs[input.fromPort]
-    const collect = node.kind === 'output' && input && source && sampled.has(input.fromNodeId)
-      && !source.dataType.endsWith('[]') && node.params.dataType === source.dataType + '[]'
-    if (!collect && (node.kind === 'fan_out' || [...incoming.values()].some(edge => sampled.has(edge.fromNodeId)))) {
-      sampled.add(node.nodeId)
+    const inputScope = input && fanOutScopes.get(input.fromNodeId)
+    let reduce: CompiledWorkflowReduce | undefined
+    if (node.kind === 'reduce' && input) {
+      const [fanOutNodeId] = inputScope ?? []
+      const batchNodeId = fanOutNodeId === undefined ? undefined : keyedFans.get(fanOutNodeId)
+      if (incoming.size !== 1 || inputScope?.size !== 1 || fanOutNodeId === undefined || batchNodeId === undefined) {
+        failWorkflow(node, 'INVALID_WORKFLOW', { port: 'input', edgeId: input.edgeId })
+      }
+      reduce = { fanOutNodeId, batchNodeId }
+    }
+    const collect = reduce !== undefined || (node.kind === 'output' && source && inputScope?.size
+      && !source.dataType.endsWith('[]') && node.params.dataType === source.dataType + '[]')
+    if (!collect) {
+      const scope = new Set([...incoming.values()].flatMap(edge => [...(fanOutScopes.get(edge.fromNodeId) ?? [])]))
+      if (node.kind === 'fan_out') {
+        scope.add(node.nodeId)
+        if (input && plans.get(input.fromNodeId)?.batch) keyedFans.set(node.nodeId, input.fromNodeId)
+      }
+      if (scope.size) fanOutScopes.set(node.nodeId, scope)
     }
     const outputs = resolveWorkflowPorts(node, contract, incoming, outgoing, (edge) => {
       const value = plans.get(edge.fromNodeId)?.outputs[edge.fromPort]
@@ -245,7 +269,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
     })
     plans.set(node.nodeId, {
       node, ...(batch && { batch }), ...(contract ? { workflowContract: contract } : {}), incoming: bindings,
-      ...(collect && { collect: true }),
+      ...(collect && { collect: true }), ...(reduce && { reduce }),
       ...(node.kind === 'tool' && node.extensionBinding && { extensionBinding: node.extensionBinding }),
       outputs: Object.fromEntries(outputs), nodeFingerprint,
     })
@@ -253,6 +277,7 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
   const nodePlans = [...plans.values()]
   const nodes = sortedBy(nodePlans, plan => plan.node.nodeId).map(({ node, workflowContract }) => ({
     nodeId: node.nodeId, ...executionFields(node), contract: workflowContract,
+    ...(node.kind === 'reduce' && { reduce: node.params }),
   }))
   return freeze({
     workflow, order: [...plans.keys()], nodePlans,

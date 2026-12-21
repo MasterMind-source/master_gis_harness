@@ -5,7 +5,8 @@ import { CsvTableError, csvTableRecords } from './csv-table.ts'
 type JsonValue = z.output<ReturnType<typeof z.json>>
 
 const confidential = /(?:password|passwd|secret|credential|token|api[_-]?key|private[_-]?key|authorization|cookie)/iu
-const privateText = /(?:^|[\s=,"'])(?:\/|[a-z]:[\\/]|\\\\|~\/|\.\.[\\/]|bearer\s|sk-|ghp_)|:\/\/|-----BEGIN .*PRIVATE KEY/iu
+const assignment = new RegExp(confidential.source + String.raw`["']?\s*[:=]`, 'iu')
+const privateText = /(?:^|[\s:=,"'])(?:\/|[a-z]:[\\/]|\\\\|~\/|\.\.[\\/]|bearer\s|sk-|ghp_)|:\/\/|-----BEGIN .*PRIVATE KEY/iu
 const redacted = '[redacted]'
 
 /** Identify workflow fields and table columns that can hold credentials.
@@ -63,7 +64,19 @@ export function redactWorkflowInputBindings(bindings: Record<string, unknown>, s
 }
 
 function portableText(value: string): string {
-  return privateText.test(value) ? redacted : value
+  return privateText.test(value) || assignment.test(value) ? redacted : value
+}
+
+/** Mask paths and credentials in free-form measurement labels before logging or export.
+ * @param value - Original checkpoint text.
+ * @returns The original label or a single redaction marker.
+ */
+export function redactWorkflowText(value: string): string {
+  const scan = value.replace(/[\p{Cc}\p{White_Space}()[\]{}<>]/gu, ' ')
+    .replace(/^[ ]*[=+@-]+[ ]*/u, '')
+  // Relative dot paths and file paths also appear in otherwise ordinary labels.
+  if (/(?:^|[\s:="',])[.][\\/]|[\/\\][^\/\\\s]+\.[\p{L}\p{N}]{1,16}(?:$|[\s"',])/u.test(scan)) return redacted
+  return portableText(scan) === redacted ? redacted : value
 }
 
 function portableCsv(csv: string): string {

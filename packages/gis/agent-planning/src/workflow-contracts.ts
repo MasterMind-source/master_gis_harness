@@ -61,6 +61,26 @@ export type WorkflowPortContract = z.infer<typeof port>
 /** Reviewed semantics for one exact tool name. Declared authority still requires runtime authorization. */
 export type WorkflowToolContract = z.infer<typeof workflowToolContractSchema>
 
+/** Classified business outcomes eligible for explicit skip approval. */
+export const workflowReduceBusinessCode = z.enum([
+  'BUSINESS_DATA_EMPTY', 'BUSINESS_VALIDATION_FAILED', 'BUSINESS_NO_VALID_PIXELS', 'BUSINESS_RULE_REJECTED',
+])
+
+/** Approved strategy parameters. The skip list is a canonical set and all-skipped results require opt-in. */
+export const workflowReduceParamsSchema = z.strictObject({
+  strategy: z.literal('numeric-summary'),
+  strategyVersion: z.literal([1, 2]),
+  valueField: portName.refine(name => !Object.hasOwn(Object.prototype, name)).optional(),
+  skipPolicy: z.strictObject({
+    skipBusinessErrors: z.array(workflowReduceBusinessCode).refine(codes => new Set(codes).size === codes.length)
+      .transform(codes => codes.sort()).default([]),
+    allowAllSkipped: z.boolean().default(false),
+  }).default(() => ({ skipBusinessErrors: [], allowAllSkipped: false })),
+}).transform(({ valueField, ...params }) => ({ ...params, ...(valueField !== undefined && { valueField }) }))
+
+/** Normalized reduce configuration with an exact strategy version and explicit skip policy. */
+export type WorkflowReduceParams = z.output<typeof workflowReduceParamsSchema>
+
 /** The native tool for both built-in and signed custom Processing. */
 export const qgisProcessingTool = 'gis_ext_qgis_processing.run'
 
@@ -98,6 +118,20 @@ function customProcessingContract(contract: WorkflowToolContract): WorkflowToolC
 
 const cartographyContracts = new Map(Object.values(cartography).flatMap(group =>
   Object.entries(group).map(([tool, declaration]) => [tool, workflowToolContractSchema.parse(declaration)] as const)))
+
+/** @returns Detached declarations for the collected input and the three inline outputs. */
+export function workflowReducePorts(): { inputs: WorkflowPortContract[]; outputs: WorkflowPortContract[] } {
+  const inlineChart = cartographyContracts.get('map.statistics.chart')?.inputs.find(port => port.name === 'chart')
+  if (!inlineChart) throw new Error('Missing map.statistics.chart inline chart port')
+  return {
+    inputs: [{ name: 'input', dataType: 'json[]', crsPolicy: 'not_spatial', unitPolicy: 'unitless', required: true }],
+    outputs: [
+      { ...inlineChart },
+      { name: 'summary', dataType: 'reduce-summary', crsPolicy: 'not_spatial', unitPolicy: 'unitless' },
+      { name: 'table', dataType: 'reduce-table', crsPolicy: 'not_spatial', unitPolicy: 'unitless' },
+    ],
+  }
+}
 
 const projectedRecipes = new Set(['native:buffer', 'native:centroids', 'gdal:slope', 'gdal:cliprasterbymasklayer'])
 const overlayRecipes = new Set(['native:clip', 'native:intersection', 'gdal:cliprasterbymasklayer'])

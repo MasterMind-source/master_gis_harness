@@ -1,7 +1,7 @@
 /** JSON schema and compile diagnostics for version 2 GIS workflows. */
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
-import { portName, qgisProcessingKind } from './workflow-contracts.ts'
+import { portName, qgisProcessingKind, workflowReduceParamsSchema, type WorkflowReduceParams } from './workflow-contracts.ts'
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u)
 const positiveInteger = z.int().positive()
@@ -51,11 +51,15 @@ const fields = {
   ui: z.strictObject({ x: z.number(), y: z.number() }).optional(),
   enabled: z.boolean().optional(),
 }
+// Generic consumers can inspect JSON params before narrowing the node kind.
+const reduceParams: z.ZodType<WorkflowReduceParams & Record<string, JsonValue>, z.input<typeof workflowReduceParamsSchema>> =
+  workflowReduceParamsSchema
 const node = z.discriminatedUnion('kind', [
   z.strictObject({
     ...fields, kind: z.literal('tool'), toolName: z.string().min(1), extensionBinding: workflowExtensionBindingSchema.optional(),
   }),
   z.strictObject({ ...fields, kind: z.enum(['fan_out', 'input', 'output']) }),
+  z.strictObject({ ...fields, kind: z.literal('reduce'), params: reduceParams }),
 ])
 const edge = z.strictObject({ edgeId: id, fromNodeId: id, fromPort: portName, toNodeId: id, toPort: portName })
 
@@ -77,6 +81,8 @@ export type GisWorkflowV2 = z.infer<typeof gisWorkflowV2Schema>
 export type WorkflowBudget = GisWorkflowV2['budget']
 /** An authored workflow node. */
 export type WorkflowNodeV2 = GisWorkflowV2['nodes'][number]
+/** A keyed aggregation node with a validated strategy and skip policy. */
+export type WorkflowReduceNode = Extract<WorkflowNodeV2, { kind: 'reduce' }>
 /** A directed binding between named workflow ports. */
 export type WorkflowEdgeV2 = GisWorkflowV2['edges'][number]
 

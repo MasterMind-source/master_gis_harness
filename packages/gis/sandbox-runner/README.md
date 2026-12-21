@@ -19,6 +19,7 @@ GIS adapters use `withSandbox` to compute from private snapshots. The host verif
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 
+<a id="usage"></a>
 ## Usage
 
 On Linux, `superviseGpu` starts the [fixed trainer supervisor](host/gpu.py) with a local image ID and trainer SHA-256 pinned in both the supervisor and [GeoAI trainer](../geoai-lab/README.md#dev-note). The detection evaluator uses a separate pinned CPU image and returns JSON over stdout. Pass `gpuDeviceUuid` to select a physical GPU. Without it, the broker tries discovered UUIDs in driver order. NVML resolves the device node and the offline, read-only container receives the same UUID in `CUDA_VISIBLE_DEVICES`, equal memory and memory-plus-swap limits and a 64-process limit.
@@ -61,7 +62,9 @@ The hardware probe reports host inventory, verified sandbox readiness and isolat
 
 Mount `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` as `gis-hardware-advisor` to provide `ctx.gisHardwareAdvisor` and `gis_hardware_advise`. The tool samples live hardware and returns a `gis.receipt.v2` with checked profile facts and workload placement advice. Context may reuse a sample within `guidanceTtlMs`, which defaults to 60 seconds. Advice includes thread budgets and an estimated memory cap. Arbitrary GPU workloads require a verified MIG instance. Placement advice carries no reservation or execution permission.
 
-Pass `memoryTierGiB` of 1, 2 or 4 to `withSandbox`, `runStaged` or `withWorkspace`. The broker caps total grants at the smaller of available RAM and 75% of physical RAM. The workflow and any explicit `memoryBytes` can reduce a tier. OCI sets both `--memory` and `--memory-swap` to the grant. Tiered native workers get 1 GiB of additional virtual address space for library mappings. Without a tier, the native address limit equals the byte grant, which defaults to 2 GiB. Use `resolveSandboxBudget` to inspect these limits.
+Pass `memoryTierGiB` of 1, 2 or 4 to `withSandbox`, `runStaged` or `withWorkspace`. The broker caps total grants at the smaller of available RAM and 75% of physical RAM. The workflow and any explicit `memoryBytes` can reduce these tiers. OCI sets both `--memory` and `--memory-swap` to the grant. Tiered native workers get 1 GiB of additional virtual address space for library mappings. Without a tier, the native address limit equals the byte grant, which defaults to 2 GiB. Use `resolveSandboxBudget` to inspect these limits.
+
+For a worker using the `sci` image in `L1_OCI`, explicitly pass `memoryTierGiB: 6`. The workflow ceiling must allow the full 6144 MiB, and an explicit `memoryBytes` must equal 6442450944. The runner rejects a smaller grant. This tier computes a 7 GiB native address-space budget and defaults to 8 GiB of disk scratch. OCI applies the 6 GiB physical grant. Admission requires an empty ledger and 1024 MiB of free headroom beyond the grant, measured against host RAM and the Linux cgroup hierarchy visible to the runner. The default ledger coordinates jobs for the current OS user. The exclusive grant blocks other jobs using that ledger until settlement.
 
 Private disk scratch defaults to twice the RAM grant, up to 8 GiB. Set `stagingBytes` to override it. The host binds a fresh private directory at `/tmp` for each worker and readback. Linux uses disk-backed `/var/tmp` when the task root is on tmpfs. The host checks free space before startup and monitors cumulative file sizes during execution and at exit. `STAGING_LIMIT` stops an over-budget worker. On `DISK_FULL`, free space or request a smaller quota. Final files remain subject to `outputBytes`.
 
@@ -73,6 +76,7 @@ GPU reservations measure the live baseline under the write lock. The third `Reso
 
 After confirmed exit, `settle` requires zero compute PIDs and at most 16 MiB above baseline on the leased UUID. A failed check or unavailable probe quarantines the UUID and retains CPU and RAM. Neither heartbeat expiry nor owner loss frees capacity. Inspect the container and clean up any remaining processes. If a supervisor marker remains, `python3 -IB host/gpu.py --operator-unlock <UUID>` rechecks containers and NVML before removing it. Only `reconcile(leaseId, generation)` with a fresh passing probe releases a quarantined GPU lease. CPU-only quarantine requires a trusted verifier callback.
 
+<a id="data-integrity"></a>
 ## Data integrity
 
 The helper pins directory components, rejects links and special files, checks source identity, modification time and either Windows creation time or POSIX status change time, streams SHA-256 and binds Shapefile sidecars. If a Shapefile specifies an expected digest or byte count, staging refuses the group with `APPROVAL_DIGEST_MISMATCH` because the companions lack approval. GeoPackage staging uses SQLite online backup unless exact bytes are required. `sourceSha256` identifies the original file and `sha256` identifies the consumed snapshot, which includes committed WAL data. A staged file has a different inode from its source. Private non-database copies of at least 16 MiB can share storage by digest within the transaction. Each GeoPackage is backed up independently. The consumer verifies the frozen manifest and hashes before invoking the worker.
@@ -81,6 +85,7 @@ For archives and signed file references, `exactBytes` rejects a live journal or 
 
 Cancellation, deadlines, worker failure, OCI OOM and rejected QC discard staging before the commit decision. Once the exclusive rename begins the caller waits for settlement. On `CLEANUP_FAILED`, `PUBLICATION_UNKNOWN` or `OUTCOME_UNKNOWN`, inspect the destination, staging ownership and container state before retrying.
 
+<a id="dev-note"></a>
 ## Dev Note
 
 Run `node scripts/verify-gis-sandbox-adoption.ts` at the repository root to check production entry points, worker commands, dependencies and project references. The checker needs Node 24, TypeScript and Python 3.
@@ -91,6 +96,7 @@ Use a private temporary `GIS_RESOURCE_BROKER_DB` for tests. Killing a test proce
 
 The [pilot tests](tests/pilots.test.mjs) use the same approved QGIS and PDAL binaries in both modes. Keep their hashes and the spectral runtime versions aligned with the deployed image.
 
+<a id="model-experience"></a>
 ## Model Experience
 
 ### Adapter execution
@@ -108,6 +114,8 @@ Mounting the hardware advisor adds a tool declaration and returns a structured p
 The tool result enters the session history. Context reuse is owned by the context provider.
 
 ## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - Disk accounting samples named files. Short-lived writes between checks and open files after unlink can escape the aggregate count. Use a filesystem quota for a strict physical disk ceiling.
 - Use a trusted host, local container engine and private workspace supporting reliable inode metadata and atomic no-replace rename. Protect the helper and its staging directories from same-user tampering. Either surviving host process can clean up after loss of its peer. A machine-wide outage requires inspection of abandoned task directories and containers before restart. Windows and macOS need separate platform verification.

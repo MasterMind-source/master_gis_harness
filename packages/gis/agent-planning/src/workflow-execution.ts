@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { batchResultCode, gisCapability, nativeReceiptReadbackFile } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import {
+  batchResultCode, gisCapability, nativeReceiptReadbackFile, redactWorkflowText,
+} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import {
@@ -47,6 +49,8 @@ export interface WorkflowNodeResult extends WorkflowEvidence {
   /** Pinned scientific image ID reported by the Host sandbox. */
   imageDigest?: string
   value: ToolExecutionSuccess['value']
+  /** Scoped measurements carry explicit comparison dimensions in the checkpoint facts digest. */
+  verifiedFacts: (WorkflowEvidence['verifiedFacts'][number] & ({ dataset: string; split: string } | { dataset?: never; split?: never }))[]
   /** Verified extension ports derived from the signed invocation result. */
   outputPorts?: Record<string, ToolExecutionSuccess['value']>
   /** Readback from the native Processing verifier, tied to the approved extension and output files. */
@@ -265,8 +269,34 @@ const extensionReceipt = z.object({
   }),
 })
 
+const metricText = z.string().refine(value => value.trim().length > 0 && value.isWellFormed())
+const extensionMetric = z.strictObject({
+  dataset: metricText, split: metricText, name: metricText, definition: metricText,
+  unit: metricText, formulaVersion: metricText, sourceField: metricText,
+})
+const extensionMetrics = z.array(extensionMetric)
+const measurement = z.union([z.number(), z.boolean()])
+
+// The approved extension can declare value.metricFacts. Dotted source fields refer to its read-back value object.
+function extensionMetricFacts(payload: z.output<typeof extensionJsonObject>): WorkflowNodeResult['verifiedFacts'] {
+  const { metricFacts, ...readback } = payload
+  if (metricFacts === undefined) return []
+  const parsed = extensionMetrics.safeParse(metricFacts)
+  if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED', { cause: parsed.error })
+  const readbackHash = canonicalHash(payload)
+  return parsed.data.map((metric) => {
+    const raw = metric.sourceField.split('.').reduce<unknown>((value, key) =>
+      key && value && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key)
+        ? (value as Record<string, unknown>)[key] : undefined, readback)
+    const value = measurement.safeParse(raw)
+    if (!value.success) throw new WorkflowExecutionError('TOOL_FAILED', { cause: value.error })
+    return { ...metric, value: value.data, readbackHash, sources: ['value'] }
+  })
+}
+
 function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
-  params: Record<string, unknown>, itemKey: string | undefined): WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts'> {
+  params: Record<string, unknown>, itemKey: string | undefined):
+  WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts' | 'verifiedFacts'> {
   const parsed = extensionReceipt.safeParse(value)
   if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED')
   const { extension_id, snapshot_id, manifest_sha256, image, files } = parsed.data
@@ -283,7 +313,7 @@ function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
   const artifactRefs = artifacts.map(artifact => ({ ...artifact, kind: 'artifact_ref', receiptDigest, ...item }))
   const [artifact] = artifactRefs
   return {
-    verified: true, sources: ['value'], verifiedFacts: [], artifacts, receiptDigests: [receiptDigest],
+    verified: true, sources: ['value'], verifiedFacts: extensionMetricFacts(parsed.data.value), artifacts, receiptDigests: [receiptDigest],
     outputPorts: {
       files: artifactRefs,
       ...(artifact && artifactRefs.length === 1 && { artifact_ref: artifact }),
@@ -314,7 +344,7 @@ const processingReceipt = z.object({
 
 function processingEvidence(value: unknown, binding: WorkflowExtensionBinding, params: Record<string, unknown>,
   { sessionId, callId }: WorkflowFactContext, itemKey: string | undefined):
-  WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts' | 'qgisProcessing'> {
+  WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts' | 'qgisProcessing' | 'verifiedFacts'> {
   const parsed = processingReceipt.safeParse(value)
   if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED')
   const row = parsed.data
@@ -519,7 +549,9 @@ export async function runWorkflowNode(ctx: Context, agent: Agent, request: Workf
         nodeFingerprint: logId(plan?.nodeFingerprint), assetSnapshotDigest: logId(assetSnapshotDigest),
         durationMs: performance.now() - start,
         status: failure?.code ?? (outcome?.verified ? 'SUCCEEDED' : 'UNVERIFIED'),
-        verifiedFacts: structuredClone(outcome?.verifiedFacts ?? []), receiptDigests: [...outcome?.receiptDigests ?? []],
+        verifiedFacts: outcome?.verifiedFacts.map(fact => Object.fromEntries(Object.entries(fact).map(([key, value]) =>
+          [key, typeof value === 'string' ? redactWorkflowText(value) : structuredClone(value)]))) ?? [],
+        receiptDigests: [...outcome?.receiptDigests ?? []],
       })
     } catch (cause) {
       if (!failure || (!isWorkflowHardFault(failure.code) && failure.code !== 'UNADMITTED_PLUGIN')) {

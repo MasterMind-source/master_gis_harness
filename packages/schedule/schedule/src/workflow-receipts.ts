@@ -1,10 +1,14 @@
 /** Host execution evidence. Only completed checkpoints can supply downstream inputs. */
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { redactWorkflowFields, redactWorkflowInputBindings, redactWorkflowItemKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import {
+  redactWorkflowFields, redactWorkflowInputBindings, redactWorkflowItemKey, visualQaReadback,
+} from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import {
-  workflowExtensionBindingSchema, type CompiledGisWorkflowV2, type CompiledWorkflowNode, type GisWorkflowV2,
+  compareWorkflowKeys, workflowExtensionBindingSchema, workflowReduceBusinessCode, workflowReduceParamsSchema,
+  type CompiledGisWorkflowV2, type CompiledWorkflowNode, type GisWorkflowV2,
   type WorkflowNodeResult, type WorkflowNodeV2,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
@@ -25,6 +29,54 @@ const qgisProcessingReadback = z.strictObject({
   })).min(1).max(128),
 })
 
+const coverage = { sampled: z.boolean(), truncated: z.boolean() }
+const skippedItem = z.strictObject({ itemKey: z.string().min(1), code: workflowReduceBusinessCode })
+const statistic = z.number().nullable()
+const label = z.string().refine(value => value.trim().length > 0 && value.isWellFormed())
+const parentMetric = z.strictObject({
+  name: label, definition: label, unit: label, formulaVersion: label,
+  dataset: label.optional(), split: label.optional(),
+})
+const measurement = z.object({ ...parentMetric.shape, sourceField: label, value: z.number() })
+const reduction = z.strictObject({
+  parentMetric: parentMetric.optional(),
+  fanOutNodeId: z.string(), batchNodeId: z.string(), parentNodeId: z.string(), fromPort: z.string(),
+  params: workflowReduceParamsSchema,
+  outputs: z.strictObject({
+    chart: z.strictObject({ type: z.literal('box_plot'), groups: z.tuple([
+      z.strictObject({ name: z.literal('Values'), values: z.array(z.number()).min(1).max(10_000) }),
+    ]) }).nullable(),
+    summary: z.strictObject({
+      ...coverage, strategy: z.literal('numeric-summary'), strategyVersion: z.literal([1, 2]), valueField: z.string().optional(),
+      completedCount: z.int().nonnegative(), skippedCount: z.int().nonnegative(), chartTruncated: z.boolean(),
+      min: statistic, max: statistic, mean: statistic, median: statistic.optional(),
+    }),
+    table: z.strictObject({ ...coverage, rows: z.array(z.discriminatedUnion('status', [
+      z.strictObject({ itemKey: z.string(), status: z.literal('completed'), value: z.number(), ...coverage }),
+      skippedItem.extend({ status: z.literal('skipped') }),
+    ])).min(1) }),
+  }),
+})
+
+type Reduction = z.output<typeof reduction>
+type Observation = { itemKey: string; sampled: boolean; truncated: boolean }
+
+/** Hash the approved strategy, key coverage and the exact receipt selected for each completed key.
+ * @param source - Approved reduction parameters and input edge.
+ * @param completed - Completed keys in canonical order with their coverage flags.
+ * @param skipped - Canonically ordered keys and approved business errors.
+ * @param receipts - Parent digests in completed key order.
+ * @returns Canonical aggregate checkpoint input digest.
+ */
+export function reductionDigest(source: Omit<Reduction, 'outputs'>, completed: Observation[],
+  skipped: z.output<typeof skippedItem>[], receipts: string[]): string {
+  return receiptHash({
+    ...source, skipped,
+    completed: completed.map(({ itemKey, sampled, truncated }, i) =>
+      ({ itemKey, sampled, truncated, receiptDigest: receipts[i] })),
+  })
+}
+
 function isCustomProcessing(binding: CompiledWorkflowNode['extensionBinding'] | null) {
   return binding?.kind === 'qgis_script' || binding?.kind === 'qgis_model'
 }
@@ -40,10 +92,13 @@ const receipt = z.strictObject({
     assetSnapshotDigests: z.array(digest),
     extensionSnapshot: workflowExtensionBindingSchema.nullable(),
     qgisProcessing: qgisProcessingReadback.optional(),
+    visualQa: visualQaReadback.optional(),
     batchInputDigest: digest.optional(),
     sampleFingerprint: digest.optional(),
     batchSource: z.string().optional(),
-    skippedBatchItems: z.array(z.strictObject({ itemKey: z.string(), code: z.string() })).optional(),
+    skippedBatchItems: z.array(skippedItem).optional(),
+    reduce: reduction.optional(),
+    coverage: z.strictObject(coverage).optional(),
     inputFiles: z.array(z.strictObject({
       path: z.string().min(1), sha256: digest, sizeBytes: z.int().nonnegative(), evidence: z.literal('recorded-at-execution'),
     })).optional(),
@@ -54,8 +109,21 @@ const receipt = z.strictObject({
     randomSeed: z.union([z.number(), z.string()]).nullable(),
   }),
   receiptDigest: digest,
-}).refine(({ stepStatus, metadata, outputArtifacts }) => {
+}).refine(({ stepStatus, metadata, outputArtifacts, inputDigest, paramsDigest, upstreamReceiptDigests }) => {
   const { qgisProcessing, extensionSnapshot, producerReceiptDigests } = metadata
+  if (metadata.reduce) {
+    const { outputs, ...source } = metadata.reduce
+    const { rows } = outputs.table
+    const completed = rows.filter(row => row.status === 'completed')
+    const skipped = rows.flatMap(row => row.status === 'skipped' ? [{ itemKey: row.itemKey, code: row.code }] : [])
+    if (stepStatus !== 'completed' || paramsDigest !== receiptHash(source.params) ||
+      rows.some((row, i) => i > 0 && compareWorkflowKeys(rows[i - 1]?.itemKey ?? '', row.itemKey) >= 0) ||
+      upstreamReceiptDigests.length !== completed.length || !isDeepStrictEqual(skipped, metadata.skippedBatchItems) ||
+      metadata.collectedFrom !== (completed.length ? source.parentNodeId : undefined) ||
+      inputDigest !== reductionDigest(source, completed, skipped, upstreamReceiptDigests) ||
+      metadata.outputsDigest !== receiptHash(outputs) ||
+      metadata.verifiedFactsDigest !== receiptHash(reductionFacts(outputs, source.parentMetric))) return false
+  }
   if (stepStatus === 'published' || !isCustomProcessing(extensionSnapshot)) return qgisProcessing === undefined
   if (!qgisProcessing || producerReceiptDigests.length !== 1) return false
   const paths = new Set(qgisProcessing.outputs.map(output => output.path))
@@ -114,6 +182,7 @@ export function verifyStepReceipt(value: unknown): value is WorkflowStepReceipt 
   const parsed = receipt.safeParse(value)
   if (!parsed.success) return false
   const { receiptDigest, ...payload } = parsed.data
+  if (payload.metadata.reduce && !isDeepStrictEqual(value, parsed.data)) return false
   return receiptHash(payload) === receiptDigest
 }
 
@@ -131,6 +200,28 @@ export function readReceipt(row: Record<string, SQLOutputValue>): WorkflowStepRe
   }
   if (!verifyStepReceipt(value)) throw new WorkflowReceiptError()
   return value
+}
+
+const checkpointOutputs = z.record(z.string(), z.json())
+
+/** Check the two payloads stored beside a current checkpoint.
+ * @param step - Verified receipt referenced by the checkpoint.
+ * @param ports - Stored output JSON.
+ * @param facts - Stored verified facts JSON.
+ * @returns Decoded named outputs after both digest checks.
+ * @throws WorkflowReceiptError if a payload is malformed or either digest differs.
+ */
+export function checkpointPorts(step: WorkflowStepReceipt, ports: SQLOutputValue | undefined,
+  facts: SQLOutputValue | undefined): z.output<typeof checkpointOutputs> {
+  try {
+    const outputs = checkpointOutputs.parse(JSON.parse(String(ports)))
+    if (step.metadata.outputsDigest !== receiptHash(outputs) ||
+      step.metadata.verifiedFactsDigest !== receiptHash(JSON.parse(String(facts)))) throw new WorkflowReceiptError()
+    return outputs
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof z.ZodError) throw new WorkflowReceiptError(error)
+    throw error
+  }
 }
 
 function object(value: WorkflowNodeResult['value'] | undefined) {
@@ -167,8 +258,9 @@ function inputPorts(plan: CompiledWorkflowNode) {
 export function receiptDefinition(compiled: CompiledGisWorkflowV2): WorkflowReceiptBundle['dagDefinition'] {
   const { schemaVersion, budget, assetSnapshotDigest, edges } = compiled.workflow
   const nodes = compiled.nodePlans.map((plan) => {
-    const { ui: _ui, params, ...node } = plan.node
-    return { ...node, params: redactWorkflowFields(params), inputPorts: inputPorts(plan) }
+    const { ui: _ui, ...node } = plan.node
+    if (node.kind === 'reduce') return { ...node, inputPorts: ['input'] }
+    return { ...node, params: redactWorkflowFields(node.params), inputPorts: inputPorts(plan) }
   })
   return { schemaVersion, budget, assetSnapshotDigest, nodes, edges }
 }
@@ -186,7 +278,8 @@ type Dispatch = {
   batchInputDigest?: string
   sampleFingerprint?: string
   batchSource?: string
-  skippedBatchItems?: { itemKey: string; code: string }[]
+  skippedBatchItems?: z.output<typeof skippedItem>[]
+  reductionDigest?: string
   outputTargets?: Record<string, string> | undefined
   collectedFrom?: string | undefined
 }
@@ -214,13 +307,13 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
     if (Object.hasOwn(params, name)) literals[name] = params[name] ?? null
   }
   const inputs = node.kind === 'input' ? params : { ...literals, ...bindings }
-  const recorded = node.kind === 'input' && plan.batch ? {} : redactWorkflowInputBindings(inputs)
+  const recorded = plan.reduce || (node.kind === 'input' && plan.batch) ? {} : redactWorkflowInputBindings(inputs)
   const artifacts = parents.flatMap(parent => parent.outputArtifacts.map(({ path, sha256 }) => ({ path, sha256 })))
   const next = db.prepare('SELECT coalesce(max(execution_seq),0)+1 AS seq FROM workflow_step_receipts WHERE run_id=?').get(runId)
   return {
     runId, executionSeq: Number(next?.seq), stepId: node.nodeId, itemKey: redactWorkflowItemKey(itemKey), revision, attempt,
     toolName: node.kind === 'tool' ? node.toolName : null,
-    inputDigest: receiptHash({
+    inputDigest: dispatch.reductionDigest ?? receiptHash({
       inputs, item, artifacts, batchInputDigest, outputTargets, ...(skippedBatchItems?.length && { skippedBatchItems }),
     }),
     paramsDigest: receiptHash(params), dagDigest: graphDigest,
@@ -234,7 +327,7 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
       ...(batchInputDigest !== undefined && { batchInputDigest }),
       ...(sampleFingerprint !== undefined && { sampleFingerprint }),
       ...(batchSource !== undefined && { batchSource }),
-      ...(skippedBatchItems?.length && { skippedBatchItems: skippedBatchItems.map(skipped =>
+      ...(skippedBatchItems && { skippedBatchItems: skippedBatchItems.map(skipped =>
         ({ ...skipped, itemKey: redactWorkflowItemKey(skipped.itemKey) })) }),
       ...(Object.keys(recorded).length > 0 && { inputBindings: recorded }),
       ...(outputTargets !== undefined && { outputTargets }),
@@ -244,7 +337,53 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
   }
 }
 
-type Completion = { ports: unknown; result: WorkflowNodeResult | undefined }
+/** Identify the single measurement backing every completed input, independent of business skips.
+ * @param field - Selected field of the value object, or the scalar output port.
+ * @param inputs - Values with their digest-checked parent facts.
+ * @returns The shared metric, absent for missing, ambiguous or incompatible evidence.
+ */
+export function reductionMetric(field: string, inputs: { value: unknown; facts: unknown }[]): Reduction['parentMetric'] {
+  let shared: Reduction['parentMetric']
+  for (const { value, facts } of inputs) {
+    if (!Array.isArray(facts)) return
+    const items: unknown[] = facts
+    const matches = items.filter(item =>
+      item && typeof item === 'object' && 'sourceField' in item && item.sourceField === field)
+    if (matches.length !== 1) return
+    const parsed = measurement.safeParse(matches[0])
+    if (!parsed.success || parsed.data.value !== value) return
+    const { value: _value, sourceField: _source, ...metric } = parsed.data
+    if ((metric.dataset === undefined) !== (metric.split === undefined) ||
+      (shared && !isDeepStrictEqual(shared, metric))) return
+    shared = metric
+  }
+  return shared
+}
+
+/** Project statistics and coverage in a stable order.
+ * @param outputs - Frozen inline reduce ports.
+ * @param parent - Verified metric shared by all completed inputs, if available.
+ * @returns Facts bound to the same output digest as the checkpoint.
+ */
+export function reductionFacts(outputs: Reduction['outputs'], parent?: Reduction['parentMetric']): WorkflowNodeResult['verifiedFacts'] {
+  const { summary } = outputs
+  const readbackHash = receiptHash(outputs)
+  const fields = ['completedCount', 'skippedCount', 'min', 'max', 'mean', 'median', 'sampled', 'truncated', 'chartTruncated'] as const
+  return fields.flatMap((field) => {
+    const value = summary[field]
+    if (value == null) return []
+    const statistic = [summary.strategy, summary.valueField ?? 'input', field].join('.')
+    const unit = field.endsWith('Count') ? 'count' : typeof value === 'boolean' ? 'unitless' : parent?.unit ?? 'unknown'
+    return [{
+      name: field, value, unit,
+      definition: parent ? `${statistic} (${parent.name}: ${parent.definition})` : statistic,
+      formulaVersion: parent ? `${parent.formulaVersion}+${summary.strategy}@${summary.strategyVersion}` : String(summary.strategyVersion),
+      sourceField: 'summary.' + field, readbackHash, sources: ['value'] as const,
+    }]
+  })
+}
+
+type Completion = { ports: unknown; result: WorkflowNodeResult | undefined; verifiedFacts?: WorkflowNodeResult['verifiedFacts'] }
 
 /** Persist confirmed files or seal the verified checkpoint under the caller's existing writer lock.
  * @param db - Publication or completion transaction.
@@ -274,6 +413,17 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
   if (completion) {
     const { result, ports } = completion
     const value = object(result?.value)
+    if (metadata.batchInputDigest && (value.sampled === true || value.truncated === true)) {
+      metadata.coverage = { sampled: value.sampled === true, truncated: value.truncated === true }
+    }
+    if (claim.toolName === 'map.produce_cartography') {
+      const { visualQa } = object(value.manifest)
+      if (visualQa !== undefined) {
+        const qa = visualQaReadback.safeParse(visualQa)
+        if (!qa.success) throw new WorkflowReceiptError(qa.error)
+        metadata.visualQa = qa.data
+      }
+    }
     const processing = isCustomProcessing(metadata.extensionSnapshot)
     if (processing) {
       const readback = qgisProcessingReadback.safeParse(result?.qgisProcessing)
@@ -292,12 +442,12 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
     metadata.callId = result?.callId ?? null
     metadata.producerReceiptDigests = result?.receiptDigests ?? []
     metadata.outputsDigest = receiptHash(ports)
-    metadata.verifiedFactsDigest = receiptHash(result?.verifiedFacts ?? [])
+    metadata.verifiedFactsDigest = receiptHash(completion.verifiedFacts ?? result?.verifiedFacts ?? [])
   }
   const stepStatus = completion ? 'completed' : 'published'
   const payload = { ...claim, stepStatus, outputArtifacts, metadata }
   const receiptDigest = receiptHash(payload)
-  if (isCustomProcessing(metadata.extensionSnapshot) && !receipt.safeParse({ ...payload, receiptDigest }).success) {
+  if ((metadata.reduce || isCustomProcessing(metadata.extensionSnapshot)) && !receipt.safeParse({ ...payload, receiptDigest }).success) {
     throw new WorkflowReceiptError()
   }
   const written = db.prepare(`INSERT INTO workflow_step_receipts(run_id,execution_seq,step_id,item_key,revision,attempt,

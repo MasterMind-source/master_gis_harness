@@ -46,18 +46,17 @@ def image_reference(engine, image):
 
 
 def check_options(config):
-    limits = check_limits(config)
     require(not {'env', 'environment', 'mounts', 'volumes', 'binds'}.intersection(config), 'CONFIG')
     require(not any(re.search(r'(?:^|_)(?:KEY|SECRET|PASSWORD|TOKEN)$', name, re.I) for name in config),
             'SECRET_DENIED')
     image = config.get('image', 'gis-oci-cpu')
     require(isinstance(image, str) and image in OCI_IMAGES, 'CONFIG')
     if image == 'sci':
-        require(config['mode'] == 'L1_OCI' and not config.get('deployment') and not config.get('grassCrs'), 'CONFIG')
+        require(config.get('mode') == 'L1_OCI' and not config.get('deployment') and not config.get('grassCrs'), 'CONFIG')
     if 'extensionSnapshot' in config:
         require(image in ('gis-oci-cpu', 'sci') and not any(config.get(key) for key in
                 ('deployment', 'grassCrs', 'postgis', 'artifactsOnly')), 'CONFIG')
-    return limits
+    return check_limits(config)
 
 
 def check_runtime_file(path):

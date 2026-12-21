@@ -38,12 +38,19 @@ function values(fields: Record<string, unknown>) {
     .map(([key, value]) => property(key, value))
 }
 
+function inlineResult(id: string, name: string, payload: unknown, fields: Record<string, unknown>): Entity {
+  return {
+    '@id': id, '@type': 'CreativeWork', name, encodingFormat: 'application/json', text: JSON.stringify(payload),
+    subjectOf: ref(crateReceipts), additionalProperty: values(fields),
+  }
+}
+
 /** Describe archived members, referenced data, and the steps and execution inputs that link them.
  * @param bundle - Portable projection of checked Host receipts, with redacted parameters and metadata.
  * @param members - ZIP members preceding the metadata descriptor.
  * @param external - Data with receipt or export-time byte evidence.
  * @param datePublished - Export timestamp.
- * @returns RO-Crate 1.1 metadata with locally resolvable contextual references.
+ * @returns RO-Crate 1.1 metadata with locally resolvable actions and inline reduction results.
  */
 export function roCrateMetadata<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, members: Member[], external: ExternalData[], datePublished: string,
@@ -64,6 +71,9 @@ export function roCrateMetadata<S extends DagReceiptStep>(
   const software = new Map<string, Entity>()
   const inputs = new Map<string, string[]>()
   const outputs = new Map<string, string[]>()
+  const inline: Entity[] = []
+  const observations = new Map<string, string[]>()
+  const reductions = new Map<string, Map<string, string>>()
   const put = (index: Map<string, string[]>, digest: string, id: string) => {
     const list = index.get(digest) ?? []
     list.push(id)
@@ -77,11 +87,43 @@ export function roCrateMetadata<S extends DagReceiptStep>(
     for (const digest of file.producedBy) put(outputs, digest, id)
     for (const digest of file.usedBy) put(inputs, digest, id)
   }
+  for (const step of bundle.receipts) {
+    const reduce = object(object(step.metadata).reduce)
+    const { receiptDigest } = step
+    if (!Object.hasOwn(reduce, 'outputs')) continue
+    const ports = new Map<string, string>()
+    reductions.set(receiptDigest, ports)
+    const result = object(reduce.outputs)
+    for (const [port, payload] of Object.entries(result)) {
+      const id = '#reduce-' + receiptDigest + '-' + port
+      ports.set(port, id)
+      inline.push(inlineResult(id, 'Reduction ' + port, payload, { port, receiptDigest }))
+    }
+    const rows = object(result.table).rows
+    const completed = Array.isArray(rows) ? rows.map(object).filter(row => row.status === 'completed') : []
+    for (const [index, digest] of step.upstreamReceiptDigests.entries()) {
+      const id = '#observation-' + receiptDigest + '-' + String(index)
+      inline.push(inlineResult(id, 'Keyed reduction input', completed[index], {
+        port: reduce.fromPort, receiptDigest: digest, reductionReceiptDigest: receiptDigest,
+      }))
+      put(observations, digest, id)
+      put(inputs, receiptDigest, id)
+    }
+  }
   const nodes = new Map(bundle.dagDefinition?.nodes.map(node => [node.nodeId, node]))
+  const byDigest = new Map(bundle.receipts.map(step => [step.receiptDigest, step.stepId]))
+  const incoming = new Map<string, { fromNodeId: string; fromPort: string }[]>()
+  for (const edge of bundle.dagDefinition?.edges ?? []) {
+    const edges = incoming.get(edge.toNodeId) ?? []
+    edges.push(edge)
+    incoming.set(edge.toNodeId, edges)
+  }
   const actions: Entity[] = bundle.receipts.map((step) => {
-    const metadata = redactWorkflowFields(object(step.metadata))
+    const metadata = object(step.metadata)
+    const reduceInput = object(metadata.reduce)
     const node = nodes.get(step.stepId)
-    const params = node && redactWorkflowFields({ ...node.params, ...object(metadata.inputBindings), ...object(metadata.outputTargets) })
+    const params = reduceInput.params ?? (node &&
+      redactWorkflowFields({ ...node.params, ...object(metadata.inputBindings), ...object(metadata.outputTargets) }))
     const env = []
     if (step.toolName !== null) {
       const id = '#tool-' + encodeURIComponent(step.toolName)
@@ -104,10 +146,21 @@ export function roCrateMetadata<S extends DagReceiptStep>(
       env.push(ref(id))
     }
     const { receiptDigest } = step
-    const upstreamData = step.upstreamReceiptDigests.flatMap(digest => outputs.get(digest) ?? [])
+    const upstreamData = reductions.has(receiptDigest) ? [] : step.upstreamReceiptDigests.flatMap((digest) => {
+      const ports = reductions.get(digest)
+      if (!ports) return outputs.get(digest) ?? []
+      if (!bundle.dagDefinition) return [...ports.values()]
+      return (incoming.get(step.stepId) ?? []).flatMap((edge) => {
+        const id = edge.fromNodeId === byDigest.get(digest) ? ports.get(edge.fromPort) : undefined
+        return id === undefined ? [] : [id]
+      })
+    })
     return {
       ...stepRef(receiptDigest), '@type': 'CreateAction', name: step.stepId, actionStatus: ref('http://schema.org/CompletedActionStatus'),
-      instrument: env, result: (outputs.get(receiptDigest) ?? []).map(ref),
+      instrument: env, result: [
+        ...(outputs.get(receiptDigest) ?? []), ...(observations.get(receiptDigest) ?? []),
+        ...(reductions.get(receiptDigest)?.values() ?? []),
+      ].map(ref),
       object: [...new Set([...(inputs.get(receiptDigest) ?? []), ...upstreamData])].map(ref),
       subjectOf: ref(crateReceipts), isBasedOn: step.upstreamReceiptDigests.map(stepRef),
       additionalProperty: values({
@@ -119,6 +172,8 @@ export function roCrateMetadata<S extends DagReceiptStep>(
         batchInputDigest: metadata.batchInputDigest, nodeFingerprint: metadata.nodeFingerprint,
         sampleFingerprint: metadata.sampleFingerprint, assetSnapshotDigests: metadata.assetSnapshotDigests,
         randomSeed: metadata.randomSeed, imageDigest: metadata.imageDigest,
+        fanOutNodeId: reduceInput.fanOutNodeId, batchNodeId: reduceInput.batchNodeId,
+        parentNodeId: reduceInput.parentNodeId, fromPort: reduceInput.fromPort, skippedBatchItems: metadata.skippedBatchItems,
       }),
     }
   })
@@ -136,7 +191,7 @@ export function roCrateMetadata<S extends DagReceiptStep>(
         }),
       },
       { '@id': '#license', '@type': 'CreativeWork', name: 'License information unavailable' },
-      ...files, ...data, ...actions, ...software.values(),
+      ...files, ...data, ...inline, ...actions, ...software.values(),
     ],
   }
 }

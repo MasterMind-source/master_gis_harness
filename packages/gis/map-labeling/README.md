@@ -35,6 +35,8 @@ Use curved placement to follow lines. Optional buffers add a configurable halo. 
 
 The package exports `LabelingLayer`, `LabelStyle`, `LabelPreview` and their schemas for cartography callers. Consumers can reuse `qmlFiles[].path` as `labelingQml` in [map atlas](../map-atlas/README.md). The importer checks static UTF-8 XML and rebuilds native settings from the versioned data profile.
 
+The production pipeline uses the same native label footprints to measure the fraction of placed labels that intersect another label. Parts of one curved label count as a single label.
+
 ## Model Experience
 
 ### Session context

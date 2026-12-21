@@ -5,11 +5,12 @@ import { lstat, mkdtemp, rm, stat, symlink, truncate, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { WorkflowValidationError } from '@deepseek-ai/dsh-gis-agent-planning'
+import { reduceWorkflowItems, WorkflowValidationError } from '@deepseek-ai/dsh-gis-agent-planning'
 import { csvTableRecords } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import {
   GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, workflowBatchSummaryCsv, workflowBatchSummaryJson,
 } from '@deepseek-ai/dsh-schedule'
+import { receiptHash, reductionDigest, reductionFacts } from '../../../schedule/schedule/src/workflow-receipts.ts'
 import { exportResearchRoCrate } from '../src/index.ts'
 import { runResearchRoCrate } from '../src/ro-crate.ts'
 import { pdf, png, seal, svg, unzip, workerTransaction } from './zip-fixture.mjs'
@@ -94,6 +95,142 @@ async function refused(env, code) {
   await assert.rejects(env.export(), { code })
   await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
 }
+
+const businessSkip = 'BUSINESS_DATA_EMPTY'
+const key = scene => JSON.stringify({ scene })
+const observation = (itemKey, value) => ({ itemKey, value, sampled: false, truncated: false })
+
+function reductionStep(parents, skipped = [], digests = parents.map(parent => parent.receiptDigest)) {
+  const params = { strategy: 'numeric-summary', strategyVersion: 2,
+    skipPolicy: { skipBusinessErrors: [businessSkip], allowAllSkipped: false } }
+  const source = { params, fanOutNodeId: 'each', batchNodeId: 'batch', parentNodeId: 'measure', fromPort: 'value' }
+  const completed = parents.map((parent, index) => observation(parent.itemKey, index * 8 + 1))
+  const outputs = reduceWorkflowItems(params, { completed, skipped })
+  return step(parents.length + 1, {
+    stepId: 'aggregate', itemKey: '', toolName: null, upstreamReceiptDigests: digests,
+    inputDigest: reductionDigest(source, completed, skipped, digests), paramsDigest: receiptHash(params),
+    metadata: { reduce: { ...source, outputs }, collectedFrom: source.parentNodeId, skippedBatchItems: skipped,
+      outputsDigest: receiptHash(outputs), verifiedFactsDigest: receiptHash(reductionFacts(outputs)) },
+  })
+}
+
+test('inline reduction links keyed observations, skipped evidence and port-specific downstream results', async t => {
+  const inputFiles = [{ path: 'deleted.nc', sha256: sha('frozen input'), sizeBytes: 12, evidence: 'recorded-at-execution' }]
+  const parents = ['a', 'c'].map((scene, i) => step(i + 1, {
+    stepId: 'measure', itemKey: key(scene), toolName: 'gis_format_decode', metadata: { inputFiles },
+  }))
+  const skipped = [{ itemKey: key('b'), code: businessSkip }]
+  const reduce = reductionStep(parents, skipped)
+  assert(verifyStepReceipt(reduce))
+  const { outputs } = reduce.metadata.reduce
+  const figure = step(4, { stepId: 'figure', itemKey: '', upstreamReceiptDigests: [reduce.receiptDigest],
+    metadata: { inputBindings: { chart: outputs.chart } }, outputArtifacts: [source('chart.png', png)] })
+  const table = step(5, { stepId: 'table', itemKey: '', toolName: null, upstreamReceiptDigests: [reduce.receiptDigest] })
+  const delivery = step(6, { stepId: 'delivery', itemKey: '', toolName: null, upstreamReceiptDigests: [figure.receiptDigest] })
+  const env = await workspace(t, [...parents, reduce, figure, table, delivery])
+  env.bundle.dagDefinition = { nodes: [], edges: [
+    { fromNodeId: 'aggregate', fromPort: 'chart', toNodeId: 'figure', toPort: 'chart' },
+    { fromNodeId: 'aggregate', fromPort: 'table', toNodeId: 'table', toPort: 'input' },
+  ].map((edge, i) => ({ ...edge, edgeId: 'edge-' + i })) }
+  await writeFile(join(env.root, 'chart.png'), png)
+  await env.export()
+  const archive = unzip(env.destination)
+  assert.deepEqual(JSON.parse(archive.get('receipts/dag-receipts.json')).receipts, env.bundle.receipts)
+  const metadata = JSON.parse(archive.get('ro-crate-metadata.json'))
+  assert.equal(metadata['@context'], 'https://w3id.org/ro/crate/1.1/context')
+  const graph = new Map(metadata['@graph'].map(entity => [entity['@id'], entity]))
+  const action = receipt => graph.get('#step-' + receipt.receiptDigest)
+  const resolve = refs => refs.map(ref => graph.get(ref['@id']))
+  assert.deepEqual(resolve(action(reduce).isBasedOn), parents.map(action))
+  const inputs = resolve(action(reduce).object)
+  assert.deepEqual(inputs.map(entity => JSON.parse(entity.text)), outputs.table.rows.filter(row => row.status === 'completed'))
+  for (const [index, parent] of parents.entries()) {
+    assert.deepEqual(resolve(action(parent).result), [inputs[index]])
+    assert.equal(fields(inputs[index]).receiptDigest, parent.receiptDigest)
+    const [file] = resolve(action(parent).object)
+    assert.equal(file.name, 'deleted.nc')
+    assert.equal(fields(file).hashEvidence, 'recorded-at-execution')
+  }
+  assert.deepEqual(fields(action(reduce)).skippedBatchItems, skipped)
+  const results = new Map(resolve(action(reduce).result).map(entity => [fields(entity).port, entity]))
+  assert.deepEqual(Object.fromEntries([...results].map(([port, entity]) => [port, JSON.parse(entity.text)])), outputs)
+  assert.deepEqual(resolve(action(figure).isBasedOn), [action(reduce)])
+  assert.deepEqual(resolve(action(figure).object), [results.get('chart')])
+  assert.deepEqual(resolve(action(table).object), [results.get('table')])
+  assert.deepEqual(resolve(action(delivery).isBasedOn), [action(figure)])
+  assert.deepEqual(action(delivery).object, action(figure).result)
+  assert(archive.has(action(figure).result[0]['@id']))
+})
+
+test('a sealed reduction with swapped keyed parent links is refused', async t => {
+  const parents = ['a', 'b'].map((scene, i) => step(i + 1, { stepId: 'measure', itemKey: key(scene) }))
+  const reduce = reductionStep(parents, [], parents.map(parent => parent.receiptDigest).reverse())
+  assert(verifyStepReceipt(reduce))
+  await refused(await workspace(t, [...parents, reduce]), 'DAG_PARENT_CHAIN_INVALID')
+})
+
+test('research with a reduction refuses a source without a frozen identity', async t => {
+  const parents = [step(1, { stepId: 'measure', itemKey: key('a'), metadata: { inputBindings: { input: 'unrecorded.nc' } } })]
+  const env = await workspace(t, [...parents, reductionStep(parents)])
+  env.bundle.dagDefinition = { nodes: [], edges: [] }
+  await writeFile(join(env.root, 'unrecorded.nc'), 'present but never fingerprinted by the workflow')
+  await assert.rejects(env.export(() => assert.fail('staged a run with incomplete source evidence')), {
+    code: 'GIS_DELIVERY_RO_CRATE_EXTERNAL', message: /frozen digest and size/,
+  })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})
+
+test('pre-flight refuses oversized inline reduction bytes before staging', async t => {
+  const parents = [step(1, { stepId: 'measure', itemKey: key('a') })]
+  const oversized = Array.from({ length: 500 }, (_, i) => ({
+    itemKey: key('b' + String(i).padStart(3, '0') + '界'.repeat(350)), code: businessSkip,
+  }))
+  const reduce = reductionStep(parents, oversized)
+  assert(verifyStepReceipt(reduce))
+  const env = await workspace(t, [...parents, reduce])
+  await assert.rejects(env.export(() => assert.fail('staged oversized inline results')), {
+    code: 'GIS_DELIVERY_MANIFEST_LIMIT', message: /512 KiB/,
+  })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})
+
+test('pre-flight applies the 512 KiB limit to the assembled JSON-LD before writing ZIP bytes', async t => {
+  const env = await workspace(t, [step(1)])
+  env.bundle.dagDefinition = { edges: [], nodes: [{
+    kind: 'tool', nodeId: 'step-1', params: { description: '界'.repeat(90_000) }, inputPorts: [],
+  }] }
+  assert(Buffer.byteLength(JSON.stringify(env.bundle)) < 512 * 2 ** 10)
+  let planned = false
+  await assert.rejects(env.export(async (_spec, signal, inspect) => {
+    planned = true
+    return inspect({ signal, run: () => assert.fail('started ZIP assembly with oversized JSON-LD') })
+  }), { code: 'GIS_DELIVERY_MANIFEST_LIMIT', message: /512 KiB/ })
+  assert(planned)
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})
+
+test('pre-flight counts generated documents toward the 64-file ZIP limit', async t => {
+  const files = Array.from({ length: 63 }, (_, i) => source('chart-' + i + '.png', png))
+  const env = await workspace(t, [step(1, { outputArtifacts: files })])
+  await assert.rejects(env.export(() => assert.fail('staged too many files')), {
+    code: 'GIS_DELIVERY_DAG_FILE_COUNT', message: /64 files/,
+  })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+  const permitted = files.slice(0, 62)
+  env.bundle.receipts = [step(1, { outputArtifacts: permitted })]
+  await Promise.all(permitted.map(({ path }) => writeFile(join(env.root, path), png)))
+  await env.export()
+  assert.equal(unzip(env.destination).size, 64)
+})
+
+test('pre-flight includes generated files and ZIP headers in the 32 MiB limit', async t => {
+  const files = Array.from({ length: 4 }, (_, i) => source('chart-' + i + '.png', png, 8 * 2 ** 20))
+  const env = await workspace(t, [step(1, { outputArtifacts: files })])
+  await assert.rejects(env.export(() => assert.fail('staged an oversized ZIP')), {
+    code: 'GIS_DELIVERY_OPERATION_LIMIT', message: /32 MiB/,
+  })
+  await assert.rejects(lstat(env.destination), { code: 'ENOENT' })
+})
 
 async function literalRun(t, env, record) {
   const database = join(env.root, 'ledger.sqlite')

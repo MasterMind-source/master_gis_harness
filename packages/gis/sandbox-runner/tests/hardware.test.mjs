@@ -1,7 +1,106 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 import './isolated-broker.mjs'
-import { adviseHardware, hardwareGuidance, probeHardwareProfile, probeHardwareProfileAsync } from '../hardware/index.mjs'
+import {
+  adviseHardware, hardwareGuidance, linuxMemoryHeadroomMiB, probeHardwareProfile, probeHardwareProfileAsync,
+  probeHostResources,
+} from '../hardware/index.mjs'
+
+const MiB = 2 ** 20
+
+test('exclusive inventory combines MemAvailable and the process cgroup on each sample', t => {
+  if (process.platform !== 'linux') {
+    assert.equal(probeHostResources(true).executionAvailableMiB, null)
+    return
+  }
+  const files = {
+    '/proc/meminfo': 'MemFree: 1024 kB\nMemAvailable: 5242880 kB\n',
+    '/proc/self/cgroup': '0::/job',
+    '/proc/self/mountinfo': '25 1 0:1 / /cg rw - cgroup2 cgroup rw',
+    '/cg/job/memory.max': String(3072 * MiB),
+    '/cg/job/memory.current': String(2048 * MiB),
+    '/cg/memory.max': 'max',
+  }
+  const read = fs.readFileSync
+  const mock = t.mock.method(fs, 'readFileSync', (path, options) => files[path] ?? read(path, options))
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const { ram, executionAvailableMiB } = probeHostResources(true)
+  assert.equal(ram.availableMiB, Math.min(5120, ram.totalMiB))
+  assert.equal(executionAvailableMiB, Math.min(1024, ram.availableMiB))
+  files['/cg/job/memory.max'] = 'max'
+  assert.equal(probeHostResources(true).executionAvailableMiB, ram.availableMiB)
+  files['/proc/meminfo'] = 'MemFree: 1024 kB\n'
+  assert.equal(probeHostResources(true).executionAvailableMiB, null)
+  assert.equal(probeHostResources().executionAvailableMiB, undefined)
+})
+
+test('v2 headroom takes the tightest visible ancestor, skips max and rounds down after subtraction', () => {
+  const files = {
+    '/proc/self/cgroup': '0::/user.slice/session/jobs/worker\n',
+    '/proc/self/mountinfo': [
+      '24 1 0:1 /user.slice/session /short rw - cgroup2 cgroup rw',
+      '25 1 0:1 / /sys/fs/cgroup rw - cgroup2 cgroup rw',
+    ].join('\n'),
+    '/sys/fs/cgroup/user.slice/session/jobs/worker/memory.max': String(12 * 1024 * MiB),
+    '/sys/fs/cgroup/user.slice/session/jobs/worker/memory.current': String(100 * MiB),
+    '/sys/fs/cgroup/user.slice/session/jobs/memory.max': 'max\n',
+    '/sys/fs/cgroup/user.slice/session/memory.max': 'max',
+    '/sys/fs/cgroup/user.slice/memory.max': String(8192 * MiB),
+    '/sys/fs/cgroup/user.slice/memory.current': String(3072 * MiB + 1),
+  }
+  const read = path => files[path]
+  assert.equal(linuxMemoryHeadroomMiB(14000, read), 5119)
+  assert.equal(linuxMemoryHeadroomMiB(4096, read), 4096)
+  files['/sys/fs/cgroup/user.slice/memory.current'] = String(9000 * MiB)
+  assert.equal(linuxMemoryHeadroomMiB(14000, read), 0)
+  files['/sys/fs/cgroup/user.slice/memory.max'] = 'max'
+  assert.equal(linuxMemoryHeadroomMiB(14000, read), 12188)
+  files['/sys/fs/cgroup/user.slice/session/jobs/worker/memory.max'] = 'max'
+  assert.equal(linuxMemoryHeadroomMiB(14000, read), 14000)
+})
+
+test('v2 checks a delegated mount root and refuses incomplete or inaccessible limits', () => {
+  const files = {
+    '/proc/self/cgroup': '0::/tenant/job',
+    '/proc/self/mountinfo': '25 1 0:1 /tenant /group\\040tree rw - cgroup2 cgroup rw',
+    '/group tree/job/memory.max': 'max',
+    '/group tree/memory.max': String(8192 * MiB),
+    '/group tree/memory.current': String(1024 * MiB),
+  }
+  const read = path => files[path]
+  assert.equal(linuxMemoryHeadroomMiB(10000, read), 7168)
+  for (const bad of ['invalid', '-1', '', undefined]) {
+    files['/group tree/memory.current'] = bad
+    assert.equal(linuxMemoryHeadroomMiB(10000, read), null)
+  }
+  delete files['/group tree/memory.max']
+  assert.equal(linuxMemoryHeadroomMiB(10000, read), null)
+  files['/proc/self/cgroup'] = '0::/other'
+  assert.equal(linuxMemoryHeadroomMiB(10000, read), null)
+  assert.equal(linuxMemoryHeadroomMiB(10000, () => { throw Object.assign(new Error(), { code: 'EACCES' }) }), null)
+})
+
+test('hybrid Linux follows the v1 memory controller and handles its unlimited sentinel', () => {
+  const files = {
+    '/proc/self/cgroup': '0::/unified\n3:memory:/batch/job\n',
+    '/proc/self/mountinfo': [
+      '24 1 0:1 / /unified rw - cgroup2 cgroup rw',
+      '25 1 0:2 / /legacy rw - cgroup cgroup rw,memory',
+    ].join('\n'),
+    '/legacy/batch/job/memory.limit_in_bytes': '9223372036854771712',
+    '/legacy/batch/job/memory.usage_in_bytes': '1024',
+    '/legacy/batch/memory.limit_in_bytes': String(7000 * MiB),
+    '/legacy/batch/memory.usage_in_bytes': String(2000 * MiB),
+    '/legacy/memory.limit_in_bytes': '-1',
+  }
+  assert.equal(linuxMemoryHeadroomMiB(9000, path => files[path]), 5000)
+})
 
 const first = 'GPU-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
 const second = 'GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'

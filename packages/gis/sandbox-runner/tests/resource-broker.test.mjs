@@ -6,9 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writ
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { linuxMemoryHeadroomMiB } from '../hardware/index.mjs'
 import {
-  estimateResources, ResourceBroker, resourceBrokerPath, runStaged, SandboxError, superviseGpu, withSandbox, withWorkspace,
-  withWorkflowSandbox,
+  estimateResources, EXCLUSIVE_RAM_RESERVE_MIB, ResourceBroker, resourceBrokerPath, resolveSandboxBudget,
+  runStaged, SandboxError, SCIENTIFIC_RAM_MIB, superviseGpu, withSandbox, withWorkspace, withWorkflowSandbox,
 } from '../src/index.ts'
 
 const host = {
@@ -33,16 +34,139 @@ function reserve(broker, grant) {
   return [result.leaseId, result.leaseGeneration]
 }
 
-test('all workload estimates respect physical, available and cache bounds', () => {
+test('workload estimates bound ordinary sizing and preserve explicit exclusive requests for admission', () => {
   for (const workload of ['geoai_train', 'geoai_eval', 'raster_heavy', 'vector_heavy',
     'pointcloud_3d', 'photogrammetry', 'qgis_render', 'standard']) {
     const grant = estimateResources(host, workload)
     assert.ok(grant.cpuThreads >= 1 && grant.cpuThreads <= 4)
     assert.ok(grant.ramMiB >= grant.gdalCacheMiB && grant.ramMiB <= 4096)
-    assert.deepEqual(estimateResources(host, workload, { cpuThreads: 90, ramMiB: 5000, gdalCacheMiB: 9000 }),
+    assert.deepEqual(estimateResources(host, workload, { cpuThreads: 90, ramMiB: 4096, gdalCacheMiB: 9000 }),
       { workload, cpuThreads: 4, ramMiB: 4096, gdalCacheMiB: 512 })
+    assert.equal(estimateResources(host, workload, { ramMiB: 5000 }).ramMiB, 5000)
   }
   assert.throws(() => estimateResources(host, 'standard', { cpuThreads: -1 }), RangeError)
+})
+
+test('the scientific tier requires explicit OCI authorization and an unclipped grant', () => {
+  const GiB = 2 ** 30
+  const execution = { image: 'sci', mode: 'L1_OCI' }
+  const request = { memoryTierGiB: 6 }
+  assert.equal(SCIENTIFIC_RAM_MIB, 6144)
+  assert.deepEqual(resolveSandboxBudget(request, 6 * GiB, execution),
+    { memoryBytes: 6 * GiB, nativeAddressSpaceBytes: 7 * GiB, stagingBytes: 8 * GiB })
+  assert.equal(resolveSandboxBudget({ ...request, memoryBytes: 6 * GiB }, undefined, execution).memoryBytes, 6 * GiB)
+  for (const selection of [undefined, { ...execution, image: 'gis-oci-cpu' }, { ...execution, mode: 'L1_BWRAP' }]) {
+    assert.throws(() => resolveSandboxBudget(request, undefined, selection), /sci.*L1_OCI/)
+  }
+  for (const memoryBytes of [4 * GiB, 6 * GiB - 1, 6 * GiB + 1]) {
+    assert.throws(() => resolveSandboxBudget({ ...request, memoryBytes }, undefined, execution), /6144/)
+  }
+  assert.throws(() => resolveSandboxBudget(request, 4 * GiB, execution), /6144/)
+  for (const memoryBytes of [6 * GiB - 1, 6 * GiB, 7 * GiB]) {
+    assert.throws(() => resolveSandboxBudget({ memoryBytes }, undefined, execution), /explicit/)
+  }
+  assert.equal(resolveSandboxBudget({ memoryBytes: 5 * GiB }).memoryBytes, 5 * GiB)
+  assert.equal(resolveSandboxBudget({ memoryTierGiB: 4 }, GiB).memoryBytes, GiB)
+})
+
+const roomy = () => ({ ...host, ram: { totalMiB: 32768, availableMiB: 24000 } })
+
+test('exclusive grants block both sizes across connections through execution and quarantine', t => {
+  const { broker, path } = setup(t, undefined, roomy)
+  const peer = new ResourceBroker(path, roomy)
+  t.after(() => peer.close())
+  const small = peer.estimate('standard', { ramMiB: 4096 })
+  const heavy = peer.estimate('standard', { ramMiB: 6144 })
+  function blocked(grant) {
+    const denial = peer.reserve(grant)
+    assert.equal(denial.code, 'RESOURCE_BUSY')
+    assert.equal(denial.reason, 'RAM_EXCLUSIVE')
+    assert.equal(denial.requested.ramMiB, grant.ramMiB)
+    assert.equal(peer.getBrokerSnapshot().leases.length, 1)
+  }
+  for (const ramMiB of [4097, 5120, 6144]) {
+    const key = reserve(broker, broker.estimate('standard', { ramMiB }))
+    blocked(small)
+    broker.start(...key, 'work')
+    blocked(small)
+    blocked(heavy)
+    broker.quarantine(...key, 'OUTCOME_UNKNOWN')
+    blocked(small)
+    blocked(heavy)
+    broker.reconcile(...key, () => ({ verified: true, evidence: { exited: true } }))
+  }
+  const key = reserve(broker, small)
+  blocked(heavy)
+  broker.start(...key, 'ordinary')
+  blocked(heavy)
+  const another = reserve(peer, small)
+  const third = reserve(peer, small)
+  peer.settle(...third, 'done')
+  peer.settle(...another, 'done')
+  broker.quarantine(...key, 'OUTCOME_UNKNOWN')
+  blocked(heavy)
+  broker.reconcile(...key, () => ({ verified: true, evidence: { exited: true } }))
+  broker.settle(...reserve(peer, heavy), 'done')
+})
+
+test('exclusive admission resamples host and ancestor headroom without reducing the request', t => {
+  let availableMiB = 12000
+  let ancestorMiB = 10000
+  const { broker } = setup(t, undefined, exclusive => {
+    const files = {
+      '/proc/self/cgroup': '0::/team/job',
+      '/proc/self/mountinfo': '1 2 0:1 / /cg rw - cgroup2 cgroup rw',
+      '/cg/team/job/memory.max': 'max',
+      '/cg/team/memory.max': String(12000 * 2 ** 20),
+      '/cg/team/memory.current': String((12000 - ancestorMiB) * 2 ** 20),
+    }
+    return { ...host, ram: { totalMiB: 15710, availableMiB },
+      ...exclusive && { executionAvailableMiB: linuxMemoryHeadroomMiB(availableMiB, path => files[path]) } }
+  })
+  const grant = broker.estimate('standard', { ramMiB: 6144 })
+  const minimum = 6144 + EXCLUSIVE_RAM_RESERVE_MIB
+  assert.ok(minimum > 6144)
+  function refused(reason) {
+    const denial = broker.reserve(grant)
+    assert.equal(denial.code, 'RESOURCE_BUSY')
+    assert.equal(denial.reason, reason)
+    assert.equal(denial.requested.ramMiB, 6144)
+    assert.deepEqual(broker.getBrokerSnapshot().leases, [])
+  }
+  for (availableMiB of [4096, 5120, 5734, minimum - 1]) {
+    assert.equal(broker.estimate('standard', { ramMiB: 6144 }).ramMiB, 6144)
+    refused('RAM_HEADROOM')
+  }
+  availableMiB = 12000
+  ancestorMiB = 5120
+  refused('RAM_HEADROOM')
+  ancestorMiB = NaN
+  refused('RAM_UNVERIFIED')
+  availableMiB = ancestorMiB = minimum
+  const key = reserve(broker, grant)
+  assert.equal(broker.getBrokerSnapshot().leases[0].ramMiB, 6144)
+  broker.settle(...key, 'done')
+})
+
+test('an existing ledger reopens with unchanged schema and honors a pre-existing untiered lease', t => {
+  const { path } = setup(t, undefined, roomy)
+  const db = new DatabaseSync(path)
+  t.after(() => db.close())
+  const schema = () => db.prepare('PRAGMA schema_version').get().schema_version
+  const version = schema()
+  assert.deepEqual(db.prepare('PRAGMA table_info(resource_leases)').all().map(row => row.name), [
+    'lease_generation', 'lease_id', 'state', 'workload', 'cpu_threads', 'ram_mib', 'gdal_cache_mib',
+    'gpu_device_uuid', 'gpu_backend', 'gpu_baseline_vram_mib', 'gpu_reserved_vram_mib', 'owner_pid', 'run_id',
+    'reserved_at', 'started_at', 'heartbeat_at', 'observed_json', 'settled_at', 'outcome', 'quarantine_reason',
+    'quarantine_details_json', 'reconcile_state', 'reconcile_evidence_json',
+  ])
+  db.exec(`INSERT INTO resource_leases
+    (lease_id,state,workload,cpu_threads,ram_mib,gdal_cache_mib,owner_pid,reserved_at,heartbeat_at)
+    VALUES ('existing','running','standard',1,5120,64,1,1,1)`)
+  const peer = new ResourceBroker(path, roomy)
+  t.after(() => peer.close())
+  assert.equal(peer.reserve(peer.estimate('standard', { ramMiB: 128 })).reason, 'RAM_EXCLUSIVE')
+  assert.equal(schema(), version)
 })
 
 test('reserve, start, metrics and settlement reject stale generations and wrong phases across connections', t => {

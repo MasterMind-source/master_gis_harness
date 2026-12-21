@@ -4,16 +4,17 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type GisAgentPlanning from '@deepseek-ai/dsh-gis-agent-planning'
 import {
-  isWorkflowHardFault, WorkflowExecutionError, WorkflowValidationError, resolveWorkflowContent, workflowBatchSlot, type WorkflowHardFault,
-  type WorkflowContent, type WorkflowExpectedInput,
+  isWorkflowHardFault, reduceWorkflowItems, WorkflowExecutionError, WorkflowValidationError, resolveWorkflowContent, workflowBatchSlot,
+  type WorkflowHardFault, type WorkflowContent, type WorkflowExpectedInput,
   type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
 import {
-  claimReceipt, persistReceipt, readReceipt, receiptHash, WorkflowReceiptError, type ReceiptClaim,
+  checkpointPorts, claimReceipt, persistReceipt, readReceipt, reductionFacts, WorkflowReceiptError, type ReceiptClaim,
 } from './workflow-receipts.ts'
 import {
-  acceptsOutputTarget, batchNodeFingerprint, batchPaths, batchSample, indexBatch, keyedBatchScopes, type BatchSample, type IndexedBatch,
+  acceptsOutputTarget, batchNodeFingerprint, batchPaths, batchSample, collectBatch, indexBatch, keyedBatchScopes,
+  type BatchSample, type IndexedBatch, type Collection,
 } from './workflow-runner-batch.ts'
 import {
   classifiedWorkflowBusinessError, isWorkflowBusinessError, workflowBatchFailureCode,
@@ -26,13 +27,12 @@ type Value = WorkflowNodeResult['value']
 type Ports = Record<string, Value>
 type Sample = { index: number; last: boolean } & ({ item: Value; batch?: never } | { itemKey: string; batch: BatchSample })
 type Task = { plan: CompiledWorkflowNode; sample?: Sample; outputTargets?: Record<string, string> }
-type Claim = { bindings: Ports; sampleId: string | null; receipt: ReceiptClaim }
+type Claim = { bindings: Ports; sampleId: string | null; receipt: ReceiptClaim; reduction?: Collection['reduction'] }
 type KeyedSample = Extract<Sample, { batch: BatchSample }>
-type BatchSkip = { itemKey: string; code: WorkflowBusinessErrorCode }
 const skipCode = z.object({ code: z.string().refine(isWorkflowBusinessError) })
 
 const portValues = z.record(z.string(), z.json())
-type Group = { plans: CompiledWorkflowNode[]; batches: IndexedBatch[]; fanIds: string[] }
+type Group = { stage: number; plans: CompiledWorkflowNode[]; batches: IndexedBatch[]; fanIds: string[] }
 
 // Resolve dependencies before each lexically ordered node so imported step numbers retain call order.
 function orderedPlans(compiled: CompiledGisWorkflowV2) {
@@ -59,15 +59,15 @@ function groups(compiled: CompiledGisWorkflowV2) {
   const indexed = new Map(compiled.nodePlans.flatMap(plan => plan.batch ? [[plan.node.nodeId, indexBatch(plan, plan.batch)]] : []))
   const fans = new Map<string, IndexedBatch>()
   const scopes = new Map<string, Group>()
-  const groups = new Map<string, Group>([['', { plans: [], batches: [], fanIds: [] }]])
-  const collected: Group = { plans: [], batches: [], fanIds: [] }
+  const reductions = new Map<string, CompiledWorkflowNode>()
+  const groups = new Map<string, Group>()
   for (const plan of orderedPlans(compiled)) {
     const { nodeId, kind } = plan.node
-    if (plan.collect) {
-      collected.plans.push(plan)
-      continue
-    }
-    const upstream = new Set(plan.incoming.flatMap(edge => scopes.get(edge.fromNodeId)?.fanIds ?? []))
+    if (plan.reduce) reductions.set(nodeId, plan)
+    // A collection starts a scalar stage after every key in its parent scope has settled.
+    const parents = plan.incoming.map(edge => scopes.get(edge.fromNodeId))
+    const stage = Math.max(0, ...parents.map(parent => parent?.stage ?? 0)) + (plan.collect ? 1 : 0)
+    const upstream = new Set(plan.collect ? [] : parents.flatMap(parent => parent?.fanIds ?? []))
     if (kind === 'fan_out') {
       if (upstream.size) throw new WorkflowRunError('UNSUPPORTED_FAN_OUT')
       upstream.add(nodeId)
@@ -76,7 +76,7 @@ function groups(compiled: CompiledGisWorkflowV2) {
       if (batch) fans.set(nodeId, batch)
     }
     const fanIds = [...upstream].sort()
-    const key = fanIds.join(':')
+    const key = [stage, ...fanIds].join(':')
     let group = groups.get(key)
     if (!group) {
       const sources = fanIds.map(id => fans.get(id))
@@ -85,7 +85,7 @@ function groups(compiled: CompiledGisWorkflowV2) {
       const first = batches[0]
       if (first && batches.some(batch => batch.samples.size !== first.samples.size ||
         [...first.samples.keys()].some(itemKey => !batch.samples.has(itemKey)))) throw new WorkflowRunError('UNMATCHED_BATCH_KEY')
-      group = { plans: [], batches, fanIds }
+      group = { stage, plans: [], batches, fanIds }
       groups.set(key, group)
     }
     group.plans.push(plan)
@@ -111,7 +111,8 @@ function groups(compiled: CompiledGisWorkflowV2) {
       destinations.set(nodeId, outputs)
     }
   }
-  return { scopes, groups: [...groups.values(), collected], fans, destinations }
+  const ordered = [...groups.values()].sort((a, b) => a.stage - b.stage || a.fanIds.length - b.fanIds.length)
+  return { scopes, groups: ordered, fans, destinations, reductions }
 }
 
 type Schedule = ReturnType<typeof groups>
@@ -177,33 +178,15 @@ export class GisWorkflowRunner extends GisWorkflowStore {
 
   private bindings(runId: WorkflowRunId, { plan, sample }: Task, schedule: Schedule) {
     const bindings: Ports = {}
-    const parentKeys = new Map<string, string[]>()
-    const skippedBatchItems: BatchSkip[] = []
+    const parentKeys = new Map<string, string>()
+    let collection: Collection | undefined
     for (const edge of plan.incoming) {
       const from = edge.fromNodeId
       const scope = schedule.scopes.get(from)
       if (plan.collect) {
-        const rows = this.db.prepare(`SELECT s.item_key,s.state,s.outputs_json,s.error_json FROM workflow_samples s
-          JOIN workflow_nodes n USING(run_id,node_id) WHERE s.run_id=? AND s.node_id=? AND n.state='completed' AND n.verified=1
-          AND s.state IN ('completed','skipped_business_error') ORDER BY s.sample_index`).all(runId, from)
-        const byKey = new Map(rows.map(row => [String(row.item_key), row]))
-        const keys = [...(scope?.batches[0]?.samples.keys() ?? byKey.keys())]
-        if (!rows.length) throw new WorkflowRunError('NODE_NOT_READY')
-        if (rows.length !== keys.length) throw new WorkflowRunError('UNMATCHED_BATCH_KEY')
-        const completed: string[] = []
-        bindings[edge.toPort] = keys.flatMap((key) => {
-          const row = byKey.get(key)
-          if (!row) throw new WorkflowRunError('UNMATCHED_BATCH_KEY')
-          if (row.state === 'skipped_business_error') {
-            skippedBatchItems.push({ itemKey: key, code: skipCode.parse(JSON.parse(String(row.error_json))).code })
-            return []
-          }
-          const value = portValues.parse(JSON.parse(String(row.outputs_json)))[edge.fromPort]
-          if (value == null) throw new WorkflowRunError('INVALID_BINDINGS')
-          completed.push(key)
-          return [value]
-        })
-        parentKeys.set(from, completed)
+        collection = collectBatch(this.db, runId, plan, scope?.batches ?? [])
+        if (collection.skippedBatchItems.some(skip => !this.businessSkips.has(skip.code))) throw new WorkflowReceiptError()
+        bindings[edge.toPort] = collection.values
         continue
       }
       const scoped = scope?.fanIds.length
@@ -215,9 +198,14 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         : this.db.prepare(`SELECT '' AS item_key,outputs_json FROM workflow_nodes
           WHERE run_id=? AND node_id=? AND state='completed' AND verified=1`).get(runId, edge.fromNodeId)
       if (!row) throw new WorkflowRunError(keyed ? 'UNMATCHED_BATCH_KEY' : 'NODE_NOT_READY')
-      parentKeys.set(from, [String(row.item_key)])
+      parentKeys.set(from, String(row.item_key))
       if (plan.node.kind === 'fan_out') continue
       const value = portValues.parse(JSON.parse(String(row.outputs_json)))[edge.fromPort]
+      if (value === null && edge.fromPort === 'chart' && schedule.reductions.has(from)) {
+        // Claim the consumer so its failure is recorded against that node before any tool dispatch.
+        bindings[edge.toPort] = null
+        continue
+      }
       if (value == null) throw new WorkflowRunError('INVALID_BINDINGS')
       const slots = schedule.fans.get(from)?.slots
       const port = plan.workflowContract?.inputs.find(port => port.name === edge.toPort)
@@ -230,7 +218,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         bindings[edge.toPort] = value
       }
     }
-    return { bindings, parentKeys, skippedBatchItems }
+    return { bindings, parentKeys, collection }
   }
 
   private *tasks(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2, schedule: Schedule, only?: string): Generator<Task> {
@@ -304,18 +292,18 @@ export class GisWorkflowRunner extends GisWorkflowStore {
     this.settleBatchNode(runId, nodeId, sample.last, now)
   }
 
-  private invalidateKeyDependents(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2, nodeId: string, itemKey: string) {
+  private invalidateDependents(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2, nodeId: string, itemKey?: string) {
     const dependents = new Set([nodeId])
     const invalidateNode = this.db.prepare(`UPDATE workflow_nodes SET state='dirty',verified=0,
       finished_at=NULL,receipt_digest=NULL,outputs_json='{}',verified_facts_json='[]'
       WHERE run_id=? AND node_id=? AND state='completed'`)
     const invalidateSample = this.db.prepare(`UPDATE workflow_samples SET state='pending_reuse'
-      WHERE run_id=? AND node_id=? AND item_key=? AND state='completed'`)
+      WHERE run_id=? AND node_id=? AND (? IS NULL OR item_key=?) AND state='completed'`)
     for (const plan of compiled.nodePlans) {
       if (!plan.incoming.some(edge => dependents.has(edge.fromNodeId))) continue
       dependents.add(plan.node.nodeId)
       invalidateNode.run(runId, plan.node.nodeId)
-      invalidateSample.run(runId, plan.node.nodeId, itemKey)
+      invalidateSample.run(runId, plan.node.nodeId, itemKey ?? null, itemKey ?? null)
     }
   }
 
@@ -352,24 +340,36 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           (prior?.state === 'skipped_business_error' && prior.input_digest === sample.batch.inputDigest
             ? skipCode.parse(JSON.parse(String(prior.error_json))).code : undefined)
         if (skipped && this.businessSkips.has(skipped)) {
-          if (single && prior?.state === 'completed') this.invalidateKeyDependents(runId, checked, nodeId, itemKey)
+          if (single && prior?.state === 'completed') this.invalidateDependents(runId, checked, nodeId, itemKey)
           this.markBusinessSkip(runId, nodeId, sample, sampleId, skipped, now)
           return 'skip'
         }
       }
-      const { bindings, parentKeys, skippedBatchItems } = this.bindings(runId, task, schedule)
+      const { bindings, parentKeys, collection } = this.bindings(runId, task, schedule)
+      const { skippedBatchItems = [], reduction } = collection ?? {}
       const fanSource = sample?.batch ? schedule.fans.get(nodeId) : undefined
       const collectSource = plan.collect && plan.incoming[0]?.fromNodeId
-      const parents = [...parentKeys].flatMap(([stepId, keys]) => keys.flatMap((key) => {
+      const parents = collection?.parents ?? [...parentKeys].flatMap(([stepId, key]) => {
         if (stepId === fanSource?.nodeId) return []
         const parent = this.getStepReceipt(runId, stepId, key)
-        if ((plan.collect || sample?.batch) && !parent) throw new WorkflowRunError('NODE_NOT_READY')
-        return parent ? [parent] : []
-      }))
+        const scope = schedule.scopes.get(stepId)
+        if (!parent) {
+          if (sample?.batch || scope?.stage) throw new WorkflowRunError('NODE_NOT_READY')
+          return []
+        }
+        const upstream = schedule.reductions.get(stepId)
+        if (single && upstream) {
+          const source = upstream.incoming[0]?.fromNodeId
+          this.verifyReduction(runId, upstream, schedule.scopes.get(source ?? '')?.batches ?? [], parent)
+          if (parent.metadata.skippedBatchItems?.some(skip => !this.businessSkips.has(skip.code))) throw new WorkflowReceiptError()
+        }
+        return [parent]
+      })
       const receipt = claimReceipt(this.db, plan, {
         ...run, runId, bindings, itemKey, attempt: Number(row.attempt) + 1,
         ...(collectSource && parents.length && { collectedFrom: collectSource }),
-        ...(skippedBatchItems.length && { skippedBatchItems }),
+        ...(skippedBatchItems.length || reduction ? { skippedBatchItems } : {}),
+        ...(reduction && { reductionDigest: reduction.inputDigest }),
         ...(sample?.batch ? {
           batchInputDigest: sample.batch.inputDigest, outputTargets,
           sampleFingerprint: batchNodeFingerprint(plan, run.assetSnapshotDigest, fanSource),
@@ -378,8 +378,12 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       }, parents)
       if (row.state === 'completed') {
         const previous = this.getStepReceipt(runId, nodeId)
-        if (previous?.inputDigest === receipt.inputDigest &&
-          isDeepStrictEqual(previous.upstreamReceiptDigests, receipt.upstreamReceiptDigests)) return 'skip'
+        if (previous?.inputDigest === receipt.inputDigest && previous.paramsDigest === receipt.paramsDigest &&
+          previous.metadata.nodeFingerprint === plan.nodeFingerprint &&
+          isDeepStrictEqual(previous.upstreamReceiptDigests, receipt.upstreamReceiptDigests) &&
+          (!reduction || (previous.metadata.reduce &&
+            isDeepStrictEqual(previous.metadata.skippedBatchItems, skippedBatchItems)))) return 'skip'
+        this.invalidateDependents(runId, checked, nodeId)
       }
       if (sample?.batch && sampleId && prior?.input_digest === sample.batch.inputDigest &&
         (prior.state === 'completed' || prior.state === 'pending_reuse') && typeof prior.receipt_digest === 'string') {
@@ -387,11 +391,8 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         if (!raw) throw new WorkflowReceiptError()
         const previous = readReceipt(raw)
         if (previous.runId !== runId || previous.stepId !== nodeId || previous.itemKey !== itemKey ||
-          previous.stepStatus !== 'completed' || previous.revision > run.revision ||
-          previous.metadata.outputsDigest !== receiptHash(JSON.parse(String(prior.outputs_json))) ||
-          previous.metadata.verifiedFactsDigest !== receiptHash(JSON.parse(String(prior.verified_facts_json)))) {
-          throw new WorkflowReceiptError()
-        }
+          previous.stepStatus !== 'completed' || previous.revision > run.revision) throw new WorkflowReceiptError()
+        checkpointPorts(previous, prior.outputs_json, prior.verified_facts_json)
         const fingerprint = previous.metadata.sampleFingerprint ?? previous.metadata.nodeFingerprint
         const expected = previous.metadata.sampleFingerprint ? receipt.metadata.sampleFingerprint : receipt.metadata.nodeFingerprint
         const upstream = previous.metadata.sampleFingerprint || !fanSource ? receipt.upstreamReceiptDigests :
@@ -408,8 +409,8 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           return 'skip'
         }
       }
-      if (single && sample?.batch && prior?.state === 'completed') this.invalidateKeyDependents(runId, checked, nodeId, itemKey)
-      this.db.prepare(`UPDATE workflow_nodes SET state='running',verified=0,receipt_digest=NULL,outputs_json='{}',
+      if (single && sample?.batch && prior?.state === 'completed') this.invalidateDependents(runId, checked, nodeId, itemKey)
+      this.db.prepare(`UPDATE workflow_nodes SET state='running',verified=0,receipt_digest=NULL,outputs_json='{}',verified_facts_json='[]',
         attempt=attempt+1,started_at=coalesce(started_at,?) WHERE run_id=? AND node_id=?`).run(now, runId, nodeId)
       if (sample && sampleId !== null) {
         if (sample.batch && (prior?.state === 'completed' || prior?.state === 'pending_reuse')) {
@@ -423,7 +424,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           .run(sampleId, runId, nodeId, sample.index, itemKey, sample.batch?.inputDigest ?? receipt.inputDigest,
             JSON.stringify(sample.batch ? { batch: sample.batch, bindings, outputTargets } : { item: sample.item, bindings }), now)
       }
-      return { bindings, sampleId, receipt }
+      return { bindings, sampleId, receipt, reduction }
     })
   }
 
@@ -449,10 +450,12 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       const { nodeId } = plan.node
       const now = Date.now()
       this.db.prepare('UPDATE workflow_runs SET execution_ms=execution_ms+? WHERE run_id=?').run(elapsedMs, runId)
-      const facts = JSON.stringify(result?.verifiedFacts ?? [])
+      const { reduce } = claim.receipt.metadata
+      const verifiedFacts = reduce ? reductionFacts(reduce.outputs, reduce.parentMetric) : result?.verifiedFacts ?? []
+      const facts = JSON.stringify(verifiedFacts)
       const values = JSON.stringify(ports)
       const digest = persistReceipt(this.db, claim.receipt, (result?.artifacts ?? []).map(({ path, sha256, sizeBytes }) =>
-        ({ path, sha256, sizeBytes: sizeBytes ?? null, publicationState: 'reported' })), { ports, result })
+        ({ path, sha256, sizeBytes: sizeBytes ?? null, publicationState: 'reported' })), { ports, result, verifiedFacts })
       if (claim.sampleId) {
         const sampleWrite = this.db.prepare(`UPDATE workflow_samples SET state='completed',finished_at=?,verified_facts_json=?,
           outputs_json=?,receipt_digest=?
@@ -580,8 +583,19 @@ export class GisWorkflowRunner extends GisWorkflowStore {
         startedAt = performance.now()
         const { plan, sample, outputTargets } = task
         const { node } = plan
+        if (Object.values(claim.bindings).includes(null)) throw new WorkflowRunError('UNAVAILABLE_INPUT')
         let result: WorkflowNodeResult | undefined
         let value: Value
+        if (node.kind === 'reduce') {
+          if (!claim.reduction) throw new WorkflowRunError('INVALID_BINDINGS')
+          const { source, input } = claim.reduction
+          const ports = reduceWorkflowItems(node.params, input)
+          claim.receipt.metadata.reduce = { ...source, outputs: ports }
+          const paused = this.finish(runId, fence, task, claim, ports, elapsed())
+          startedAt = undefined
+          if (paused) return this.getRunSnapshot(runId)
+          continue
+        }
         if (node.kind === 'tool') {
           const remaining = Math.ceil(deadline - performance.now())
           if (remaining <= 0) throw new WorkflowRunError('BUDGET_EXCEEDED')

@@ -11,7 +11,7 @@ for directory in (GIS / "map-labeling/src", GIS / "map-layout/src", GIS / "map-s
     sys.path.insert(0, str(directory))
 
 from labeling import literal_expression, read_label_xml, read_profile
-from label_worker import export_labels, render_preview
+from label_worker import export_labels, measure_positions, render_preview, verify_positions
 from print_worker import load_layers
 from safe_xml import Refusal, configure_qgis
 
@@ -69,6 +69,29 @@ class LabelingTest(unittest.TestCase):
         self.assertGreater(result["unplacedCount"], 0)
         self.assertEqual(result["placedCount"] + result["unplacedCount"], 48)
         self.assertEqual(result["overlapCount"], 0)
+
+    def test_overlap_uses_native_footprints_and_counts_grouped_labels_once(self):
+        from qgis.PyQt.QtGui import QFont
+        from qgis.core import QgsGeometry, QgsLabelPosition
+
+        def label(wkt, group=0):
+            footprint = QgsGeometry.fromWkt(wkt)
+            position = QgsLabelPosition(1, 0, [], footprint.boundingBox(), 1, 1, "map", "Label", QFont(), False,
+                                        labelGeometry=footprint)
+            position.groupedLabelId = group
+            return position
+
+        triangle = label("POLYGON ((0 0, 2 0, 0 2, 0 0))", 1)
+        same_label = label("POLYGON ((0 0, 2 0, 0 2, 0 0))", 1)
+        other = label("POLYGON ((2 2, 0 2, 2 0, 2 2))")
+        overlap = label("POLYGON ((0 0, 1 0, 0 1, 0 0))")
+        self.assertEqual(measure_positions([]), (0, 0))
+        self.assertEqual(measure_positions([triangle, same_label, other]), (2, 0))
+        self.assertEqual(measure_positions([triangle, same_label, other, overlap]), (3, 2))
+        self.assertEqual(measure_positions([overlap, other, same_label, triangle]), (3, 2))
+        with self.assertRaises(Refusal) as failure:
+            verify_positions([triangle, overlap])
+        self.assertEqual(failure.exception.code, "LABEL_COLLISION")
 
     def test_curved_rules_repeat_and_cjk_halo_render(self):
         from qgis.core import Qgis

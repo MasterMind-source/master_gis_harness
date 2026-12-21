@@ -141,6 +141,8 @@ Historical version-1 `schedule/change` events retain the frozen `LegacyScheduleR
 
 For the owning Session, `exportRunReceipts` returns a [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts) with the portable DAG definition and checked step receipts in execution order. Incomplete runs and missing sample evidence prevent export. `exportBatchSummary` returns a [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts) with terminal outcomes and receipt-backed outputs by composite key. Delivery consumers authorize artifact paths separately before reading files.
 
+`compareRuns` returns a [`WorkflowComparison`](../../packages/schedule/schedule/src/workflow-remote-types.ts) for distinct runs in the same Session. Each row groups measurements by dataset, split, metric name, definition, unit and formula version. Cells follow the requested run order. Invalid checkpoint evidence prevents comparison and export.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -169,6 +171,21 @@ exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
  * @returns Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.
  */
 exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
+
+/** Read a verified metric comparison for runs owned by this Session.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+ * @returns Redacted metric groups from a shared read snapshot. Invalid checkpoint evidence refuses the entire comparison.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) compareRuns(sessionId: SessionId, runIds: string[]): WorkflowComparison
+
+/** Export a redacted comparison from one read snapshot.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+ * @param format - JSON or spreadsheet-safe CSV.
+ * @returns Serialized table. The same evidence checks apply as for compareRuns.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) exportRunComparison(sessionId: SessionId, runIds: string[], format: 'json' | 'csv'): string
 
 /**
  * List runs owned by the authorized Session with their dispatch status.

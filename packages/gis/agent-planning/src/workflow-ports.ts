@@ -1,5 +1,5 @@
 /** Resolve the types and coordinate declarations of connected workflow ports. */
-import { portDataType, workflowUnit, type WorkflowPortContract, type WorkflowToolContract } from './workflow-contracts.ts'
+import { portDataType, workflowReducePorts, workflowUnit, type WorkflowPortContract, type WorkflowToolContract } from './workflow-contracts.ts'
 import { WorkflowValidationError, type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2 } from './workflow-schema.ts'
 
 type Unit = (typeof workflowUnit.options)[number]
@@ -135,7 +135,7 @@ export function describeWorkflowPorts(node: WorkflowNodeV2, contract: WorkflowTo
   outputs: WorkflowPortContract[]
 } {
   if (node.kind === 'tool' && !contract) failWorkflow(node, 'UNDECLARED_WORKFLOW_CONTRACT')
-  const { inputs, outputs } = contract ?? structuralPorts(node)
+  const { inputs, outputs } = contract ?? (node.kind === 'reduce' ? workflowReducePorts() : structuralPorts(node))
   return {
     inputs: inputs.filter(port => available(node, port)),
     outputs: outputs.filter(port => available(node, port)),
@@ -193,7 +193,7 @@ export function resolveWorkflowPorts(node: WorkflowNodeV2, contract: WorkflowToo
     const edge = consumers.get(port.name)
     const spatialDeclaration = port.crsPolicy !== 'not_spatial'
       && (node.kind === 'input' || node.declaredCrs !== undefined || node.declaredUnit !== undefined)
-    if (!edge && !port.crsFromParam && !spatialDeclaration) continue
+    if (!edge && !port.crsFromParam && !spatialDeclaration && node.kind !== 'reduce') continue
     const passthrough = !contract ? values.get('input') : undefined
     const inherited = inheritedPort(port, values)
     const value = passthrough ? { ...passthrough, dataType: port.dataType } : resolveValue(node, port, inherited)

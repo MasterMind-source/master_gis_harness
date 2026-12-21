@@ -62,7 +62,9 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 将 `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` 挂载为 `gis-hardware-advisor`，即可使用 `ctx.gisHardwareAdvisor` 和 `gis_hardware_advise`。工具实时采样硬件，返回带已核验事实和工作负载放置建议的 `gis.receipt.v2`。上下文可复用 `guidanceTtlMs` 内的样本，默认 60 秒。建议包含线程预算和预计内存上限。任意 GPU 工作负载需要通过验证的 MIG 实例。放置建议本身不提供资源预留或执行授权。
 
-`withSandbox`、`runStaged` 和 `withWorkspace` 接受 1、2 或 4 档的 `memoryTierGiB`。资源管理器将总预留量限制在可用内存和物理内存 75% 中的较小值。工作流和显式 `memoryBytes` 均可调低档位授权。OCI 将 `--memory` 和 `--memory-swap` 同时设为授权值。原生进程选档后额外获得 1 GiB 虚拟地址空间用于库映射。未选档时，原生地址空间上限等于字节授权，默认 2 GiB。用 `resolveSandboxBudget` 查看这些限制。
+`withSandbox`、`runStaged` 和 `withWorkspace` 接受 1、2 或 4 档的 `memoryTierGiB`。资源管理器将总预留量限制在可用内存和物理内存 75% 中的较小值。工作流和显式 `memoryBytes` 均可调低这三档的授权。OCI 将 `--memory` 和 `--memory-swap` 同时设为授权值。原生进程选档后额外获得 1 GiB 虚拟地址空间用于库映射。未选档时，原生地址空间上限等于字节授权，默认 2 GiB。用 `resolveSandboxBudget` 查看这些限制。
+
+仅使用 `sci` 镜像并以 `L1_OCI` 运行的工作进程可显式传入 `memoryTierGiB: 6`。工作流上限须允许完整的 6144 MiB，显式传入的 `memoryBytes` 必须等于 6442450944。授权不足时，运行器拒绝启动。此档位计算出的原生地址空间预算为 7 GiB，默认磁盘暂存配额为 8 GiB。OCI 应用 6 GiB 物理内存授权。受理时账本须无未结算租约，并且宿主内存和运行器可见的 Linux cgroup 层级都须在授权之外保留 1024 MiB 余量。默认账本仅协调当前操作系统用户的任务。独占授权结算前，同一账本上的其他任务须等待。
 
 磁盘暂存配额默认为内存授权的两倍，最高 8 GiB，可用 `stagingBytes` 指定。每次运行和只读复核都在 `/tmp` 挂载新的私有目录。Linux 上任务根目录位于 tmpfs 时改用磁盘上的 `/var/tmp`。宿主启动前检查可用空间，运行期间和退出时核算文件总大小。超限时以 `STAGING_LIMIT` 停止任务。遇到 `DISK_FULL` 时请释放空间或调低配额。最终文件仍受 `outputBytes` 限制。
 
@@ -111,8 +113,9 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 
 工具返回值写入 Session 历史。上下文复用由上下文提供方管理。
 
-<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办工作
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - 磁盘用量按目录中的文件采样。两次检查之间的短暂写入及已删除但仍打开的文件可能漏计。需要严格的物理磁盘上限时，应配置文件系统配额。
 - 使用可信宿主、本地容器引擎及支持可靠 inode 元数据和原子独占重命名的私有工作区。须防止同用户篡改助手或暂存目录。任一宿主进程存活时可以清理对端意外退出后的资源。整机掉电后须在重启任务前检查遗留目录与容器。Windows 与 macOS 须单独验证。

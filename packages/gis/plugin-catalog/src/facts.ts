@@ -433,6 +433,13 @@ export interface DagReceiptBundle<S extends DagReceiptStep> {
 /** The scheduler's step validator, supplied by the Host caller. */
 export type DagStepVerifier<S extends DagReceiptStep> = (value: unknown) => value is S
 
+const reductionParents = z.object({
+  parentNodeId: z.string().min(1),
+  outputs: z.object({ table: z.object({
+    rows: z.array(z.object({ itemKey: z.string().min(1), status: z.enum(['completed', 'skipped']) })),
+  }) }),
+})
+
 /** Refusal to use the supplied DAG evidence. */
 export class DagReceiptError extends Error {
   /** @param code - Failure to complete the run, validate a receipt or resolve its parents. */
@@ -450,7 +457,8 @@ export class DagReceiptError extends Error {
  * @param bundle - Authorized Host export. The Host establishes graph membership and completeness against the approved plan.
  * @param verifyStep - Scheduler verifyStepReceipt implementation.
  * @param signal - Caller lifetime.
- * @returns Detached completed bundle preserving the scheduler metadata. Throws DagReceiptError for invalid evidence.
+ * @returns Detached completed bundle preserving scheduler metadata and the ordered keyed input of each reduction.
+ * Throws DagReceiptError for invalid evidence.
  */
 export function verifyDagReceiptBundle<S extends DagReceiptStep>(
   bundle: DagReceiptBundle<S>, verifyStep: DagStepVerifier<S>, signal?: AbortSignal,
@@ -481,8 +489,15 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
     if (graph !== undefined && graph !== value.dagDigest) throw new DagReceiptError('DAG_RECEIPT_INVALID')
     revisions.set(value.revision, value.dagDigest)
     const metadata = value.metadata
-    const collect = metadata && typeof metadata === 'object' && 'collectedFrom' in metadata ? metadata.collectedFrom : undefined
-    if (collect !== undefined && (typeof collect !== 'string' || value.itemKey !== '' || value.toolName !== null)) {
+    const collection = metadata && typeof metadata === 'object' && 'collectedFrom' in metadata ? metadata.collectedFrom : undefined
+    const reduce = metadata && typeof metadata === 'object' && 'reduce' in metadata ? metadata.reduce : undefined
+    const parsed = reduce === undefined ? undefined : reductionParents.safeParse(reduce)
+    if (parsed && !parsed.success) throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+    const reduction = parsed?.data
+    const keys = reduction?.outputs.table.rows.filter(row => row.status === 'completed').map(row => row.itemKey)
+    const collect = reduction?.parentNodeId ?? collection
+    if ((collection !== undefined && collection !== collect) ||
+      (collect !== undefined && (typeof collect !== 'string' || value.itemKey !== '' || value.toolName !== null))) {
       throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
     }
     const parentSteps = new Set<string>()
@@ -493,7 +508,9 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
         throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
       }
       if (parent.stepId === collect) {
-        if (parent.itemKey === '' || collected.has(hash)) throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+        if (parent.itemKey === '' || collected.has(hash) || (keys && parent.itemKey !== keys[collected.size])) {
+          throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
+        }
         collected.add(hash)
         continue
       }
@@ -503,7 +520,8 @@ export function verifyDagReceiptBundle<S extends DagReceiptStep>(
       }
       parentSteps.add(parent.stepId)
     }
-    if (typeof collect === 'string' && (!collected.size || parentSteps.size || collected.size !== byStep.get(collect)?.size)) {
+    if (typeof collect === 'string' && (parentSteps.size || collected.size !== (byStep.get(collect)?.size ?? 0) ||
+      (keys ? collected.size !== keys.length : collected.size === 0))) {
       throw new DagReceiptError('DAG_PARENT_CHAIN_INVALID')
     }
     const step = structuredClone(value)

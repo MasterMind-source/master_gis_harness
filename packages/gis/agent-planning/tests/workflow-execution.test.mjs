@@ -21,6 +21,9 @@ import Prompt from '@deepseek-ai/dsh-system-prompt'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
 import Tools from '@deepseek-ai/dsh-tools'
 import Planning, { compileGisWorkflowV2, extractVerifiedFacts, lookupWorkflowToolContract } from '../src/index.ts'
+import { canonicalHash } from '../src/canonical.ts'
+import { runWorkflowNode } from '../src/workflow-execution.ts'
+import { extensionFixture, extensionReceipt, extensionWorkflow, inspectingDispatch } from './fixtures/workflow-extensions.mjs'
 
 const toolName = 'gis.asset.list'
 const plugin = 'gis-asset-registry'
@@ -33,6 +36,50 @@ const receipt = emitReceiptV2({
 })
 const text = value => ({ type: 'text', text: JSON.stringify(value) })
 const fenced = { type: 'text', text: 'Result\n```json\n' + JSON.stringify(receipt) + '\n```' }
+
+test('approved extension metrics preserve explicit dimensions and bind measured values to the readback', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'extension-metrics-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const { install, activate, extensions } = extensionFixture(root)
+  const approved = install()
+  activate(approved)
+  const compiled = compileGisWorkflowV2(extensionWorkflow('gis_extension_run_operator', {
+    capability_tag: 'measure', params: { scale: 1 },
+  }), { extensions })
+  const metric = { dataset: 'coast', split: 'holdout', name: 'rmse', definition: 'Root mean squared elevation error',
+    unit: 'm', formulaVersion: '2', sourceField: 'scores.rmse' }
+  const payload = { scores: { rmse: 1.25 }, metricFacts: [metric] }
+  const sealed = { ...extensionReceipt(approved.binding), value: payload }
+  let reply = sealed
+  const { ctx, agent } = inspectingDispatch(() => reply)
+  const logs = []
+  ctx.logger = () => ({ info: row => logs.push(row) })
+  const execute = () => runWorkflowNode(ctx, agent, { compiled, nodeId: 'extension', runId: 'metrics' },
+    new AbortController().signal, extensions)
+  const result = await execute()
+  assert.equal(result.verified, true)
+  assert.deepEqual(result.verifiedFacts, [{ ...metric, value: 1.25, sources: ['value'], readbackHash: canonicalHash(payload) }])
+  const privateMetric = { ...metric, dataset: 'source:/private/field-data', definition: 'token=SYNTHETIC_ONLY' }
+  reply = { ...sealed, value: { ...payload, metricFacts: [privateMetric] } }
+  assert.equal((await execute()).verifiedFacts[0].dataset, privateMetric.dataset)
+  assert.doesNotMatch(JSON.stringify(logs.at(-1)), /field-data|SYNTHETIC_ONLY/u)
+  assert.equal(logs.at(-1).verifiedFacts[0].definition, '[redacted]')
+  reply = { ...sealed, value: { ...payload, scores: { rmse: 2.5 } } }
+  assert.notEqual((await execute()).verifiedFacts[0].readbackHash, result.verifiedFacts[0].readbackHash)
+  for (const invalid of [
+    { ...sealed, sandbox: { ...sealed.sandbox, readback_verified: false } },
+    { ...sealed, value: { ...payload, scores: { rmse: '1.25' } } },
+    ...[{ dataset: '' }, { split: undefined }, { sourceField: 'scores.missing' }, { value: 99 },
+      { readbackHash: digest }].map(change => ({ ...sealed, value: { ...payload, metricFacts: [{ ...metric, ...change }] } })),
+  ]) {
+    reply = invalid
+    await assert.rejects(execute(), { code: 'TOOL_FAILED' })
+  }
+  reply = { ...sealed, manifest_sha256: '0'.repeat(64) }
+  await assert.rejects(execute(), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  reply = extensionReceipt(approved.binding)
+  assert.deepEqual((await execute()).verifiedFacts, [])
+})
 
 test('content JSON, fenced text, structured parts and nested values retain distinct source attribution', () => {
   for (const [result, sources] of [

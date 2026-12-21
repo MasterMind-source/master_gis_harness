@@ -41,7 +41,7 @@ export type GpuLeaseStatus = {
 export function gpuLeaseStatus(leases: readonly { gpuDeviceUuid: string | null; state: string }[],
   devices?: HardwareCapability['runnableDevices']): GpuLeaseStatus
 
-/** @returns Absolute ledger path in the private default directory or at the configured location. */
+/** @returns Absolute ledger path. The default is private to one user across workspaces and profiles. */
 export function resourceBrokerPath(): string
 
 /** @returns Current configured broker occupancy, or undefined without an initialized broker. */
@@ -74,8 +74,20 @@ export function hardwareFacts(profile: HardwareFactSource, readbackHash: string)
   formulaVersion: string; sourceField: string; readbackHash: string
 }[]
 
-/** @returns Live CPU and RAM measurements without starting sandbox or GPU probes. */
-export function probeHostResources(): Pick<HardwareProfile, 'cpu' | 'ram'>
+/**
+ * @param availableMiB - Host MemAvailable rounded down to MiB.
+ * @param read - Kernel file reader returning undefined for missing files. Defaults to local procfs and cgroup mounts.
+ * @returns Minimum host and visible ancestor headroom, or null when the hierarchy cannot be verified.
+ */
+export function linuxMemoryHeadroomMiB(availableMiB: number, read?: (path: string) => string | undefined): number | null
+
+/**
+ * @param exclusive - Include Linux cgroup headroom for exclusive admission. Ordinary inventory skips the walk.
+ * @returns Live CPU and RAM measurements. Null headroom blocks exclusive grants.
+ */
+export function probeHostResources(exclusive?: boolean): Pick<HardwareProfile, 'cpu' | 'ram'> & {
+  executionAvailableMiB?: number | null
+}
 
 /** Explicit probe selection. Omitted fields use the current worker deployment. */
 export interface HardwareProbeOptions {

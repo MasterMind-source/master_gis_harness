@@ -25,6 +25,8 @@ export {
 } from './workflow-diagnostics.ts'
 export { describeWorkflowPorts } from './workflow-ports.ts'
 export { lookupWorkflowToolContract, type WorkflowPortContract, type WorkflowToolContract } from './workflow-contracts.ts'
+export { workflowReduceBusinessCode, workflowReduceParamsSchema, type WorkflowReduceParams } from './workflow-contracts.ts'
+export { reduceWorkflowItems, WorkflowReduceError, type WorkflowReduceInput, type WorkflowReduceResult } from './workflow-reduce.ts'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
 const field = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/u)

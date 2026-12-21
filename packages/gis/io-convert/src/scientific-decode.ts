@@ -167,16 +167,30 @@ function parseReport(stdout: string) {
   }
 }
 
-/** @param request - Validated native format, paths and selectors.
+/** @param request - Validated native format, paths and selectors. A trusted caller can supply a memory tier
+ * instead of the deployment's GIS_SCIENTIFIC_MEMORY_TIER_GIB setting.
  * @param cwd - Canonical authorized workspace.
  * @param limits - Deployment input and output limits.
  * @param signal - Caller, lifetime and deadline cancellation.
  * @param allowed - Workspace path authorization, including protected codec paths.
  * @returns Artifact metadata and evidence after sandbox readback and exclusive publication.
  */
-export async function decodeScientific(request: ResolvedFormatDecodeRequest & { format: string }, cwd: string,
-  limits: { maxFileBytes: number; maxOutputBytes: number }, signal: AbortSignal, allowed: (path: string) => boolean) {
+export async function decodeScientific(
+  request: ResolvedFormatDecodeRequest & { format: string; memoryTierGiB?: SandboxSpec['memoryTierGiB'] },
+  cwd: string,
+  limits: { maxFileBytes: number; maxOutputBytes: number },
+  signal: AbortSignal,
+  allowed: (path: string) => boolean,
+) {
   if (!usesOci('sci')) throw new FormatDecodeError('SCIENTIFIC_OCI_REQUIRED')
+  let { memoryTierGiB } = request
+  if (memoryTierGiB === undefined) {
+    const configured = process.env.GIS_SCIENTIFIC_MEMORY_TIER_GIB
+    if (configured === '6') memoryTierGiB = 6
+    else if (configured !== undefined) {
+      throw new SandboxError('CONFIG', undefined, new RangeError('Set GIS_SCIENTIFIC_MEMORY_TIER_GIB to 6 or unset it.'))
+    }
+  }
   const { format, input_path, output_path, output_dir, selectors } = request
   const zarr = format === 'zarr'
   const staged = await stageInputs(cwd, input_path, zarr, limits.maxFileBytes, selectors.max_chunks, allowed, signal)
@@ -194,6 +208,7 @@ export async function decodeScientific(request: ResolvedFormatDecodeRequest & { 
   const started = performance.now()
   const result = await withSandbox({
     ...staged, root: cwd, worker, resources, image: 'sci', stdoutBytes: mib,
+    ...(memoryTierGiB !== undefined && { memoryTierGiB }),
     outputBytes: Math.min(limits.maxOutputBytes, selectors.max_decompressed_bytes + mib),
     ...(target && { destination: { path: target, directory: output_dir !== undefined, files } }),
   }, signal, async (job) => {

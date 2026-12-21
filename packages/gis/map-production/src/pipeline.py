@@ -3,8 +3,10 @@
 import base64
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
+from shutil import copyfile
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -12,11 +14,15 @@ from xml.etree import ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_worker
 from files import Refusal as LayerRefusal
-from label_worker import export_labels, verify_positions
-from print_worker import SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
+from label_worker import export_labels, measure_positions
+from print_worker import COMPONENTS, SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 from style_worker import inspect_style, make_symbol, qml, sld
 from symbol_worker import SymbolError, encode, prepare_symbols
+
+MAX_QA_ROUNDS = 3
+QA_PADDING_MM = (1, 2)
+ATLAS_QA_PNG = "atlas-preview.png"
 
 
 def sha(path):
@@ -170,10 +176,89 @@ def native_frames(layout):
     return [item for item in layout.items() if isinstance(item, QgsLayoutItemMap)]
 
 
-def print_layout(project, layers, spec, output, inputs=None, template=None):
+def qa_round_limit(request):
+    options = request.get("visualQa", {})
+    require(isinstance(options, dict) and options.keys() <= {"maxRounds"},
+            "INVALID_VISUAL_QA", "Only maxRounds may be requested. Other adjustments require human approval.")
+    rounds = options.get("maxRounds", MAX_QA_ROUNDS)
+    require(type(rounds) is int and 1 <= rounds <= MAX_QA_ROUNDS,
+            "INVALID_VISUAL_QA", "Set maxRounds to an integer from 1 to 3.")
+    return rounds
+
+
+def png_metrics(image, background):
+    """Measure all pixels, compositing transparent pixels over the layout page color."""
+    import numpy as np
+    from qgis.PyQt.QtGui import QImage
+
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    width, height = rgba.width(), rgba.height()
+    bits = rgba.constBits()
+    bits.setsize(height * rgba.bytesPerLine())
+    pixels = np.frombuffer(bits, dtype=np.uint8).reshape(height, width, 4)
+    srgb = np.arange(256) / 255
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    channels = linear * np.array([[0.2126], [0.7152], [0.0722]])
+    background_luminance = sum(channels[i, channel] for i, channel in enumerate(background))
+    foreground, luminance = 0, 0.0
+    edge = 0
+    top = right = bottom = left = False
+    for start in range(0, height, 128):
+        chunk = pixels[start:start + 128]
+        alpha = chunk[:, :, 3]
+        mask = (alpha != 0) & np.any(chunk[:, :, :3] != background, axis=2)
+        foreground += np.count_nonzero(mask)
+        colors = chunk[mask]
+        light = channels[0, colors[:, 0]] + channels[1, colors[:, 1]] + channels[2, colors[:, 2]]
+        luminance += float(np.sum(background_luminance + (light - background_luminance) * (colors[:, 3] / 255)))
+        left = left or bool(mask[:, 0].any())
+        right = right or bool(mask[:, -1].any())
+        start_row, end_row = 0, len(mask)
+        if start == 0:
+            top = bool(mask[0].any())
+            edge += np.count_nonzero(mask[0])
+            start_row += 1
+        if start + len(chunk) == height:
+            bottom = bool(mask[-1].any())
+            if height > 1:
+                edge += np.count_nonzero(mask[-1])
+                end_row -= 1
+        edge += np.count_nonzero(mask[start_row:end_row, ::max(1, width - 1)])
+    perimeter = width * min(2, height) + max(0, height - 2) * min(2, width)
+    clipped_edges = [side for side, hit in zip(("top", "right", "bottom", "left"), (top, right, bottom, left)) if hit]
+    mean = luminance / foreground if foreground else background_luminance
+    return {"blankRatio": 1 - foreground / (width * height),
+            "edgeClipRatio": edge / perimeter, "clippedEdges": clipped_edges,
+            "contrastRatio": min(21.0, (max(mean, background_luminance) + 0.05) /
+                                 (min(mean, background_luminance) + 0.05))}
+
+
+def layout_png(layout, page, path):
     from qgis.PyQt.QtGui import QImageReader
     from qgis.core import QgsLayoutExporter
 
+    settings = QgsLayoutExporter.ImageExportSettings()
+    settings.dpi = page["dpi"]
+    settings.exportMetadata = False
+    settings.generateWorldFile = False
+    exporter = QgsLayoutExporter(layout)
+    require(exporter.exportToImage(str(path), settings) == QgsLayoutExporter.Success,
+            "EXPORT_FAILED", "PyQGIS could not export the layout image.")
+    image = QImageReader(str(path), b"png").read()
+    require(not image.isNull() and abs(image.width() - page["width"] * page["dpi"] / 25.4) <= 1
+            and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
+            "OUTPUT_QC_FAILED", "PNG readback dimensions differ from the print layout.")
+    background = layout.pageCollection().page(0).pageStyleSymbol().color().getRgb()[:3]
+    metrics = png_metrics(image, background)
+    placed = overlapping = 0
+    for result in exporter.labelingResults().values():
+        count, collisions = measure_positions([pos for pos in result.allLabels() if not pos.isUnplaced])
+        placed += count
+        overlapping += collisions
+    return placed, {**metrics, "labelOverlapRate": overlapping / placed if placed else 0.0}
+
+
+def print_layout(project, layers, spec, output, inputs=None, template=None):
     if template:
         layout = checked_template(project, inputs, template)
         frames = native_frames(layout)
@@ -199,22 +284,11 @@ def print_layout(project, layers, spec, output, inputs=None, template=None):
         layout, fitted = compose(project, spec, layers)
         page = spec["page"]
         frame_count = len(spec["frames"])
-    path = output / "layout.png"
-    settings = QgsLayoutExporter.ImageExportSettings()
-    settings.dpi = page["dpi"]
-    settings.exportMetadata = False
-    settings.generateWorldFile = False
-    exporter = QgsLayoutExporter(layout)
-    require(exporter.exportToImage(str(path), settings) == QgsLayoutExporter.Success,
-            "EXPORT_FAILED", "PyQGIS could not export the layout image.")
+    placed, metrics = layout_png(layout, page, output / "layout.png")
     for item, box in fitted:
         size = item.sizeWithUnits()
         require(size.width() <= box["width"] and size.height() <= box["height"],
                 "INVALID_LAYOUT", "Reserve more room for the legend or scale bar.")
-    image = QImageReader(str(path), b"png").read()
-    require(not image.isNull() and abs(image.width() - page["width"] * page["dpi"] / 25.4) <= 1
-            and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
-            "OUTPUT_QC_FAILED", "PNG readback dimensions differ from the print layout.")
     qpt = output / "layout.qpt"
     data = export_qpt(layout, spec)
     if template:
@@ -227,9 +301,7 @@ def print_layout(project, layers, spec, output, inputs=None, template=None):
     else:
         qpt.write_bytes(data)
         require(parse_qpt(qpt, set(layers)) == spec, "OUTPUT_QC_FAILED", "QPT readback differs from the print layout.")
-    placed = sum(verify_positions([pos for pos in result.allLabels() if not pos.isUnplaced])
-                 for result in exporter.labelingResults().values())
-    return placed, frame_count
+    return placed, frame_count, metrics
 
 
 def bind_atlas_template(template, configured, primary, index, title, spec):
@@ -278,25 +350,110 @@ def bind_atlas_template(template, configured, primary, index, title, spec):
     return template, named["main"], named["index"], label
 
 
+def atlas_layout(project, rows, layers, spec, inputs, template):
+    atlas_worker.validate(spec, rows)
+    layout, primary, index, title = atlas_worker.create_layout(project, layers, spec)
+    if template:
+        return bind_atlas_template(
+            checked_template(project, inputs, template), layout, primary, index, title, spec)
+    return layout, primary, index, title
+
+
 def export_atlas(project, rows, layers, spec, output, scratch, budget, inputs=None, template=None):
     from osgeo import gdal
 
-    atlas_worker.validate(spec, rows)
     if "geopdf" in spec["formats"]:
         driver = gdal.GetDriverByName("PDF")
         require(driver and driver.GetMetadataItem("DCAP_CREATE") == "YES" and driver.GetMetadataItem("DMD_OPENOPTIONLIST"),
                 "GEOPDF_UNAVAILABLE", "The GDAL runtime needs GeoPDF creation and readback support.")
-    layout, primary, index, title = atlas_worker.create_layout(project, layers, spec)
-    if template:
-        layout, primary, index, title = bind_atlas_template(
-            checked_template(project, inputs, template), layout, primary, index, title, spec)
+    layout, primary, index, title = atlas_layout(project, rows, layers, spec, inputs, template)
     pages, _ = atlas_worker.page_manifest(layout, primary, index, title, spec, output, scratch, budget)
     return pages
+
+
+def atlas_preview(project, rows, layers, spec, output, inputs, template):
+    layout, primary, index, title = atlas_layout(project, rows, layers, spec, inputs, template)
+    pages, _ = atlas_worker.page_manifest(layout, primary, index, title, spec, None, None, 0)
+    atlas = layout.atlas()
+    require(atlas.beginRender(), "EMPTY_ATLAS", "The atlas filter selected no usable pages.")
+    try:
+        require(atlas.seekTo(0), "ATLAS_FAILED", "Unable to render the first atlas page.")
+        if title is not None:
+            title.setText(pages[0]["pageName"])
+        _, metrics = layout_png(layout, spec["page"], output / ATLAS_QA_PNG)
+        return 0, 0, metrics
+    finally:
+        atlas.endRender()
+
+
+def padded_spec(spec, padding):
+    """Expand a declarative page without changing the scale, size or extent of its items."""
+    require(type(padding) is int and padding in QA_PADDING_MM,
+            "INVALID_VISUAL_QA", "Only 1 or 2 mm of canvas padding is pre-approved.")
+    page = spec["page"]
+    width, height, dpi = page["width"] + 2 * padding, page["height"] + 2 * padding, page["dpi"]
+    if max(width, height) > 600 or math.ceil(width * dpi / 25.4) * math.ceil(height * dpi / 25.4) > 25_000_000:
+        return None
+
+    def shift(item):
+        return {**item, "x": item["x"] + padding, "y": item["y"] + padding}
+
+    result = {**spec, "page": {**page, "width": width, "height": height}}
+    if "frames" in spec:
+        result["frames"] = [shift(frame) for frame in spec["frames"]]
+    for key in COMPONENTS | {"main", "index", "nameFrame"}:
+        if key in spec:
+            result[key] = shift(spec[key])
+    return result
+
+
+def qa_penalty(metrics):
+    """Sum threshold deficits. Zero means all four visual checks passed."""
+    return (max(0, metrics["blankRatio"] - 0.995) + metrics["edgeClipRatio"]
+            + max(0, 1.5 - metrics["contrastRatio"]) / 1.5 + metrics["labelOverlapRate"])
+
+
+def visual_qa(draw, spec, allow_padding, limit, scratch, output, png_name):
+    """Keep the lowest-penalty round in the atomic publication staging directory."""
+    candidate = scratch / "visual-qa"
+    candidate.mkdir()
+    rounds, best_penalty = [], math.inf
+    current, adjustments = spec, {}
+    for number in range(1, limit + 1):
+        placed, frames, metrics = draw(current, candidate)
+        png = candidate / png_name
+        digest = sha(png)
+        rounds.append({"round": number, "pngSha256": digest, "metrics": metrics, "adjustments": adjustments})
+        penalty = qa_penalty(metrics)
+        if penalty >= best_penalty:
+            reason = "no_improvement"
+            break
+        best_penalty = penalty
+        for path in candidate.iterdir():
+            copyfile(path, output / path.name)
+        best = (number, {"file": png_name, "sha256": digest, "bytes": png.stat().st_size}, current, placed, frames)
+        if penalty == 0:
+            reason = "passed"
+            break
+        if number == limit:
+            reason = "max_rounds_reached"
+            break
+        padding = QA_PADDING_MM[number - 1]
+        current = padded_spec(spec, padding) if allow_padding and metrics["edgeClipRatio"] > 0 else None
+        if current is None:
+            reason = "no_whitelisted_adjustment"
+            break
+        adjustments = {"canvasPaddingMm": padding}
+
+    selected, artifact, selected_spec, placed, frames = best
+    return {"maxRounds": limit, "rounds": rounds, "selectedRound": selected,
+            "selectedArtifact": artifact, "stopReason": reason}, selected_spec, placed, frames
 
 
 def render(request, inputs, output, scratch):
     from qgis.core import Qgis, QgsLabelingEngineSettings, QgsProject
 
+    rounds = qa_round_limit(request)
     rows = [dict(row) for row in request["layers"]]
     project = QgsProject()
     project.setEllipsoid("NONE")
@@ -317,12 +474,20 @@ def render(request, inputs, output, scratch):
         export_labels(labeled, layers, inputs, output)
         layout = request.get("layout")
         template = request.get("layoutTemplate")
-        placed, frame_count = print_layout(project, layers, layout, output, inputs, template) if layout or template else (0, 0)
+        atlas = request.get("atlas")
+        atlas_template = request.get("atlasTemplate")
+        if layout or template:
+            visual, _, placed, frame_count = visual_qa(
+                lambda spec, folder: print_layout(project, layers, spec, folder, inputs, template),
+                layout, not template, rounds, scratch, output, "layout.png")
+        else:
+            visual, atlas, placed, frame_count = visual_qa(
+                lambda spec, folder: atlas_preview(project, rows, layers, spec, folder, inputs, atlas_template),
+                atlas, not atlas_template, rounds, scratch, output, ATLAS_QA_PNG)
         budget = request["outputBytes"] - sum(path.stat().st_size for path in output.iterdir())
         require(budget > 0, "BUDGET_EXCEEDED", "The styles and layout exceed the configured export limit.")
-        atlas = request.get("atlas")
         pages = export_atlas(project, rows, layers, atlas, output, scratch, budget,
-                             inputs, request.get("atlasTemplate")) if atlas else []
+                             inputs, atlas_template) if atlas else []
         files = [{"file": path.name, "bytes": path.stat().st_size, "sha256": sha(path)}
                  for path in sorted(output.iterdir())]
         manifest = {"schemaVersion": 1, "assetSnapshotDigest": request["assetSnapshotDigest"], "layerCount": len(layers),
@@ -330,7 +495,7 @@ def render(request, inputs, output, scratch):
                     "styledLayerCount": len(request["styles"]) + sum(
                         entry["format"] == "qml" for entry in request.get("boundAssets", [])),
                     "labeledLayerCount": len(labeled), "placedLabelCount": placed,
-                    "frameCount": frame_count, "pages": pages, "files": files}
+                    "frameCount": frame_count, "pages": pages, "files": files, "visualQa": visual}
         if request.get("boundAssets"):
             manifest["boundAssets"] = request["boundAssets"]
         data = (json.dumps(manifest, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()

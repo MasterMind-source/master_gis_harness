@@ -1,5 +1,10 @@
 {
   "version": "1.0.0",
+  "optIn": {
+    "scientific-memory-6gib": {
+      "environment": { "GIS_SCIENTIFIC_MEMORY_TIER_GIB": "6" }
+    }
+  },
   "deferredRemote": [
     "gis-ext-earth-engine",
     "gis-ext-ogc-processes"

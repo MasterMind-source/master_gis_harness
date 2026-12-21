@@ -27,6 +27,7 @@ import type {
 } from './types.ts'
 export { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 export { verifyStepReceipt, WorkflowReceiptError, type WorkflowReceiptBundle, type WorkflowStepReceipt } from './workflow-receipts.ts'
+export { workflowComparisonCsv, workflowComparisonJson, type WorkflowComparison } from './workflow-compare.ts'
 export {
   workflowBatchSummaryCsv, workflowBatchSummaryJson, type WorkflowBatchSummary, type WorkflowBatchSummaryRow, type WorkflowBatchStatus,
 } from './workflow-batch-summary.ts'

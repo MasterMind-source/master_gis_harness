@@ -31,11 +31,87 @@ const labelsReadback = pixels.extend({ placedCount: count, unplacedCount: count,
 const atlasReadback = z.object({ manifest: z.object({
   overview: z.boolean(), dpi: positive, pages: z.array(atlasPage).min(1).max(24),
 }) })
+const ratio = z.number().min(0).max(1)
+const edges = ['top', 'right', 'bottom', 'left'] as const
+/** Bounded visual QA metadata retained in production manifests and workflow receipts. */
+export const visualQaReadback = z.strictObject({
+  maxRounds: positive.max(3),
+  selectedRound: positive.max(3),
+  selectedArtifact: manifestFile.extend({ file: z.enum(['layout.png', 'atlas-preview.png']) }),
+  stopReason: z.enum(['passed', 'no_improvement', 'max_rounds_reached', 'no_whitelisted_adjustment']),
+  rounds: z.array(z.strictObject({
+    round: positive.max(3), pngSha256: digest,
+    metrics: z.strictObject({
+      blankRatio: ratio, edgeClipRatio: ratio, clippedEdges: z.array(z.enum(edges)).max(4),
+      contrastRatio: z.number().min(1).max(21), labelOverlapRate: ratio,
+    }),
+    adjustments: z.strictObject({ canvasPaddingMm: z.union([z.literal(1), z.literal(2)]).optional() }),
+  })).min(1).max(3),
+})
 const productionReadback = z.object({ manifest: z.object({
   assetSnapshotDigest: digest, layerCount: positive, selectedFeatureCount: count,
   frameCount: count, placedLabelCount: count, labeledLayerCount: count, styledLayerCount: count,
   files: z.array(manifestFile).min(1), pages: z.array(atlasPage).max(24),
+  visualQa: visualQaReadback.optional(),
 }) })
+
+function visualQaMetrics(qa: z.infer<typeof visualQaReadback>, files: z.infer<typeof manifestFile>[]): Metric[] | undefined {
+  const { selectedArtifact, selectedRound, stopReason, rounds, maxRounds } = qa
+  if (rounds.length > maxRounds || rounds[selectedRound - 1]?.pngSha256 !== selectedArtifact.sha256
+    || !files.some(file => file.file === selectedArtifact.file && file.sha256 === selectedArtifact.sha256
+      && file.bytes === selectedArtifact.bytes)) return
+
+  let best = Infinity
+  let selected = 0
+  for (const [i, { round, adjustments, metrics }] of rounds.entries()) {
+    const { blankRatio, edgeClipRatio, clippedEdges, contrastRatio, labelOverlapRate } = metrics
+    if (round !== i + 1 || adjustments.canvasPaddingMm !== (i || undefined)
+      || (i > 0 && rounds[i - 1]?.metrics.edgeClipRatio === 0)
+      || clippedEdges.join() !== edges.filter(edge => clippedEdges.includes(edge)).join()
+      || (clippedEdges.length === 0) !== (edgeClipRatio === 0)) return
+    const penalty = Math.max(0, blankRatio - 0.995) + edgeClipRatio
+      + Math.max(0, 1.5 - contrastRatio) / 1.5 + labelOverlapRate
+    const improved = penalty < best
+    if (improved) {
+      best = penalty
+      selected = round
+    }
+    if (i < rounds.length - 1 && (!improved || penalty === 0)) return
+  }
+  const expected = best === 0 ? 'passed' : selected !== rounds.length ? 'no_improvement'
+    : rounds.length === maxRounds ? 'max_rounds_reached' : 'no_whitelisted_adjustment'
+  if (stopReason !== expected || selectedRound !== selected) return
+  return visualQaFacts(qa)
+}
+
+type QaMetric = [name: string, value: number | boolean, unit: string, definition: string]
+
+/** Project only measurements that workflow checkpoints can store.
+ * @param qa - Validated production manifest QA record.
+ * @returns Numeric and boolean facts in round order.
+ */
+export function visualQaFacts(
+  qa: Pick<z.infer<typeof visualQaReadback>, 'maxRounds' | 'selectedRound' | 'rounds' | 'stopReason'>,
+): QaMetric[] {
+  const { maxRounds, selectedRound, rounds, stopReason } = qa
+  return [
+    ['visualQa.maxRounds', maxRounds, 'rounds', 'Approved visual QA round limit'],
+    ['visualQa.selectedRound', selectedRound, 'round', 'Visual QA round selected for publication'],
+    ['visualQa.roundCount', rounds.length, 'rounds', 'Visual QA rounds rendered'],
+    ['visualQa.passed', stopReason === 'passed', 'boolean', 'Selected PNG met all visual QA thresholds'],
+    ...rounds.flatMap(({ round, metrics, adjustments }): QaMetric[] => {
+      const prefix = `visualQa.round${round}.`
+      return [
+        [prefix + 'blankRatio', metrics.blankRatio, '1', 'Fraction of PNG pixels matching the page background'],
+        [prefix + 'edgeClipRatio', metrics.edgeClipRatio, '1', 'Fraction of border pixels occupied by foreground'],
+        [prefix + 'clippedEdgeCount', metrics.clippedEdges.length, 'edges', 'Number of canvas edges touched by foreground'],
+        [prefix + 'contrastRatio', metrics.contrastRatio, '1', 'Mean foreground to page background luminance contrast'],
+        [prefix + 'labelOverlapRate', metrics.labelOverlapRate, '1', 'Fraction of placed labels sharing a footprint intersection'],
+        [prefix + 'canvasPaddingMm', adjustments.canvasPaddingMm ?? 0, 'mm', 'Canvas padding added on each side of the original page'],
+      ]
+    }),
+  ]
+}
 
 const dimensions = (row: z.infer<typeof pixels>, subject: string): Metric[] => [
   ['width', row.width, 'px', subject === 'PNG' ? 'Width of the decoded PNG' : 'Decoded labeling preview width'],
@@ -115,6 +191,8 @@ function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>)
       const row = productionReadback.safeParse(value)
       if (!row.success || output.mediaType !== 'application/json' || !output.path.endsWith('/production.json')) return
       const manifest = row.data.manifest
+      const visualMetrics = manifest.visualQa ? visualQaMetrics(manifest.visualQa, manifest.files) : []
+      if (!visualMetrics) return
       return [
         ['layerCount', manifest.layerCount, 'layers', 'Frozen layers in the production manifest'],
         ['selectedFeatureCount', manifest.selectedFeatureCount, 'features', 'Selection feature IDs verified against their frozen layers'],
@@ -122,6 +200,7 @@ function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>)
         ['layoutPlacedLabelCount', manifest.placedLabelCount, 'labels', 'Checked label placements on the print layout'],
         ['atlasPageCount', manifest.pages.length, 'pages', 'Coverage pages verified against the plan'],
         ['fileCount', manifest.files.length, 'files', 'Checked cartography files in the production manifest'],
+        ...visualMetrics,
       ]
     }
     default: return

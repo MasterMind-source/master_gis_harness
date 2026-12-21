@@ -30,6 +30,8 @@ GIS 目录包含 30 个核心条目和 88 个按需库条目。默认 `gis-core`
 
 支持流式处理的栅格运算按大小受限的窗口读写。运行器以流式方式传输暂存文件，并在发布前核对摘要。科学计算可申请 1、2 或 4 GiB 内存，以及独立的磁盘暂存空间。参见[栅格运行时](../../packages/gis/raster-runtime/README.zh.md#usage)。
 
+要为内置科学解码启用 `scientific-memory-6gib` 选项，请在宿主环境中设置 `GIS_SCIENTIFIC_MEMORY_TIER_GIB=6`。此档位要求在 `L1_OCI` 下使用 `sci` 镜像，内存余量和暂存空间充足，且适用的工作流预算至少为 6144 MiB。资源管理器默认按操作系统用户使用独立账本。独占授权结算前，同一账本上的其他任务须等待。若因容量不足而被拒绝，请释放资源后再申请 6 GiB。参见[配置文件](../../packages/gis/bundle-manifest/profiles.json)和[沙箱运行器](../../packages/gis/sandbox-runner/README.zh.md#usage)。
+
 `gis.receipt.v2` 来源记录将输出及已验证事实关联到生成它们的调用。使用 `gis.delivery.export` 的 `bundle-typed-v2` 模式，凭已记录的生产调用 ID 打包同一来源 Session 内最多八件获准成果。导出器加入报告和 SHA-256 清单，发布前回读 ZIP。发布结果不明确时，先检查现场再重试。凭据和归档核对提供字节完整性及已声明质检项的证据。专业结论仍需结合源数据评估。参见[交付约定](../../packages/gis/delivery-export/README.zh.md)。
 
 工作流完成后，宿主集成可导出包含已验证成果和校验清单的工程 ZIP，也可导出研究用 RO-Crate 1.1 ZIP。研究归档打包轻量图表、表格与报告，并附上 JSON-LD 元数据和步骤凭据。大型影像和其他源数据集以已记录或已核验的标识引用。批量交付可附带逐项 JSON 和 CSV 摘要。研究元数据会遮盖凭据字段和本地绝对路径。参见[交付参考](../../packages/gis/delivery-export/README.zh.md#dev-note)。

@@ -128,6 +128,10 @@ except Refusal as error:
             self.assertIn("$id IN (0)", (output / "tweak-coverage.qml").read_text())
             for entry in manifest["files"]:
                 self.assertEqual(entry["sha256"], sha256((output / entry["file"]).read_bytes()).hexdigest())
+            visual = manifest["visualQa"]
+            self.assertEqual(visual["selectedArtifact"], next(row for row in manifest["files"] if row["file"] == "layout.png"))
+            self.assertEqual(visual["rounds"][visual["selectedRound"] - 1]["pngSha256"], visual["selectedArtifact"]["sha256"])
+            self.assertGreaterEqual(visual["rounds"][0]["metrics"]["labelOverlapRate"], 0)
 
             hot_output = inputs / "hot"
             hot_output.mkdir()
@@ -168,6 +172,43 @@ except Refusal as error:
             (inputs / "registry-style.qml").write_bytes(b"<qgis/>")
             refused = json.loads(subprocess.check_output(hot_cmd, input=encode(hot)))
             self.assertEqual(refused["error"], "ASSET_SNAPSHOT_DRIFT")
+
+            qa_output = inputs / "padded"
+            qa_output.mkdir()
+            touching = {**layout, "frames": [{**layout["frames"][0], "x": 0}, layout["frames"][1]]}
+            dark_style = {**request["styles"][1], "stops": [
+                {**stop, "color": "#314139"} for stop in request["styles"][1]["stops"]]}
+            qa_request = {**request, "layout": touching, "atlas": None, "visualQa": {"maxRounds": 3},
+                          "styles": [request["styles"][0], dark_style]}
+            qa_cmd = [*hot_cmd[:6], str(qa_output), hot_cmd[7]]
+            result = json.loads(subprocess.check_output(qa_cmd, input=encode(qa_request)))
+            qa_bytes = (qa_output / "production.json").read_bytes()
+            self.assertEqual(result["manifestSha256"], sha256(qa_bytes).hexdigest())
+            checked = json.loads(qa_bytes)
+            visual = checked["visualQa"]
+            self.assertEqual((len(visual["rounds"]), visual["stopReason"], visual["selectedRound"]), (2, "passed", 2))
+            first, second = visual["rounds"]
+            self.assertIn("left", first["metrics"]["clippedEdges"])
+            self.assertEqual(second["metrics"]["edgeClipRatio"], 0)
+            self.assertEqual(second["adjustments"], {"canvasPaddingMm": 1})
+            self.assertNotEqual(first["pngSha256"], second["pngSha256"])
+            self.assertEqual(second["pngSha256"], sha256((qa_output / "layout.png").read_bytes()).hexdigest())
+            self.assertEqual(parse_qpt(qa_output / "layout.qpt", {"coverage", "points", "base"}),
+                             pipeline.padded_spec(touching, 1))
+            self.assertEqual({path.name for path in qa_output.iterdir()}, {"production.json", *(row["file"] for row in checked["files"])})
+
+            atlas_output = inputs / "atlas-only"
+            atlas_output.mkdir()
+            atlas_cmd = [*hot_cmd[:6], str(atlas_output), hot_cmd[7]]
+            atlas_only = {**request, "layout": None, "atlas": {**atlas, "formats": ["pdf"]}, "visualQa": {"maxRounds": 1}}
+            result = json.loads(subprocess.check_output(atlas_cmd, input=encode(atlas_only)))
+            self.assertIn("manifestSha256", result, result)
+            visual = json.loads((atlas_output / "production.json").read_bytes())["visualQa"]
+            preview = (atlas_output / "atlas-preview.png").read_bytes()
+            self.assertEqual(visual["selectedArtifact"], dict(file="atlas-preview.png", bytes=len(preview),
+                                                              sha256=sha256(preview).hexdigest()))
+            self.assertEqual(len(visual["rounds"]), 1)
+            self.assertEqual(sorted(path.name for path in atlas_output.glob("page-*")), ["page-001.pdf", "page-002.pdf"])
 
     def test_target_rejects_stale_layer_and_data_and_unknown_fid(self):
         snapshot = dict(revision=3, layerId="places", dataDigest="a" * 64)

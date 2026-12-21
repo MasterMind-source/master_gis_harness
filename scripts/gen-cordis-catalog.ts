@@ -331,6 +331,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ToolInventory: 'gis.md',
   WorkflowApprovalDigests: 'gis.md',
   WorkflowBatchSummary: 'schedule.md',
+  WorkflowComparison: 'schedule.md',
   WorkflowCreateRequest: 'schedule.md',
   WorkflowCreationBackfill: 'gis.md',
   WorkflowCreationHandoff: 'gis.md',

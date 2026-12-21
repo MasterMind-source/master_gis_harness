@@ -656,3 +656,110 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
     }))
   })
 })
+
+test('keyed observations reduce to an inline statistical chart and a linked research archive', { timeout: 480_000 }, async () => {
+  await isolated(async scope => {
+    const originalInputs = await generateResearch(scope)
+    const releases = await activate(scope)
+    const codec = Object.values(releases).find(({ snapshot }) =>
+      snapshot.manifest.descriptor.capability_tags.includes('netcdf'))
+    assert(codec)
+    const host = await workbench(scope, codec.publicKey)
+    const { ctx, session, workspace } = host
+    const rows = [
+      { region: 'south', path: 'temperature-2025-south.nc' },
+      { region: 'north', path: 'temperature-2024-north.nc' },
+    ]
+    const workflow = draft('aggregate-delivery', [
+      { nodeId: 'batch', kind: 'input', params: { dataType: 'workspace-file[]', batch: {
+        keyFields: ['region'], sources: { cubes: { columns: { region: 'string', path: 'path' }, inputs: { input_path: 'path' }, rows } },
+        outputs: { 'decode-output_dir': 'runs/{region}-observations' },
+      } } },
+      { nodeId: 'each', kind: 'fan_out', params: { dataType: 'workspace-file' } },
+      tool('decode', decodeTool, {
+        ...selectors, time_slice: 'none', codec_extension_id: codec.snapshot.manifest.descriptor.extension_id,
+        output_dir: 'runs/decode', params: { variable: 'temperature' },
+      }),
+      { nodeId: 'aggregate', kind: 'reduce', params: { strategy: 'numeric-summary', strategyVersion: 2, valueField: 'observations' } },
+      tool('figure', chartTool, {
+        title: 'Observations per region', xLabel: 'Regions', yLabel: 'Observations',
+        output: 'runs/aggregate-figure', formats, memoryTierGiB: 1,
+      }),
+      { nodeId: 'delivery', kind: 'output', params: { dataType: 'chart-artifact[]' } },
+      { nodeId: 'summary', kind: 'output', params: { dataType: 'reduce-summary' } },
+    ], [
+      edge('batch', 'output', 'each', 'input'), edge('each', 'output', 'decode', 'input_path'),
+      edge('decode', 'value', 'aggregate', 'input'), edge('aggregate', 'chart', 'figure', 'chart'),
+      edge('figure', 'outputs', 'delivery', 'input'), edge('aggregate', 'summary', 'summary', 'input'),
+    ], 2)
+    const calls = []
+    const runner = openRunner(host, calls)
+    let approved
+    try {
+      approved = await approve(runner, workflow, host)
+      const completed = await runner.startRun(approved.runId, approved.fence)
+      assert.equal(completed.run.state, 'completed', JSON.stringify(completed.run.error))
+    } finally {
+      runner.close()
+    }
+    const { runId, compiled } = approved
+    const bundle = receipts(host, runId, compiled)
+    const parents = bundle.receipts.filter(step => step.stepId === 'decode')
+    const step = name => bundle.receipts.find(step => step.stepId === name)
+    const reduce = step('aggregate')
+    const { outputs } = reduce.metadata.reduce
+    const chart = { type: 'box_plot', groups: [{ name: 'Values', values: [6, 6] }] }
+    const keys = ['north', 'south'].map(region => JSON.stringify({ region }))
+    assert.deepEqual(calls.map(call => [call.nodeId, call.itemKey]), [['decode', keys[0]], ['decode', keys[1]], ['figure', undefined]])
+    assert.deepEqual(parents.map(parent => parent.itemKey), keys)
+    assert.deepEqual(reduce.upstreamReceiptDigests, parents.map(parent => parent.receiptDigest))
+    assert.equal(reduce.itemKey, '')
+    assert.equal(reduce.toolName, null)
+    assert.deepEqual(outputs.chart, chart)
+    assert.deepEqual(outputs.table.rows.map(row => [row.itemKey, row.value]), keys.map(key => [key, 6]))
+    assert.equal(outputs.summary.median, 6)
+    assert.deepEqual(calls[2].bindings, { chart })
+    const { renderer, summary, sourceArtifact } = calls[2].result.value
+    assert.equal(summary.n, 2)
+    assert.equal(renderer.network, 'none')
+    assert.equal(sourceArtifact, undefined)
+
+    for (const path of originalInputs.keys()) await rm(join(workspace, path))
+    const exported = await exportResearchRoCrate(ctx, deliverySettings(workspace), {
+      session, host: ctx.gisWorkflowDag, runId, verifyStep: verifyStepReceipt,
+      output: 'aggregate.zip', signal: AbortSignal.timeout(90_000),
+    })
+    const archive = await readArchive(workspace, exported)
+    chartSizes(archive, 1)
+    assert.deepEqual(JSON.parse(archive.get('receipts/dag-receipts.json')), bundle)
+    const metadata = JSON.parse(archive.get('ro-crate-metadata.json'))
+    assert.equal(metadata['@context'], 'https://w3id.org/ro/crate/1.1/context')
+    assert.equal(id(metadata['@graph'].find(entity => id(entity) === 'ro-crate-metadata.json').conformsTo), 'https://w3id.org/ro/crate/1.1')
+    const graph = new Map(metadata['@graph'].map(entity => [id(entity), entity]))
+    const action = receipt => graph.get('#step-' + receipt.receiptDigest)
+    const resolve = refs => refs.map(ref => graph.get(id(ref)))
+    const aggregate = action(reduce)
+    assert.equal(aggregate['@type'], 'CreateAction')
+    assert.deepEqual(resolve(aggregate.isBasedOn), parents.map(action))
+    const inputs = resolve(aggregate.object)
+    assert.deepEqual(inputs.map(entity => JSON.parse(entity.text)), outputs.table.rows)
+    for (const [i, parent] of parents.entries()) assert(action(parent).result.some(ref => id(ref) === id(inputs[i])))
+    const results = new Map(resolve(aggregate.result).map(entity => [properties(entity).port, entity]))
+    assert.deepEqual(Object.fromEntries([...results].map(([port, entity]) => [port, JSON.parse(entity.text)])), outputs)
+    const figure = action(step('figure'))
+    assert.deepEqual(resolve(figure.isBasedOn), [aggregate])
+    assert.deepEqual(resolve(figure.object), [results.get('chart')])
+    assert.deepEqual(resolve(action(step('summary')).object), [results.get('summary')])
+    const delivery = action(step('delivery'))
+    assert.deepEqual(resolve(delivery.isBasedOn), [figure])
+    assert.deepEqual(delivery.object, figure.result)
+    assert(figure.result.length >= formats.length)
+    for (const ref of figure.result) assert(archive.has(id(ref)))
+    for (const [path, original] of originalInputs) {
+      const file = [...graph.values()].find(entity => entity.name === path)
+      assert.equal(properties(file).hashEvidence, 'recorded-at-execution')
+      assert.deepEqual({ sha256: properties(file).sha256, sizeBytes: Number(file.contentSize) }, original)
+      assert.equal(archive.has(path), false)
+    }
+  })
+})

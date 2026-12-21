@@ -502,6 +502,28 @@ with sqlite3.connect(sys.argv[1]) as db:
             with self.assertRaisesRegex(Refusal, 'CONFIG'):
                 command(cfg | invalid, self.target, 'job', False, [], 'digest')
 
+    def test_scientific_tier_uses_full_oci_grant_and_separate_scratch(self):
+        spec = dict(mode='L1_OCI', engine='docker', python='/usr/bin/python3', image='sci',
+                    memoryTierGiB=6, memoryBytes=6 << 30)
+        self.assertEqual(check_limits(spec), (7 << 30, 8 << 30))
+        self.assertEqual(check_limits(spec | dict(stagingBytes=1 << 30)), (7 << 30, 1 << 30))
+        with patch('runner.image_reference', return_value='sha256:pinned'):
+            args = command(spec, self.target, 'job', False, [], 'digest')
+        self.assertIn('--memory=6442450944', args)
+        self.assertIn('--memory-swap=6442450944', args)
+
+    def test_scientific_tier_rejects_other_workers_and_clipped_grants(self):
+        spec = dict(mode='L1_OCI', engine='docker', image='sci', memoryTierGiB=6, memoryBytes=6 << 30)
+        for override in (dict(image='gis-oci-cpu'), dict(image='gis-oci-gpu'), dict(mode='L0_NATIVE'),
+                         dict(mode='L1_BWRAP'), dict(memoryBytes=4 << 30), dict(memoryBytes=(6 << 30) - 1),
+                         dict(memoryBytes=(6 << 30) + 1), dict(nativeAddressSpaceBytes=6 << 30)):
+            with self.subTest(override=override), self.assertRaisesRegex(Refusal, '^CONFIG$'):
+                command(spec | override, self.target, 'job', False, [], 'digest')
+        untiered = {key: value for key, value in spec.items() if key != 'memoryTierGiB'}
+        for invalid in (untiered, untiered | dict(image='gis-oci-cpu', memoryBytes=5 << 30)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(Refusal, '^CONFIG$'):
+                command(invalid, self.target, 'job', False, [], 'digest')
+
     def test_both_oci_argv_profiles_are_closed(self):
         for engine in ('docker', 'podman'):
             spec = dict(mode='L1_OCI', engine=engine, python='/usr/bin/python3', memoryBytes=2**30, image='gis-oci-cpu')

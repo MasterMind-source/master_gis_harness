@@ -1,6 +1,6 @@
 /** Native reference-grid preparation and GDAL warp and polygon clipping. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type { SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import type { MemoryTierGiB } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -26,7 +26,7 @@ export interface Config {
   /** Worker address space limit in bytes. */
   memoryBytes: number
   /** Optional physical memory tier for sandbox admission. */
-  memoryTierGiB?: NonNullable<SandboxSpec['memoryTierGiB']> | null
+  memoryTierGiB?: MemoryTierGiB | null
   /** Optional aggregate sandbox scratch quota in bytes. */
   stagingBytes?: number | null
   /** GDAL warp buffer budget in bytes. */

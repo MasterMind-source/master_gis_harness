@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, cpus, freemem, homedir, totalmem } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, posix } from 'node:path'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
 const MiB = 2 ** 20
@@ -72,7 +72,72 @@ function integer(value) {
   return /^\d+$/u.test(value ?? '') && Number.isSafeInteger(Number(value)) ? Number(value) : 0
 }
 
-function hostResources(host) {
+function memoryFile(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+function mountPath(field) {
+  return field.replace(/\\([0-7]{3})/gu, (_, code) => String.fromCharCode(parseInt(code, 8)))
+}
+
+// In a hybrid hierarchy the memory controller can still belong to v1.
+function memoryMount(membership, mounts) {
+  const legacy = membership.match(/^\d+:(?:[^:,\n]+,)*memory(?:,[^:,\n]+)*:(\/.*)$/mu)
+  const group = (legacy ?? membership.match(/^0::(\/.*)$/mu))?.[1]
+  if (!group || posix.normalize(group) !== group) return undefined
+  let result
+  for (const line of mounts.split('\n')) {
+    const [fields, filesystem] = line.split(' - ')
+    if (!filesystem) continue
+    const [type, , options] = filesystem.split(' ')
+    if (legacy ? type !== 'cgroup' || !options?.split(',').includes('memory') : type !== 'cgroup2') continue
+    const [, , , rawRoot, rawMount] = fields.split(' ')
+    if (!rawRoot || !rawMount) continue
+    const root = mountPath(rawRoot)
+    const mount = posix.resolve('/', mountPath(rawMount))
+    if (!root.startsWith('/') || !rawMount.startsWith('/')) continue
+    if (root !== '/' && group !== root && !group.startsWith(root + '/')) continue
+    // Prefer the mount exposing the most ancestors over a nested bind mount.
+    if (!result || root.length < result.root.length) {
+      result = { root, mount, leaf: posix.join(mount, group.slice(root.length)), v1: Boolean(legacy) }
+    }
+  }
+  return result
+}
+
+/** @type {typeof import('./index.d.mts').linuxMemoryHeadroomMiB} */
+export function linuxMemoryHeadroomMiB(availableMiB, read = memoryFile) {
+  try {
+    const hierarchy = memoryMount(read('/proc/self/cgroup') ?? '', read('/proc/self/mountinfo') ?? '')
+    if (!hierarchy) return null
+    const { leaf, mount, root, v1 } = hierarchy
+    let free = availableMiB
+    for (let dir = leaf; ; dir = posix.dirname(dir)) {
+      const limit = read(posix.join(dir, v1 ? 'memory.limit_in_bytes' : 'memory.max'))?.trim()
+      // The real v2 hierarchy root has no memory.max. A delegated root can have one.
+      if (limit === undefined && dir === mount && root === '/' && !v1) break
+      if (limit !== (v1 ? '-1' : 'max')) {
+        const used = read(posix.join(dir, v1 ? 'memory.usage_in_bytes' : 'memory.current'))?.trim()
+        if (!/^\d+$/u.test(limit) || !/^\d+$/u.test(used)) return null
+        const remaining = BigInt(limit) - BigInt(used)
+        free = Math.min(free, Math.max(0, Number(remaining / BigInt(MiB))))
+      }
+      if (dir === mount) break
+    }
+    return free
+  } catch (error) {
+    // A failed kernel read leaves exclusive admission without a verified limit.
+    if (error instanceof Error && 'code' in error) return null
+    throw error
+  }
+}
+
+function hostResources(host, exclusive = false) {
   if (host.resources) return host.resources()
   const cpu = { logicalCores: Math.max(1, cpus().length), availableCores: availableParallelism(), arch: host.arch, platform: host.os }
   const ram = { totalMiB: Math.floor(totalmem() / MiB), availableMiB: Math.floor(freemem() / MiB) }
@@ -90,13 +155,17 @@ function hostResources(host) {
       return socket === undefined || core === undefined ? undefined : `${socket}:${core}`
     })
     if (cores.every(core => core !== undefined)) cpu.physicalCores = new Set(cores).size
+    if (exclusive) {
+      return { cpu, ram, executionAvailableMiB: memory ? linuxMemoryHeadroomMiB(ram.availableMiB) : null }
+    }
   }
-  return { cpu, ram }
+  // Host free memory alone cannot attest the capacity of a separate OCI VM.
+  return exclusive ? { cpu, ram, executionAvailableMiB: null } : { cpu, ram }
 }
 
 /** @type {typeof import('./index.d.mts').probeHostResources} */
-export function probeHostResources() {
-  return hostResources(local)
+export function probeHostResources(exclusive = false) {
+  return hostResources(local, exclusive)
 }
 
 function json(text) {

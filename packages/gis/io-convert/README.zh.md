@@ -117,6 +117,8 @@ COG 解码检查 TIFF 瓦片、图像 IFD 偏移和概览顺序。源文件有�
 
 GeoParquet 解码读取 `.parquet` 和 `.geoparquet` 文件的 `geo` 元数据。存在多个几何列时，用 `variable` 选择其中一列。`columns` 选择属性列，`bbox` 在源 CRS 中按相交关系筛选，`crs` 设置输出 CRS 或声明未知的源 CRS。默认 GeoParquet 输出名为 `decoded.parquet`。`output_format` 也接受 `geopackage` 或 `geojson`，并返回相应的产物类型和文件扩展名。GeoJSON 使用 WGS 84 经纬度。
 
+在宿主环境中设置 `GIS_SCIENTIFIC_MEMORY_TIER_GIB=6`，可为内置科学解码启用 6 GiB 档位。可信调用方也可以直接向内置解码器传入 `memoryTierGiB`。解码器将所选档位传给沙箱。6 GiB 档要求在 `L1_OCI` 下使用 `sci` 镜像，并由[沙箱运行器](../sandbox-runner/README.zh.md#usage)全额授权。容量不足时，调用在工作进程启动前失败。
+
 为 `extensions.storeRoot` 和 `extensions.publicKeyPath` 配置绝对路径。未配置的字段分别使用 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。将固定的 Ed25519 公钥存放在扩展存储目录之外。调用读取当前 `active.json`，传入冻结的 `snapshot_id` 时则直接读取对应快照。可使用 `expected_manifest_sha256` 固定已签名清单的 SHA-256。工具在执行前验证签名和载荷哈希。
 
 如需用已批准的 codec 覆盖科学格式的内置解码，请显式选择。使用 `codec_extension_id`（别名 `extension_id`）或已签名的精确 `capability_tag` 选择 codec。按标签查找时默认使用格式标签。多个匹配会返回 `AMBIGUOUS_CODEC`，并要求提供 ID 或快照。如果没有显式格式或已识别的后缀，可使用能力标签作为格式。如果只提供 codec ID 或快照，且 codec 只有一个能力标签，则可用该标签作为格式。依照已签名的 schema，在 `params`（别名 `codec_params`）中传入 codec 参数。

@@ -7,7 +7,8 @@ import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/pro
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
-  ResourceBroker, resolveSandboxBudget, type SandboxBudget, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
+  ResourceBroker, SHARED_RAM_LIMIT_MIB, allowsScientificMemory, resolveSandboxBudget,
+  type SandboxBudget, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
 } from './resource-broker.ts'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { nvidiaDeviceUuids } from './gpu-telemetry.ts'
@@ -258,6 +259,10 @@ function sandboxMode(image: SandboxSpec['image']) {
   return process.env.GIS_SANDBOX_MODE ?? (image === 'sci' || process.platform !== 'linux' ? 'L1_OCI' : 'L1_BWRAP')
 }
 
+function resolveWorkerExecution(image: SandboxSpec['image'] = 'gis-oci-cpu') {
+  return { image, mode: sandboxMode(image) }
+}
+
 /**
  * Report whether the resolved sandbox mode runs inside an OCI image.
  * @param image - Requested profile. Omitting it uses the standard platform default.
@@ -341,7 +346,7 @@ export function withSandbox(spec: ScientificInspection, signal: AbortSignal): Pr
 /**
  * Keep pinned handles until the adapter has verified the complete result. A rejected
  * callback never commits. Cancellation stops at the exclusive commit decision.
- * @param spec - Approved worker, inputs, output set and budgets.
+ * @param spec - Approved worker, inputs, output set and budgets. The 6 GiB tier requires a sci OCI worker and a full grant.
  * @param signal - Combined deadline, disposal and caller cancellation.
  * @param inspect - Adapter that prepares derived inputs, invokes the worker and verifies its receipt.
  * @returns The verified result after publication and cleanup.
@@ -358,11 +363,13 @@ export async function withSandbox<T>(spec: SandboxSpec | ScientificInspection, s
     if (execution.getStore()?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
     throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
   }
+  const workerExecution = resolveWorkerExecution(worker.image)
   const timing: Timing | undefined = phaseTiming.hasSubscribers ? { id: randomUUID(), outputScanMs: 0 } : undefined
   const started = timing && performance.now()
   try {
     return await governed(governance, worker, signal,
-      (active, grant) => transaction(worker, active, inspect, false, grant, timing, started))
+      (active, grant) => transaction(worker, active, inspect, false, grant, workerExecution, timing, started),
+      { workerExecution })
   } finally {
     if (timing?.settleSince !== undefined) {
       phase(timing, 'output_readback_settle', timing.outputScanMs + performance.now() - timing.settleSince)
@@ -376,7 +383,9 @@ type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'>
 type Trainer = { uuids: string[]; limitMiB: number; pending: boolean }
 
 async function governed<T>(policy: SandboxGovernance | undefined, request: SandboxBudget, signal: AbortSignal,
-  execute: (active: AbortSignal, grant: WorkerGrant) => Promise<T>, trainer?: Trainer): Promise<T> {
+  execute: (active: AbortSignal, grant: WorkerGrant) => Promise<T>,
+  { trainer, workerExecution }: { trainer?: Trainer; workerExecution?: ReturnType<typeof resolveWorkerExecution> } = {},
+): Promise<T> {
   signal.throwIfAborted()
   const workflow = execution.getStore()
   if (workflow) {
@@ -385,9 +394,12 @@ async function governed<T>(policy: SandboxGovernance | undefined, request: Sandb
   }
   let limits
   try {
-    limits = resolveSandboxBudget(request, workflow && workflow.budget.maxRamMiB * 2 ** 20)
+    limits = resolveSandboxBudget(request, workflow && workflow.budget.maxRamMiB * 2 ** 20, workerExecution)
   } catch (error) {
     throw new SandboxError('CONFIG', undefined, error)
+  }
+  if (workerExecution && limits.memoryBytes > SHARED_RAM_LIMIT_MIB * 2 ** 20 && !allowsScientificMemory(workerExecution)) {
+    throw new SandboxError('CONFIG', undefined, new RangeError('Worker grants above 4 GiB require the sci image and L1_OCI.'))
   }
   const broker = policy?.broker ?? new ResourceBroker(resourceBrokerPath())
   try {
@@ -471,10 +483,10 @@ async function governed<T>(policy: SandboxGovernance | undefined, request: Sandb
 
 async function transaction<T>(
   spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>, artifactsOnly: boolean, grant: WorkerGrant,
+  { image, mode }: ReturnType<typeof resolveWorkerExecution>,
   timing?: Timing, leaseStart?: number,
 ): Promise<T> {
   signal.throwIfAborted()
-  const mode = sandboxMode(spec.image)
   const snapshotStart = timing && performance.now()
   if (timing && snapshotStart !== undefined && leaseStart !== undefined) {
     timing.mode = mode
@@ -483,8 +495,8 @@ async function transaction<T>(
   const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
   const python = spec.python ?? '/usr/bin/python3'
   if (!['L1_BWRAP', 'L1_OCI'].includes(mode) || !['docker', 'podman'].includes(engine)
-    || (spec.image !== undefined && !['gis-oci-cpu', 'gis-oci-saga', 'sci'].includes(spec.image))
-    || (spec.image === 'sci' && mode !== 'L1_OCI')
+    || !['gis-oci-cpu', 'gis-oci-saga', 'sci'].includes(image)
+    || (image === 'sci' && mode !== 'L1_OCI')
     || !/^\/usr\/bin\/python3(?:\.\d+)?$/.test(python)
     || ![spec.inputBytes, spec.outputBytes, spec.stdoutBytes, spec.memoryBytes ?? 1].every(n => Number.isSafeInteger(n) && n > 0)) {
     throw new SandboxError('CONFIG')
@@ -537,7 +549,7 @@ async function transaction<T>(
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
       ...request, inputs: inputSpecs, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
       nativeAddressSpaceBytes: grant.nativeAddressSpaceBytes,
-      image: spec.image ?? 'gis-oci-cpu', mode, engine, python, artifactsOnly,
+      image, mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
       profile: !!timing, pycache: process.env.GIS_SANDBOX_PYCACHE,
     })
@@ -611,7 +623,7 @@ async function transaction<T>(
           }
           timing.outputScanMs = timings?.output_scan ?? 0
         }
-        if (spec.image === 'sci') {
+        if (image === 'sci') {
           if (!result.imageDigest || !/^sha256:[a-f0-9]{64}$/u.test(result.imageDigest)) throw new SandboxError('OUTCOME_UNKNOWN')
           execution.getStore()?.onImageDigest?.(result.imageDigest)
         }
@@ -694,7 +706,7 @@ export async function publishArtifacts(root: string, path: string, products: Rec
       if (info.dev !== parent.dev || info.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
     }
     await verify()
-  }, true, grant))
+  }, true, grant, resolveWorkerExecution()))
 }
 
 export { runStaged, withWorkspace } from './adapters.ts'
@@ -817,7 +829,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
           }
         }
       }, grant.gpu.deviceUuid, grant.gpu.baselineVramMiB)
-    }, trainer)
+    }, { trainer })
 }
 
 async function runSupervisor(request: object, signal: AbortSignal, observe: (event: unknown) => void,

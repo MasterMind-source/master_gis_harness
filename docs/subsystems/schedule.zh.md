@@ -141,6 +141,8 @@ Session 收件箱持久化先于任务回执写入，因此两份存储之间崩
 
 对于拥有该运行的 Session，`exportRunReceipts` 返回 [`WorkflowReceiptBundle`](../../packages/schedule/schedule/src/workflow-receipts.ts)，提供可移植的 DAG 定义和按执行顺序核验的步骤回执。运行未完成或缺少样本证据时，宿主拒绝导出。`exportBatchSummary` 返回 [`WorkflowBatchSummary`](../../packages/schedule/schedule/src/workflow-batch-summary.ts)，按复合键提供终态结果与回执记录的输出。交付调用方在读取文件前需另行校验产物路径的访问权限。
 
+`compareRuns` 返回同一 Session 内不同运行的 [`WorkflowComparison`](../../packages/schedule/schedule/src/workflow-remote-types.ts)。每行按数据集、数据划分、指标名、定义、单位和公式版本对观测值分组。单元格按请求中的运行顺序排列。检查点证据无效时，宿主拒绝比较和导出。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -169,6 +171,21 @@ exportRunReceipts(sessionId: SessionId, runId: string): WorkflowReceiptBundle
  * @returns Per-key outcomes and receipt-backed paths. Reading paths requires workspace authorization.
  */
 exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
+
+/** Read a verified metric comparison for runs owned by this Session.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+ * @returns Redacted metric groups from a shared read snapshot. Invalid checkpoint evidence refuses the entire comparison.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) compareRuns(sessionId: SessionId, runIds: string[]): WorkflowComparison
+
+/** Export a redacted comparison from one read snapshot.
+ * @param sessionId - Session authorized by the Remote gateway.
+ * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+ * @param format - JSON or spreadsheet-safe CSV.
+ * @returns Serialized table. The same evidence checks apply as for compareRuns.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) exportRunComparison(sessionId: SessionId, runIds: string[], format: 'json' | 'csv'): string
 
 /**
  * List runs owned by the authorized Session with their dispatch status.

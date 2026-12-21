@@ -1,6 +1,6 @@
 /** Serializable, Session-owned readback for the GIS workflow editor. */
 import type {
-  GisWorkflowV2, WorkflowApprovalDigests, WorkflowNodeInvalidation,
+  GisWorkflowV2, WorkflowApprovalDigests, WorkflowNodeInvalidation, WorkflowNodeV2,
 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { HardwareGuidance } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
@@ -23,6 +23,46 @@ export interface WorkflowRunSummary extends WorkflowApprovalDigests {
   queued: boolean
 }
 
+/** Dataset, split and measurement definition shared by one comparison group. */
+export type WorkflowComparisonMetric = {
+  dataset: string
+  split: string
+  metric: string
+  definition: string
+  unit: string
+  formulaVersion: string
+}
+
+/** One verified measurement and the checkpoint evidence for its value. */
+export type WorkflowComparisonObservation = {
+  nodeId: string
+  itemKey: string
+  receiptDigest: string
+  sourceField: string
+  readbackHash: string
+  value: number | boolean
+}
+
+/** Measurements for one run and a finite numeric difference from the baseline when available. */
+export type WorkflowComparisonCell = {
+  runId: string
+  observations: WorkflowComparisonObservation[]
+  delta: number | null
+}
+
+/** Cells follow run order. Groups sharing a metric name are marked incompatible. */
+export type WorkflowComparisonRow = WorkflowComparisonMetric & {
+  group: number
+  incompatible: boolean
+  cells: WorkflowComparisonCell[]
+}
+
+/** Redacted table of exact metric groups, with numeric deltas relative to the first run when each side has one observation. */
+export interface WorkflowComparison {
+  runIds: string[]
+  rows: WorkflowComparisonRow[]
+}
+
 /** Live node state and the facts verified by its execution. */
 export interface WorkflowRemoteNode {
   nodeId: string
@@ -37,6 +77,8 @@ export interface WorkflowRemoteNode {
 
 /** Verified facts retain the tool result surfaces that supplied them. */
 export type WorkflowRemoteFact = {
+  dataset?: string
+  split?: string
   name: string
   value: number | boolean
   unit: string
@@ -98,9 +140,16 @@ export interface WorkflowRunRequest extends WorkflowFence {
   runId: string
 }
 
+/** The editor accepts JSON parameters before the Host validates the reduction strategy and skip policy. */
+export type WorkflowDraftNode = Exclude<WorkflowNodeV2, { kind: 'reduce' }>
+  | (Omit<Extract<WorkflowNodeV2, { kind: 'reduce' }>, 'params'> & { params: Record<string, JsonValue> })
+
+/** Editable graph with unvalidated node parameters. Committed snapshots use GisWorkflowV2. */
+export type WorkflowDraft = Omit<GisWorkflowV2, 'nodes'> & { nodes: WorkflowDraftNode[] }
+
 /** A human-authored graph draft. The Host parses it with the workflow schema. */
 export interface WorkflowDraftRequest extends WorkflowRunRequest {
-  workflow: GisWorkflowV2
+  workflow: WorkflowDraft
 }
 
 /** An authored run submitted for review. */

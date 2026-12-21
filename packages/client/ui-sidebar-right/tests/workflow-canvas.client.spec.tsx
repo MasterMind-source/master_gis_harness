@@ -66,7 +66,7 @@ it('pans, zooms, and drags a DOM node without changing any approval digest or di
   fireEvent.pointerMove(canvas, { clientX: 80, clientY: 100 })
   fireEvent.pointerUp(canvas, { clientX: 80, clientY: 100 })
   expect(store.getSnapshot().workflow.nodes[0]?.ui).toEqual({ x: 70, y: 95 })
-  expect(computeApprovalDigests(store.getSnapshot().workflow)).toEqual(computeApprovalDigests(workflow))
+  expect(compileGisWorkflowV2(store.getSnapshot().workflow).approvalDigests).toEqual(computeApprovalDigests(workflow))
   expect(store.getSnapshot().dirty.get('source')).toBe(false)
   expect(before).toMatch(/^M .* C /u)
   expect(wire?.getAttribute('d')).not.toBe(before)

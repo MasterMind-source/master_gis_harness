@@ -132,7 +132,7 @@ The guide tab is a muted compass over one entry capsule per `guide` entry the re
 <a id="workflow"></a>
 ## Workflow
 
-GIS Web profiles expose a Session-bound Workflow tab through the authenticated `gisWorkflowDag` Remote. Open a run in the Workflow canvas to pan, zoom, move nodes and connect typed ports. Node positions are local to the open canvas. Validate drafts to see CRS, unit and contract diagnostics and which nodes need recomputing. Saving a graph or parameter change creates a new revision that requires approval of the graph, parameters, asset snapshot and budget digests. The node inspector opens intermediate artifacts through the workspace preview and displays verified facts.
+GIS Web profiles expose a Session-bound Workflow tab through the authenticated `gisWorkflowDag` Remote. Open a run in the Workflow canvas to pan, zoom, move nodes and connect typed ports. Node positions are local to the open canvas. The canvas accepts a JSON object for node parameters. The Host checks the reduction strategy and skip policy when it validates the draft. Validate drafts to see CRS, unit and contract diagnostics and which nodes need recomputing. Saving a graph or parameter change creates a new revision that requires approval of the graph, parameters, asset snapshot and budget digests. The node inspector opens intermediate artifacts through the workspace preview and displays verified facts.
 
 <a id="copy"></a>
 ## Copy

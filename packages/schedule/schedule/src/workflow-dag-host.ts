@@ -22,7 +22,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { WorkflowBatchSummary } from './workflow-batch-summary.ts'
 import { workflowBusinessErrorCodes, type WorkflowBusinessErrorCode } from './workflow-batch-errors.ts'
-import type { WorkflowReceiptBundle } from './workflow-receipts.ts'
+import { workflowComparisonCsv, workflowComparisonJson, type WorkflowComparison } from './workflow-compare.ts'
+import { WorkflowReceiptError, type WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
 import { MAX_AI_PROPOSALS, GisWorkflowStore, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
@@ -43,6 +44,8 @@ export interface Config {
 
 type Run = WorkflowRunRequest
 type Job = { runId: WorkflowRunId; cancel: AbortController; done: Promise<void>; runner?: GisWorkflowRunner }
+const comparisonRunIds = z.array(workflowDagRequests.status.shape.runId).min(2)
+  .refine(ids => new Set(ids).size === ids.length)
 
 // Only ESRCH proves the owner has stopped. UUID-only leases cannot establish that.
 function livePeer(ownerId: string | null) {
@@ -244,6 +247,39 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary {
     if (this.closed) throw new WorkflowRunError('INVALID_STATE')
     return this.store.exportBatchSummary(brandString<WorkflowRunId>(runId), sessionId)
+  }
+
+  /** Read a verified metric comparison for runs owned by this Session.
+   * @param sessionId - Session authorized by the Remote gateway.
+   * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+   * @returns Redacted metric groups from a shared read snapshot. Invalid checkpoint evidence refuses the entire comparison.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  compareRuns(sessionId: SessionId, runIds: string[]): WorkflowComparison {
+    return this.remote(() => {
+      if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+      try {
+        return this.store.compareRuns(sessionId, comparisonRunIds.parse(runIds).map(id => brandString<WorkflowRunId>(id)))
+      } catch (error) {
+        if (error instanceof WorkflowReceiptError) {
+          throw new RemoteError('gis-workflow/refused', 'Checkpoint verification failed. Review the run evidence before comparing.',
+            { code: error.code })
+        }
+        throw error
+      }
+    })
+  }
+
+  /** Export a redacted comparison from one read snapshot.
+   * @param sessionId - Session authorized by the Remote gateway.
+   * @param runIds - Distinct run IDs, starting with the numeric delta baseline.
+   * @param format - JSON or spreadsheet-safe CSV.
+   * @returns Serialized table. The same evidence checks apply as for compareRuns.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  exportRunComparison(sessionId: SessionId, runIds: string[], format: 'json' | 'csv'): string {
+    const report = this.compareRuns(sessionId, runIds)
+    return format === 'json' ? workflowComparisonJson(report) : workflowComparisonCsv(report)
   }
 
   /**

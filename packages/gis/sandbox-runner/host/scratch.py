@@ -13,11 +13,19 @@ HEADROOM = 256 << 20
 
 
 def check_limits(config):
+    """Validate the physical grant and derive mapping and disk allowances."""
     memory = config.get('memoryBytes', 2 << 30)
     tier = config.get('memoryTierGiB')
     require(type(memory) is int and memory > 0, 'CONFIG')
-    if 'memoryTierGiB' in config:
+    if memory > 4 << 30:
+        require(config.get('image') == 'sci' and config.get('mode') == 'L1_OCI', 'CONFIG')
+    if tier == 6:
+        require(type(tier) is int and memory == 6 << 30, 'CONFIG')
+    elif 'memoryTierGiB' in config:
         require(type(tier) is int and tier in (1, 2, 4) and memory <= tier << 30, 'CONFIG')
+    else:
+        # The broker rounds physical grants up to MiB before admission.
+        require(memory <= 6143 << 20, 'CONFIG')
     address = memory + (1 << 30 if tier else 0)
     supplied = config.get('nativeAddressSpaceBytes', address)
     require(type(supplied) is int and supplied == address, 'CONFIG')

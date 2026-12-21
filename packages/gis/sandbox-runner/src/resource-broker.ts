@@ -1,4 +1,4 @@
-/** Host-wide admission and fenced lease transitions for one private SQLite file. */
+/** Admission and fenced lease transitions shared by callers of one SQLite file, per user by default. */
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -12,14 +12,38 @@ export { probeGpuDeviceTelemetry, type GpuDeviceTelemetry, type GpuDeviceTelemet
 const vramToleranceMiB = 16
 const GiB = 2 ** 30
 
-/** Physical memory requested by a GIS adapter in GiB. */
+/** Grants above this size require an empty ledger until settlement. */
+export const SHARED_RAM_LIMIT_MIB = 4096
+/** Free memory retained for the supervisor and concurrent host activity during exclusive jobs. */
+export const EXCLUSIVE_RAM_RESERVE_MIB = 1024
+/** Exact physical grant for the opt-in scientific OCI tier. */
+export const SCIENTIFIC_RAM_MIB = 6144
+
+/** General-purpose tiers available to all adapters. */
 export type MemoryTierGiB = 1 | 2 | 4
+/** Only the scientific OCI worker may select this tier. */
+export type ScientificMemoryTierGiB = 6
+
+/** Trusted worker selection after resolving the deployment mode. */
+export interface SandboxExecution {
+  image: string | undefined
+  mode: string
+}
+
+/**
+ * Check worker eligibility for the exclusive 6 GiB memory tier.
+ * @param execution - Resolved worker selection. Omission denies the scientific tier.
+ * @returns Whether the scientific image runs under OCI isolation.
+ */
+export function allowsScientificMemory(execution?: SandboxExecution): boolean {
+  return execution?.image === 'sci' && execution.mode === 'L1_OCI'
+}
 
 /** Adapter limits before workflow admission. */
 export interface SandboxBudget {
   /** Selects a physical RAM grant with extra virtual mapping space on native workers. */
-  memoryTierGiB?: MemoryTierGiB
-  /** Legacy byte ceiling. With a tier, this can only reduce the requested RAM. */
+  memoryTierGiB?: MemoryTierGiB | ScientificMemoryTierGiB
+  /** Byte ceiling. General tiers allow reductions. The scientific tier requires the full grant. */
   memoryBytes?: number
   /** Aggregate private scratch quota in bytes, separate from final output bytes. */
   stagingBytes?: number
@@ -29,16 +53,27 @@ export interface SandboxBudget {
  * Resolve RAM, native virtual address space and private disk space before admission.
  * @param request - Adapter limits. Untiered requests retain the exact native byte ceiling.
  * @param capBytes - Optional workflow RAM ceiling in bytes.
+ * @param execution - Trusted deployment selection, required for the 6 GiB tier.
  * @returns Physical grant for the broker and OCI, native address limit and scratch quota.
- * @throws RangeError for invalid byte counts or unsupported tiers.
+ * @throws RangeError for invalid limits, unauthorized tiers or a clipped scientific grant.
  */
-export function resolveSandboxBudget(request: SandboxBudget, capBytes = Number.MAX_SAFE_INTEGER): {
+export function resolveSandboxBudget(request: SandboxBudget, capBytes = Number.MAX_SAFE_INTEGER, execution?: SandboxExecution): {
   memoryBytes: number
   nativeAddressSpaceBytes: number
   stagingBytes: number
 } {
   const tier = request.memoryTierGiB
-  if (tier !== undefined && ![1, 2, 4].includes(tier)) throw new RangeError('Unsupported GIS memory tier.')
+  if (tier === 6) {
+    if (!allowsScientificMemory(execution)) throw new RangeError('6 GiB requires the sci image and L1_OCI.')
+    const bytes = SCIENTIFIC_RAM_MIB * 2 ** 20
+    if ((request.memoryBytes !== undefined && request.memoryBytes !== bytes) || capBytes < bytes) {
+      throw new RangeError('The scientific tier requires a full 6144 MiB grant.')
+    }
+  } else if (tier !== undefined && ![1, 2, 4].includes(tier)) {
+    throw new RangeError('Unsupported GIS memory tier.')
+  } else if (request.memoryBytes !== undefined && Math.ceil(request.memoryBytes / 2 ** 20) >= SCIENTIFIC_RAM_MIB) {
+    throw new RangeError('Select the explicit scientific tier for a 6 GiB grant.')
+  }
   const memoryBytes = Math.min(positive(request.memoryBytes ?? (tier ?? 2) * GiB),
     positive(capBytes), tier === undefined ? Number.MAX_SAFE_INTEGER : tier * GiB)
   // GDAL, OpenBLAS and Python map libraries and thread arenas outside the working set.
@@ -86,6 +121,8 @@ export interface ResourceBusy {
   code: 'RESOURCE_BUSY'
   requested: Capacity
   available: Capacity
+  /** Exclusive admission failures. Omitted for ordinary CPU or RAM exhaustion. */
+  reason?: 'RAM_EXCLUSIVE' | 'RAM_HEADROOM' | 'RAM_UNVERIFIED'
 }
 
 /** Device-specific denials take precedence over a simultaneous host capacity shortfall. */
@@ -157,14 +194,15 @@ function positive(value: number) {
  * @param host - Live resources, including sandbox readiness for GPU placement.
  * @param workload - Trusted adapter classification.
  * @param hints - Preferred thread count, memory, cache and GPU placement.
- * @returns Host-bounded estimate. Insufficient verified GPU capacity leaves the estimate CPU-only.
+ * @returns Host-bounded sizing except that explicit exclusive requests retain their full size for admission.
  */
 export function estimateResources(host: Host, workload: WorkloadClass, hints: ResourceHints = {}): ResourceEstimate {
   const total = capacity(host)
   const share = shares[workload]
   const threads = workload === 'standard' ? 1 : Math.ceil(total.cpuThreads / share)
   const cpuThreads = Math.min(Math.max(1, total.cpuThreads), positive(hints.cpuThreads ?? Math.max(1, threads)))
-  const ramMiB = Math.min(Math.max(1, total.ramMiB), positive(hints.ramMiB ?? Math.max(1, Math.floor(total.ramMiB / share))))
+  const requested = positive(hints.ramMiB ?? Math.max(1, Math.floor(total.ramMiB / share)))
+  const ramMiB = requested > SHARED_RAM_LIMIT_MIB ? requested : Math.min(Math.max(1, total.ramMiB), requested)
   // GDAL interprets larger bare numbers as bytes.
   const cacheLimit = Math.min(99_999, Math.max(1, Math.floor(ramMiB / 8)))
   const gdalCacheMiB = Math.min(cacheLimit, positive(hints.gdalCacheMiB ?? cacheLimit))
@@ -249,16 +287,17 @@ function gpuEvidence(lease: ActiveLease, probe: GpuDeviceTelemetryProbe) {
     pidsClear, vramRecovered, verified: pidsClear && vramRecovered, reason }
 }
 
-/** One connection per owner. All sessions on the same host must use the same database path. */
+/** One connection per owner. Exclusion covers only the same ledger, private to the current user by default. */
 export class ResourceBroker {
   private readonly db: DatabaseSync
 
   /**
    * @param path - Absolute file path in an existing private state directory.
-   * @param sample - Fresh host inventory. Defaults to CPU and RAM only.
+   * @param sample - Trusted live inventory. On exclusive requests supply executionAvailableMiB or include
+   *   execution limits in ram.availableMiB. The default denies exclusive jobs outside Linux.
    * @param probe - Synchronous trusted device telemetry, defaulting to UUID-scoped nvidia-smi.
    */
-  constructor(path: string, private readonly sample: () => Host = probeHostResources,
+  constructor(path: string, private readonly sample: (exclusive?: boolean) => Host = probeHostResources,
     private readonly probe: GpuDeviceTelemetryProbe = probeGpuDeviceTelemetry) {
     if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
     const db = this.db = new DatabaseSync(path)
@@ -335,13 +374,33 @@ export class ResourceBroker {
         if (lease) return { ok: false, code: lease.state === 'quarantined' ? 'GPU_QUARANTINED' : 'GPU_BUSY',
           gpuDeviceUuid: gpu.deviceUuid, lease }
       }
-      const total = capacity(this.sample())
-      const used = this.db.prepare(`SELECT coalesce(sum(cpu_threads),0) AS threads, coalesce(sum(ram_mib),0) AS ram
+      const exclusive = ramMiB > SHARED_RAM_LIMIT_MIB
+      const host = this.sample(exclusive)
+      const total = capacity(host)
+      const used = this.db.prepare(`SELECT coalesce(sum(cpu_threads),0) AS threads, coalesce(sum(ram_mib),0) AS ram,
+        coalesce(max(ram_mib),0) AS largest
         FROM resource_leases WHERE state <> 'settled'`).get()
-      if (!used || typeof used.threads !== 'number' || typeof used.ram !== 'number') throw new Error('Invalid resource totals')
+      if (!used || typeof used.threads !== 'number' || typeof used.ram !== 'number' || typeof used.largest !== 'number') {
+        throw new Error('Invalid resource totals')
+      }
       const available = remaining(total, { cpuThreads: used.threads, ramMiB: used.ram })
+      const requested = { cpuThreads, ramMiB }
+      if (used.largest > SHARED_RAM_LIMIT_MIB || (exclusive && used.largest > 0)) {
+        return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_EXCLUSIVE', requested, available }
+      }
+      if (exclusive) {
+        const free = 'executionAvailableMiB' in host ? host.executionAvailableMiB : host.ram.availableMiB
+        if (typeof free !== 'number' || !Number.isSafeInteger(free)) {
+          return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_UNVERIFIED', requested, available }
+        }
+        const headroom = Math.min(free, host.ram.availableMiB) - EXCLUSIVE_RAM_RESERVE_MIB
+        available.ramMiB = Math.min(available.ramMiB, Math.max(0, headroom))
+        if (ramMiB > available.ramMiB) {
+          return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_HEADROOM', requested, available }
+        }
+      }
       if (cpuThreads > available.cpuThreads || ramMiB > available.ramMiB) {
-        return { ok: false, code: 'RESOURCE_BUSY', requested: { cpuThreads, ramMiB }, available }
+        return { ok: false, code: 'RESOURCE_BUSY', requested, available }
       }
       let baseline: number | undefined
       if (gpu) {

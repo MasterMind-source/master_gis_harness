@@ -39,7 +39,7 @@ function category(tool: string | null, extension: string): Category {
   return tool !== null && cartography.has(tool) && ['json', 'tif', 'tiff'].includes(extension) ? 'maps' : 'results'
 }
 
-/** Trusted Host inputs to one engineering archive export. */
+/** Trusted Host inputs shared by engineering and research archive exports. */
 export interface EngineeringDeliveryRequest<S extends DagReceiptStep> {
   /** Active Session holding the workspace write grant. */
   readonly session: DeliverySession
@@ -130,6 +130,7 @@ function prepareEngineeringDelivery<S extends DagReceiptStep>(
 }
 
 /** Publish a completed Host run as a verified engineering ZIP.
+ * Inline reductions contribute to receipt verification and have no workspace members.
  * @param ctx - Host workspace file and sandbox policy providers.
  * @param settings - Local delivery policy.
  * @param request - Host run, scheduler verifier, authorized Session and destination.

@@ -502,6 +502,7 @@ describe('plugin capabilities a share exposes', () => {
       'gisAssetRegistry/deactivatePack', 'gisAssetRegistry/rollbackSnapshot', 'gisAssetRegistry/uninstallPack',
       'gisAssetRegistry/verifySnapshot',
       'gisWorkflowDag/listRuns', 'gisWorkflowDag/getRunSnapshot', 'gisWorkflowDag/validateDraft',
+      'gisWorkflowDag/compareRuns', 'gisWorkflowDag/exportRunComparison',
       'gisWorkflowDag/getHardwareStatus', 'gisWorkflowDag/createRun', 'gisWorkflowDag/saveRevision',
       'gisWorkflowDag/approveRun', 'gisWorkflowDag/startRun', 'gisWorkflowDag/runSingleNode', 'gisWorkflowDag/controlRun',
     ] as const

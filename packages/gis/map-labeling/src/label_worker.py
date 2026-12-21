@@ -56,27 +56,28 @@ def export_labels(rows, layers, inputs, output):
         layer.setLabelsEnabled(True)
 
 
-def verify_positions(positions):
-    """Check actual PAL label geometry, including each curved label's rendered footprint."""
+def measure_positions(positions, *, reject_overlaps=False):
+    """Count placed and overlapping labels using the rendered footprints of all PAL parts."""
     from qgis.PyQt.QtGui import QFontMetrics
     from qgis.core import QgsFeature, QgsSpatialIndex
 
     index = QgsSpatialIndex(QgsSpatialIndex.FlagStoreFeatureGeometries)
-    groups = set()
-    singles = 0
+    labels = [("group", pos.groupedLabelId) if pos.groupedLabelId else ("position", i)
+              for i, pos in enumerate(positions)]
+    overlapping = set()
     for i, position in enumerate(positions):
-        if position.groupedLabelId:
-            groups.add(position.groupedLabelId)
-        else:
-            singles += 1
         geometry = position.labelGeometry
         require(not geometry.isEmpty(), "OUTPUT_QC_FAILED", "A placed label has no footprint.")
         for other in index.intersects(geometry.boundingBox()):
-            if position.groupedLabelId and positions[other].groupedLabelId == position.groupedLabelId:
+            if labels[other] == labels[i]:
                 continue
-            intersection = geometry.intersection(index.geometry(other))
-            require(intersection.lastError() == "" and intersection.area() <= geometry.area() * 1e-7,
-                    "LABEL_COLLISION", "Placed label footprints overlap. Increase clearance or adjust the viewport.")
+            previous = index.geometry(other)
+            intersection = geometry.intersection(previous)
+            require(not intersection.lastError(), "OUTPUT_QC_FAILED", "QGIS could not intersect placed label footprints.")
+            if intersection.area() > min(geometry.area(), previous.area()) * 1e-7:
+                require(not reject_overlaps, "LABEL_COLLISION",
+                        "Placed label footprints overlap. Increase clearance or adjust the viewport.")
+                overlapping.update((labels[i], labels[other]))
         feature = QgsFeature(i)
         feature.setGeometry(geometry)
         index.addFeature(feature)
@@ -85,7 +86,13 @@ def verify_positions(positions):
             metrics = QFontMetrics(position.labelFont)
             require(all(metrics.inFontUcs4(ord(char)) for char in cjk), "FONT_UNAVAILABLE",
                     "Install a CJK font that covers the placed label text.")
-    return singles + len(groups)
+    return len(set(labels)), len(overlapping)
+
+
+def verify_positions(positions):
+    """Return the placed label count or refuse overlapping footprints and missing glyphs."""
+    placed, _ = measure_positions(positions, reject_overlaps=True)
+    return placed
 
 
 def render_preview(project, layers, spec, output):

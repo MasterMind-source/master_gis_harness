@@ -55,6 +55,8 @@ For a click-back tweak, bind the Studio layer snapshot as `snapshot` and pass th
 
 The tool publishes the entire directory atomically after native readback and records ordered file hashes and `gis.receipt.v2` facts in the result. The combined output fits `maxOutputBytes`. The receipt binds the selection to the supplied Studio revision and frozen data.
 
+Visual QA checks the print PNG or, for an atlas-only job, the first coverage page published as `atlas-preview.png`. Set `visualQa.maxRounds` to 1–3 (default 3). An edge hit permits 1 mm and then 2 mm of padding per side on declarative pages within the export size limits. The receipt records each round's PNG digest, background fraction, border contact, luminance contrast and actual label overlap. The production manifest and step receipt metadata retain the selected artifact, stop reason and clipped edges. Checkpoint facts contain numeric measurements and a pass flag. QA passes at up to 99.5% background, zero border contact, contrast of at least 1.5 and zero overlap. The tool publishes the best round with its stopping reason and ends at the first pass or first non-improving round. Other style and layout changes require approval.
+
 ## Publication and recovery
 
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.

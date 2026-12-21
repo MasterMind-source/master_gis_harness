@@ -1,6 +1,7 @@
 /** Local Workflow draft, pointer interaction and view state over the shared Zustand engine. */
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { GisWorkflowV2, WorkflowEdgeV2, WorkflowNodeV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { GisWorkflowV2, WorkflowEdgeV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { WorkflowDraft, WorkflowDraftNode } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type {
   WorkflowCanvasPorts, WorkflowDraftPreview, WorkflowFailure, WorkflowRunSnapshotView,
 } from '../../../workflow-types.ts'
@@ -14,7 +15,7 @@ export interface PortAddress { nodeId: string; port: string }
 type Gesture = { pointerId: number; start: Point; origin: Point }
 /** Canvas document and live editor state. The committed run supplies approval digests. */
 export interface CanvasState {
-  workflow: GisWorkflowV2
+  workflow: WorkflowDraft
   run: WorkflowRunSnapshotView
   viewport: { panX: number; panY: number; zoom: number }
   selectedNodeId: string | null
@@ -38,7 +39,7 @@ interface CanvasStore extends Pick<SnapshotStore<CanvasState>, 'set'> {
   sync(run: WorkflowRunSnapshotView): void
   readonly discard: () => void
   moveNode(nodeId: string, ui: Point): void
-  editNode(nodeId: string, params: WorkflowNodeV2['params']): void
+  editNode(nodeId: string, params: WorkflowDraftNode['params']): void
   connect(edge: WorkflowEdgeV2): void
   removeEdge(edgeId: string): void
 }
@@ -50,11 +51,11 @@ export const nodeHeader = 50
 /** Height allocated to each port row. */
 export const portHeight = 30
 
-function position(node: WorkflowNodeV2, index: number): Point {
+function position(node: WorkflowDraftNode, index: number): Point {
   return node.ui ?? { x: 24 + (index % 3) * 280, y: 24 + Math.floor(index / 3) * 286 }
 }
 
-function documentFor(workflow: GisWorkflowV2, previous?: GisWorkflowV2) {
+function documentFor(workflow: GisWorkflowV2, previous?: WorkflowDraft) {
   const positions = new Map(previous?.nodes.map(node => [node.nodeId, node.ui]))
   return { ...workflow, nodes: workflow.nodes.map((node, index) =>
     ({ ...node, ui: positions.get(node.nodeId) ?? position(node, index) })) }
@@ -90,7 +91,7 @@ export function createCanvasStore(run: WorkflowRunSnapshotView, workflow: GisWor
   })
   const update = (patch: Partial<CanvasState>) => { store.set({ ...store.getSnapshot(), ...patch }) }
 
-  function change(workflow: GisWorkflowV2) {
+  function change(workflow: WorkflowDraft) {
     const { run, draftBase, editVersion } = store.getSnapshot()
     const base = draftBase ?? run
     update({ workflow: { ...workflow, revision: base.revision + 1 }, draftBase: base, diagnostic: null, preview: null,
@@ -123,7 +124,7 @@ export function createCanvasStore(run: WorkflowRunSnapshotView, workflow: GisWor
       const { workflow } = store.getSnapshot()
       update({ workflow: { ...workflow, nodes: workflow.nodes.map(node => node.nodeId === nodeId ? { ...node, ui } : node) } })
     },
-    editNode(nodeId: string, params: WorkflowNodeV2['params']) {
+    editNode(nodeId: string, params: WorkflowDraftNode['params']) {
       const { workflow } = store.getSnapshot()
       change({ ...workflow, nodes: workflow.nodes.map(node => node.nodeId === nodeId ? { ...node, params } : node) })
     },

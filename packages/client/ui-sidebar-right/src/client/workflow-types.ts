@@ -1,5 +1,6 @@
 /** JSON view and command types for a Session's Workflow tab. */
 import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
+import type { WorkflowDraft } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
@@ -237,13 +238,13 @@ export interface WorkflowPanelController extends WorkflowRemote {
    * @param workflow - Draft to compile without changing the run.
    * @returns Current diagnostics or a checked dirty-node preview.
    */
-  validateDraft?(run: WorkflowRunSnapshotView, workflow: GisWorkflowV2): Promise<WorkflowRemoteReply<WorkflowDraftPreview>>
+  validateDraft?(run: WorkflowRunSnapshotView, workflow: WorkflowDraft): Promise<WorkflowRemoteReply<WorkflowDraftPreview>>
   /**
    * @param run - Run whose graph was edited.
    * @param workflow - Reviewed draft to save as a revision.
    * @returns Committed successor revision.
    */
-  saveDraft?(run: WorkflowRunSnapshotView, workflow: GisWorkflowV2): Promise<WorkflowRemoteReply<number>>
+  saveDraft?(run: WorkflowRunSnapshotView, workflow: WorkflowDraft): Promise<WorkflowRemoteReply<number>>
   /** @param artifact - Exact intermediate artifact selected for workspace preview. */
   onOpenArtifact?(artifact: WorkflowArtifactView): void | Promise<void>
   /** @param runId - Selected run to open in the canvas. */

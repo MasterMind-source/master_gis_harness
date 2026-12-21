@@ -70,7 +70,7 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 交互轮次或维护任务占用会话时，调用以 `SESSION_BUSY` 拒绝。桥接层在 `runMaintenance` 中使用当前会话的工具集，要求插件准入和工作台授权。原生调用通过 `exec.toolSet.gisWorkflow` 接收快照摘要、资源类别和预算。取消后，已启动的调用结束才会释放会话。失败后需要核查可能已产生的副作用。
 
-`extractVerifiedFacts(result, context)` 按 `toolName`、`sessionId` 和 `callId` 核验两种结果表示。相同事实合并来源，矛盾时抛出 `CONFLICTING_VERIFIED_FACTS`。证据缺失或无效时返回 `verified: false` 和诊断。产物摘要来自生产者回执，复用前仍须核验文件。Cordis 宿主日志 `gis.workflow.node` 记录节点标识、耗时、状态、回执摘要和事实，不保存原始参数或返回值。日志保留期由宿主导出器决定。
+`extractVerifiedFacts(result, context)` 按 `toolName`、`sessionId` 和 `callId` 核验两种结果表示。相同事实合并来源，矛盾时抛出 `CONFLICTING_VERIFIED_FACTS`。证据缺失或无效时返回 `verified: false` 和诊断。产物摘要来自生产者回执，复用前仍须核验文件。Cordis 宿主日志 `gis.workflow.node` 记录节点标识、耗时、状态、回执摘要和事实，不保存原始参数或返回值。日志会遮盖事实标签中的私有路径和凭据。日志保留期由宿主导出器决定。
 
 GIS Web 配置将 `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` 与[工作流宿主](../../schedule/schedule/README.zh.md)一同挂载。九个 `gis.workflow.*` 工具以 `gis.receipt.v2` 返回状态和验证事实。审批会请会话操作者确认四项已审阅摘要。会话空闲后开始执行。
 

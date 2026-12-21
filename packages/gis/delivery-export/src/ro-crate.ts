@@ -33,8 +33,22 @@ const heavy = new Map(Object.entries({
   gpkg: 'application/geopackage+sqlite3', parquet: 'application/vnd.apache.parquet', geojson: 'application/geo+json',
 }))
 const quality = new Set(['map.compliance_check', 'dataset.schema_validate', 'vector.topology.validate', 'three_d.tiles.validate'])
-type ResearchItem = DeliveryInput & { mediaType: string; source: { path: string; receiptDigest: string } }
+type ResearchItem = DeliveryInput & { size: number | undefined; mediaType: string; source: { path: string; receiptDigest: string } }
 type Reference = Omit<ExternalData, 'sha256' | 'sizeBytes' | 'evidence'> & { sha256?: string; sizeBytes?: number }
+
+function checkDocument(payload: string) {
+  if (Buffer.byteLength(payload) > archiveLimits.documentBytes) {
+    throw new ExportError('MANIFEST_LIMIT', 'keep each research document and inline reduction within 512 KiB')
+  }
+}
+
+function checkArchiveSize(members: readonly { packagePath: string; sizeBytes: number }[]) {
+  // ZIP_STORED uses a local header, a central directory entry and two copies of each member name.
+  const bytes = members.reduce((total, member) => total + member.sizeBytes + 76 + 2 * Buffer.byteLength(member.packagePath), 22)
+  if (bytes > archiveLimits.archiveBytes) {
+    throw new ExportError('OPERATION_LIMIT', 'keep the complete research ZIP within 32 MiB')
+  }
+}
 
 /** Workflow batch summary rendered by the scheduler's JSON and CSV formatters. */
 export interface ResearchBatchSummary {
@@ -169,9 +183,8 @@ function portableSummaryCsv(csv: string): string {
 
 function summaryDocuments(summary: ResearchBatchSummary | undefined): ArchiveDocument[] {
   if (!summary) return []
-  if ([summary.json, summary.csv].some(payload => Buffer.byteLength(payload) > archiveLimits.documentBytes)) {
-    throw new ExportError('MANIFEST_LIMIT', 'reduce the batch summary or workflow receipt count')
-  }
+  checkDocument(summary.json)
+  checkDocument(summary.csv)
   try {
     const report = batchSummaryReport.parse(JSON.parse(summary.json))
     let changed = false
@@ -196,6 +209,9 @@ function summaryDocuments(summary: ResearchBatchSummary | undefined): ArchiveDoc
 }
 
 /** Export a lightweight RO-Crate 1.1 ZIP for a completed workflow.
+ * Reductions and their source references use frozen receipt evidence.
+ * Limit refusal leaves the destination absent. The ZIP allows 64 members and 32 MiB.
+ * Each generated document and inline reduction is limited to 512 KiB.
  * Legacy receipts without a DAG definition expose file evidence separately from redacted input bindings.
  * @param ctx - Host file and sandbox policy providers.
  * @param settings - Local delivery configuration.
@@ -225,6 +241,14 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
   const prepared = prepareDagRunDelivery(host, session.id, runId, verifyStep, operation.signal)
   const { bundle } = prepared
   const { dagDefinition } = bundle
+  let hasReductions = false
+  for (const step of bundle.receipts) {
+    operation.tick()
+    const reduce = object(object(step.metadata).reduce)
+    if (reduce.outputs === undefined) continue
+    hasReductions = true
+    checkDocument(JSON.stringify(reduce.outputs))
+  }
   const privateBindings = privateBindingNodes(dagDefinition)
   // Archived digests still identify the checked Host receipts when their fields are redacted.
   const portable = {
@@ -238,6 +262,10 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
       return { ...step, ...portableReceipt(step, affected, dagDefinition !== undefined) }
     }),
   }
+  const documents = [...summaryDocuments(batchSummary), {
+    packagePath: crateReceipts, mediaType: 'application/json', role: 'dag-receipts', payload: JSON.stringify(portable) + '\n',
+  }]
+  for (const doc of documents) checkDocument(doc.payload)
   const items: ResearchItem[] = []
   const index = new Map<string, number>()
   const references = new Map<string, Reference>()
@@ -253,7 +281,9 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
         addReference(references, { path, sha256, ...(sizeBytes !== null && { sizeBytes }) }, step.receiptDigest, 'producedBy')
         continue
       }
-      if (items.length >= maxFiles) throw new ExportError('DAG_FILE_COUNT', 'reduce the lightweight workflow outputs')
+      if (items.length + documents.length + 1 >= maxFiles) {
+        throw new ExportError('DAG_FILE_COUNT', 'keep the research ZIP within 64 files including generated documents')
+      }
       if (index.has(file.path)) throw new ExportError('DUPLICATE', 'give each archived output a distinct path')
       const serial = String(items.length + 1).padStart(3, '0')
       index.set(file.path, items.length)
@@ -261,6 +291,11 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
         source: { path: file.path, receiptDigest: step.receiptDigest }, packagePath: folder + '/artifact-' + serial + '.' + ext })
     }
   }
+  checkArchiveSize([
+    ...items.map(item => ({ packagePath: item.packagePath, sizeBytes: item.size ?? 0 })),
+    ...documents.map(doc => ({ packagePath: doc.packagePath, sizeBytes: Buffer.byteLength(doc.payload) })),
+    { packagePath: crateMetadata, sizeBytes: 0 },
+  ])
   const nodes = new Map(portable.dagDefinition?.nodes.map(node => [node.nodeId, node]))
   for (const step of portable.receipts) {
     const metadata = object(step.metadata)
@@ -279,30 +314,12 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
       } else addReference(references, file, step.receiptDigest, 'usedBy')
     }
   }
-  const documents = [...summaryDocuments(batchSummary), {
-    packagePath: crateReceipts, mediaType: 'application/json', role: 'dag-receipts', payload: JSON.stringify(portable) + '\n',
-  }]
-  if (documents.some(doc => Buffer.byteLength(doc.payload) > archiveLimits.documentBytes)) {
-    throw new ExportError('MANIFEST_LIMIT', 'reduce the batch summary or workflow receipt count')
+  if (hasReductions && [...references.values()].some(file => file.sha256 === undefined || file.sizeBytes === undefined)) {
+    throw new ExportError('RO_CRATE_EXTERNAL', 'supply frozen digest and size evidence for each referenced dataset')
   }
   return deliverDag(ctx, config, {
     ...operation, items, output, archiveLimits, current: prepared.current,
     async plan(entries, task) {
-      const checked = await prepared.measure(({ path }, _step, signal) => {
-        const slot = index.get(path)
-        if (slot === undefined) throw new ExportError('DAG_ARTIFACT_MISMATCH')
-        return createReadStream(join(task.input, `member-${slot}`), { signal, highWaterMark: 65536 })
-      }, task.signal, (file, step) => {
-        const slot = index.get(file.path)
-        return slot !== undefined && items[slot]?.source.receiptDigest === step.receiptDigest
-      })
-      const measured = entries.map(({ packagePath, mediaType, source, sizeBytes }, i) => {
-        const actual = checked.artifacts[i]
-        if (!actual || actual.path !== source.path || actual.receiptDigest !== source.receiptDigest || actual.sizeBytes !== sizeBytes) {
-          throw new ExportError('DAG_ARTIFACT_MISMATCH')
-        }
-        return { packagePath, mediaType, source, sha256: actual.sha256, sizeBytes }
-      })
       const external: ExternalData[] = []
       for (const file of references.values()) {
         const identity = await externalIdentity(operation.scope.workspaceRoot, file, () => {
@@ -311,10 +328,29 @@ export async function runResearchRoCrate<S extends DagReceiptStep>(
         })
         external.push({ ...file, ...identity })
       }
+      const members = entries.map(({ packagePath, mediaType, source, sha256, sizeBytes }) =>
+        ({ packagePath, mediaType, source, sha256, sizeBytes }))
+      const plan = archivePlan(version, members, documents, crateMetadata,
+        files => roCrateMetadata(portable, files, external, new Date().toISOString()), 'application/ld+json')
+      checkDocument(plan.manifest)
+      checkArchiveSize(plan.expected)
+      const checked = await prepared.measure(({ path }, _step, signal) => {
+        const slot = index.get(path)
+        if (slot === undefined) throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        return createReadStream(join(task.input, `member-${slot}`), { signal, highWaterMark: 65536 })
+      }, task.signal, (file, step) => {
+        const slot = index.get(file.path)
+        return slot !== undefined && items[slot]?.source.receiptDigest === step.receiptDigest
+      })
+      for (const [i, { source, sha256, sizeBytes }] of members.entries()) {
+        const actual = checked.artifacts[i]
+        if (!actual || actual.path !== source.path || actual.receiptDigest !== source.receiptDigest ||
+          actual.sizeBytes !== sizeBytes || actual.sha256 !== sha256) {
+          throw new ExportError('DAG_ARTIFACT_MISMATCH')
+        }
+      }
       prepared.current()
-      const published = new Date().toISOString()
-      return archivePlan(version, measured, documents, crateMetadata,
-        members => roCrateMetadata(portable, members, external, published), 'application/ld+json')
+      return plan
     },
   }, runSandbox)
 }
