@@ -68,7 +68,7 @@ The foundation includes `gis-workflow-dag`. Each GIS Web profile supplies an act
 
 `gis-pack-geoai-dev` owns both GeoAI guide plugins. Its authorized launcher overlay admits all five GeoAI Skills on demand alongside five core Skills. The standard profiles select task-specific subsets. The compiler enforces a maximum of ten model Skills per profile and launcher overlay.
 
-[profiles.json](profiles.json) projects the five legacy profiles. Use `--check` to check file and dependency drift. Running the compiler without arguments regenerates descriptors and patches. `--pack-profiles` emits the four legacy distribution targets. See [offline verification](../../../scripts/gis-pack/README.md).
+[profiles.json](profiles.json) projects the five legacy profiles. Use `--check` to check file and dependency drift. Running the compiler without arguments regenerates descriptors, patches, `lib/index.json` and the SHA-256 that discovery uses to check the compact JSON inventory. `--pack-profiles` emits the four legacy distribution targets. See [offline verification](../../../scripts/gis-pack/README.md).
 
 ## Interaction details
 

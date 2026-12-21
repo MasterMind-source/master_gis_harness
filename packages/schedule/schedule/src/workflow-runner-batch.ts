@@ -96,3 +96,12 @@ export function keyedBatchScopes(compiled: { nodePlans: readonly CompiledWorkflo
   }
   return keyed
 }
+
+/** Identify the workspace paths actually bound by this table, excluding resource IDs and unused columns.
+ * @param batch - Validated collection.
+ * @returns Distinct paths in stable order.
+ */
+export function batchPaths(batch: CompiledWorkflowBatch): string[] {
+  return [...new Set(batch.samples.flatMap(({ inputs }) => Object.entries(inputs)
+    .flatMap(([port, path]) => batch.slots[port]?.type === 'path' ? [path] : [])))].sort()
+}

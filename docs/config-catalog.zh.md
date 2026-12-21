@@ -1722,7 +1722,7 @@ export interface Config {
 
 - `inject`: `agents` · `tools`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/agent-planning/src/index.ts:271`](../packages/gis/agent-planning/src/index.ts)
+- `source`: [`packages/gis/agent-planning/src/index.ts:277`](../packages/gis/agent-planning/src/index.ts)
 
 ```ts config-catalog
 /** Trusted configuration for planning and workflow dispatch. */
@@ -1742,13 +1742,15 @@ export type WorkflowExtensionConfig = z.infer<typeof workflowExtensionConfigSche
 ## `@deepseek-ai/dsh-gis-agent-tool-discovery`
 
 - `inject`: `agents` · `tools`
-- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:35`](../packages/gis/agent-tool-discovery/src/index.ts)
+- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:38`](../packages/gis/agent-tool-discovery/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
 export interface Config {
   /** Capability labels keyed by tool identity. */
   labels: ToolLabel[]
+  /** Absolute path to the read-only official library index when deployed outside the source tree. */
+  libraryIndexPath?: string
 }
 
 /** Operator-supplied labels pinned to an exact native declaration. */
@@ -1896,13 +1898,17 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-data-workspace`
 
 - `inject`: `tools` · `fs` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/data-workspace/src/index.ts:7`](../packages/gis/data-workspace/src/index.ts)
+- `source`: [`packages/gis/data-workspace/src/index.ts:9`](../packages/gis/data-workspace/src/index.ts)
 
 ```ts config-catalog
 /** Deployment page and path budgets. */
 export interface Config {
   /** Maximum entries allowed by the deployment. */
   maxEntries: number
+  /** Maximum visited directory entries across a scan. */
+  maxScanEntries: number
+  /** Maximum cumulative stat bytes across a scan. */
+  maxScanBytes: number
   /** Maximum path length allowed by the deployment. */
   maxPathLength: number
   /** Execution deadline in milliseconds. */
@@ -2867,7 +2873,7 @@ export interface CartographyRuntime {
 ## `@deepseek-ai/dsh-gis-metadata-index`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/metadata-index/src/index.ts:20`](../packages/gis/metadata-index/src/index.ts)
+- `source`: [`packages/gis/metadata-index/src/index.ts:23`](../packages/gis/metadata-index/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
@@ -2894,6 +2900,8 @@ export interface Config {
       /** Maximum file bytes allowed by the deployment. */
       maxFileBytes: number }>
   }
+  /** Bounded read-only scientific provider and workspace reader binding. */
+  scientific?: ScientificConfig
   /** Maximum records allowed by the deployment. */
   maxRecords: number
   /** Maximum index bytes allowed by the deployment. */
@@ -2922,6 +2930,91 @@ export interface Execution {
   workspaceRoot: string
   /** Cancellation signal for the active operation. */
   signal: AbortSignal }
+
+/** Trusted offline image, codec paths and budgets for read-only inspection. */
+export interface ScientificConfig {
+  /** Absolute path to the local Docker-compatible client. */
+  engine: string
+  /** Local Unix socket, defaulting to /var/run/docker.sock. */
+  socket?: string
+  /** Locally provisioned scientific image reference. Pulls are disabled. */
+  image: string
+  /** Optional SELinux level provisioned for the existing read-only source and codec labels. */
+  selinuxLevel?: string
+  /** Absolute path to the read-only scientific codec directory. */
+  codecDirectory: string
+  /** Absolute path to the read-only raster runtime module. */
+  rasterRuntime: string
+  /** Host directory reader shared across the pages of a Zarr scan. */
+  readDirectory: ScientificDirectoryRead
+  /** Maximum Zarr entries and scientific inventory size. */
+  maxMembers: number
+  /** Maximum directory depth for a Zarr scan. */
+  maxDepth: number
+  /** Maximum total stored bytes in a Zarr store. */
+  maxStoredBytes: number
+  /** Maximum source bytes read during one inspection. */
+  maxReadBytes: number
+  /** Maximum source read operations per inspection. */
+  maxReadCalls: number
+  /** Coordinate byte budget. An oversized axis has unknown extent. */
+  maxCoordinateBytes: number
+  /** Maximum decoded bytes allowed for Zarr data. */
+  maxDecompressedBytes: number
+  /** Memory ceiling in bytes for the offline inspection container. */
+  memoryBytes: number
+}
+
+/** Deployment binding to WorkspaceDirectoryReader.read. */
+export type ScientificDirectoryRead = (request: {
+  /** Canonical absolute workspace root. */
+  root: string
+  /** Session and workspace identity bound to the cursor. */
+  scope: string
+  /** Workspace-relative Zarr store. */
+  path: string
+  /** Include nested arrays and groups. */
+  recursive: true
+  /** Maximum traversal depth below the store. */
+  maxDepth: number
+  /** Maximum number of entries across all pages. */
+  maxEntries: number
+  /** Maximum total stored file bytes. */
+  maxBytes: number
+  /** Maximum length of a workspace-relative member path. */
+  maxPathLength: number
+  /** Time allowance for one page in milliseconds. */
+  timeoutMs: number
+  /** Maximum entries returned per page. */
+  limit: number
+  /** Authenticated continuation from the preceding page. Omit for the first page. */
+  cursor?: string
+  /** Cancels enumeration on timeout, caller cancellation or disposal. */
+  signal: AbortSignal
+  authorize(path: string, signal: AbortSignal): Promise<boolean>
+}) => Promise<{
+  /** Authorized members observed on this page. */
+  entries: {
+    /** Workspace-relative entry name. */
+    path: string
+    /** Regular file or traversable directory. */
+    type: 'file' | 'directory'
+    /** Stored file size in bytes, zero for directories. */
+    bytes: number
+    /** Stat identity used to detect changes during inspection. */
+    version: string
+    /** Filesystem hard link count. */
+    links: number
+  }[]
+  /** Continuation for the next page, or null at the end. */
+  nextCursor: string | null
+  /** Count of excluded entries. Any omission invalidates the inventory. */
+  omitted: number
+  /** Whether a traversal limit prevented a complete scan. */
+  truncated: boolean
+  /** Limit that stopped enumeration, or null for an unrestricted page. */
+  truncation: string | null
+}>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-metadata-index -->
 

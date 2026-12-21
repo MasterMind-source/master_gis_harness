@@ -49,15 +49,20 @@ function workflow(rows = [row('west', 'west-zone.gpkg'), row('east', 'east-zone.
 }
 function setup(t, execute, agent = {}, extensions, batchPolicy) {
   const root = mkdtempSync(join(tmpdir(), 'workflow-table-'))
+  agent.session ??= {}
+  agent.session.header = { cwd: root }
+  for (const name of ['east.gpkg', 'west.gpkg', 'east-zone.gpkg', 'west-zone.gpkg', 'one.gpkg', 'two.gpkg',
+    'east.nc', 'west.nc', 'east-base.nc', 'west-base.nc']) writeFileSync(join(root, name), name)
   const runner = new GisWorkflowRunner(join(root, 'workflow.sqlite'), agent, execute, extensions, batchPolicy)
   t.after(() => { runner.close(); rmSync(root, { recursive: true, force: true }) })
   return { root, runner }
 }
-function ready(runner, spec) {
-  const id = runner.createRun(spec)
+async function ready(runner, spec) {
+  const plan = await runner.prepareWorkflow(spec, { workspaceRoot: runner.agent.session.header.cwd })
+  const id = runner.createRun(plan.workflow)
   const { run, fence } = runner.getRunSnapshot(id)
   runner.approveRun(id, { ...run, ...fence, approvedBy: 'operator' })
-  return { id, fence: runner.acquireLease(id, 'host', fence) }
+  return { id, compiled: plan, fence: runner.acquireLease(id, 'host', fence) }
 }
 function result(request, output, artifacts = []) {
   return { nodeFingerprint: request.compiled.nodePlans.find(p => p.node.nodeId === request.nodeId).nodeFingerprint,
@@ -104,10 +109,9 @@ test('CSV and manifest samples join by key through publication, fan-in and expor
     return result(request, merged)
   })
   const spec = workflow()
-  const compiled = compileGisWorkflowV2(spec)
+  const { id, fence, compiled } = await ready(runner, spec)
   const left = compiled.nodePlans.find(p => p.node.nodeId === 'left-source').batch
   const right = compiled.nodePlans.find(p => p.node.nodeId === 'right-source').batch
-  const { id, fence } = ready(runner, spec)
   const snapshot = await runner.startRun(id, fence)
   assert.equal(snapshot.run.state, 'completed')
   const steps = runner.exportRunReceipts(id).receipts
@@ -139,7 +143,7 @@ test('duplicate and unmatched composite keys are refused before tools run', asyn
   const { runner } = setup(t, () => assert.fail('Unexpected tool dispatch'))
   assert.throws(() => runner.createRun(workflow([row('east', 'one.gpkg'), row('east', 'two.gpkg')])),
     { code: 'DUPLICATE_BATCH_KEY' })
-  const { id, fence } = ready(runner, workflow([row('east', 'one.gpkg'), row('south', 'two.gpkg')]))
+  const { id, fence } = await ready(runner, workflow([row('east', 'one.gpkg'), row('south', 'two.gpkg')]))
   await assert.rejects(runner.startRun(id, fence), { code: 'UNMATCHED_BATCH_KEY' })
   const snapshot = runner.getRunSnapshot(id)
   assert.equal(snapshot.run.state, 'failed')
@@ -212,6 +216,9 @@ test('a JSON fan-out binds a CSV and manifest file map directly to a frozen oper
   spec.nodes.find(node => node.nodeId === 'each').params.dataType = 'json'
   spec.edges = [wire('datasets', 'each'), wire('each', 'operator', 'inputs'),
     { ...wire('operator', 'ledger'), fromPort: 'receipt_ref' }]
+  const invalid = structuredClone(spec)
+  invalid.nodes[0].params.batch.sources.baseline.columns.path = 'resource'
+  assert.throws(() => compileGisWorkflowV2(invalid, { extensions }), { code: 'TYPE_MISMATCH' })
   const keys = []
   const { ctx, agent } = inspectingDispatch((call, { itemKey, extensionBinding }) => {
     const { region } = JSON.parse(itemKey)
@@ -222,7 +229,7 @@ test('a JSON fan-out binds a CSV and manifest file map directly to a frozen oper
     return extensionReceipt(pinned.binding)
   })
   const { runner } = setup(t, (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal, extensions), agent, extensions)
-  const { id, fence } = ready(runner, spec)
+  const { id, fence } = await ready(runner, spec)
   assert.equal((await runner.startRun(id, fence)).run.state, 'completed')
   const receipt = runner.getStepReceipt(id, 'ledger')
   assert.equal(keys.length, 2)
@@ -236,7 +243,7 @@ test('a JSON fan-out binds a CSV and manifest file map directly to a frozen oper
   assert.throws(() => verifyDagReceiptBundle(altered, verifyStepReceipt), { code: 'DAG_PARENT_CHAIN_INVALID' })
 })
 
-for (const behavior of ['active switch', 'payload drift', 'reply mismatch']) test('keyed extension calls handle ' + behavior, async t => {
+for (const behavior of ['stable pins', 'active switch', 'payload drift', 'reply mismatch']) test('keyed extension calls handle ' + behavior, async t => {
   const extensionRoot = mkdtempSync(join(tmpdir(), 'workflow-pins-'))
   t.after(() => rmSync(extensionRoot, { recursive: true, force: true }))
   const { install, activate, extensions } = extensionFixture(extensionRoot)
@@ -255,6 +262,7 @@ for (const behavior of ['active switch', 'payload drift', 'reply mismatch']) tes
     assert.equal(args.expected_manifest_sha256, selected.binding.manifest_sha256)
     if (nodeId === 'decode') {
       assert.equal(args.input_path, region + '.nc')
+      assert.equal(invocation.expectedInputs[args.input_path].sha256, sha256(args.input_path))
       assert.equal(args.output_path, 'decoded/' + region + '.tif')
       if (behavior === 'active switch' && calls.length === 1) activate(...next)
       return { ...extensionReceipt(selected.binding), format: 'netcdf',
@@ -280,10 +288,10 @@ for (const behavior of ['active switch', 'payload drift', 'reply mismatch']) tes
     return runWorkflowNode(ctx, owner, request, signal, extensions)
   }, agent, extensions, { skipBusinessErrors: ['BUSINESS_NO_VALID_PIXELS'] })
   activate(operator, codec)
-  const { id, fence } = ready(runner, extensionBatch())
-  if (behavior !== 'active switch') {
+  const { id, fence } = await ready(runner, extensionBatch())
+  if (behavior !== 'stable pins') {
     await assert.rejects(runner.startRun(id, fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
-    assert.deepEqual(calls, [['decode', 'east'], ['operator', 'east']])
+    assert.deepEqual(calls, behavior === 'active switch' ? [['decode', 'east']] : [['decode', 'east'], ['operator', 'east']])
     assert.equal(runner.getRunSnapshot(id).run.error.code, 'APPROVAL_DIGEST_MISMATCH')
     assert.deepEqual(runner.listStepReceipts(id, 'operator'), [])
     assert.deepEqual(runner.listStepReceipts(id, 'ledger'), [])

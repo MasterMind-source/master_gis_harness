@@ -1634,8 +1634,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest, catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult>',
         description: 'Model discovery revalidates the directory across steps and reports step-local admission separately.',
-        parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Search text and candidate limit.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery.' }],
-        returns: 'Matching capabilities and current admission status.',
+        parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Card search and limit, plus optional exact capability requests.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery. Disposal cancels outstanding requests and waits for their readers to close.' }],
+        returns: 'Bounded cards and, when requested, one gap assessment for each exact selector. Assessments grant no dispatch rights.',
       },
     ],
   },
@@ -1798,6 +1798,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.',
     methods: [
       {
+        signature: 'discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery>',
+        description: 'Observe source stats for a later approved content read.',
+        parameters: [{ name: 'path', description: 'Workspace-relative scientific source.' }, { name: 'exec', description: 'Authorized native Session.' }],
+        returns: 'Complete file evidence or sorted Zarr member evidence.',
+      },
+      {
+        signature: 'refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }>',
+        description: 'Acquire bounded scientific header facts and invalidate older observations on failure.',
+        parameters: [{ name: 'path', description: 'Workspace-relative NetCDF, HDF5 or Zarr source.' }, { name: 'exec', description: 'Authorized native Session.' }],
+        returns: 'Indexed record and stat evidence for a later approved content read.',
+      },
+      {
         signature: 'refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity>',
         description: 'Explicit host-only preview acquisition. No caller-provided metadata or source history is accepted.',
         parameters: [{ name: 'path', description: 'Safe relative source.' }, { name: 'exec', description: 'Native authorized Session.' }],
@@ -1811,7 +1823,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'query(input: Query, exec: Execution): Promise<MetadataPage>',
-        description: 'Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.',
+        description: 'Query metadata only. Every page checks live authorization and source freshness within budgets.',
         parameters: [{ name: 'input', description: 'Bounded filters and opaque cursor.' }, { name: 'exec', description: 'Native Session.' }],
         returns: 'A stable sorted page; changed/revoked sources are hidden and old cursors fail.',
       },
@@ -2101,10 +2113,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Validated digests, ports and node reuse preview.',
       },
       {
-        signature: '@Remote({ resources: { session: sessionId => sessionId } }) saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowFence',
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) async saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): Promise<WorkflowFence>',
         description: 'Commit a changed draft for fresh approval when the run is inactive.',
         parameters: [{ name: 'sessionId', description: 'Session owning the revised run.' }, { name: 'input', description: 'Reviewed successor and observed revision and lease generation.' }],
         returns: 'Committed counters for the successor awaiting a new approval.',
+      },
+      {
+        signature: 'draftCsvBatch(workflow: unknown, nodeId: string, input: WorkflowCsvDraft, scan?: WorkflowCsvScan): { workflow: GisWorkflowV2; preview: WorkflowDraftPreview }',
+        description: 'Generate an unsaved batch draft for a trusted Host caller.',
+        parameters: [{ name: 'workflow', description: 'Proposed workflow containing the collection input.' }, { name: 'nodeId', description: 'Collection input receiving the manifest.' }, { name: 'input', description: 'Approved declarations and source CSV tables.' }, { name: 'scan', description: 'Complete authorized listing when pairing against workspace files.' }],
+        returns: 'The projected workflow and metadata-only preview. Creating a run still requires prepared file evidence.',
+      },
+      {
+        signature: 'saveSessionDraft(agent: Agent, workflow: unknown, expected?: SessionWorkflowDraftIdentity): SessionWorkflowDraftIdentity',
+        description: 'Save uncompiled workflow intent in the live Session for a trusted Host caller.',
+        parameters: [{ name: 'agent', description: 'Owner registered in this Host.' }, { name: 'workflow', description: 'Proposed workflow document.' }, { name: 'expected', description: 'Current identity for an edit. Omit to replace the owner\'s draft with a new identity.' }],
+        returns: 'Exact draft identity for a future authoring request.',
+      },
+      {
+        signature: 'requestDraftCreation(agent: Agent, draft: SessionWorkflowDraftIdentity, nodeId: string, guidance: GapPlanningGuidance): WorkflowCreationHandoff',
+        description: 'Attach authoring advice from the owning Agent\'s current discovery assessment.',
+        parameters: [{ name: 'agent', description: 'Live owner of the draft.' }, { name: 'draft', description: 'Exact draft identity assessed by discovery.' }, { name: 'nodeId', description: 'Extension tool node requiring the missing capability.' }, { name: 'guidance', description: 'Advice from planCapabilityGap produced in the owner\'s scope.' }],
+        returns: 'Pending handoff. The caller obtains independent authoring authorization before acting on it.',
+      },
+      {
+        signature: 'async backfillSessionDraft(agent: Agent, input: WorkflowCreationBackfill, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot>',
+        description: 'Validate, prepare and create a new run from the independently reviewed extension.',
+        parameters: [{ name: 'agent', description: 'Original live draft owner, supplied by the trusted Host caller.' }, { name: 'input', description: 'Pending handoff identity and exact signed snapshot pins returned by authoring.' }, { name: 'signal', description: 'Optional cancellation of preparation and run creation.' }],
+        returns: 'Run awaiting fresh human approval. Pre-commit failures leave the draft available and create no run. If readback fails after commit, inspect the Session run list.',
       },
       {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot',
@@ -2113,7 +2149,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Persisted run and node/sample/artifact readback.',
       },
       {
-        signature: '@Remote({ resources: { session: sessionId => sessionId } }) createRun(sessionId: SessionId, input: WorkflowCreateRequest): WorkflowRemoteSnapshot',
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) async createRun(sessionId: SessionId, input: WorkflowCreateRequest): Promise<WorkflowRemoteSnapshot>',
         description: 'Compile the workflow and persist an unapproved run in this Session.',
         parameters: [{ name: 'sessionId', description: 'Session owning the new run.' }, { name: 'input', description: 'Decoded GIS workflow document.' }],
         returns: 'The run at the human approval gate.',
@@ -6397,6 +6433,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
   },
   {
+    name: 'CapabilityGap',
+    declaration: 'export type CapabilityGap = Decision & {\n    capability: string;\n};',
+  },
+  {
     name: 'CapabilitySourceMetadata',
     declaration: 'export type CapabilitySourceMetadata = {\n    source: string;\n    freshness: \'fresh\' | \'expired\' | \'unknown\';\n    observedAt: number | null;\n    ttlMs: number | null;\n};',
   },
@@ -6546,7 +6586,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CompiledWorkflowBatch',
-    declaration: 'export interface CompiledWorkflowBatch {\n    readonly keyFields: readonly string[];\n    readonly slots: Readonly<Record<string, Slot>>;\n    readonly samples: readonly CompiledWorkflowSample[];\n}',
+    declaration: 'export interface CompiledWorkflowBatch {\n    readonly keyFields: readonly string[];\n    readonly content?: readonly WorkflowContent[];\n    readonly slots: Readonly<Record<string, Slot>>;\n    readonly samples: readonly CompiledWorkflowSample[];\n}',
   },
   {
     name: 'CompiledWorkflowNode',
@@ -6954,7 +6994,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DiscoveryRequest',
-    declaration: 'export interface DiscoveryRequest {\n    text?: string;\n    domain?: string;\n    capability?: string;\n    inputKind?: string;\n    outputKind?: string;\n    inputFields?: readonly string[];\n    offset?: number;\n    limit?: number;\n    expectedSnapshotRef?: string;\n    expectedCatalogVersion?: string;\n}',
+    declaration: 'export interface DiscoveryRequest {\n    text?: string;\n    domain?: string;\n    capability?: string;\n    inputKind?: string;\n    outputKind?: string;\n    inputFields?: readonly string[];\n    offset?: number;\n    limit?: number;\n    expectedSnapshotRef?: string;\n    expectedCatalogVersion?: string;\n    capabilities?: readonly string[];\n}',
   },
   {
     name: 'DiscoveryResult',
@@ -7311,6 +7351,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FsWriteOutcome',
     declaration: 'export interface FsWriteOutcome {\n    operation: \'create\' | \'update\';\n    version: FsVersion;\n    before: string | null;\n    after: string;\n}',
+  },
+  {
+    name: 'GapPlanningGuidance',
+    declaration: 'export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTarget> = {\n    capability: string;\n} & ({\n    tier: \'core\';\n    action: \'use\';\n    target: Target;\n} | {\n    tier: \'lib\';\n    action: \'activate\';\n    target: Target & {\n        source: \'lib\';\n        packId: string;\n    };\n} | {\n    tier: \'creation\';\n    action: \'request-creation-mode\';\n    profile: \'gis-dev-authoring\';\n    requiresSeparateAuthorization: true;\n} | {\n    tier: null;\n    action: \'refuse-creation-mode\';\n    status: \'forbidden\' | \'unknown\';\n    reason: string;\n});',
+  },
+  {
+    name: 'GapPlanningTarget',
+    declaration: 'export interface GapPlanningTarget {\n    canonicalId: string;\n    source: \'core\' | \'lib\' | \'approved-extension\';\n    packId: string | null;\n    requiredTools: readonly string[];\n    requiredAssets: readonly string[];\n    requiresSeparateAuthorization: boolean;\n}',
   },
   {
     name: 'GenerateOptions',
@@ -8458,7 +8506,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Projection',
-    declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
+    declaration: 'export interface Projection {\n    path: string;\n    sourceHash: string | null;\n    discoveryVersion?: string;\n    scientific?: ScientificMetadata;\n    format: string;\n    layers: {\n        name: string;\n        crs: string | null;\n        featureCount: {\n            value: number | null;\n            scope: \'exact\' | \'unknown\';\n        };\n        fields: z.infer<typeof field>[] | null;\n        geometryType: string | null;\n    }[];\n    extent: {\n        value: number[] | null;\n        scope: \'reported\' | \'unknown\';\n    };\n    raster: {\n        dimensions: number[];\n        bandCount: number;\n        crs: string | null;\n        resolution: number[] | null;\n        noData: number | string | null;\n        range: {\n            value: number[] | null;\n            scope: \'sampled\' | \'unknown\';\n            description: string;\n        };\n    } | null;\n    missing: string[];\n    producer: {\n        plugin: string;\n        version: string | null;\n        backendVersion: string | null;\n        method: string;\n        acquisition: \'direct-host-service\';\n        sessionId: string;\n        callId: string | null;\n        qc: string | null;\n    };\n    validation: {\n        validationStatus: \'passed\' | \'failed\';\n        fieldFindings: number;\n        geometryFindings: number;\n        failedRules: number;\n        kinds: string[];\n    } | null;\n    scienceStatus: string;\n}',
   },
   {
     name: 'ProjectionChangeListener',
@@ -8978,7 +9026,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeDiscoveryResult',
-    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n};',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    capabilityGaps?: CapabilityGap[];\n};',
   },
   {
     name: 'RuntimeReader',
@@ -9139,6 +9187,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleViewResult',
     declaration: 'export type ScheduleViewResult = ScheduleCatalogEntry | ScheduleNotFoundResult;',
+  },
+  {
+    name: 'ScientificDiscovery',
+    declaration: 'export type ScientificDiscovery = {\n    path: string;\n    version: string;\n    bytes: number;\n} & ({\n    kind: \'file\';\n    format: \'netcdf\' | \'hdf5\';\n} | {\n    kind: \'zarr\';\n    format: \'zarr\';\n    members: ScientificMember[];\n});',
+  },
+  {
+    name: 'ScientificMember',
+    declaration: 'export interface ScientificMember {\n    path: string;\n    bytes: number;\n    version: string;\n}',
+  },
+  {
+    name: 'ScientificMetadata',
+    declaration: 'export type ScientificMetadata = z.infer<typeof scientific>;',
   },
   {
     name: 'Scoped',
@@ -9835,6 +9895,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionWireHeader',
     declaration: 'export interface SessionWireHeader {\n    readonly version: number;\n    readonly id: SessionId;\n    readonly createdAt: number;\n    readonly cwd?: string;\n    readonly parentSession?: SessionId;\n    readonly isSeeded: boolean;\n    readonly origin?: \'subagent\';\n    readonly delegationDepth?: number;\n    readonly agentPreset?: string;\n}',
+  },
+  {
+    name: 'SessionWorkflowDraftIdentity',
+    declaration: 'export type SessionWorkflowDraftIdentity = Readonly<z.output<typeof sessionDraftIdentity>>;',
   },
   {
     name: 'SessionWorkspacePathApplication',
@@ -11093,6 +11157,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
   },
   {
+    name: 'WorkflowBatchManifest',
+    declaration: 'export type WorkflowBatchManifest = z.infer<typeof manifest>;',
+  },
+  {
     name: 'WorkflowBatchStatus',
     declaration: 'export type WorkflowBatchStatus = \'completed\' | \'reused\' | \'skipped_business_error\' | \'failed\' | \'aborted\';',
   },
@@ -11105,8 +11173,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowBatchSummaryRow {\n    itemKey: string;\n    dimensions: Record<string, string | number | boolean>;\n    status: WorkflowBatchStatus;\n    inputDigest: string;\n    error: BatchError | null;\n    outputs: Output[];\n    steps: Step[];\n}',
   },
   {
+    name: 'WorkflowContent',
+    declaration: 'export type WorkflowContent = z.infer<typeof workflowContentSchema>;',
+  },
+  {
     name: 'WorkflowCreateRequest',
     declaration: 'export interface WorkflowCreateRequest {\n    workflow: JsonValue;\n}',
+  },
+  {
+    name: 'WorkflowCreationBackfill',
+    declaration: 'export type WorkflowCreationBackfill = z.input<typeof workflowCreationBackfillRequest>;',
+  },
+  {
+    name: 'WorkflowCreationHandoff',
+    declaration: 'export type WorkflowCreationHandoff = SessionWorkflowDraftIdentity & Readonly<{\n    handoffId: z.output<typeof handoffId>;\n    nodeId: string;\n    capability: string;\n}>;',
+  },
+  {
+    name: 'WorkflowCsvDraft',
+    declaration: 'export type WorkflowCsvDraft = Pick<WorkflowBatchManifest, \'keyFields\' | \'outputs\'> & {\n    sources: Record<string, CsvSource>;\n    content?: never;\n};',
+  },
+  {
+    name: 'WorkflowCsvScan',
+    declaration: 'export type WorkflowCsvScan = {\n    readonly entries: readonly {\n        readonly path: string;\n        readonly type: \'file\' | \'directory\';\n    }[];\n    readonly truncated?: boolean;\n} & ({\n    readonly nextCursor: string | null;\n    readonly nextOffset?: number | null;\n} | {\n    readonly nextCursor?: string | null;\n    readonly nextOffset: number | null;\n});',
   },
   {
     name: 'WorkflowDraftRequest',
@@ -11119,6 +11207,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowEvidence',
     declaration: 'export interface WorkflowEvidence {\n    verified: boolean;\n    diagnostic?: \'MISSING_VERIFIED_FACTS\' | \'INVALID_VERIFIED_FACTS\';\n    sources: Source[];\n    verifiedFacts: (VerifiedFact & {\n        sources: Source[];\n    })[];\n    artifacts: z.infer<typeof artifact>[];\n    receiptDigests: string[];\n}',
+  },
+  {
+    name: 'WorkflowExpectedInput',
+    declaration: 'export type WorkflowExpectedInput = WorkflowContent & {\n    readonly members?: Readonly<Record<string, {\n        readonly sha256: string;\n        readonly sizeBytes: number;\n    }>>;\n};',
   },
   {
     name: 'WorkflowExtensionBinding',
@@ -11142,11 +11234,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNodeRequest',
-    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void;\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
+    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void;\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n        readonly expectedInputs?: Readonly<Record<string, WorkflowExpectedInput>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
   },
   {
     name: 'WorkflowNodeResult',
-    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    imageDigest?: string;\n    value: ToolExecutionSuccess[\'value\'];\n    outputPorts?: Record<string, ToolExecutionSuccess[\'value\']>;\n}',
+    declaration: 'export interface WorkflowNodeResult extends WorkflowEvidence {\n    callId: ToolCallId;\n    nodeFingerprint: string;\n    imageDigest?: string;\n    value: ToolExecutionSuccess[\'value\'];\n    outputPorts?: Record<string, ToolExecutionSuccess[\'value\']>;\n    qgisProcessing?: {\n        artifactSha256: string;\n        outputs: {\n            path: string;\n            crs: string;\n            layer: string;\n            featureCount: number;\n        }[];\n    };\n}',
   },
   {
     name: 'WorkflowNodeV2',
@@ -11206,7 +11298,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowSandboxContext',
-    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onInputSnapshot?: (root: string, path: string, sha256: string, sizeBytes: number) => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
+    declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly expectedInputs?: Readonly<Record<string, WorkflowSandboxInput>>;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onInputSnapshot?: (root: string, path: string, sha256: string, sizeBytes: number) => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
+  },
+  {
+    name: 'WorkflowSandboxInput',
+    declaration: 'export interface WorkflowSandboxInput extends InputDigest {\n    readonly kind: \'file\' | \'zarr\';\n    readonly members?: Readonly<Record<string, InputDigest>>;\n}',
   },
   {
     name: 'WorkflowSnapshot',
@@ -11279,10 +11375,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceDiffHunk',
     declaration: 'export interface WorkspaceDiffHunk {\n    oldStart: number;\n    oldLines: number;\n    newStart: number;\n    newLines: number;\n    lines: string[];\n}',
-  },
-  {
-    name: 'WorkspaceDirectoryEntry',
-    declaration: 'export interface WorkspaceDirectoryEntry {\n    readonly name: string;\n    readonly type: \'file\' | \'directory\' | \'other\';\n    readonly size?: number;\n}',
   },
   {
     name: 'WorkspaceDirectoryListing',

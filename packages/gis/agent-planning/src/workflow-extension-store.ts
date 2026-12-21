@@ -34,7 +34,7 @@ export class WorkflowExtensionError extends Error {
   }
 }
 
-const { extension_id: extensionId, snapshot_id: digest, kind } = workflowExtensionBindingSchema.shape
+const { extension_id: extensionId, snapshot_id: digest } = workflowExtensionBindingSchema.shape
 /** Unstructured JSON properties carried by a signed descriptor or an extension request. */
 export const extensionJsonObject = z.record(z.string(), z.json())
 /** Exact capability names from signed descriptors. */
@@ -223,7 +223,7 @@ function verifySnapshot(storeRoot: string, snapshotId: string, key: ReturnType<t
 }
 
 type Selector = {
-  kind: z.infer<typeof kind>
+  kind: ExtensionManifest['descriptor']['kind']
   extensionId?: string | undefined
   capability?: string | undefined
   snapshotId?: string | undefined
@@ -284,7 +284,7 @@ function verificationFailure(cause: unknown): never {
  * @param config - Trusted store settings.
  * @param selector - Validated kind, selector and optional approval pins.
  * @param mode - Pinned compilation can resume approval. Dispatch always requires execution.
- * @returns Authenticated descriptor and exact signed manifest digest.
+ * @returns Authenticated descriptor, verified file inventory and exact signed manifest digest.
  */
 export function selectWorkflowExtension(config: WorkflowExtensionConfig | undefined, selector: Selector,
   mode: 'execution' | 'approval-resume' = selector.snapshotId === undefined ? 'execution' : 'approval-resume') {
@@ -313,7 +313,7 @@ export function selectWorkflowExtension(config: WorkflowExtensionConfig | undefi
     } else {
       throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH')
     }
-    return { ...item, manifest_sha256: snapshot.identity.manifestSha256 }
+    return { ...item, files: snapshot.manifest.files, manifest_sha256: snapshot.identity.manifestSha256 }
   } catch (cause) {
     verificationFailure(cause)
   }

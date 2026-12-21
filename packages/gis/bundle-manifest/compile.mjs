@@ -1,4 +1,5 @@
 /** Compile the GIS profiles, PackForge targets and official library index. */
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -42,10 +43,13 @@ export async function compileLibraryIndex() {
     requiresIsolatedMount: entry.requiresIsolatedMount === true,
     contracts: entry.tools.filter(tool => Object.hasOwn(workflowContracts, tool)).map(tool => workflowContracts[tool]),
   }))
-  if (domains.length !== catalogSourceSummary.lib.entries
+  const paths = assets.assets.flatMap(row => row.files.map(file => file.path))
+  if (new Set(domains.map(row => row.id)).size !== domains.length
+    || new Set(assets.assets.map(row => row.id)).size !== assets.assets.length
+    || new Set(paths).size !== paths.length || domains.length !== catalogSourceSummary.lib.entries
     || domains.reduce((count, row) => count + row.contracts.length, 0) !== catalogSourceSummary.lib.workflowContracts
     || assets.schemaVersion !== 1 || assets.assets.length !== 13
-    || assets.assets.reduce((count, row) => count + row.files.length, 0) !== 41) {
+    || paths.length !== 41) {
     throw new Error('Incomplete GIS library inventory')
   }
   return { schemaVersion: assets.schemaVersion, assets: assets.assets, domains }
@@ -307,7 +311,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (write) writeFileSync(path, content)
       else if (readFileSync(path, 'utf8') !== content) throw new Error(`Generated GIS metadata drift: ${path}`)
     }
-    sync(join(root, 'lib/index.json'), JSON.stringify(await compileLibraryIndex(), null, 2) + '\n')
+    const library = await compileLibraryIndex()
+    sync(join(root, 'lib/index.json'), JSON.stringify(library, null, 2) + '\n')
+    const digest = createHash('sha256').update(JSON.stringify(library)).digest('hex')
+    sync(join(root, 'packages/gis/agent-tool-discovery/src/library-index.generated.ts'),
+      `/** SHA-256 of the compact JSON compiled from the official catalog, pack ownership and asset manifest. */\nexport const libraryIndexSha256 = '${digest}'\n`)
     for (const [id, profile] of Object.entries(profiles)) {
       const directory = join(root, 'packages/bundle', id)
       const packageFile = join(directory, 'package.json')

@@ -1,5 +1,4 @@
 /** Thin adapter over native Session, filesystem and sandbox policy authority. @module */
-import fs from 'node:fs/promises'
 import { relative, isAbsolute, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
@@ -12,16 +11,14 @@ import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-work
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Config } from './index.ts'
 
-const maxOffset = 1_000_000
+import { WorkspaceDirectoryReader, WorkspaceError } from './directory-reader.ts'
+
+export { WorkspaceDirectoryReader, WorkspaceError } from './directory-reader.ts'
+export type { WorkspaceDirectoryRequest, WorkspaceDirectoryPage, WorkspaceDirectoryEntry } from './directory-reader.ts'
 
 type Operation = 'discover' | 'reference' | 'resolve' | 'initializeDirectory'
 type RecordValue = Record<string, unknown>
 
-/** Stable sanitized failures; native exceptions never expose Host diagnostics. */
-export class WorkspaceError extends Error {
-  /** @param code - machine-readable failure. @param message - safe diagnostic. */
-  constructor(readonly code: string, message: string) { super(`${code}: ${message}`) }
-}
 function fail(code: string, message: string): never { throw new WorkspaceError(code, message) }
 function control(value: string): boolean {
   for (let index = 0; index < value.length; index++) {
@@ -56,6 +53,7 @@ function annotations(value: RecordValue): { layer?: string; metadata?: { label?:
 
 /** Per-mount adapter without caches, registry, durable IDs or GIS parser. */
 export class WorkspaceAdapter {
+  private readonly directory = new WorkspaceDirectoryReader()
   private readonly stop = new AbortController()
   private readonly pending = new Set<Promise<Record<string, JsonValue>>>()
   /** @param ctx - composed native services. @param config - deployment budgets. */
@@ -90,10 +88,11 @@ export class WorkspaceAdapter {
     try { return await promise } finally { this.pending.delete(promise) }
   }
   private async execute(operation: Operation, input: unknown, exec: ToolRunContext): Promise<Record<string, JsonValue>> {
-    const signal = AbortSignal.any([exec.signal, this.stop.signal, AbortSignal.timeout(this.config.timeoutMs)])
+    const lifetime = AbortSignal.any([exec.signal, this.stop.signal])
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(this.config.timeoutMs)])
     const session = exec.agent?.session
-    const live = (): void => {
-      signal.throwIfAborted()
+    const live = (active = signal): void => {
+      active.throwIfAborted()
       if (session === undefined || this.ctx.sessions.get(session.id) !== session) fail('WORKSPACE_UNAUTHORIZED', 'A live executing native Session is required.')
       if (!(this.ctx.fs instanceof SandboxedFileSystem)) fail('WORKSPACE_UNAUTHORIZED', 'Filesystem authority changed; reload this Plugin.')
     }
@@ -110,16 +109,16 @@ export class WorkspaceAdapter {
       if ([String.fromCharCode(92), '%', ':', '~'].some(c => path.includes(c)) || isAbsolute(path) || path.split('/').some(part => part === '' || part === '.' || part === '..')) fail('WORKSPACE_UNAUTHORIZED', 'Use a confined workspace-relative path without traversal or encoding.')
       return path
     }
-    const locate = async (path: string): Promise<FsTarget> => {
-      live()
+    const locate = async (path: string, active = signal): Promise<FsTarget> => {
+      live(active)
       const parts = path === '.' ? [] : path.split('/')
       for (let i = 0; i < parts.length; i++) {
-        const info = await this.ctx.fs.lstat(parts.slice(0, i + 1).join('/'), { cwd }, signal)
+        const info = await this.ctx.fs.lstat(parts.slice(0, i + 1).join('/'), { cwd }, active)
         if (info?.type === 'symlink') fail('WORKSPACE_UNAUTHORIZED', 'Symlink paths are not supported in this workspace adapter.')
       }
-      const target = await this.ctx.fs.resolve(path, { cwd, signal })
+      const target = await this.ctx.fs.resolve(path, { cwd, signal: active })
       if (!this.ctx.fs.contains(root, target)) fail('WORKSPACE_UNAUTHORIZED', 'Target is outside the Session workspace.')
-      live()
+      live(active)
       return target
     }
     const fileRef = async (path: string, extra: ReturnType<typeof annotations>) => {
@@ -134,44 +133,32 @@ export class WorkspaceAdapter {
       case 'discover': {
         keys(args, ['path', 'offset', 'limit', 'version'])
         const path = pathOf(args.path), offset = args.offset === undefined ? 0 : args.offset
-        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > maxOffset) fail('WORKSPACE_INPUT', 'Offset must be an integer between 0 and 1000000.')
+        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > this.config.maxScanEntries) fail('WORKSPACE_INPUT', 'Invalid directory offset.')
         const limit = args.limit === undefined ? this.config.maxEntries : args.limit
-        if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > this.config.maxEntries) fail('WORKSPACE_INPUT', `Limit must be an integer between 1 and ${this.config.maxEntries}.`)
-        if (offset > 0 && args.version === undefined) fail('WORKSPACE_INPUT', 'Pagination requires the previous directory version.')
-        const target = await locate(path), before = await this.ctx.fs.stat(target, signal)
-        if (!before) fail('WORKSPACE_MISSING', 'Directory is missing.')
-        if (before.type !== 'directory') fail('WORKSPACE_KIND', 'Discovery requires a directory.')
-        if (args.version !== undefined && args.version !== before.version) fail('WORKSPACE_STALE', 'Directory changed; restart pagination.')
-        // The sandboxed local provider authorizes stat but only offers a whole-directory list.
-        // Stream names from that canonical directory and reauthorize each visible child below.
-        const entries: JsonValue[] = []
-        let seen = 0, omitted = 0, truncated = false
-        live()
-        const end = offset + limit
-        const directory = await fs.opendir(this.ctx.fs.processPath(target), { bufferSize: Math.min(end + 1, 32) })
-        for await (const child of directory) {
-          signal.throwIfAborted()
-          if (seen === end) { truncated = true; break }
-          seen++
-          if (seen <= offset) continue
-          live()
-          const childPath = path === '.' ? child.name : `${path}/${child.name}`
-          if ([String.fromCharCode(92), '%', ':', '~'].some(c => child.name.includes(c)) || control(child.name) || childPath.length > this.config.maxPathLength) { omitted++; continue }
-          const info = await this.ctx.fs.lstat(childPath, { cwd }, signal), fresh = await this.ctx.fs.resolve(childPath, { cwd, signal })
-          if (!info || info.type === 'symlink' || !this.ctx.fs.contains(root, fresh)) { omitted++; continue }
-          const candidate = info.type === 'file' && /[.](?:geojson|json|gpkg|tiff?|shp|csv|parquet|fgb|las|laz)$/iu.test(child.name)
-          entries.push({
-            name: child.name, path: childPath, type: info.type, candidate,
-            ...(info.size === undefined ? {} : { bytes: info.size }),
-          })
-        }
-        const after = await this.ctx.fs.stat(target, signal)
-        if (after?.version !== before.version) fail('WORKSPACE_STALE', 'Directory changed during discovery; restart pagination.')
-        if (seen < offset) fail('WORKSPACE_INPUT', 'Offset is past the end of the directory. Restart pagination.')
-        result = {
-          path, entries, returned: entries.length, total: truncated ? null : seen, offset, version: before.version,
-          truncated, nextOffset: truncated && seen <= maxOffset ? seen : null, omitted, validation: 'unverified',
-        }
+        if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > this.config.maxEntries) fail('WORKSPACE_INPUT', 'Invalid directory page size.')
+        if ((offset > 0) !== (args.version !== undefined)) fail('WORKSPACE_INPUT', 'Continue with the previous page offset and version.')
+        const cursor = args.version === undefined ? undefined : text(args.version, 1024)
+        const page = await this.directory.read({
+          root: this.ctx.fs.processPath(root), scope: session.id, path, recursive: false, limit, expectedOffset: offset,
+          maxDepth: 1, maxEntries: this.config.maxScanEntries, maxBytes: this.config.maxScanBytes,
+          maxPathLength: this.config.maxPathLength, timeoutMs: this.config.timeoutMs, signal: lifetime,
+          ...(cursor === undefined ? {} : { cursor }),
+          authorize: async (relative, active) => {
+            live(active)
+            if (relative === path) { await locate(relative, active); return true }
+            const info = await this.ctx.fs.lstat(relative, { cwd }, active)
+            if (!info || info.type === 'symlink') return false
+            const fresh = await this.ctx.fs.resolve(relative, { cwd, signal: active })
+            return this.ctx.fs.contains(root, fresh)
+          },
+        })
+        const entries = page.entries.map(entry => ({ ...entry,
+          candidate: entry.type === 'file' ? /[.](?:geojson|json|gpkg|tiff?|shp|csv|parquet|fgb|las|laz|nc|nc4|cdf|h5|hdf5)$/iu.test(entry.name)
+            : /[.]zarr$/iu.test(entry.name),
+        }))
+        result = { path, entries, returned: entries.length, total: page.nextCursor || page.truncated ? null : page.scanned,
+          offset, version: page.nextCursor, nextOffset: page.nextCursor ? page.scanned : null,
+          truncated: page.truncated, truncation: page.truncation, omitted: page.omitted, validation: 'unverified' }
         break
       }
       case 'reference': {
@@ -204,7 +191,7 @@ export class WorkspaceAdapter {
         break
       }
     }
-    live()
+    live(operation === 'discover' ? lifetime : signal)
     return { ...result, receipt: { plugin: 'gis-data-workspace', pluginVersion: '0.2.2-rc.1', variant: 'thin-native', tool: `workspace.${operation}`, sessionId: session.id, callId: exec.callId, taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null, startedAt, completedAt: new Date().toISOString(), scientificValidation: 'not-applicable' } }
   }
 }

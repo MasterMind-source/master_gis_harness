@@ -61,10 +61,39 @@ export type WorkflowPortContract = z.infer<typeof port>
 /** Reviewed semantics for one exact tool name. Declared authority still requires runtime authorization. */
 export type WorkflowToolContract = z.infer<typeof workflowToolContractSchema>
 
-/** @param toolName - Exact registered name. @returns Stable dispatch owner and signed descriptor kind. */
-export function workflowExtensionTool(toolName: string) {
+/** The native tool for both built-in and signed custom Processing. */
+export const qgisProcessingTool = 'gis_ext_qgis_processing.run'
+
+/** Signed Processing artifact kinds supported by the native QGIS provider. */
+export const qgisProcessingKind = z.enum(['qgis_script', 'qgis_model'])
+
+/** @param toolName - Exact registered name. @param params - Authored or frozen tool arguments.
+ * @returns Dispatch owner and workflow binding kind when the invocation uses a signed extension.
+ */
+export function workflowExtensionTool(toolName: string, params?: Readonly<Record<string, unknown>>) {
   if (toolName === 'gis_extension_run_operator') return { pluginId: 'gis-plugin-activation', kind: 'operator' } as const
   if (toolName === 'gis_format_decode') return { pluginId: 'gis-io-convert', kind: 'codec' } as const
+  if (toolName === qgisProcessingTool) {
+    const kind = qgisProcessingKind.safeParse(params?.algorithmId)
+    if (kind.success) return { pluginId: 'gis-ext-qgis-processing', kind: kind.data } as const
+  }
+}
+
+/** @param kind - Workflow binding kind. @returns The native argument carrying its extension ID. */
+export function workflowExtensionIdField(kind: NonNullable<ReturnType<typeof workflowExtensionTool>>['kind']) {
+  return kind === 'codec' ? 'codec_extension_id' : 'extension_id'
+}
+
+function customProcessingContract(contract: WorkflowToolContract): WorkflowToolContract {
+  return {
+    ...contract, contractVersion: 'custom-processing.1',
+    inputs: [{ name: 'input', dataType: 'vector', required: true, crsPolicy: 'projected', unitPolicy: 'meter' }],
+    outputs: [
+      { name: 'output', dataType: 'vector', crsPolicy: 'same_as_input', unitPolicy: 'same_as_input', sameAsInput: 'input' },
+      { name: 'files', dataType: 'workspace-file[]', crsPolicy: 'not_spatial', unitPolicy: 'unitless' },
+      { name: 'receipt_ref', dataType: 'receipt-ref', crsPolicy: 'not_spatial', unitPolicy: 'unitless' },
+    ],
+  }
 }
 
 const cartographyContracts = new Map(Object.values(cartography).flatMap(group =>
@@ -80,6 +109,8 @@ const rasterRecipes = new Set(['gdal:slope', 'gdal:cliprasterbymasklayer'])
 
 function processingContract(contract: WorkflowToolContract, params: Readonly<Record<string, unknown>>): WorkflowToolContract | undefined {
   const recipe = params.algorithmId
+  const custom = qgisProcessingKind.safeParse(recipe)
+  if (custom.success) return customProcessingContract(contract)
   if (typeof recipe !== 'string' || !vectorRecipes.has(recipe) && !rasterRecipes.has(recipe)) return
   const raster = rasterRecipes.has(recipe)
   const dataType = raster ? 'raster' : 'vector'
@@ -122,7 +153,7 @@ export function lookupWorkflowToolContract(
   const map = cartographyContracts.get(toolName)
   if (map) {
     const contract = structuredClone(map)
-    return toolName === 'gis_ext_qgis_processing.run' && params !== undefined ? processingContract(contract, params) : contract
+    return toolName === qgisProcessingTool && params !== undefined ? processingContract(contract, params) : contract
   }
   if (!Object.hasOwn(generated, toolName)) return
   return structuredClone(generated[toolName as keyof typeof generated])

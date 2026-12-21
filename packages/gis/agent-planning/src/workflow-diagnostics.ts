@@ -1,0 +1,130 @@
+/** Operator-facing workflow diagnostics with coordinates independent of input values. */
+import type { WorkflowValidationError } from './workflow-schema.ts'
+
+/** A source name, one-based CSV coordinates, or a declared workflow identifier. */
+export type WorkflowDiagnosticLocation = {
+  file?: string
+  row?: number
+  column?: number
+  field?: string
+  nodeId?: string
+  key?: 'keyFields'
+  edgeId?: string
+  port?: string
+}
+
+/** Safe readback for a refused operation. Raw values and causes stay with the original failure. */
+export type WorkflowDiagnosticReport = {
+  code: string
+  summary: string
+  remediation: string
+  location: WorkflowDiagnosticLocation
+  conflict?: WorkflowDiagnosticLocation
+}
+
+const instructions = new Map<string, readonly [string, string]>([
+  ['INCOMPLETE_WORKSPACE_SCAN', ['The workspace scan is incomplete.', 'Read all remaining pages. If the scan hit a limit, narrow the folder or list the files explicitly in the CSV.']],
+  ['MISSING_WORKSPACE_FILE', ['A file listed in the CSV is missing from the workspace scan.', 'Check the workspace-relative path at the indicated row and column, or add the file and scan again.']],
+  ['UNTRUSTED_BATCH_CONTENT', ['The CSV draft includes file digest claims.', 'Remove the content field. Prepare the workflow to measure the files before approval.']],
+  ['DUPLICATE_BATCH_KEY', ['Two rows in the same source have the same key after normalization.', 'Check both rows and give each sample a unique combination of key fields, or remove the duplicate row.']],
+  ['UNMATCHED_BATCH_KEY', ['A sample has no matching key in another source.', 'Use the same key fields and values in every source, with one row per sample.']],
+  ['INVALID_BATCH_CSV', ['The CSV table could not be read.', 'Check for a header with unique names, matching column counts and correctly quoted fields.']],
+  ['MISSING_BATCH_FIELD', ['A required column or cell is missing.', 'Add the declared column to the header and fill it in for each row.']],
+  ['INVALID_BATCH_FIELD', ['A batch value does not match its declaration.', 'Check the declared column type, required values and workspace-relative paths.']],
+  ['INVALID_BATCH', ['The batch manifest does not match the expected format.', 'Check the key fields, source columns, input mappings and output templates.']],
+  ['TYPE_MISMATCH', ['The declared types do not match.', 'Use the same types for key columns across sources and check that connected workflow ports accept the same data type.']],
+  ['INVALID_OUTPUT_TEMPLATE', ['An output template could not be resolved.', 'Use a declared column for each placeholder and qualify ambiguous column names with their source.']],
+  ['INVALID_OUTPUT_PATH', ['A rendered output path is invalid.', 'Use a workspace-relative output path and check the characters contributed by each placeholder.']],
+  ['OUTPUT_PATH_CONFLICT', ['Two samples would write to the same output path.', 'Add key fields to the output template so each sample writes to a distinct path.']],
+  ['INVALID_WORKFLOW', ['The workflow does not match the expected format.', 'Check the indicated field against the workflow schema, then validate the draft again.']],
+  ['INVALID_WORKFLOW_REQUEST', ['The workflow request does not match the expected format.', 'Check the required request fields and their types, then submit it again.']],
+  ['APPROVAL_DIGEST_MISMATCH', ['The current workflow or files differ from the reviewed version.', 'Check the current files and settings, then prepare the workflow and obtain fresh approval.']],
+  ['ASSET_SNAPSHOT_DRIFT', ['The available assets differ from the reviewed snapshot.', 'Check the current asset selection, prepare the workflow again and obtain fresh approval.']],
+  ['BUDGET_EXCEEDED', ['The workflow exceeds an allowed limit.', 'Reduce the amount of work or ask the operator to review the applicable limit.']],
+  ['STALE_REVISION_OR_LEASE', ['The run changed while this request was being reviewed.', 'Reload the run and review its current revision before trying again.']],
+  ['APPROVAL_REQUIRED', ['The workflow is awaiting approval.', 'Review the prepared workflow and approve it before starting the run.']],
+])
+
+/**
+ * Pair a refusal code with recovery instructions and safe locations.
+ * @param code - Stable refusal category.
+ * @param location - Coordinates from validated identifiers, schema fields or CSV positions.
+ * @param conflict - Second location involved in a collision.
+ * @returns Static guidance and structured coordinates without raw values.
+ */
+export function workflowDiagnosticReport(code: string, location: WorkflowDiagnosticLocation = {},
+  conflict?: WorkflowDiagnosticLocation): WorkflowDiagnosticReport {
+  const [summary, remediation] = instructions.get(code) ??
+    ['The workflow operation could not continue.', 'Review the current workflow and run status before trying again.']
+  return { code, summary, remediation, location, ...(conflict && { conflict }) }
+}
+
+/** A CSV draft refusal that leaves the workflow and approval state untouched. */
+export class WorkflowCsvDraftError extends Error {
+  /** @param report - Safe refusal details for the caller. */
+  constructor(readonly report: WorkflowDiagnosticReport) {
+    super(report.summary)
+    this.name = 'WorkflowCsvDraftError'
+  }
+}
+
+/** @param value - Candidate workflow identifier. @returns The identifier when it can be used as a coordinate. */
+export function workflowDiagnosticIdentifier(value: string | undefined): string | undefined {
+  return value && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u.test(value) ? value : undefined
+}
+
+/**
+ * Keep only schema-defined fields when reporting a validator path.
+ * @param path - Validator path that can contain authored record keys.
+ * @returns The recognized workflow schema prefix.
+ */
+export function workflowDiagnosticField(path: string | undefined): string | undefined {
+  if (!path) return
+  return (
+    /^(?:nodes|edges)(?:\.\d+)?(?:\.(?:nodeId|edgeId|kind|toolName|extensionBinding|params|fromNodeId|toNodeId|fromPort|toPort))?(?=\.|$)/u
+      .exec(path)
+    ?? /^params(?:\.(?:batch(?:\.content)?|algorithmId|dataType|selector|source|sourcePath|targetGeneration))?(?=\.|$)/u.exec(path)
+    ?? /^budget(?:\.(?:maxNodes|maxFanOutItems|maxWallClockSec|maxCpuThreads|maxRamMiB|allowGpu))?(?=\.|$)/u.exec(path)
+    ?? /^(?:schemaVersion|workflowId|name|revision|assetSnapshotDigest|workflow|runId)(?=\.|$)/u.exec(path)
+    ?? /^(?:expectedRevision|expectedLeaseGeneration|extensionBinding|toolName)(?=\.|$)/u.exec(path)
+  )?.[0]
+}
+
+type CsvLocator = (source: string, row?: number, field?: string) => WorkflowDiagnosticLocation
+
+/**
+ * Map validation failures to workflow and CSV coordinates without exposing input values.
+ * @param error - Private workflow compiler or input measurement failure.
+ * @param locateCsv - Maps approved CSV fields and projected record numbers back to the original table.
+ * @returns Safe guidance for the compiler failure, including both locations for collisions.
+ */
+export function reportWorkflowValidation(error: WorkflowValidationError, locateCsv?: CsvLocator): WorkflowDiagnosticReport {
+  const { code, source, row, path, conflict } = error.diagnostic
+  const nodeId = workflowDiagnosticIdentifier(error.diagnostic.nodeId)
+  const edgeId = workflowDiagnosticIdentifier(error.diagnostic.edgeId)
+  const port = workflowDiagnosticIdentifier(error.diagnostic.port)
+  const field = code === 'INVALID_OUTPUT_PATH' || code === 'INVALID_OUTPUT_TEMPLATE' || code === 'OUTPUT_PATH_CONFLICT'
+    ? 'outputs' : workflowDiagnosticField(path)
+  const key: WorkflowDiagnosticLocation['key'] = code === 'DUPLICATE_BATCH_KEY' || code === 'UNMATCHED_BATCH_KEY' ? 'keyFields' : undefined
+  const locate = (file: string | undefined, line: number | undefined, columnField?: string): WorkflowDiagnosticLocation => {
+    if (file && locateCsv) return locateCsv(file, line, columnField)
+    const name = workflowDiagnosticIdentifier(file)
+    return { ...(name && { file: name }), ...(line !== undefined && { row: line }) }
+  }
+  const columnField = code === 'MISSING_BATCH_FIELD' || code === 'INVALID_BATCH_FIELD' || code === 'TYPE_MISMATCH' ? path : undefined
+  const location: WorkflowDiagnosticLocation = { ...(nodeId && { nodeId }), ...(edgeId && { edgeId }), ...(port && { port }),
+    ...(field && { field }), ...(key && { key }), ...locate(source, row, columnField) }
+  if (code === 'INVALID_BATCH_FIELD' && path === 'params.batch.content'
+    && error.cause instanceof Error && 'code' in error.cause && error.cause.code === 'ENOENT') {
+    return { ...workflowDiagnosticReport('MISSING_WORKSPACE_FILE', location), code,
+      summary: 'A workflow input file could not be found.',
+      remediation: 'Check the input paths in the batch manifest and restore the missing file or correct its workspace-relative path.' }
+  }
+  const otherNode = workflowDiagnosticIdentifier(conflict?.nodeId)
+  const other: WorkflowDiagnosticLocation | undefined = conflict && {
+    ...locate(conflict.source, conflict.row),
+    ...(otherNode && { nodeId: otherNode }),
+    ...(key && { key }),
+  }
+  return workflowDiagnosticReport(code, location, other)
+}

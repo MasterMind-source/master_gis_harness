@@ -74,3 +74,190 @@ export async function identity(
     return { sha256: hash.digest('hex'), bytes }
   } finally { await fd.close() }
 }
+
+/** Supported scientific array containers. */
+export type ScientificFormat = 'netcdf' | 'hdf5' | 'zarr'
+
+/** A stat observation for one authorized regular file in a Zarr store. */
+export interface ScientificMember {
+  /** Relative to the store, with forward slash separators. */
+  path: string
+  bytes: number
+  version: string
+}
+
+/** Bounded discovery evidence for later content verification. Versions describe stat observations. */
+export type ScientificDiscovery = {
+  path: string
+  version: string
+  bytes: number
+} & ({ kind: 'file'; format: 'netcdf' | 'hdf5' } | { kind: 'zarr'; format: 'zarr'; members: ScientificMember[] })
+
+/** Deployment binding to WorkspaceDirectoryReader.read. */
+export type ScientificDirectoryRead = (request: {
+  /** Canonical absolute workspace root. */
+  root: string
+  /** Session and workspace identity bound to the cursor. */
+  scope: string
+  /** Workspace-relative Zarr store. */
+  path: string
+  /** Include nested arrays and groups. */
+  recursive: true
+  /** Maximum traversal depth below the store. */
+  maxDepth: number
+  /** Maximum number of entries across all pages. */
+  maxEntries: number
+  /** Maximum total stored file bytes. */
+  maxBytes: number
+  /** Maximum length of a workspace-relative member path. */
+  maxPathLength: number
+  /** Time allowance for one page in milliseconds. */
+  timeoutMs: number
+  /** Maximum entries returned per page. */
+  limit: number
+  /** Authenticated continuation from the preceding page. Omit for the first page. */
+  cursor?: string
+  /** Cancels enumeration on timeout, caller cancellation or disposal. */
+  signal: AbortSignal
+  authorize(path: string, signal: AbortSignal): Promise<boolean>
+}) => Promise<{
+  /** Authorized members observed on this page. */
+  entries: {
+    /** Workspace-relative entry name. */
+    path: string
+    /** Regular file or traversable directory. */
+    type: 'file' | 'directory'
+    /** Stored file size in bytes, zero for directories. */
+    bytes: number
+    /** Stat identity used to detect changes during inspection. */
+    version: string
+    /** Filesystem hard link count. */
+    links: number
+  }[]
+  /** Continuation for the next page, or null at the end. */
+  nextCursor: string | null
+  /** Count of excluded entries. Any omission invalidates the inventory. */
+  omitted: number
+  /** Whether a traversal limit prevented a complete scan. */
+  truncated: boolean
+  /** Limit that stopped enumeration, or null for an unrestricted page. */
+  truncation: string | null
+}>
+
+/** Trusted offline image, codec paths and budgets for read-only inspection. */
+export interface ScientificConfig {
+  /** Absolute path to the local Docker-compatible client. */
+  engine: string
+  /** Local Unix socket, defaulting to /var/run/docker.sock. */
+  socket?: string
+  /** Locally provisioned scientific image reference. Pulls are disabled. */
+  image: string
+  /** Optional SELinux level provisioned for the existing read-only source and codec labels. */
+  selinuxLevel?: string
+  /** Absolute path to the read-only scientific codec directory. */
+  codecDirectory: string
+  /** Absolute path to the read-only raster runtime module. */
+  rasterRuntime: string
+  /** Host directory reader shared across the pages of a Zarr scan. */
+  readDirectory: ScientificDirectoryRead
+  /** Maximum Zarr entries and scientific inventory size. */
+  maxMembers: number
+  /** Maximum directory depth for a Zarr scan. */
+  maxDepth: number
+  /** Maximum total stored bytes in a Zarr store. */
+  maxStoredBytes: number
+  /** Maximum source bytes read during one inspection. */
+  maxReadBytes: number
+  /** Maximum source read operations per inspection. */
+  maxReadCalls: number
+  /** Coordinate byte budget. An oversized axis has unknown extent. */
+  maxCoordinateBytes: number
+  /** Maximum decoded bytes allowed for Zarr data. */
+  maxDecompressedBytes: number
+  /** Memory ceiling in bytes for the offline inspection container. */
+  memoryBytes: number
+}
+
+const sourceStamp = (info: import('node:fs').BigIntStats) =>
+  [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.mode, info.nlink].join(':')
+
+/** @param config - Scientific deployment. @returns Whether the deployment supplies bounded inspection. */
+export function validScientificConfig(config: ScientificConfig): boolean {
+  return [config.engine, config.socket ?? '/var/run/docker.sock', config.codecDirectory, config.rasterRuntime].every(p => isAbsolute(p) && !/[:,"\r\n]/u.test(p))
+    && /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,200}$/u.test(config.image)
+    && (config.selinuxLevel === undefined || /^s[0-9]+(?::c[0-9]+(?:,c[0-9]+)*)?$/u.test(config.selinuxLevel))
+    && typeof config.readDirectory === 'function'
+    && ([
+      [config.maxMembers, 16384], [config.maxDepth, 32], [config.maxStoredBytes, Number.MAX_SAFE_INTEGER],
+      [config.maxReadBytes, 64 * 2 ** 20], [config.maxReadCalls, 100_000], [config.maxCoordinateBytes, 8 * 2 ** 20],
+      [config.maxDecompressedBytes, 512 * 2 ** 20], [config.memoryBytes, 1024 * 2 ** 20],
+    ] as const).every(([value, max]) => Number.isSafeInteger(value) && value > 0 && value <= max)
+}
+
+/** Observe an authorized source and, for Zarr, collect every authorized member in canonical path order.
+ * @param root - Canonical Session root. @param scope - Session scope for the scanner.
+ * @param path - Workspace-relative source. @param config - Deployment scan and producer limits.
+ * @param timeoutMs - Scan time allowance. @param signal - Operation cancellation.
+ * @param authorize - Live authorization for the root and each member.
+ * @returns Complete stat evidence. Truncated inventories and unsafe members fail before inspection.
+ */
+export async function discoverScientificSource(root: string, scope: string, path: string, config: ScientificConfig,
+  timeoutMs: number, signal: AbortSignal,
+  authorize: (path: string, signal: AbortSignal) => Promise<boolean>): Promise<ScientificDiscovery> {
+  safePath(path)
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+  const format = ['nc', 'nc4', 'cdf', 'netcdf'].includes(extension) ? 'netcdf'
+    : ['h5', 'hdf5', 'hdf', 'he5'].includes(extension) ? 'hdf5' : extension === 'zarr' ? 'zarr' : null
+  if (!format) throw new IndexError('UNSUPPORTED_SCIENTIFIC_FORMAT')
+  if (!await authorize(path, signal)) throw new IndexError('PERMISSION_DENIED')
+  const full = resolve(root, path)
+  if (!within(root, full) || await realpath(full) !== full) throw new IndexError('PATH')
+  const before = await lstat(full, { bigint: true })
+  const base = { path, version: sourceStamp(before), bytes: Number(before.size) }
+  signal.throwIfAborted()
+  if (!Number.isSafeInteger(base.bytes)) throw new IndexError('LIMIT_EXCEEDED')
+  if (format !== 'zarr') {
+    if (!before.isFile()) throw new IndexError('SOURCE_UNAVAILABLE')
+    return { ...base, kind: 'file', format }
+  }
+  if (!before.isDirectory()) throw new IndexError('SOURCE_UNAVAILABLE')
+  const members: ScientificMember[] = []
+  const observations: [string, string][] = []
+  let bytes = 0, cursor: string | undefined
+  do {
+    signal.throwIfAborted()
+    const page = await config.readDirectory({ root, scope, path, recursive: true, signal, authorize,
+      maxDepth: config.maxDepth, maxEntries: config.maxMembers, maxBytes: config.maxStoredBytes,
+      maxPathLength: 4096, timeoutMs: Math.min(timeoutMs, 60000), limit: 200, ...(cursor ? { cursor } : {}) })
+      .catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error) {
+          if (error.code === 'WORKSPACE_CURSOR') throw new IndexError('INVALID_CURSOR')
+          if (error.code === 'WORKSPACE_STALE') throw new IndexError('SOURCE_CHANGED')
+        }
+        throw error
+      })
+    if (page.omitted || page.truncation === 'omitted') throw new IndexError('PATH')
+    if (page.truncated) throw new IndexError(page.truncation === 'time' ? 'TIMEOUT' : 'LIMIT_EXCEEDED')
+    for (const entry of page.entries) {
+      const name = entry.path.slice(path.length + 1)
+      if (!entry.path.startsWith(path + '/') || !name || name.split('/').length > config.maxDepth
+        || observations.length >= config.maxMembers) throw new IndexError('LIMIT_EXCEEDED')
+      observations.push([name, entry.version])
+      if (entry.type === 'directory') continue
+      bytes += entry.bytes
+      if (bytes > config.maxStoredBytes) throw new IndexError('LIMIT_EXCEEDED')
+      if (entry.links !== 1) throw new IndexError('PATH')
+      members.push({ path: name, bytes: entry.bytes, version: entry.version })
+    }
+    if (page.nextCursor && (page.nextCursor === cursor || page.entries.length === 0)) throw new IndexError('INVALID_CURSOR')
+    cursor = page.nextCursor ?? undefined
+  } while (cursor)
+  if (!members.length) throw new IndexError('SOURCE_UNAVAILABLE')
+  if (sourceStamp(await lstat(full, { bigint: true })) !== base.version || await realpath(full) !== full) throw new IndexError('SOURCE_CHANGED')
+  signal.throwIfAborted()
+  const order = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+  members.sort((a, b) => order(a.path, b.path))
+  observations.sort(([a], [b]) => order(a, b))
+  const version = createHash('sha256').update(JSON.stringify([base.version, observations])).digest('hex')
+  return { kind: 'zarr', format, path, version, bytes, members }
+}

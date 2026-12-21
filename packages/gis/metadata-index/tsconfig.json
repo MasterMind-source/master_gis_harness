@@ -1,6 +1,6 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {"rootDir": "src", "outDir": "lib/types", "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"},
-  "files": ["src/index.ts", "src/source.ts", "src/projection.ts"],
-  "references": [{"path": "../../../vendor/cordis"}, {"path": "../../core/tools"}]
+  "files": ["src/index.ts", "src/source.ts", "src/projection.ts", "src/scientific.ts"],
+  "references": [{"path": "../../../vendor/cordis"}, {"path": "../../core/tools"}, {"path": "../sandbox-runner"}]
 }

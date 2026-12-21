@@ -34,6 +34,8 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 将 `image` 设为 `sci` 可使用离线镜像 `gis-oci-sci:v9` 的解释器。该配置默认选用 OCI，拒绝显式指定的 BWRAP 模式。宿主在每次启动前按固定镜像 ID 校验本地标签，随后按 ID 创建容器，禁用拉取和网络。科学工作进程成功结束时返回宿主实际使用的镜像 ID。若返回 `IMAGE_UNAVAILABLE` 或 `IMAGE_MISMATCH`，请对照 `host/runner.py` 的 `SCI_ID` 检查本地构建。
 
+在 Linux 上发现元数据时，`withSandbox` 接受带有本地镜像和截止信号的 `scientific-inspection` 请求。执行器预留内存和一个 CPU 线程，以只读方式挂载已授权的数据集和读取程序，禁用网络和镜像拉取，并在返回受限的标准输出前移除容器。调用方在建立索引前复查数据源并校验响应。
+
 在 POSIX 宿主上，OCI 执行器使用 GIS 宿主用户的 UID 和主 GID，使工作进程能够访问私有任务目录。任一 ID 为 0 时，执行器在创建容器前返回 `OCI_NON_ROOT_REQUIRED`。
 
 算子、编解码器和工作流规划器按配置的信任域验证清单签名，无需加载创作插件。`RevocationReader.open(path, key, minCheckpoint)` 根据宿主独立保存的 `.gis-revocation-pins` 核验签名日志、检查点和防回滚记录。可选的外部检查点固定同一日志中已验证的前缀。状态缺失或不一致时，三种模式均拒绝访问。`checkSnapshotAccess` 要求执行时匹配已启用的快照，恢复审批时匹配已批准的清单摘要。撤销会阻止这两种操作。历史审计仅报告撤销状态，不授予执行权限。
@@ -75,7 +77,7 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 <a id="data-integrity"></a>
 ## 数据完整性
 
-助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份、修改时间以及 Windows 创建时间或 POSIX 状态变更时间，流式计算 SHA-256，并绑定 Shapefile 伴生文件。GeoPackage 始终通过 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。源文件和暂存副本使用不同的 inode。仅在同一事务内按摘要复用至少 16 MiB 的非数据库私有副本，每份 GeoPackage 都单独备份。消费端在运行工作程序前复核清单及哈希。
+助手逐级固定目录句柄，拒绝链接及特殊文件，校验来源身份、修改时间以及 Windows 创建时间或 POSIX 状态变更时间，流式计算 SHA-256，并绑定 Shapefile 伴生文件。若 Shapefile 指定了预期摘要或字节数，因伴生文件未经审批，暂存以 `APPROVAL_DIGEST_MISMATCH` 拒绝整组文件。除非要求字节完全一致，GeoPackage 暂存使用 SQLite 在线备份。原件摘要为 `sourceSha256`，含已提交 WAL 数据的消费快照摘要为 `sha256`。源文件和暂存副本使用不同的 inode。仅在同一事务内按摘要复用至少 16 MiB 的非数据库私有副本，每份 GeoPackage 都单独备份。消费端在运行工作程序前复核清单及哈希。
 
 归档或按签名引用文件时，`exactBytes` 会拒绝存在活动日志或 WAL 的数据库，并在 SQLite 校验后再次核对原件字节。已授权的数据目录可以通过 `sourceRoot` 与发布目录分开指定。
 

@@ -51,3 +51,22 @@ declare module '@deepseek-ai/cordis' {
 
 /** Fenced human-authored draft arguments for preview and commit. */
 export const workflowDraftRequest = z.strictObject({ ...fence, workflow: z.json() })
+
+const sessionDraftIdentity = z.strictObject({ draftId: z.uuidv4().brand<'WorkflowDraftId'>(), draftRevisionDigest: digest })
+const handoffId = z.uuidv4().brand<'WorkflowCreationHandoffId'>()
+
+/** Identity and exact content version of an uncompiled workflow in a live Session. */
+export type SessionWorkflowDraftIdentity = Readonly<z.output<typeof sessionDraftIdentity>>
+
+/** Pending authoring request for one node of a Session draft. */
+export type WorkflowCreationHandoff = SessionWorkflowDraftIdentity & Readonly<{
+  handoffId: z.output<typeof handoffId>
+  nodeId: string
+  capability: string
+}>
+
+/** Identifiers returned from independently authorized authoring after approval and activation. */
+export const workflowCreationBackfillRequest = sessionDraftIdentity.extend({ handoffId, snapshotId: digest, manifestDigest: digest })
+
+/** Serialized authoring result accepted by the trusted workflow Host. */
+export type WorkflowCreationBackfill = z.input<typeof workflowCreationBackfillRequest>

@@ -5,9 +5,12 @@ import { projectToolSchema, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
+import { classifyCapabilityGaps, type CapabilityGap } from './capability-gaps.ts'
+export type { AvailableCapability, CapabilityGap } from './capability-gaps.ts'
 export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
 
 const toolName = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/u
 const facet = /^[a-z][a-z0-9-]{0,39}$/u
@@ -35,6 +38,8 @@ export interface ToolLabel {
 export interface Config {
   /** Capability labels keyed by tool identity. */
   labels: ToolLabel[]
+  /** Absolute path to the read-only official library index when deployed outside the source tree. */
+  libraryIndexPath?: string
 }
 
 /** An exact-facet search, with an optional name fragment and revalidation against a prior result. */
@@ -49,6 +54,8 @@ export interface DiscoveryRequest {
   limit?: number
   expectedSnapshotRef?: string
   expectedCatalogVersion?: string
+  /** Exact capability requests for runtime discovery, independent of the card search and limit. */
+  capabilities?: readonly string[]
 }
 
 /** Tool matching the discovery filters at the observed revision. */
@@ -84,6 +91,8 @@ export type RuntimeDiscoveryResult =
     truncated: boolean
     sources: CapabilitySourceMetadata[]
     backendReady: boolean | null
+    /** Present when exact capability requests were supplied, in request order. */
+    capabilityGaps?: CapabilityGap[]
   }
 
 type Code = 'INVALID_CONFIG' | 'INVALID_QUERY' | 'SCOPE_REQUIRED' | 'STEP_REQUIRED'
@@ -129,6 +138,8 @@ function inspectQuery(request: DiscoveryRequest) {
     || !Number.isInteger(offset) || offset < 0 || offset > 128
     || !Number.isInteger(limit) || limit < 1 || limit > 20
     || fields.length > 8 || fields.some(field => !inputField.test(field))
+    || (request.capabilities !== undefined && (request.capabilities.length > 20 || request.capabilities.some(value =>
+      !value || value.length > 128 || value.trim() !== value || !value.isWellFormed() || /\p{Cc}/u.test(value))))
     || (request.expectedCatalogVersion !== undefined && !hash.test(request.expectedCatalogVersion))
     || (request.expectedSnapshotRef !== undefined && !hash.test(request.expectedSnapshotRef))) {
     throw new DiscoveryError('INVALID_QUERY')
@@ -159,16 +170,21 @@ export default class GisAgentToolDiscovery extends Service {
       domain: schema.string().required(), capability: schema.string().required(),
       inputKind: schema.string().required(), outputKind: schema.string().required(),
     })).default([]),
+    libraryIndexPath: schema.string(),
   })
 
   private readonly labels: ReadonlyMap<string, ToolLabel[]>
+  private readonly libraryIndexPath: string | URL
   private readonly signingKey = randomBytes(32)
   private readonly nativeRefs = new WeakMap<object, string>()
-  private closed = false
+  private readonly lifetime = new AbortController()
+  private readonly reads = new Set<Promise<RuntimeDiscoveryResult>>()
 
   /** @param ctx - Loader-owned context. @param config - attestations for approved native declarations. */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'gisAgentToolDiscovery')
+    if (config.libraryIndexPath !== undefined && !isAbsolute(config.libraryIndexPath)) throw new DiscoveryError('INVALID_CONFIG')
+    this.libraryIndexPath = config.libraryIndexPath ?? new URL('../../../../lib/index.json', import.meta.url)
     const groups = new Map<string, ToolLabel[]>()
     if (config.labels.length > 128 * 16) throw new DiscoveryError('INVALID_CONFIG')
     for (const label of config.labels) {
@@ -182,7 +198,10 @@ export default class GisAgentToolDiscovery extends Service {
     }
     for (const rows of groups.values()) rows.sort((a, b) => compare(stableJson(a), stableJson(b)))
     this.labels = groups
-    ctx.effect(() => () => { this.closed = true }, 'close GIS discovery reads on disposal')
+    ctx.effect(() => async () => {
+      this.lifetime.abort(new DiscoveryError('DISCOVERY_UNAVAILABLE'))
+      await Promise.allSettled(this.reads)
+    }, 'cancel and drain GIS discovery reads on disposal')
   }
 
   private routeRevision(agent: Agent, name: string): number | null | undefined {
@@ -263,18 +282,33 @@ export default class GisAgentToolDiscovery extends Service {
    * Model discovery revalidates the directory across steps and reports step-local admission separately.
    * @param agent - Initiating agent.
    * @param toolSet - Resolved tools for this step.
-   * @param request - Search text and candidate limit.
+   * @param request - Card search and limit, plus optional exact capability requests.
    * @param catalog - Installed GIS catalog service.
    * @param presetId - Selected agent preset.
    * @param readRuntime - Reads current host capabilities.
-   * @param signal - Cancels discovery.
-   * @returns Matching capabilities and current admission status.
+   * @param signal - Cancels discovery. Disposal cancels outstanding requests and waits for their readers to close.
+   * @returns Bounded cards and, when requested, one gap assessment for each exact selector. Assessments grant no dispatch rights.
    */
   async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
     catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
     this.assertScope(agent, toolSet, signal)
+    const active = AbortSignal.any([signal, this.lifetime.signal])
+    const read = Promise.resolve().then(() =>
+      this.readCapabilities(agent, toolSet, request, catalog, presetId, readRuntime, active))
+    this.reads.add(read)
+    try {
+      return await read
+    } finally {
+      this.reads.delete(read)
+    }
+  }
+
+  private async readCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest,
+    catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult> {
+    signal.throwIfAborted()
     const { text, limit } = inspectQuery(request)
     const source = await readRuntime(agent, signal)
+    this.assertScope(agent, toolSet, signal)
     const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
     this.assertScope(agent, toolSet, signal)
     const inventoryPolicy = this.ctx.get('gisMcpInventory') as { revision(name: string): number | null | undefined } | undefined
@@ -288,7 +322,14 @@ export default class GisAgentToolDiscovery extends Service {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const admitted = new Set((sources.tools.value ?? []).filter(name => routeAllowed(name) && toolSet.exposure?.(name) !== 'deferred'))
+    const requested = request.capabilities
+    const capabilityGaps = requested?.length ? await classifyCapabilityGaps({
+      ctx: this.ctx, agent, presetId, sources, toolSet, routeAllowed, libraryIndexPath: this.libraryIndexPath, signal,
+    }, requested) : requested && []
+    this.assertScope(agent, toolSet, signal)
+    const currentTools = toolSet.view(agent)
+    const admitted = new Set((sources.tools.value ?? []).filter(name => currentTools.has(name) && routeAllowed(name)
+      && toolSet.exposure?.(name) !== 'deferred'))
     const snapshotRef = createHmac('sha256', this.signingKey)
       .update(stableJson([this.identity(agent), this.identity(toolSet), catalogVersion, [...admitted].sort(compare)])).digest('hex')
     const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))
@@ -317,12 +358,13 @@ export default class GisAgentToolDiscovery extends Service {
       truncated: [admittedTools, candidates, skills].some(items => items.length > limit),
       sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
       backendReady: sources.doctor.value?.ready ?? null,
+      ...(capabilityGaps && { capabilityGaps }),
     }
   }
 
   private assertScope(agent: Agent, toolSet: ResolvedToolSet | undefined, signal: AbortSignal): asserts toolSet is ResolvedToolSet {
     signal.throwIfAborted()
-    if (this.closed) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
+    this.lifetime.signal.throwIfAborted()
     if (this.ctx.agents.get(agent.id) !== agent) throw new DiscoveryError('SCOPE_REQUIRED')
     if (!toolSet) throw new DiscoveryError('STEP_REQUIRED')
   }

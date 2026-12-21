@@ -5,12 +5,16 @@ import { createReadStream, watch } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { officialScientificCodec } from '../../io-convert/src/scientific-decode.ts'
+import './isolated-broker.mjs'
 import { ResourceBroker, resolveSandboxBudget, runStaged, withSandbox, withWorkflowSandbox } from '../src/index.ts'
 import { StagedOutput } from '../src/staged-output.ts'
 
 const MiB = 2 ** 20
 const GiB = 2 ** 30
 const native = { skip: process.platform !== 'linux' || process.env.GIS_SANDBOX_MODE === 'L1_OCI' }
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const approvalBudget = { maxCpuThreads: 1, maxRamMiB: 2048, maxWallClockSec: 15, allowGpu: false }
 
 async function setup(t, program = '') {
   const dir = await mkdtemp(join(import.meta.dirname, '.staging-'))
@@ -28,6 +32,76 @@ async function setup(t, program = '') {
     governance: { broker }, memoryTierGiB: 1 }
   return { output, spec, broker }
 }
+
+test('approved input file digests reach host staging before the adapter receives a snapshot', async t => {
+  const { spec } = await setup(t)
+  const path = 'data.tif'
+  const workspace = join(spec.root, path)
+  const input = { path, name: 'sample.tif', maxBytes: 5 }
+  const expected = { kind: 'file', sha256: digest('data'), sizeBytes: 4 }
+  const observed = []
+  const signal = AbortSignal.timeout(15000)
+  const admit = (pin, inspect) => withWorkflowSandbox({
+    budget: approvalBudget, runId: 'approved-file', signal,
+    expectedInputs: { [path]: pin },
+    onInputSnapshot: (...args) => observed.push(args),
+  }, () => withSandbox({ ...spec, inputs: [input], inputBytes: 5 }, signal, inspect))
+  await writeFile(workspace, 'data')
+  await admit(expected, async job => {
+    assert.equal(job.inputs[input.name].sha256, expected.sha256)
+    assert.equal(await readFile(join(job.input, input.name), 'utf8'), 'data')
+  })
+  assert.deepEqual(observed, [[spec.root, path, expected.sha256, 4]])
+  await writeFile(workspace, 'date')
+  await assert.rejects(admit(expected, assert.fail), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  await writeFile(workspace, 'data')
+  await assert.rejects(admit({ ...expected, sizeBytes: 5 }, assert.fail), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.equal(observed.length, 1)
+  assert.deepEqual(await readdir(spec.root), [path])
+})
+
+test('approved Zarr members preserve relative input evidence during host staging', async t => {
+  const path = 'data.zarr'
+  const { spec } = await setup(t)
+  await mkdir(join(spec.root, path, 'array'), { recursive: true })
+  await writeFile(join(spec.root, path, '.zgroup'), '{}')
+  await writeFile(join(spec.root, path, 'array/0'), 'abc')
+  const members = { '.zgroup': { sizeBytes: 2, sha256: digest('{}') }, 'array/0': { sizeBytes: 3, sha256: digest('abc') } }
+  const sha256 = digest(JSON.stringify(Object.entries(members).map(([name, pin]) => [name, pin.sizeBytes, pin.sha256])))
+  const expectedInputs = { [path]: { kind: 'zarr', members, sha256, sizeBytes: 5 } }
+  const observed = []
+  const signal = AbortSignal.timeout(15000)
+  const policy = { budget: approvalBudget, runId: 'approved-tree', signal, expectedInputs,
+    onInputSnapshot: (...args) => observed.push(args) }
+  await withWorkflowSandbox(policy, () => withSandbox({
+    ...spec, inputs: [{ path, name: 'source.zarr', maxBytes: 5, members }], inputBytes: 5,
+  }, signal, async job => {
+    assert.equal(await readFile(join(job.input, 'source.zarr/array/0'), 'utf8'), 'abc')
+  }))
+  assert.deepEqual(observed, Object.entries(members).map(([name, pin]) => [spec.root, path + '/' + name, pin.sha256, pin.sizeBytes]))
+  assert.deepEqual(await readdir(spec.root), [path])
+})
+
+test('approved Zarr decode refuses a member injected before staging and reports no input evidence', async t => {
+  if (process.env.GIS_SANDBOX_MODE && process.env.GIS_SANDBOX_MODE !== 'L1_OCI') return t.skip('scientific staging uses OCI')
+  const { spec } = await setup(t)
+  const path = 'data.zarr'
+  await mkdir(join(spec.root, path))
+  await writeFile(join(spec.root, path, '.zgroup'), '{}')
+  await writeFile(join(spec.root, path, '.zattrs'), '{}')
+  const member = { sizeBytes: 2, sha256: digest('{}') }
+  const expectedInputs = {
+    [path]: { kind: 'zarr', sizeBytes: 2, sha256: digest(JSON.stringify([['.zgroup', 2, member.sha256]])),
+      members: { '.zgroup': member } },
+  }
+  const signal = AbortSignal.timeout(15000)
+  await assert.rejects(withWorkflowSandbox({
+    budget: approvalBudget, runId: 'approved-decode', signal, expectedInputs, onInputSnapshot: assert.fail,
+  }, () => officialScientificCodec.decode({
+    format: 'zarr', input_path: path, selectors: { max_chunks: 16, max_decompressed_bytes: MiB },
+  }, spec.root, { maxFileBytes: MiB, maxOutputBytes: MiB }, signal, () => true)), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.deepEqual(await readdir(spec.root), [path])
+})
 
 const raster = `from pathlib import Path
 with Path('/output/grid').open('wb') as file:
@@ -193,4 +267,18 @@ test('tier requests respect explicit caps, host headroom and invalid limits', as
   assert(leases.every(lease => lease.ok))
   assert.equal(broker.reserve(request).code, 'RESOURCE_BUSY')
   for (const lease of leases) broker.settle(lease.leaseId, lease.leaseGeneration, 'cancelled')
+})
+
+test('a workflow digest for the main Shapefile cannot admit a changed sidecar', async t => {
+  const { spec } = await setup(t)
+  const path = 'roads.shp'
+  for (const suffix of ['shp', 'dbf', 'shx', 'prj', 'cpg']) await writeFile(join(spec.root, 'roads.' + suffix), 'old')
+  const expectedInputs = { [path]: { kind: 'file', sha256: digest('old'), sizeBytes: 3 } }
+  await writeFile(join(spec.root, 'roads.dbf'), 'new')
+  const signal = AbortSignal.timeout(15000)
+  await assert.rejects(withWorkflowSandbox({
+    budget: approvalBudget, runId: 'approved-shapefile', signal, expectedInputs, onInputSnapshot: assert.fail,
+  }, () => withSandbox({
+    ...spec, inputs: [{ path, name: 'input.shp', maxBytes: 32 }], inputBytes: 256,
+  }, signal, assert.fail)), { code: 'APPROVAL_DIGEST_MISMATCH' })
 })

@@ -40,9 +40,11 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 **本地 GIS 工作流。** 使用私有 SQLite 文件和已绑定的规划服务方法构建 `GisWorkflowRunner(path, agent, executeWorkflowNode)`。用 `createRun` 加载 v2 JSON，或用 `importV1Run` 导入已审核的冻结事件前缀，并按调用 ID 提供空间声明。调用 `approveRun` 前核对图、参数、资产快照和预算四项摘要。把 `getRunSnapshot` 返回的版本号和租约代次传给 `acquireLease`，再用获取租约后返回的值执行和编辑。仅在旧宿主停止后接管。宿主崩溃后，用最新计数调用 `controlRun` 的 `resume` 操作。接管执行中的工作前，宿主必须通过操作系统确认租约中的 PID 已不存在。仅含 UUID 的租约无法自动接管。宿主拒绝本地并发调度，递增租约代次并核对发布意图后重试幂等操作。非幂等调用中断后以 `UNVERIFIED_RESULT` 停止，须人工核查。
 
-工作流存储将已签名的扩展绑定与调用参数一同持久化。审批和恢复时核对已存摘要、签名和载荷。切换或移除启用映射中的条目后，只要原快照仍可用且可验证，已审批的运行仍使用原快照。工作流宿主使用规划插件的扩展配置。直接调用时可将相同设置作为 `GisWorkflowRunner` 的第四个参数。已完成的科学步骤在 `metadata.imageDigest` 中记录沙箱报告的镜像 ID。
+工作流存储将已签名的扩展绑定与调用参数一同持久化。审批和恢复时核对已存摘要、签名和载荷。派发要求已审批快照仍处于启用状态。历史检查使用已保存的绑定。工作流宿主使用规划插件的扩展配置。直接调用时可将相同设置作为 `GisWorkflowRunner` 的第四个参数。已完成的科学步骤在 `metadata.imageDigest` 中记录沙箱报告的镜像 ID。
 
 `runToCompletion` 串行处理 `fan_out` 样本。用 `params.items` 提供按位置绑定的集合，或用 `params.batch` 按规范复合键 `itemKey` 配对 CSV 与 Manifest 行。表驱动分支的键集合一致时可合流。遇到重复键或键集合失配时停止执行。直接分发的绑定按目标端口名选取输入槽位，并可回退到唯一槽位。JSON 端口可以接收槽位映射。`output` 节点声明集合类型并接入对应的逐样本标量端口后，会收集所有样本并链接每个完成收据。暂不支持嵌套分发。
+
+对于含路径槽位的表，创建或修订运行前先调用 `await store.prepareWorkflow(draft, { workspaceRoot, signal })`。将返回的 `workflow` 交给同一存储实例使用一次，并审阅其 `approvalDigests`。会话宿主自动执行此步骤，`content` 配置同时约束准备和派发。运行器在复用前核对审批字节，按工作区路径提供 `batch.expectedInputs`，其中 Zarr 的 `members` 使用成员相对路径。数据变化时须准备新修订并重新审批。历史导出直接使用输入回执里的根摘要和字节数，无需重新打开源数据。
 
 渲染后的输出路径绑定到同名工具输出参数。用 `<nodeId>-<parameter>` 指定写入节点。目标有歧义时停止执行。表驱动样本的 `inputDigest` 标识编译输入。步骤收据在元数据的 `batchInputDigest` 中记录该摘要，在 `outputTargets` 中记录渲染后的工具路径，在 `inputBindings` 中记录端口绑定值。结构化产物引用和收据引用保留生产者字段。规划桥接层按旧工具的参数声明提取 `path`。输入绑定涵盖字面量和入边值。沙箱在 `inputFiles` 中记录原始工作区文件的身份。
 
@@ -56,7 +58,7 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 受信任的交付代码通过 `gisWorkflowDag.exportBatchSummary(sessionId, runId)` 或 `GisWorkflowStore.exportBatchSummary` 读取终态汇总表。使用 `workflowBatchSummaryJson` 或 `workflowBatchSummaryCsv` 将同一份逐键结果和总计序列化。输出路径附带已完成步骤的收据摘要。读取路径前，消费方先校验工作区访问权限。
 
-**面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化及待重算节点。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
+**面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化、待重算节点和端口。QGIS Processing 预览按 `algorithmId` 选择输入约束和输出端口。等待 `createRun` 和 `saveRevision` 完成后，可分别取得已提交的快照和修订计数。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
 
 `WorkflowRevMonitor.review(runId, fence, observation)` 优先处理可信硬故障，停止状态落盘后取消正在执行的本地调用。存储层在校验提议的工作流前核对已存审批。摘要不匹配时，运行以 `APPROVAL_DIGEST_MISMATCH` 失败，审批信息清空，本宿主取消排队中的调度。过期观测会报告并发检查失败。每个获准的 AI 提案提交一个后继修订及审计记录，包含理由、改动参数和前后摘要。执行预算仍有余量且图、资产和预算上限一致时，白名单编辑可沿用审批。其他通过校验的改动进入 `awaiting_approval` 并等待人工确认。提案额度用尽时返回 `MONITOR_BUDGET_EXHAUSTED`。宿主重启后需要重新发起仅在进程内排队的调度。
 

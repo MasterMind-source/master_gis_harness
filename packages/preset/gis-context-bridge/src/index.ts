@@ -2,8 +2,8 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
-import { installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { DiscoveryError, installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import { isModelInvocable } from '@deepseek-ai/dsh-skill'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
@@ -39,13 +39,17 @@ const doctorLimit = 64 * 1024
 const maxDoctorTtl = 15 * 60_000
 
 async function readDoctor(config: Config, signal: AbortSignal) {
+  signal.throwIfAborted()
   if (!config.doctorSnapshot || !isAbsolute(config.doctorSnapshot)) return undefined
   try {
     await using file = await open(config.doctorSnapshot, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    signal.throwIfAborted()
     const before = await file.stat()
+    signal.throwIfAborted()
     if (!before.isFile() || before.size <= 0 || before.size > doctorLimit) return undefined
     const bytes = Buffer.alloc(before.size + 1)
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0)
+    signal.throwIfAborted()
     const after = await file.stat()
     signal.throwIfAborted()
     if (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || bytesRead !== before.size) return undefined
@@ -65,26 +69,38 @@ async function readDoctor(config: Config, signal: AbortSignal) {
 }
 
 /** Mount discovery, Session context and the optional thematic tool selector.
+ * Discovery waits for the skill query and doctor file closure before reporting cancellation or failure.
  * @param ctx - Active profile.
  * @param config - Trusted deployment policy.
  * @returns Completion of projection registration and contribution setup. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const skillNames = new Set(config.modelSkillAllowlist)
   const mcpNames = new Set(config.mcpToolAllowlist ?? [])
+  const assertActive = (signal: AbortSignal) => {
+    signal.throwIfAborted()
+    if (ctx.fiber.state !== FiberState.ACTIVE) throw new DiscoveryError('DISCOVERY_UNAVAILABLE')
+  }
   const readSkills = async (agent: Agent, signal: AbortSignal) => {
     const cwd = agent.session.header.cwd
     if (!cwd) return undefined
+    assertActive(signal)
     const catalog = await ctx.skills.snapshot({ cwd, scope: agent, signal })
+    assertActive(signal)
     return catalog.complete ? catalog.skills.filter(skill => skillNames.has(skill.name) && isModelInvocable(skill))
       .map(skill => skill.name).sort() : undefined
   }
   await installContext(ctx, config, readSkills)
   installActivation(ctx, config.deferredTools ?? [], config.thematicActivation)
   installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
-    const [skills, doctor] = await Promise.all([
+    const [skillRead, doctorRead] = await Promise.allSettled([
       readSkills(agent, signal),
       readDoctor(config, signal),
     ])
+    assertActive(signal)
+    if (skillRead.status === 'rejected') throw skillRead.reason
+    if (doctorRead.status === 'rejected') throw doctorRead.reason
+    const skills = skillRead.value
+    const doctor = doctorRead.value
     const observedAt = Date.now()
     return {
       ...(skills ? { skills: { observedAt, ttlMs: 1000, value: skills } } : {}),

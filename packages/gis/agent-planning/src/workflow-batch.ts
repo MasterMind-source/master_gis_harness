@@ -2,7 +2,8 @@
 import { isSensitiveWorkflowKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { z } from 'zod'
 import { canonicalHash, canonicalJson, compare } from './canonical.ts'
-import { portName } from './workflow-contracts.ts'
+import { portName, type WorkflowPortContract } from './workflow-contracts.ts'
+import { workflowContentSchema, type WorkflowContent } from './workflow-content.ts'
 import { csvRows } from './workflow-csv.ts'
 import { portableExtensionPath } from './workflow-extension-store.ts'
 import { failWorkflow } from './workflow-ports.ts'
@@ -19,6 +20,7 @@ const table = z.union([
   z.strictObject({ ...declaration, rows: z.array(z.record(name, z.union([z.string(), z.number(), z.null()]))) }),
 ])
 const manifest = z.strictObject({
+  content: z.array(workflowContentSchema).optional(),
   keyFields: z.array(name).min(1),
   sources: z.record(name, table),
   outputs: z.record(name, z.string()).optional(),
@@ -52,6 +54,7 @@ export function compareWorkflowKeys(left: string, right: string): number {
 /** Samples ordered by canonical JSON key, independent of source and record order. */
 export interface CompiledWorkflowBatch {
   readonly keyFields: readonly string[]
+  readonly content?: readonly WorkflowContent[]
   readonly slots: Readonly<Record<string, Slot>>
   readonly samples: readonly CompiledWorkflowSample[]
 }
@@ -60,6 +63,31 @@ export interface CompiledWorkflowBatch {
 export type BatchOutputOwners = Map<string, Location>
 
 type Slot = { readonly source: string; readonly field: string; readonly type: 'path' | 'resource' }
+
+/**
+ * Select the same sample field for compilation and dispatch. Operator file maps consume every slot.
+ * @param node - Consuming tool.
+ * @param port - Reviewed destination port.
+ * @param slots - Bindings on the collection feeding the fan-out.
+ * @returns Selected slot name, or undefined for a whole JSON map.
+ */
+export function workflowBatchSlot(
+  node: WorkflowNodeV2, port: WorkflowPortContract, slots: CompiledWorkflowBatch['slots'],
+): string | undefined {
+  const fileMap = node.kind === 'tool' && node.toolName === 'gis_extension_run_operator' && port.name === 'inputs'
+  const names = Object.keys(slots)
+  const name = fileMap ? undefined : Object.hasOwn(slots, port.name) ? port.name : names.length === 1 ? names[0] : undefined
+  if (name === undefined && port.dataType !== 'json') failWorkflow(node, 'MISSING_REQUIRED_INPUT', { port: port.name })
+  const resource = port.dataType === 'resource' || port.dataType.startsWith('registered-')
+    || port.dataType.endsWith('-id') || port.dataType === 'dataset-reference' || port.dataType === 'receipt-ref'
+  for (const key of name === undefined ? names : [name]) {
+    const slot = slots[key]
+    if (slot && slot.type !== (resource ? 'resource' : 'path')) {
+      failWorkflow(node, 'TYPE_MISMATCH', { port: port.name, source: slot.source, path: slot.field })
+    }
+  }
+  return name
+}
 
 type Joined = {
   location: Location
@@ -216,10 +244,23 @@ export function compileWorkflowBatch(node: WorkflowNodeV2, limit: number, target
   }
   checkBatchReferences(node, parsed.data)
   const { joined, slots } = joinSources(node, parsed.data, limit)
+  const { content } = parsed.data
+  const byPath = new Map(content?.map(file => [file.path, file]))
+  const used = new Set<string>()
   const samples = [...joined].sort(([a], [b]) => compareWorkflowKeys(a, b)).map(([itemKey, sample]) => {
     const { fields, inputs } = sample
-    const inputDigest = canonicalHash({ itemKey, fields, slots, inputs })
+    const files = Object.entries(inputs).flatMap(([port, path]) => {
+      if (!content || slots[port]?.type !== 'path') return []
+      const file = byPath.get(path)
+      if (!file) failWorkflow(node, 'INVALID_BATCH_FIELD', { port, itemKey, path: 'params.batch.content' })
+      used.add(path)
+      return [file]
+    }).sort((a, b) => compare(a.path, b.path))
+    const inputDigest = canonicalHash({ itemKey, fields, slots, inputs, ...(files.length && { files }) })
     return { itemKey, fields, inputs, inputDigest, outputs: renderOutputs(node, parsed.data, sample, targets) }
   })
-  return { keyFields: parsed.data.keyFields, slots, samples }
+  if (content && (!content.length || used.size !== content.length)) {
+    failWorkflow(node, 'INVALID_BATCH_FIELD', { path: 'params.batch.content' })
+  }
+  return { keyFields: parsed.data.keyFields, slots, samples, ...(content && { content }) }
 }

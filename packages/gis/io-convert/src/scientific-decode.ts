@@ -1,7 +1,7 @@
 /** Stage local scientific datasets and publish verified artifacts from the pinned offline image. */
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { SandboxError, usesOci, withSandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, usesOci, withSandbox, workflowExpectedInput, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { z } from 'zod'
 import { containsPrivateKey, portablePath } from './codec-snapshot.ts'
 import { FormatDecodeError } from './format-decode-error.ts'
@@ -87,15 +87,55 @@ async function stageInputs(root: string, path: string, zarr: boolean, maxBytes: 
   let entries = 0
   let chunks = 0
   const metadata = new Set(['.zarray', '.zattrs', '.zgroup', '.zmetadata', 'zarr.json'])
-  async function visit(relative: string, alias: string, depth: number): Promise<void> {
+  function authorize(relative: string, alias: string, depth: number) {
     signal.throwIfAborted()
     if (++entries > maxChunks * 3 + 8192 || depth > 32) throw new FormatDecodeError('SCIENTIFIC_LIMIT_EXCEEDED')
     const absolute = join(root, relative)
     const folded = alias.toLowerCase()
-    if (!portablePath(relative) || !allowed(absolute) || paths.has(folded) || await realpath(absolute) !== absolute) {
+    if (!portablePath(relative) || !allowed(absolute) || paths.has(folded)) {
       throw new FormatDecodeError('PATH_DENIED')
     }
     paths.add(folded)
+    return absolute
+  }
+  function countFile(alias: string, bytes: number) {
+    size += bytes
+    const meta = zarr && metadata.has(alias.split('/').at(-1) ?? '')
+    if (zarr && !meta) chunks++
+    if (size > maxBytes || (meta && bytes > mib) || chunks > maxChunks) {
+      throw new FormatDecodeError('SCIENTIFIC_LIMIT_EXCEEDED')
+    }
+  }
+  const alias = zarr ? 'source.zarr' : 'source'
+  const pin = workflowExpectedInput(path)
+  if (pin) {
+    authorize(path, alias, 0)
+    const members = zarr ? pin.members : undefined
+    if (zarr !== (pin.kind === 'zarr') || (zarr && !members)) {
+      throw new SandboxError('APPROVAL_DIGEST_MISMATCH')
+    }
+    if (members) {
+      const checked = new Set<string>()
+      for (const [member, digest] of Object.entries(members)) {
+        const parts = member.split('/')
+        for (let depth = 1; depth < parts.length; depth++) {
+          const parent = parts.slice(0, depth).join('/')
+          if (checked.has(parent)) continue
+          authorize(path + '/' + parent, alias + '/' + parent, depth)
+          checked.add(parent)
+        }
+        authorize(path + '/' + member, alias + '/' + member, parts.length)
+        countFile(member, digest.sizeBytes)
+      }
+    } else {
+      countFile(alias, pin.sizeBytes)
+    }
+    inputs.push({ path, name: alias, maxBytes, ...(members && { members }) })
+    return { inputs, inputBytes: Math.max(1, size) }
+  }
+  async function visit(relative: string, alias: string, depth: number): Promise<void> {
+    const absolute = authorize(relative, alias, depth)
+    if (await realpath(absolute) !== absolute) throw new FormatDecodeError('PATH_DENIED')
     const stat = await lstat(absolute)
     if (stat.isDirectory() && zarr) {
       const dir = await opendir(absolute)
@@ -103,16 +143,11 @@ async function stageInputs(root: string, path: string, zarr: boolean, maxBytes: 
       return
     }
     if (!stat.isFile() || stat.nlink !== 1 || (zarr && depth === 0)) throw new FormatDecodeError('PATH_DENIED')
-    size += stat.size
-    const meta = zarr && metadata.has(alias.split('/').at(-1) ?? '')
-    if (zarr && !meta) chunks++
-    if (size > maxBytes || (meta && stat.size > mib) || chunks > maxChunks) {
-      throw new FormatDecodeError('SCIENTIFIC_LIMIT_EXCEEDED')
-    }
+    countFile(alias, stat.size)
     inputs.push({ path: relative, name: alias, maxBytes: Math.max(1, stat.size), exactBytes: true })
   }
   try {
-    await visit(path, zarr ? 'source.zarr' : 'source', 0)
+    await visit(path, alias, 0)
   } catch (error) {
     if (error instanceof FormatDecodeError) throw error
     signal.throwIfAborted()

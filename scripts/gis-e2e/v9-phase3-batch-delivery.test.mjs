@@ -185,9 +185,9 @@ function openRunner(host, calls, beforeCall) {
   }, extensions)
 }
 
-function approve(runner, workflow, { session, extensions }) {
-  const compiled = compileGisWorkflowV2(workflow, { extensions })
-  const runId = runner.createRun(workflow, session.id)
+async function approve(runner, workflow, { session, workspace }) {
+  const compiled = await runner.prepareWorkflow(workflow, { workspaceRoot: workspace })
+  const runId = runner.createRun(compiled.workflow, session.id)
   const snapshot = runner.getRunSnapshot(runId)
   assert.deepEqual(snapshot.run.workflow, compiled.workflow)
   runner.approveRun(runId, { ...compiled.approvalDigests, ...snapshot.fence, approvedBy: approval.approvedBy })
@@ -282,7 +282,7 @@ test('engineering delivery follows repaired zones through statistics, charts and
     const runner = openRunner(host, calls)
     let approved
     try {
-      approved = approve(runner, workflow, host)
+      approved = await approve(runner, workflow, host)
       const completed = await runner.startRun(approved.runId, approved.fence)
       assert.equal(completed.run.state, 'completed', JSON.stringify(completed.run.error))
     } finally {
@@ -453,8 +453,8 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
     const host = await workbench(scope, releases['phase3-decode'].publicKey)
     const { ctx, session, workspace, extensions } = host
     const workflow = await scientificWorkflow(workspace)
-    const compiled = compileGisWorkflowV2(workflow, { extensions })
-    const samples = compiled.nodePlans.find(plan => plan.node.nodeId === 'table').batch.samples
+    const preview = compileGisWorkflowV2(workflow, { extensions })
+    const samples = preview.nodePlans.find(plan => plan.node.nodeId === 'table').batch.samples
     const keys = samples.map(sample => sample.itemKey)
     assert.deepEqual(keys.map(key => JSON.parse(key)), [
       { product: 'temperature', year: 2024, region: 'north' }, { product: 'temperature', year: 2025, region: 'south' },
@@ -465,7 +465,7 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
     conflict.nodes[0].params.batch.outputs['figure-output'] = 'runs/collision'
     assert.throws(() => compileGisWorkflowV2(conflict, { extensions }),
       error => error.diagnostic?.code === 'OUTPUT_PATH_CONFLICT' && error.diagnostic.conflict.itemKey === keys[0])
-    for (const { extensionBinding, node } of compiled.nodePlans.filter(plan => plan.extensionBinding)) {
+    for (const { extensionBinding, node } of preview.nodePlans.filter(plan => plan.extensionBinding)) {
       const release = releases[extensionBinding.extension_id]
       assert.equal(node.params.snapshot_id, release.snapshot_id)
       assert.equal(node.params.expected_manifest_sha256, release.manifest_sha256)
@@ -478,7 +478,7 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
       if (nodeId === 'qa' && batch.itemKey === keys[0]) first.pauseRun(approved.runId, approved.fence)
     })
     try {
-      approved = approve(first, workflow, host)
+      approved = await approve(first, workflow, host)
       const paused = await first.startRun(approved.runId, approved.fence)
       assert.equal(paused.run.state, 'paused', JSON.stringify(paused.run.error))
       checkpoint = first.listStepReceipts(approved.runId).filter(step => step.itemKey === keys[0])
@@ -526,6 +526,8 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
       assert.equal(figure.renderer.network, 'none')
     }
 
+    const { compiled } = approved
+    const approvedSamples = compiled.nodePlans.find(plan => plan.node.nodeId === 'table').batch.samples
     const bundle = receipts(host, runId, compiled)
     const summary = ctx.gisWorkflowDag.exportBatchSummary(session.id, runId)
     assert.deepEqual(summary.counts, { total: 2, completed: 1, reused: 1, skipped_business_error: 0, failed: 0, aborted: 0 })
@@ -608,14 +610,22 @@ test('research batch resumes keyed offline extensions and exports a lightweight 
         assert.deepEqual(fingerprint(bytes), originalInputs.get(workspacePath))
         assert.equal(entity.encodingFormat, 'application/x-netcdf')
         assert.equal(hashEvidence, 'recorded-at-execution')
-        assert.equal(linkedSteps.length, 2)
+        const consumingNodes = []
         for (const digest of receiptDigest) {
           const step = bundle.receipts.find(row => row.receiptDigest === digest)
-          assert.deepEqual(step.metadata.inputFiles.find(file => file.path === workspacePath), {
-            path: workspacePath, ...fingerprint(bytes), evidence: 'recorded-at-execution',
-          })
-          assert.equal(properties(graph.get('#step-' + digest)).params.input_path, workspacePath)
+          consumingNodes.push(step.stepId)
+          if (step.stepId === 'table') {
+            assert.deepEqual(step.metadata.inputFiles.find(file => file.path === workspacePath), {
+              path: workspacePath, ...fingerprint(bytes), evidence: 'recorded-at-execution',
+            })
+          } else {
+            const sample = approvedSamples.find(sample => sample.itemKey === step.itemKey)
+            assert.equal(sample.inputs.input_path, workspacePath)
+            assert.equal(step.metadata.batchInputDigest, sample.inputDigest)
+            assert.equal(properties(graph.get('#step-' + digest)).params.input_path, workspacePath)
+          }
         }
+        assert.deepEqual(consumingNodes.sort(), ['decode', 'qa', 'table'])
         assert(linkedSteps.every(step => step.object.some(ref => id(ref) === part)))
       } else {
         assert.equal(entity.encodingFormat, 'image/tiff')

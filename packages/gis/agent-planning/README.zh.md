@@ -48,7 +48,7 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 将解码后的 `gis-workflow.v2.json` 传入 `compileGisWorkflowV2`。编译结果包含拓扑顺序、已解析端口、节点指纹和四项审批摘要。编译失败时抛出 `WorkflowValidationError`，包含诊断代码及可用的节点、端口或连线标识。`gis.asset.activate` 节点须固定 `assetSnapshotDigest`，并将已安装资产包的 64 位小写十六进制 SHA-256 摘要 `packDigest` 填入 `params.selector`。使用版本号会触发 `PACK_DIGEST_REQUIRED`。宿主负责工具的实时准入，并核验实际输入和输出是否符合空间声明。
 
-规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。执行桥接层在派发前重新校验签名和载荷。
+规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。绑定类型与工具要求不符时，编译器在核对清单摘要前报告 `EXTENSION_WRONG_KIND`。执行桥接层在派发前重新校验签名和载荷。
 
 `gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供扩展载荷。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要和签名快照标识。
 
@@ -56,7 +56,11 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、具名数据源 `sources` 和可选的 `outputs`。每个数据源提供 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。`keyFields`、`inputs` 映射和 `outputs` 模板均禁止引用凭据列。未被引用的凭据列可以留在源表中。
 
+文件端口和算子文件映射的每一项都要求使用 `path` 列。已注册的资源标识符使用 `resource` 列。类型不符时编译以 `TYPE_MISMATCH` 失败。批次审批拒绝单独的 `.shp` 路径，因为主文件摘要不涵盖伴生文件。
+
 输入节点计划通过 `batch.slots` 和 `batch.samples` 提供编译结果。每个样本包含规范 JSON 键 `itemKey`、按源组织的类型化字段 `fields`、已绑定的 `inputs`、已渲染的 `outputs`，以及根据键、字段、槽位和输入计算的 `inputDigest`。预检不读取工作区文件，也不派发样本。样本按规范 JSON 键的 Unicode 码位顺序排列。
+
+审批前，`resolveWorkflowContent(paths, options)` 在授权的 `workspaceRoot` 下逐个流式读取去重后的文件。可选的 `discovery` 记录用于检查新鲜度。Zarr 目录将成员按 JavaScript 字符串顺序排列，路径使用正斜杠，对 `[relativePath, sizeBytes, sha256]` 元组列表的紧凑 UTF-8 JSON 计算一个 SHA-256。宿主将根摘要写入 `params.batch.content`，每个样本的摘要包含自身的路径记录。累计读取上限默认为 512 MiB，提高上限须同时设置 `maxBytes` 和 `allowLargeFiles: true`。取消、超时、路径不安全或输入变化都会中止测量。
 
 [制图声明](src/workflow-cartography.json) 定义地图、Studio、布局桥和 QGIS Processing 端口。Processing 按 `algorithmId` 选择输入及输出类型，重投影配方从 `parameters.TARGET_CRS` 读取输出 CRS。统计图表可将分区统计报告或工作区产物引用绑定到 `sourcePath`。在 `params.source` 中填写选择器和字段映射。派发时将绑定路径及已有的 SHA-256 摘要传给渲染器。输出节点可指定制图文件供宿主交付。
 

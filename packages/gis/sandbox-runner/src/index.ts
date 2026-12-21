@@ -1,6 +1,6 @@
 /** Host transactions own admission, sandbox exit, readback and one exclusive commit. */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
@@ -33,6 +33,17 @@ export interface SandboxPublication {
   sha256: string
 }
 
+interface InputDigest {
+  readonly sha256: string
+  readonly sizeBytes: number
+}
+
+/** Approved workspace input bytes. A Zarr pin includes file digests keyed by relative member path. */
+export interface WorkflowSandboxInput extends InputDigest {
+  readonly kind: 'file' | 'zarr'
+  readonly members?: Readonly<Record<string, InputDigest>>
+}
+
 /** Host approval and lifetime shared by all adapter calls for one workflow node. */
 export interface WorkflowSandboxContext {
   readonly budget: {
@@ -43,6 +54,8 @@ export interface WorkflowSandboxContext {
   }
   readonly runId: string
   readonly signal: AbortSignal
+  /** Workspace-relative inputs with approved bytes. Unlisted inputs use ordinary snapshot admission. */
+  readonly expectedInputs?: Readonly<Record<string, WorkflowSandboxInput>>
   /** Persist the entire rename before returning the synchronous confirmation callback. */
   readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void
   /** Report the original workspace bytes before any worker consumes the frozen copy. */
@@ -52,6 +65,15 @@ export interface WorkflowSandboxContext {
 }
 
 const execution = new AsyncLocalStorage<WorkflowSandboxContext>()
+
+/** Look up the approved digest for a path in the active workflow's workspace.
+ * @param path - Workspace-relative source path.
+ * @returns The approved input, or undefined outside approval for this path.
+ */
+export function workflowExpectedInput(path: string): WorkflowSandboxInput | undefined {
+  const inputs = execution.getStore()?.expectedInputs
+  return inputs && Object.hasOwn(inputs, path) ? inputs[path] : undefined
+}
 
 /** Limit nested GIS invocations to one approved node lifetime.
  * @param context - Trusted scheduler hooks and approved limits.
@@ -115,7 +137,12 @@ export interface SandboxSpec extends SandboxBudget {
     path: string
     name: string
     maxBytes: number
+    /** Expected SHA-256 for copied bytes or the directory inventory. A lone Shapefile pin cannot cover companions. */
     sha256?: string
+    /** Optional expected total bytes, distinct from the admission limit. */
+    sizeBytes?: number
+    /** Stage an exact directory inventory. Requires the root sha256 and sizeBytes. */
+    members?: Readonly<Record<string, InputDigest>>
     executable?: boolean
     exactBytes?: boolean
     sameMount?: boolean
@@ -187,9 +214,10 @@ export class SandboxError extends Error {
    */
   constructor(readonly code: string, readonly denial?: ResourceDenial, cause?: unknown) {
     super(code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
-      : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
-        : denial ? code + ' — Check the device lease and host telemetry before retrying.'
-          : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
+      : code === 'APPROVAL_DIGEST_MISMATCH' ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
+        : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
+          : denial ? code + ' — Check the device lease and host telemetry before retrying.'
+            : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
   }
 
   /**
@@ -239,6 +267,77 @@ export function usesOci(image?: SandboxSpec['image']): boolean {
   return sandboxMode(image) === 'L1_OCI'
 }
 
+/** A trusted header reader mounts the authorized dataset directly and has no publication target. */
+interface ScientificInspection {
+  kind: 'scientific-inspection'
+  engine: string
+  socket: string
+  image: string
+  selinuxLevel?: string
+  dataset: string
+  codecDirectory: string
+  rasterRuntime: string
+  worker: string
+  memoryBytes: number
+  stdoutBytes: number
+  request: object
+}
+
+async function inspectHeaders(spec: ScientificInspection, signal: AbortSignal, memoryBytes: number): Promise<string> {
+  if (process.platform !== 'linux' || !process.getuid || !process.getgid || !process.getuid() || !process.getgid()) {
+    throw new SandboxError('OCI_NON_ROOT_REQUIRED')
+  }
+  const mounts = [[spec.dataset, '/dataset'], [spec.codecDirectory, '/codec'],
+    [spec.rasterRuntime, '/runtime/runtime.py'], [spec.worker, '/inspect.py']] as const
+  if (mounts.some(([source]) => /[,"\r\n]/u.test(source))) throw new SandboxError('PATH')
+  const name = 'gis-header-' + randomUUID()
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }
+  const maxOutput = Math.min(spec.stdoutBytes, 2 ** 20)
+  const run = (args: string[], active: AbortSignal | undefined, input?: string) => new Promise<string>((resolve, reject) => {
+    const child = execFile(spec.engine, [`--host=unix://${spec.socket}`, ...args], {
+      env,
+      ...(active ? { signal: active } : { timeout: 5000 }), killSignal: 'SIGKILL', maxBuffer: Math.max(1024, maxOutput + 1),
+    }, (error, stdout) => {
+      if (error) reject(new SandboxError('WORKER_FAILED', undefined, error))
+      else resolve(stdout)
+    })
+    child.stdin?.on('error', (_closedInput) => { /* The command exit owns the diagnostic. */ })
+    child.stdin?.end(input)
+  })
+  signal.throwIfAborted()
+  try {
+    await run(['create', '--name', name, '--pull=never', '-i', '--network=none', '--read-only', '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      ...(spec.selinuxLevel ? [`--security-opt=label=level:${spec.selinuxLevel}`] : []),
+      '--pids-limit=32', '--cpus=1', `--memory=${memoryBytes}`,
+      `--memory-swap=${memoryBytes}`, `--user=${process.getuid()}:${process.getgid()}`,
+      '--env=PROJ_NETWORK=OFF', '--env=HDF5_PLUGIN_PATH=/nonexistent', '--entrypoint=python3',
+      ...mounts.map(([source, target]) => `--mount=type=bind,src=${source},dst=${target},readonly`),
+      spec.image, '-IB', '/inspect.py'], signal)
+    const stdout = await run(['start', '--attach', '--interactive', name], signal, JSON.stringify(spec.request))
+    if (Buffer.byteLength(stdout) > maxOutput + 1) throw new SandboxError('LIMIT_EXCEEDED')
+    return stdout
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof SandboxError) throw error
+    throw new SandboxError('WORKER_FAILED', undefined, error)
+  } finally {
+    try { await run(['rm', '--force', name], undefined) }
+    catch (removeFailure) {
+      const remaining = await run(['ps', '--all', '--filter', `name=^/${name}$`, '--format', '{{.Names}}'], undefined)
+        .catch((cause: unknown) => { throw new SandboxError('CLEANUP_FAILED', undefined, cause) })
+      if (remaining.trim()) throw new SandboxError('CLEANUP_FAILED', undefined, removeFailure)
+    }
+  }
+}
+
+/**
+ * Inspect scientific headers in a network-isolated, read-only OCI container without staging the dataset.
+ * @param spec - Trusted offline deployment, authorized source, bounded request and resource ceilings.
+ * @param signal - Combined deadline, disposal and caller cancellation.
+ * @returns Bounded worker stdout after container cleanup. The caller validates the response and rechecks the source.
+ */
+export function withSandbox(spec: ScientificInspection, signal: AbortSignal): Promise<string>
 /**
  * Keep pinned handles until the adapter has verified the complete result. A rejected
  * callback never commits. Cancellation stops at the exclusive commit decision.
@@ -247,7 +346,13 @@ export function usesOci(image?: SandboxSpec['image']): boolean {
  * @param inspect - Adapter that prepares derived inputs, invokes the worker and verifies its receipt.
  * @returns The verified result after publication and cleanup.
  */
-export async function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>): Promise<T> {
+export function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>): Promise<T>
+export async function withSandbox<T>(spec: SandboxSpec | ScientificInspection, signal: AbortSignal,
+  inspect?: (job: Sandbox) => Promise<T>): Promise<T | string> {
+  if ('kind' in spec) {
+    return governed({ cpuThreads: 1 }, spec, signal, (active, grant) => inspectHeaders(spec, active, grant.memoryBytes))
+  }
+  if (!inspect) throw new SandboxError('CONFIG')
   const { governance, ...worker } = spec
   if (worker.image === 'gis-oci-gpu') {
     if (execution.getStore()?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
@@ -384,6 +489,17 @@ async function transaction<T>(
     || ![spec.inputBytes, spec.outputBytes, spec.stdoutBytes, spec.memoryBytes ?? 1].every(n => Number.isSafeInteger(n) && n > 0)) {
     throw new SandboxError('CONFIG')
   }
+  const inputSpecs = spec.inputs.map((input) => {
+    const pin = spec.sourceRoot === undefined || spec.sourceRoot === spec.root ? workflowExpectedInput(input.path) : undefined
+    if (!pin) return input
+    if ((input.sha256 !== undefined && input.sha256 !== pin.sha256)
+      || (input.sizeBytes !== undefined && input.sizeBytes !== pin.sizeBytes)
+      || (pin.kind === 'zarr' ? !input.members || !pin.members : input.members !== undefined)) {
+      throw new SandboxError('APPROVAL_DIGEST_MISMATCH')
+    }
+    return { ...input, sha256: pin.sha256, sizeBytes: pin.sizeBytes,
+      ...(pin.kind === 'zarr' && { members: pin.members }) }
+  })
   const env: NodeJS.ProcessEnv = {}
   for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'XDG_RUNTIME_DIR', 'LOCALAPPDATA', 'APPDATA']) {
     if (process.env[key]) env[key] = process.env[key]
@@ -419,7 +535,7 @@ async function transaction<T>(
   try {
     const { beforePublish, ...request } = spec
     const admitted = await send<{ claim: NonNullable<typeof claim> }>({
-      ...request, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
+      ...request, inputs: inputSpecs, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
       nativeAddressSpaceBytes: grant.nativeAddressSpaceBytes,
       image: spec.image ?? 'gis-oci-cpu', mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
@@ -429,10 +545,18 @@ async function transaction<T>(
     const { folder, inputs, groups } = await receive<{ folder: string; groups: Record<string, string>; inputs: Sandbox['inputs'] }>()
     const recordInput = execution.getStore()?.onInputSnapshot
     if (recordInput) {
-      for (const { path, name } of spec.inputs) {
+      const root = spec.sourceRoot ?? spec.root
+      const record = (path: string, name: string) => {
         const frozen = inputs[name]
-        if (!frozen) throw new SandboxError('INPUT_CHANGED')
-        recordInput(spec.sourceRoot ?? spec.root, path, frozen.sourceSha256, frozen.identity.byteSize)
+        if (!Object.hasOwn(inputs, name) || !frozen) throw new SandboxError('INPUT_CHANGED')
+        recordInput(root, path, frozen.sourceSha256, frozen.identity.byteSize)
+      }
+      for (const { path, name, members } of inputSpecs) {
+        if (members) {
+          for (const member of Object.keys(members)) record(path + '/' + member, name + '/' + member)
+        } else {
+          record(path, name)
+        }
       }
     }
     const input = join(folder, 'input')

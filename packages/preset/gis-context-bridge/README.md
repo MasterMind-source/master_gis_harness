@@ -32,6 +32,8 @@ The Host can supply `thematicActivation.pluginConfigs` by catalog ID and resolve
 
 Set `GIS_DOCTOR_SNAPSHOT` to the absolute path of an atomically published `gis-doctor --json` report for the profile. The bridge uses its modification time and the configured TTL, which defaults to 60 seconds. Discovery exposes no expired readiness value. MCP tools require a profile allowlist and a live registration. Skill visibility follows the workbench model allowlist and native skill invocation policy.
 
+When discovery is cancelled, the bridge waits for the skill query to finish and the doctor file to close before reporting cancellation. Unloading the discovery plugin waits for this cleanup.
+
 The bridge projection records the event positions of its selections. Revocation replaces only those messages still present on the Session surface. Replay rebuilds these positions from the log.
 
 ## Dev Note

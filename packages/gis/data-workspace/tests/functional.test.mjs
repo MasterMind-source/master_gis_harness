@@ -23,10 +23,10 @@ test('B: hierarchy, version-bound pagination, omitted links, invalid requests', 
  const s = await setup()
  try {
   await s.files(); await mkdir(join(s.root, 'nested')); await writeFile(join(s.root, 'z.txt'), 'z')
-  const page = ok(await s.call('discover', { path: '.' })); assert.equal(page.returned, 2); assert.equal(page.truncated, true)
+  const page = ok(await s.call('discover', { path: '.' })); assert.equal(page.returned, 2); assert.equal(page.truncated, false)
   const next = ok(await s.call('discover', { path: '.', offset: page.nextOffset, version: page.version })); assert.equal(next.returned, 2); assert.equal(next.truncated, false)
   failure(await s.call('discover', { path: '.', offset: 1 }), 'WORKSPACE_INPUT')
-  await writeFile(join(s.root, 'new.txt'), 'new'); failure(await s.call('discover', { path: '.', offset: 2, version: page.version }), 'WORKSPACE_STALE')
+  await writeFile(join(s.root, 'new.txt'), 'new'); failure(await s.call('discover', { path: '.', offset: page.nextOffset, version: page.version }), 'WORKSPACE_STALE')
   for (const args of [{ path: '.', offset: -1 }, { path: '.', offset: 1.1 }, { path: '.', evil: true }, { path: '' }, { path: '.', offset: 1000001 }]) failure(await s.call('discover', args))
   for (const args of [{ path: 'points.geojson', layer: '' }, { path: 'points.geojson', metadata: { label: 'x'.repeat(513) } }, { path: 'points.geojson', metadata: { trust: 'verified' } }]) failure(await s.call('reference', args))
   failure(await s.call('reference', { path: 'nested' }), 'WORKSPACE_KIND')
@@ -45,7 +45,7 @@ test('B: cross-session, traversal, URIs, symlink escapes, revoked authority and 
   failure(await s.call('discover', { path: 'escape' }), 'WORKSPACE_UNAUTHORIZED')
   const first = ok(await s.call('discover', { path: '.' }))
   const secondPage = ok(await s.call('discover', { path: '.', offset: first.nextOffset, version: first.version }))
-  const last = ok(await s.call('discover', { path: '.', offset: secondPage.nextOffset, version: first.version }))
+  const last = ok(await s.call('discover', { path: '.', offset: secondPage.nextOffset, version: secondPage.version }))
   assert.equal(first.omitted + secondPage.omitted + last.omitted, 3)
   assert.deepEqual([...first.entries, ...secondPage.entries, ...last.entries].map(x => x.name).sort(), ['elevation.tif', 'points.geojson'])
   const ref = ok(await s.call('reference', { path: 'points.geojson' })).ref
@@ -124,51 +124,34 @@ test('B: in-flight disposal aborts and joins calls; configured timeout aborts na
  } finally { await t.cleanup() }
 })
 
-test('B: a page consumes only skipped names, its own positions and one lookahead', async t => {
+test('B: pagination rejects forged offsets, tokens, cross-session use and a changed page size', async () => {
  const s = await setup()
  try {
   await s.files()
-  const { version } = ok(await s.call('discover', { path: '.' }))
-  let reads = 0, closed = false
-  s.ctx.fs.listDir = () => assert.fail('unbounded listDir')
-  t.mock.method(fs, 'opendir', async () => (async function* () {
-   try {
-    for (const name of ['missing', 'points.geojson', 'elevation.tif']) {
-     reads++
-     yield { name }
-    }
-    assert.fail('read beyond lookahead')
-   } finally { closed = true }
-  })())
-  const page = ok(await s.call('discover', { path: '.', offset: 1, version, limit: 1 }))
-  assert.equal(reads, 3)
-  assert.equal(closed, true)
-  assert.equal(page.nextOffset, 2)
-  assert.equal(page.total, null)
-  assert.equal(page.omitted, 0)
-  assert.equal(page.entries[0].name, 'points.geojson')
+  const first = ok(await s.call('discover', { path: '.', limit: 1 }))
+  const next = { path: '.', limit: 1, offset: first.nextOffset, version: first.version }
+  for (const args of [{ ...next, version: first.version + 'a' }, { ...next, offset: 2 }, { ...next, limit: 2 },
+   { ...next, path: 'another' }]) failure(await s.call('discover', args), 'WORKSPACE_CURSOR')
+  const second = s.ctx.sessions.create(undefined, { meta: { cwd: s.root } })
+  failure(await s.call('discover', next, { agent: { id: second.id, session: second, ctx: s.ctx } }), 'WORKSPACE_CURSOR')
+  ok(await s.call('discover', next))
+  await writeFile(join(s.root, first.entries[0].path), 'changed source')
+  failure(await s.call('discover', next), 'WORKSPACE_STALE')
  } finally { await s.cleanup() }
 })
 
-test('B: a million skipped names never produce an unusable continuation', async t => {
- const s = await setup('workspace-write', { maxEntries: 50 })
+test('B: bounded discovery counts files across pages and ends with explicit truncation', async () => {
+ const s = await setup('workspace-write', { maxEntries: 1, maxScanEntries: 2 })
  try {
-  await s.files()
-  const { version } = ok(await s.call('discover', { path: '.' }))
-  let reads
-  t.mock.method(fs, 'opendir', async () => (async function* () {
-   const child = { name: 'points.geojson' }
-   reads = 0
-   while (++reads <= 1_000_051) yield child
-   assert.fail('read beyond the maximum page')
-  })())
-  for (const [offset, limit, expected] of [[999_999, 1, 1_000_000], [999_999, 2, null], [1_000_000, undefined, null]]) {
-   const page = ok(await s.call('discover', { path: '.', offset, limit, version }))
-   assert.equal(page.truncated, true)
-   assert.equal(page.nextOffset, expected)
-   assert.equal(page.returned, limit ?? 50)
-   assert.equal(reads, offset + page.returned + 1)
-  }
+  for (const name of ['a.csv', 'b.csv', 'c.csv']) await writeFile(join(s.root, name), 'abc')
+  s.ctx.fs.listDir = () => assert.fail('unbounded listDir')
+  const first = ok(await s.call('discover', { path: '.' }))
+  assert.equal(first.truncated, false)
+  const last = ok(await s.call('discover', { path: '.', limit: 1, offset: first.nextOffset, version: first.version }))
+  assert.equal(last.truncated, true)
+  assert.equal(last.truncation, 'entries')
+  assert.equal(last.nextOffset, null)
+  assert.equal(last.total, null)
  } finally { await s.cleanup() }
 })
 

@@ -1,10 +1,12 @@
-/** Validate and freeze the native arguments for the operator and codec workflow tools. */
+/** Validate and freeze native arguments for signed workflow extensions. */
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { scientificDataFormat } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { assertObjectJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { workflowExtensionBindingSchema, type WorkflowNodeV2, WorkflowValidationError } from './workflow-schema.ts'
-import { workflowExtensionTool } from './workflow-contracts.ts'
+import type { WorkflowCreationBackfill } from './workflow-dag-contract.ts'
+import { workflowExtensionBindingSchema, workflowQgisProcessingParamsSchema, type WorkflowNodeV2, WorkflowValidationError } from './workflow-schema.ts'
+import { qgisProcessingKind, qgisProcessingTool, workflowExtensionIdField, workflowExtensionTool } from './workflow-contracts.ts'
 import {
   extensionJsonObject, extensionTag, portableExtensionPath, selectWorkflowExtension, WorkflowExtensionError,
   type WorkflowExtensionConfig,
@@ -89,6 +91,7 @@ type ToolNode = Extract<WorkflowNodeV2, { kind: 'tool' }>
 type Decode = z.infer<typeof codecRequest>
 type Select = Parameters<typeof selectWorkflowExtension>[1]
 type AccessMode = Parameters<typeof selectWorkflowExtension>[2]
+type CreationSnapshot = Pick<WorkflowCreationBackfill, 'snapshotId' | 'manifestDigest'> & { capability: string }
 
 function refuse(node: ToolNode, code: WorkflowExtensionError['code'], path?: string, cause?: unknown): never {
   throw new WorkflowValidationError({ code, nodeId: node.nodeId, toolName: node.toolName, ...(path && { path }) }, { cause })
@@ -118,7 +121,8 @@ function checkDecodeAxes(node: ToolNode, request: Decode, ...formats: (string | 
   if (missing) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.' + missing)
 }
 
-function validateDescriptor(node: ToolNode, selected: ReturnType<typeof selectWorkflowExtension>, params: unknown): void {
+function validateDescriptor(node: ToolNode, selected: ReturnType<typeof selectWorkflowExtension>, args: Record<string, unknown>,
+  parameterField: 'params' | 'parameters'): void {
   const { schema, contract } = selected
   const checked = (shape: unknown) => {
     if (Buffer.byteLength(JSON.stringify(shape)) > 8192) throw new WorkflowExtensionError('EXTENSION_SNAPSHOT_INVALID')
@@ -132,7 +136,7 @@ function validateDescriptor(node: ToolNode, selected: ReturnType<typeof selectWo
   } catch (cause) {
     refuse(node, 'EXTENSION_SNAPSHOT_INVALID', 'extensionBinding', cause)
   }
-  if (validateJsonSchemaValue(input, params ?? {}).length) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.params')
+  if (validateJsonSchemaValue(input, args[parameterField] ?? {}).length) refuse(node, 'INVALID_EXTENSION_REQUEST', `params.${parameterField}`)
 }
 
 function bindOperator(node: ToolNode, config: WorkflowExtensionConfig | undefined, mode: AccessMode) {
@@ -143,6 +147,39 @@ function bindOperator(node: ToolNode, config: WorkflowExtensionConfig | undefine
     kind: 'operator', extensionId: extension_id, capability: capability_tag,
     snapshotId: snapshot_id, manifestDigest: expected_manifest_sha256,
   }, config, mode)
+  if (qgisProcessingKind.safeParse(selected.contract.kind).success ||
+    selected.capability_tags.some(tag => qgisProcessingKind.safeParse(tag).success)) {
+    refuse(node, 'EXTENSION_WRONG_KIND', 'extensionBinding')
+  }
+  return { selected, args: { ...args, extension_id: selected.extension_id } }
+}
+
+// The Processing bridge accepts the exact adapter that refuses generic operator invocation.
+const processingAdapterDigest = createHash('sha256')
+  .update('def run(request):\n    raise RuntimeError("Use gis_ext_qgis_processing.run")\n').digest('hex')
+
+function bindProcessing(node: ToolNode, config: WorkflowExtensionConfig | undefined, mode: AccessMode) {
+  const { snapshot_id, expected_manifest_sha256, extension_id, ...args } = parseRequest(node, workflowQgisProcessingParamsSchema)
+  const { algorithmId, input, output } = args
+  if (!extension_id && !snapshot_id) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.extension_id')
+  if (input !== undefined && !portableExtensionPath(input)) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.input')
+  if (!portableExtensionPath(output) || (input !== undefined &&
+    (input === output || input.startsWith(output + '/') || output.startsWith(input + '/')))) {
+    refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.output')
+  }
+  const selected = resolveSelection(node, {
+    kind: 'operator', extensionId: extension_id, snapshotId: snapshot_id, manifestDigest: expected_manifest_sha256,
+  }, config, mode)
+  const { contract, entrypoint, image_profile, capability_tags, files } = selected
+  const { artifact } = contract
+  const suffix = algorithmId === 'qgis_script' ? '.py' : '.model3'
+  if (contract.kind !== algorithmId || !capability_tags.includes(algorithmId) || image_profile !== 'cpu' ||
+    entrypoint.module !== 'adapter' || entrypoint.callable !== 'run' || typeof artifact !== 'string' || artifact === 'adapter.py' ||
+    !/^[A-Za-z][A-Za-z0-9_]{0,63}\.(?:py|model3)$/u.test(artifact) || !artifact.endsWith(suffix) || files.length !== 2 ||
+    !files.some(file => file.path === artifact && file.size_bytes <= 256 * 1024) ||
+    !files.some(file => file.path === 'adapter.py' && file.sha256 === processingAdapterDigest)) {
+    refuse(node, 'EXTENSION_WRONG_KIND', 'extensionBinding')
+  }
   return { selected, args: { ...args, extension_id: selected.extension_id } }
 }
 
@@ -175,24 +212,48 @@ function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, 
 /** @param node - Authored tool node or previously frozen invocation. @param config - Trusted store paths.
  * @param requireFrozen - Require exact saved metadata and arguments before reading a snapshot.
  * @param boundInput - Codec path supplied by an incoming edge. Its format must be explicit at approval.
- * @param mode - Require the live execution selection at dispatch.
+ * @param mode - Dispatch requires live execution selection. Pinned compilation defaults to approval resume.
+ * @param creation - Authoring pins and requested capability. Requires a new binding to a currently active, approved snapshot.
  */
 export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensionConfig | undefined,
-  requireFrozen: boolean, boundInput = false, mode?: AccessMode): void {
-  const tool = workflowExtensionTool(node.toolName)
+  requireFrozen: boolean, boundInput = false, mode?: AccessMode, creation?: CreationSnapshot): void {
+  const tool = workflowExtensionTool(node.toolName, node.params)
   const binding = node.extensionBinding
   if (!tool) {
-    if (binding !== undefined) refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
+    if (binding !== undefined || creation || (node.toolName === qgisProcessingTool &&
+      ['extension_id', 'snapshot_id', 'expected_manifest_sha256'].some(key => Object.hasOwn(node.params, key)))) {
+      refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
+    }
     return
   }
+  const { kind } = tool
+  const processing = kind === 'qgis_script' || kind === 'qgis_model'
+  if (binding && binding.kind !== kind) refuse(node, 'EXTENSION_WRONG_KIND', 'extensionBinding')
   if ((requireFrozen && !binding) || (binding &&
-    (node.params.snapshot_id !== binding.snapshot_id || node.params.expected_manifest_sha256 !== binding.manifest_sha256
-      || node.params[tool.kind === 'operator' ? 'extension_id' : 'codec_extension_id'] !== binding.extension_id))) {
+    (node.params.snapshot_id !== binding.snapshot_id ||
+      node.params.expected_manifest_sha256 !== binding.manifest_sha256 ||
+      node.params[workflowExtensionIdField(kind)] !== binding.extension_id))) {
     refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
   }
-  const { selected, args } = tool.kind === 'operator' ? bindOperator(node, config, mode) : bindCodec(node, config, boundInput, mode)
-  validateDescriptor(node, selected, args.params)
-  const { extension_id, kind, snapshot_id, manifest_sha256, image_profile } = selected
+  let request = node
+  if (creation) {
+    const { snapshot_id, expected_manifest_sha256 } = node.params
+    if (binding || (snapshot_id !== undefined && snapshot_id !== creation.snapshotId) ||
+      (expected_manifest_sha256 !== undefined && expected_manifest_sha256 !== creation.manifestDigest)) {
+      refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
+    }
+    request = { ...node, params: { ...node.params, snapshot_id: creation.snapshotId, expected_manifest_sha256: creation.manifestDigest } }
+    mode = 'execution'
+  }
+  const { selected, args, parameterField } = processing
+    ? { ...bindProcessing(request, config, mode ?? (binding ? 'approval-resume' : 'execution')), parameterField: 'parameters' as const }
+    : { ...(kind === 'operator' ? bindOperator(request, config, mode) : bindCodec(request, config, boundInput, mode)),
+      parameterField: 'params' as const }
+  if (creation && (!selected.capability_tags.includes(creation.capability) || (processing && creation.capability !== kind))) {
+    refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
+  }
+  validateDescriptor(node, selected, args, parameterField)
+  const { extension_id, snapshot_id, manifest_sha256, image_profile } = selected
   const verified = { extension_id, kind, snapshot_id, manifest_sha256, image_profile }
   const params = extensionJsonObject.parse({ ...args, snapshot_id, expected_manifest_sha256: manifest_sha256 })
   if (binding && (!isDeepStrictEqual(binding, verified) || !isDeepStrictEqual(node.params, params))) {

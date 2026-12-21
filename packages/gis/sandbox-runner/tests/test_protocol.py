@@ -1,9 +1,11 @@
 """Pinned admission and fixed OCI invocation, independent of installed images."""
 from contextlib import ExitStack, closing
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import stat
@@ -40,7 +42,92 @@ class Protocol(unittest.TestCase):
                 self.source.write_bytes(b'b' * 2**21)
         with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
             self.freeze('source', check=swap)
-        self.assertEqual((self.target / 'source').read_bytes(), b'a' * 2**21)
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_approved_file_matches_size_and_digest_of_copied_bytes(self):
+        approved = b'a' * (2**20) + b'b'
+        self.source.write_bytes(approved)
+        spec = dict(path='source', name='data/source', maxBytes=len(approved), sizeBytes=len(approved),
+                    sha256=sha256(approved).hexdigest())
+        with ExitStack() as stack:
+            snapshot = Snapshot(stack, self.root, self.target, [spec], len(approved), 1, lambda: None)
+            self.assertEqual(snapshot.entries['data/source']['sha256'], spec['sha256'])
+            self.assertEqual((self.target / 'data/source').read_bytes(), approved)
+        (self.target / 'data/source').unlink()
+        (self.target / 'data').rmdir()
+        (self.target / 'owned').write_text('preserve')
+        for actual in (approved[:-1] + b'c', approved[:-1], approved + b'c'):
+            with self.subTest(bytes=len(actual)), ExitStack() as stack:
+                self.source.write_bytes(actual)
+                with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+                    Snapshot(stack, self.root, self.target, [spec], len(approved), 1, lambda: None)
+                self.assertEqual([p.name for p in self.target.iterdir()], ['owned'])
+
+    def test_approved_file_truncated_after_admission(self):
+        approved = b'a' * (2**21)
+        self.source.write_bytes(approved)
+        spec = dict(path='source', name='copy', maxBytes=len(approved), sizeBytes=len(approved),
+                    sha256=sha256(approved).hexdigest())
+
+        def truncate():
+            if (self.target / 'copy').exists():
+                with self.source.open('ab') as source:
+                    source.truncate(2**20)
+
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            Snapshot(self.stack, self.root, self.target, [spec], len(approved), 1, truncate)
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_approved_zarr_members_root_and_rollback(self):
+        source = self.root / 'data.zarr'
+        (source / 'array').mkdir(parents=True)
+        contents = {'.zgroup': b'{}', 'array/\U00010000': b'x', 'array/\ue000': b'y', 'array/empty': b''}
+        for name, data in contents.items():
+            (source / name).write_bytes(data)
+        members = {name: dict(sizeBytes=len(data), sha256=sha256(data).hexdigest())
+                   for name, data in contents.items()}
+        rows = [(name, members[name]['sizeBytes'], members[name]['sha256'])
+                for name in ('.zgroup', 'array/empty', 'array/\U00010000', 'array/\ue000')]
+        root = sha256(json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+        spec = dict(path='data.zarr', name='source.zarr', maxBytes=16, sizeBytes=4, sha256=root, members=members)
+
+        def stage(spec=spec, check=lambda: None):
+            with ExitStack() as stack:
+                return Snapshot(stack, self.root, self.target, [spec], 16, 1, check).entries
+
+        entries = stage()
+        self.assertEqual(set(entries), {'source.zarr/' + name for name in contents})
+        for name, data in contents.items():
+            self.assertEqual((self.target / 'source.zarr' / name).read_bytes(), data)
+        shutil.rmtree(self.target / 'source.zarr')
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            stage({**spec, 'sha256': '0' * 64})
+        self.assertEqual(list(self.target.iterdir()), [])
+
+        member = source / 'array/\U00010000'
+        member.write_bytes(b'z')
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            stage()
+        self.assertEqual(list(self.target.iterdir()), [])
+        member.unlink()
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            stage()
+        self.assertEqual(list(self.target.iterdir()), [])
+        member.write_bytes(b'x')
+        extra = source / 'array/extra'
+        extra.write_bytes(b'z')
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            stage()
+        self.assertEqual(list(self.target.iterdir()), [])
+        extra.unlink()
+
+        def inject():
+            if (self.target / 'source.zarr/.zgroup').exists():
+                extra.write_bytes(b'z')
+
+        with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+            stage(check=inject)
+        self.assertEqual(list(self.target.iterdir()), [])
 
     def test_in_place_mutation_with_restored_mtime(self):
         self.source.write_bytes(b'abc')
@@ -105,6 +192,17 @@ class Protocol(unittest.TestCase):
         db.execute('CREATE TABLE items(x)')
         db.commit()
         return db
+
+    def test_approved_geopackage_stages_exact_checkpointed_bytes(self):
+        self.database().close()
+        path = self.root / 'source.gpkg'
+        approved = path.read_bytes()
+        spec = dict(path=path.name, name='dataset', maxBytes=len(approved), sizeBytes=len(approved),
+                    sha256=sha256(approved).hexdigest())
+        with patch('files.backup', side_effect=AssertionError('approved database bytes require a raw copy')):
+            snapshot = Snapshot(self.stack, self.root, self.target, [spec], len(approved), 1, lambda: None)
+        self.assertEqual(snapshot.entries['dataset']['sha256'], spec['sha256'])
+        self.assertEqual((self.target / 'dataset').read_bytes(), approved)
 
     def test_sqlite_exclusive_lock_fails_closed(self):
         db = self.database()
@@ -247,6 +345,19 @@ with sqlite3.connect(sys.argv[1]) as db:
         (self.root / 'map.qix').write_text('index')
         with self.assertRaisesRegex(Refusal, 'INPUT_CHANGED'):
             snap.verify()
+
+    def test_shapefile_digest_does_not_approve_changed_companions(self):
+        for suffix in ['SHP', 'shx', 'dbf', 'prj', 'cpg']:
+            (self.root / ('roads.' + suffix)).write_bytes(b'old')
+        spec = dict(path='roads.SHP', name='input.shp', maxBytes=32, sha256=sha256(b'old').hexdigest())
+        for suffix in ['shx', 'dbf', 'prj', 'cpg']:
+            companion = self.root / ('roads.' + suffix)
+            with self.subTest(suffix=suffix), ExitStack() as stack:
+                companion.write_bytes(b'new')
+                with self.assertRaisesRegex(Refusal, '^APPROVAL_DIGEST_MISMATCH$'):
+                    Snapshot(stack, self.root, self.target, [spec], 256, 1, lambda: None)
+                self.assertEqual(list(self.target.iterdir()), [])
+                companion.write_bytes(b'old')
 
     def test_missing_or_linked_sidecar(self):
         (self.root / 'a.shp').write_text('test')

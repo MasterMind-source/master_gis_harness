@@ -13,10 +13,16 @@ import { runWorkflowNode, type WorkflowNodeRequest, type WorkflowNodeResult } fr
 import { resolveWorkflowExtensionConfig, workflowExtensionConfigSchema, type WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export type { WorkflowInvocation, WorkflowNodeRequest, WorkflowNodeResult } from './workflow-execution.ts'
+export { planCapabilityGap, type GapPlanningGuidance, type GapPlanningInput, type GapPlanningTarget } from './gap-planning.ts'
 export * from './workflow-error.ts'
 export * from './workflow-dag-contract.ts'
+export { SessionWorkflowDraftError, SessionWorkflowDrafts } from './workflow-session-draft.ts'
 export * from './verified-facts.ts'
 export * from './workflow-v2.ts'
+export { exportWorkflowCsv, projectWorkflowCsvDraft, type WorkflowCsvDraft, type WorkflowCsvScan } from './workflow-csv.ts'
+export {
+  reportWorkflowValidation, WorkflowCsvDraftError, workflowDiagnosticField, workflowDiagnosticReport,
+} from './workflow-diagnostics.ts'
 export { describeWorkflowPorts } from './workflow-ports.ts'
 export { lookupWorkflowToolContract, type WorkflowPortContract, type WorkflowToolContract } from './workflow-contracts.ts'
 

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { redactWorkflowFields, redactWorkflowInputBindings, redactWorkflowItemKey } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type {
-  CompiledGisWorkflowV2, CompiledWorkflowNode, GisWorkflowV2, WorkflowNodeResult, WorkflowNodeV2,
+import {
+  workflowExtensionBindingSchema, type CompiledGisWorkflowV2, type CompiledWorkflowNode, type GisWorkflowV2,
+  type WorkflowNodeResult, type WorkflowNodeV2,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
 import { decodeRow } from './workflow-db.ts'
@@ -17,6 +18,17 @@ const file = z.strictObject({
   path: z.string().min(1), sha256: digest, sizeBytes: z.int().nonnegative().nullable(),
   publicationState: z.enum(['reported', 'published']),
 })
+const qgisProcessingReadback = z.strictObject({
+  artifactSha256: digest,
+  outputs: z.array(z.strictObject({
+    path: file.shape.path, crs: z.string().min(1), layer: z.string().min(1), featureCount: z.int().nonnegative(),
+  })).min(1).max(128),
+})
+
+function isCustomProcessing(binding: CompiledWorkflowNode['extensionBinding'] | null) {
+  return binding?.kind === 'qgis_script' || binding?.kind === 'qgis_model'
+}
+
 const receipt = z.strictObject({
   runId: z.string(), executionSeq: positive, stepId: z.string(), itemKey: z.string(), revision: positive, attempt: positive,
   toolName: z.string().nullable(), stepStatus: z.enum(['published', 'completed']),
@@ -26,10 +38,8 @@ const receipt = z.strictObject({
     nodeFingerprint: digest, leaseGeneration: positive, callId: z.string().nullable(),
     producerReceiptDigests: z.array(digest), outputsDigest: digest.nullable(), verifiedFactsDigest: digest.nullable(),
     assetSnapshotDigests: z.array(digest),
-    extensionSnapshot: z.strictObject({
-      extension_id: z.string(), kind: z.enum(['operator', 'codec']), snapshot_id: digest,
-      manifest_sha256: digest, image_profile: z.enum(['cpu', 'sci']),
-    }).nullable(),
+    extensionSnapshot: workflowExtensionBindingSchema.nullable(),
+    qgisProcessing: qgisProcessingReadback.optional(),
     batchInputDigest: digest.optional(),
     sampleFingerprint: digest.optional(),
     batchSource: z.string().optional(),
@@ -44,6 +54,13 @@ const receipt = z.strictObject({
     randomSeed: z.union([z.number(), z.string()]).nullable(),
   }),
   receiptDigest: digest,
+}).refine(({ stepStatus, metadata, outputArtifacts }) => {
+  const { qgisProcessing, extensionSnapshot, producerReceiptDigests } = metadata
+  if (stepStatus === 'published' || !isCustomProcessing(extensionSnapshot)) return qgisProcessing === undefined
+  if (!qgisProcessing || producerReceiptDigests.length !== 1) return false
+  const paths = new Set(qgisProcessing.outputs.map(output => output.path))
+  return paths.size === qgisProcessing.outputs.length && paths.size === outputArtifacts.length
+    && outputArtifacts.every(artifact => paths.delete(artifact.path) && artifact.sizeBytes !== null)
 })
 
 /** One execution, with an empty item key outside fan-out. A null size denotes an unmeasured producer claim. */
@@ -212,6 +229,8 @@ export function claimReceipt(db: DatabaseSync, plan: CompiledWorkflowNode, dispa
       nodeFingerprint, leaseGeneration, callId: null, producerReceiptDigests: [], outputsDigest: null, verifiedFactsDigest: null,
       assetSnapshotDigests: assetSnapshotDigest === 'none' ? [] : [assetSnapshotDigest],
       extensionSnapshot: plan.extensionBinding ?? null, imageDigest: imageOf(params),
+      ...(plan.batch?.content && { inputFiles: plan.batch.content.map(({ path, sha256, sizeBytes }) =>
+        ({ path, sha256, sizeBytes, evidence: 'recorded-at-execution' as const })) }),
       ...(batchInputDigest !== undefined && { batchInputDigest }),
       ...(sampleFingerprint !== undefined && { sampleFingerprint }),
       ...(batchSource !== undefined && { batchSource }),
@@ -255,11 +274,17 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
   if (completion) {
     const { result, ports } = completion
     const value = object(result?.value)
+    const processing = isCustomProcessing(metadata.extensionSnapshot)
+    if (processing) {
+      const readback = qgisProcessingReadback.safeParse(result?.qgisProcessing)
+      if (!readback.success) throw new WorkflowReceiptError(readback.error)
+      metadata.qgisProcessing = readback.data
+    }
     metadata.imageDigest = result?.imageDigest ??
       imageOf(value, object(value.sandbox), object(value.execution)) ?? metadata.imageDigest
     metadata.randomSeed ??= seedOf(value) ?? seedOf(object(value.execution))
     const assets = new Set(metadata.assetSnapshotDigests)
-    for (const candidate of [value.beforeSnapshotDigest, value.assetSnapshotDigest, value.afterSnapshotDigest]) {
+    for (const candidate of processing ? [] : [value.beforeSnapshotDigest, value.assetSnapshotDigest, value.afterSnapshotDigest]) {
       const parsed = digest.safeParse(candidate)
       if (parsed.success) assets.add(parsed.data)
     }
@@ -270,7 +295,11 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
     metadata.verifiedFactsDigest = receiptHash(result?.verifiedFacts ?? [])
   }
   const stepStatus = completion ? 'completed' : 'published'
-  const receiptDigest = receiptHash({ ...claim, stepStatus, outputArtifacts, metadata })
+  const payload = { ...claim, stepStatus, outputArtifacts, metadata }
+  const receiptDigest = receiptHash(payload)
+  if (isCustomProcessing(metadata.extensionSnapshot) && !receipt.safeParse({ ...payload, receiptDigest }).success) {
+    throw new WorkflowReceiptError()
+  }
   const written = db.prepare(`INSERT INTO workflow_step_receipts(run_id,execution_seq,step_id,item_key,revision,attempt,
     tool_name,step_status,input_digest,params_digest,dag_digest,upstream_receipt_digests_json,
     output_artifacts_json,metadata_json,receipt_digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

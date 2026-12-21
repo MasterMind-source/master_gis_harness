@@ -4,10 +4,13 @@ import { defineTool, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual, type UUID } from 'node:crypto'
 import { isAbsolute, resolve, join } from 'node:path'
 import { z } from 'zod'
-import { identity, IndexError, safePath, within } from './source.ts'
-import { combine, projectPreview, projectValidation, type Metadata, type Projection } from './projection.ts'
+import { discoverScientificSource, identity, IndexError, safePath, validScientificConfig, within,
+  type ScientificConfig, type ScientificDiscovery } from './source.ts'
+import { inspectScientific } from './scientific.ts'
+import { combine, projectPreview, projectScientific, projectValidation, type Metadata, type Projection } from './projection.ts'
 export { IndexError } from './source.ts'
-export type { Metadata, Projection } from './projection.ts'
+export type { ScientificConfig, ScientificDirectoryRead, ScientificDiscovery, ScientificFormat, ScientificMember } from './source.ts'
+export type { Metadata, Projection, ScientificMetadata } from './projection.ts'
 /** Explicit native host scope. Paths and Session ids alone never grant access. */
 export interface Execution {
   /** Session authorized for this operation. */
@@ -40,6 +43,8 @@ export interface Config {
       /** Maximum file bytes allowed by the deployment. */
       maxFileBytes: number }>
   }
+  /** Bounded read-only scientific provider and workspace reader binding. */
+  scientific?: ScientificConfig
   /** Maximum records allowed by the deployment. */
   maxRecords: number
   /** Maximum index bytes allowed by the deployment. */
@@ -91,12 +96,17 @@ export class MetadataIndex extends Service {
   private stopped = new AbortController()
   private pending: Promise<unknown> | null = null
   private indexBytes = 0
+  private readonly scientificConfig: Readonly<ScientificConfig> | undefined
   /** @param ctx - Native Cordis context. @param options - Trusted host adapters and explicit budgets. */
   constructor(ctx: Context, private readonly options: Config) {
     super(ctx, 'gisMetadataIndex')
     if (!isAbsolute(options.workspaceRoot) || resolve(options.workspaceRoot) !== options.workspaceRoot || typeof options.authorize !== 'function') fail('CONFIG')
     for (const key of ['maxRecords', 'maxIndexBytes', 'maxRecordBytes', 'maxSessions', 'maxSessionOperations', 'maxSessionHashBytes', 'maxSourceBytes', 'maxQueryHashBytes', 'timeoutMs'] as const) {
       if (!Number.isSafeInteger(options[key]) || options[key] < 1) fail('CONFIG')
+    }
+    if (options.scientific) {
+      if (options.timeoutMs > 60000 || !validScientificConfig(options.scientific)) fail('CONFIG')
+      this.scientificConfig = Object.freeze({ ...options.scientific })
     }
     if (options.maxRecords > 10000 || options.maxSessions > 1000 || options.maxSourceBytes > 16777216
       || options.maxRecordBytes > options.maxIndexBytes || options.maxQueryHashBytes > options.maxSessionHashBytes) fail('CONFIG')
@@ -129,6 +139,7 @@ export class MetadataIndex extends Service {
       if (++budget.operations > this.options.maxSessionOperations) fail('LIMIT_EXCEEDED')
       return operation(scope, current, budget)
     })().catch((error: unknown) => {
+      if (error instanceof IndexError && error.code === 'CONTAINMENT_UNVERIFIED') throw error
       if (current.signal.aborted) throw new IndexError(exec.signal.aborted ? 'CANCELLED' : this.stopped.signal.aborted ? 'INDEX_UNAVAILABLE' : 'TIMEOUT')
       throw error instanceof IndexError ? error : new IndexError('SOURCE_UNAVAILABLE')
     })
@@ -162,14 +173,49 @@ export class MetadataIndex extends Service {
       const after = await this.source(current, path, budget)
       if (before.sha256 !== after.sha256 || projection.sourceHash !== after.sha256) fail('SOURCE_CHANGED')
       const metadata = combine(previous, projection)
-      await this.allowed(current, null); await this.allowed(current, path)
-      current.signal.throwIfAborted()
-      const indexedAt = new Date().toISOString()
-      const bytes = Buffer.byteLength(JSON.stringify({ scope, recordId: id, metadata, indexedAt, bytes: 0 })) + 16
-      if (bytes > this.options.maxRecordBytes || this.indexBytes + bytes > this.options.maxIndexBytes || this.records.size >= this.options.maxRecords) fail('LIMIT_EXCEEDED')
-      this.records.set(id, { scope, recordId: id, metadata, bytes, indexedAt })
-      this.indexBytes += bytes; this.revision = randomUUID()
-      return { recordId: id, snapshotId: this.revision }
+      return this.publish(scope, id, current, metadata)
+    })
+  }
+  private async publish(scope: string, id: string, current: Execution, metadata: Metadata): Promise<IndexedIdentity> {
+    await this.allowed(current, null); await this.allowed(current, metadata.path)
+    current.signal.throwIfAborted()
+    const indexedAt = new Date().toISOString()
+    const bytes = Buffer.byteLength(JSON.stringify({ scope, recordId: id, metadata, indexedAt, bytes: 0 })) + 16
+    if (bytes > this.options.maxRecordBytes || this.indexBytes + bytes > this.options.maxIndexBytes || this.records.size >= this.options.maxRecords) fail('LIMIT_EXCEEDED')
+    this.records.set(id, { scope, recordId: id, metadata, bytes, indexedAt })
+    this.indexBytes += bytes; this.revision = randomUUID()
+    return { recordId: id, snapshotId: this.revision }
+  }
+  private scientificSource(scope: string, current: Execution, path: string): Promise<ScientificDiscovery> {
+    const config = this.scientificConfig
+    if (!config) fail('NOT_IMPLEMENTED')
+    return discoverScientificSource(current.workspaceRoot, scope, path, config, this.options.timeoutMs, current.signal,
+      async (relative, signal) => { await this.allowed({ ...current, signal }, relative); return true })
+  }
+  /** Observe source stats for a later approved content read.
+   * @param path - Workspace-relative scientific source.
+   * @param exec - Authorized native Session.
+   * @returns Complete file evidence or sorted Zarr member evidence. */
+  discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery> {
+    return this.run(exec, (scope, current) => this.scientificSource(scope, current, path))
+  }
+  /** Acquire bounded scientific header facts and invalidate older observations on failure.
+   * @param path - Workspace-relative NetCDF, HDF5 or Zarr source.
+   * @param exec - Authorized native Session.
+   * @returns Indexed record and stat evidence for a later approved content read. */
+  refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }> {
+    return this.run(exec, async (scope, current) => {
+      const config = this.scientificConfig
+      if (!config) fail('NOT_IMPLEMENTED')
+      safePath(path)
+      const id = digest(JSON.stringify([scope, path]))
+      this.remove(id)
+      const before = await this.scientificSource(scope, current, path)
+      const raw = await inspectScientific(config, join(current.workspaceRoot, path), before, this.options.maxRecordBytes, current.signal)
+      const after = await this.scientificSource(scope, current, path)
+      if (before.version !== after.version) fail('SOURCE_CHANGED')
+      const metadata = combine(undefined, projectScientific(raw, after, current.sessionId))
+      return { ...await this.publish(scope, id, current, metadata), discovery: after }
     })
   }
   /**
@@ -231,7 +277,7 @@ export class MetadataIndex extends Service {
     catch (_invalidCursor) { return fail('INVALID_CURSOR') }
   }
   /**
-   * Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
+   * Query metadata only. Every page checks live authorization and source freshness within budgets.
    * @param input - Bounded filters and opaque cursor.
    * @param exec - Native Session.
    * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail.
@@ -247,9 +293,15 @@ export class MetadataIndex extends Service {
       let queryHashBytes = 0
       for (const entry of scoped) {
         try {
-          const observed = await this.source(current, entry.metadata.path, budget,
-            this.options.maxQueryHashBytes - queryHashBytes, (bytes) => { queryHashBytes += bytes })
-          if (observed.sha256 !== entry.metadata.sourceHash) this.remove(entry.recordId)
+          const { metadata } = entry
+          if (metadata.discoveryVersion !== undefined) {
+            const observed = await this.scientificSource(scope, current, metadata.path)
+            if (observed.version !== metadata.discoveryVersion) this.remove(entry.recordId)
+          } else {
+            const observed = await this.source(current, metadata.path, budget,
+              this.options.maxQueryHashBytes - queryHashBytes, (bytes) => { queryHashBytes += bytes })
+            if (observed.sha256 !== metadata.sourceHash) this.remove(entry.recordId)
+          }
         } catch (error) {
           if (current.signal.aborted || error instanceof IndexError && error.code === 'LIMIT_EXCEEDED') throw error
           this.remove(entry.recordId)
@@ -258,9 +310,10 @@ export class MetadataIndex extends Service {
       if (token && token.revision !== this.revision) fail('STALE_CURSOR')
       const records = [...this.records.values()].filter(e => e.scope === scope).filter((e) => {
         const m = e.metadata, contains = (a: string, b: string) => a.toLowerCase().includes(b.toLowerCase())
-        return (!q.text || contains([m.path, m.format, ...m.layers.map(l => l.name)].join(' '), q.text))
+        return (!q.text || contains([m.path, m.format, ...m.layers.map(l => l.name), ...(m.scientific?.variables.map(v => v.name) ?? [])].join(' '), q.text))
           && (!q.format || m.format === q.format)
-          && (!q.crs || contains(m.raster?.crs ?? '', q.crs) || m.layers.some(l => contains(l.crs ?? '', q.crs ?? '')))
+          && (!q.crs || contains(m.raster?.crs ?? '', q.crs) || m.layers.some(l => contains(l.crs ?? '', q.crs ?? ''))
+            || m.scientific?.variables.some(v => contains(v.crs ?? '', q.crs ?? '')))
           && (!q.fieldName || m.layers.some(l => l.fields?.some(f => f.name === q.fieldName)))
           && (!q.geometryType || m.layers.some(l => l.geometryType === q.geometryType))
       }).sort((a, b) => a.metadata.path < b.metadata.path ? -1
@@ -329,16 +382,27 @@ const layerSchema = object({ name: str, crs: nullableString, featureCount: count
   fields: { oneOf: [{ type: 'array', items: object({ name: str, type: str, nullable: { type: 'boolean' } }) }, { type: 'null' }] } })
 const rasterSchema = object({ dimensions: numbers, bandCount: integer, crs: nullableString, resolution: nullableNumbers,
   noData: { oneOf: [num, str, { type: 'null' }] }, range: object({ value: nullableNumbers, scope: { type: 'string', enum: ['sampled', 'unknown'] }, description: str }) })
+const coordinateSchema = object({ name: str, units: nullableString, calendar: nullableString,
+  extent: { oneOf: [numbers, { type: 'string', const: 'unknown' }] } })
+const nullableCoordinate = { oneOf: [coordinateSchema, { type: 'null' }] } as const
+const scientificSchema = object({ storage: str, variables: { type: 'array', items: object({
+  name: str, dtype: str, crs: nullableString, dimensions: { type: 'array', items: object({ name: nullableString, size: integer }) },
+  axes: object({ X: nullableCoordinate, Y: nullableCoordinate, T: nullableCoordinate }),
+}) } })
+function withScientific<const T extends Record<string, ValueSchemaSpec>>(properties: T) {
+  const required = object(properties)
+  return { ...required, properties: { ...required.properties, scientific: scientificSchema, discoveryVersion: str } }
+}
 const factsSchema = {
-  path: str, sourceHash: str, format: str, layers: { type: 'array', items: layerSchema },
+  path: str, sourceHash: nullableString, format: str, layers: { type: 'array', items: layerSchema },
   extent: object({ value: nullableNumbers, scope: { type: 'string', enum: ['reported', 'unknown'] } }), raster: { oneOf: [rasterSchema, { type: 'null' }] },
   missing: { type: 'array', items: str }, scienceStatus: str,
 } satisfies Record<string, ValueSchemaSpec>
-const projectionSchema = object({ ...factsSchema,
+const projectionSchema = withScientific({ ...factsSchema,
   producer: object({ plugin: str, version: nullableString, backendVersion: nullableString, method: str,
     acquisition: { type: 'string', const: 'direct-host-service' }, sessionId: str, callId: nullableString, qc: nullableString }),
   validation: { oneOf: [object({ validationStatus: { type: 'string', enum: ['passed', 'failed'] }, fieldFindings: integer,
     geometryFindings: integer, failedRules: integer, kinds: { type: 'array', items: str } }), { type: 'null' }] },
 })
-const itemSchema = object({ recordId: str, indexedAt: str, ...factsSchema, projections: { type: 'array', items: projectionSchema } })
+const itemSchema = withScientific({ recordId: str, indexedAt: str, ...factsSchema, projections: { type: 'array', items: projectionSchema } })
 const resultSchema = object({ items: { type: 'array', items: itemSchema }, nextCursor: nullableString, snapshotId: str, returned: integer, total: integer, featureCursor: { type: 'string', const: 'NOT_IMPLEMENTED' } })

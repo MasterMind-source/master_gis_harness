@@ -196,12 +196,12 @@ reverify(agent: Agent, toolSet: ResolvedToolSet, prior: DiscoveryCandidate, sign
  * Model discovery revalidates the directory across steps and reports step-local admission separately.
  * @param agent - Initiating agent.
  * @param toolSet - Resolved tools for this step.
- * @param request - Search text and candidate limit.
+ * @param request - Card search and limit, plus optional exact capability requests.
  * @param catalog - Installed GIS catalog service.
  * @param presetId - Selected agent preset.
  * @param readRuntime - Reads current host capabilities.
- * @param signal - Cancels discovery.
- * @returns Matching capabilities and current admission status.
+ * @param signal - Cancels discovery. Disposal cancels outstanding requests and waits for their readers to close.
+ * @returns Bounded cards and, when requested, one gap assessment for each exact selector. Assessments grant no dispatch rights.
  */
 async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest, catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult>
 ```
@@ -418,6 +418,18 @@ Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-previ
 In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.
 
 ```ts cordis-catalog
+/** Observe source stats for a later approved content read.
+ * @param path - Workspace-relative scientific source.
+ * @param exec - Authorized native Session.
+ * @returns Complete file evidence or sorted Zarr member evidence. */
+discoverScientific(path: string, exec: Execution): Promise<ScientificDiscovery>
+
+/** Acquire bounded scientific header facts and invalidate older observations on failure.
+ * @param path - Workspace-relative NetCDF, HDF5 or Zarr source.
+ * @param exec - Authorized native Session.
+ * @returns Indexed record and stat evidence for a later approved content read. */
+refreshScientific(path: string, exec: Execution): Promise<IndexedIdentity & { discovery: ScientificDiscovery }>
+
 /**
  * Explicit host-only preview acquisition. No caller-provided metadata or source history is accepted.
  * @param path - Safe relative source.
@@ -436,7 +448,7 @@ refreshPreview(path: string, exec: Execution): Promise<IndexedIdentity>
 refreshValidation(path: string, layer: string, exec: Execution): Promise<IndexedIdentity>
 
 /**
- * Query metadata only. Every page checks live authorization and rehashes scoped sources within budgets.
+ * Query metadata only. Every page checks live authorization and source freshness within budgets.
  * @param input - Bounded filters and opaque cursor.
  * @param exec - Native Session.
  * @returns A stable sorted page; changed/revoked sources are hidden and old cursors fail.

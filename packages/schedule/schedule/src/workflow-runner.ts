@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type GisAgentPlanning from '@deepseek-ai/dsh-gis-agent-planning'
 import {
-  isWorkflowHardFault, WorkflowExecutionError, type WorkflowHardFault,
+  isWorkflowHardFault, WorkflowExecutionError, WorkflowValidationError, resolveWorkflowContent, workflowBatchSlot, type WorkflowHardFault,
+  type WorkflowContent, type WorkflowExpectedInput,
   type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowNodeResult, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
@@ -12,7 +13,7 @@ import {
   claimReceipt, persistReceipt, readReceipt, receiptHash, WorkflowReceiptError, type ReceiptClaim,
 } from './workflow-receipts.ts'
 import {
-  acceptsOutputTarget, batchNodeFingerprint, batchSample, indexBatch, keyedBatchScopes, type BatchSample, type IndexedBatch,
+  acceptsOutputTarget, batchNodeFingerprint, batchPaths, batchSample, indexBatch, keyedBatchScopes, type BatchSample, type IndexedBatch,
 } from './workflow-runner-batch.ts'
 import {
   classifiedWorkflowBusinessError, isWorkflowBusinessError, workflowBatchFailureCode,
@@ -144,11 +145,11 @@ export class GisWorkflowRunner extends GisWorkflowStore {
    * @param agent - Live Session owner.
    * @param executeWorkflowNode - Bound planning service method.
    * @param extensions - Trusted store and signing key settings shared with the executor.
-   * @param batchPolicy - Explicit business skip allowlist. Omission stops on any tool failure.
+   * @param batchPolicy - Content read limits and business skip allowlist. Omission stops on any tool failure.
    */
   constructor(path: string, private readonly agent: Agent,
     private readonly executeWorkflowNode: GisAgentPlanning['executeWorkflowNode'], extensions?: WorkflowExtensionConfig,
-    batchPolicy?: WorkflowBatchPolicy) {
+    private readonly batchPolicy?: WorkflowBatchPolicy) {
     const codes = batchPolicy?.skipBusinessErrors ?? []
     if (codes.some(code => !isWorkflowBusinessError(code))) throw new Error('Invalid workflow business skip code')
     super(path, extensions)
@@ -221,11 +222,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
       const slots = schedule.fans.get(from)?.slots
       const port = plan.workflowContract?.inputs.find(port => port.name === edge.toPort)
       if (slots && port) {
-        const names = Object.keys(slots)
-        const operatorInputs = plan.extensionBinding?.kind === 'operator' && edge.toPort === 'inputs'
-        const slot = operatorInputs ? undefined :
-          Object.hasOwn(slots, edge.toPort) ? edge.toPort : names.length === 1 ? names[0] : undefined
-        if (slot === undefined && port.dataType !== 'json') throw new WorkflowRunError('INVALID_BINDINGS')
+        const slot = workflowBatchSlot(plan.node, port, slots)
         const selected = slot === undefined ? value : portValues.parse(value)[slot]
         if (selected == null) throw new WorkflowRunError('INVALID_BINDINGS')
         bindings[edge.toPort] = selected
@@ -485,6 +482,27 @@ export class GisWorkflowRunner extends GisWorkflowStore {
     })
   }
 
+  private async verifyInputs(files: readonly WorkflowContent[], deadline: number, signal: AbortSignal) {
+    const workspaceRoot = this.agent.session.header.cwd
+    if (!workspaceRoot) throw new WorkflowRunError('INVALID_BINDINGS')
+    const policy = this.batchPolicy?.content
+    const timeoutMs = Math.min(policy?.timeoutMs ?? 60_000, Math.ceil(deadline - performance.now()))
+    try {
+      const measured = await resolveWorkflowContent(files.map(file => file.path), { ...policy, workspaceRoot, timeoutMs, signal })
+      for (const file of files) {
+        const actual = measured.get(file.path)
+        if (!actual || actual.kind !== file.kind || actual.sha256 !== file.sha256 || actual.sizeBytes !== file.sizeBytes) {
+          throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+        }
+      }
+      return measured
+    } catch (error) {
+      if (signal.aborted) throw new WorkflowExecutionError('CANCELLED', { cause: error })
+      if (!(error instanceof WorkflowValidationError)) throw error
+      throw new WorkflowRunError(error.code === 'BUDGET_EXCEEDED' ? error.code : 'APPROVAL_DIGEST_MISMATCH')
+    }
+  }
+
   private async drive(runId: WorkflowRunId, observed: WorkflowFence, resume: boolean, only?: string): Promise<WorkflowSnapshot> {
     const fence = { ...observed }
     if (resume && !this.active.has(runId)) this.reconcilePublicationIntents(runId, fence)
@@ -513,13 +531,49 @@ export class GisWorkflowRunner extends GisWorkflowStore {
     const elapsed = () => startedAt === undefined ? 0 : Math.ceil(performance.now() - startedAt)
     try {
       const schedule = groups(compiled)
+      const files = compiled.nodePlans.flatMap(({ batch }) => {
+        if (batch && !batch.content && batchPaths(batch).length) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+        return batch?.content ?? []
+      })
+      const expected = new Map<string, WorkflowExpectedInput>()
+      if (files.length) {
+        startedAt = performance.now()
+        for (const [path, file] of await this.verifyInputs(files, deadline, control.signal)) expected.set(path, file)
+      }
+      const verified = new Set(expected.keys())
       this.approved(runId, fence, () => {
+        if (startedAt !== undefined) {
+          this.db.prepare('UPDATE workflow_runs SET execution_ms=execution_ms+? WHERE run_id=?').run(elapsed(), runId)
+          startedAt = undefined
+        }
         const scopes = keyedBatchScopes(compiled)
         this.prepareBatchSamples(runId, scopes)
         this.reopenBatchNodes(runId, scopes, only)
       })
       for (const task of this.tasks(runId, compiled, schedule, only)) {
         if (performance.now() >= deadline) throw new WorkflowRunError('BUDGET_EXCEEDED')
+        const inputs = task.sample?.batch ? Object.values(task.sample.batch.sources).flatMap(source =>
+          Object.entries(source.inputs).flatMap(([port, path]) => {
+            const file = source.slots[port]?.type === 'path' && expected.get(path)
+            return file ? [file] : []
+          })) : []
+        // A previous asynchronous tool may have replaced a later sample before its checkpoint is claimed.
+        const stale = (task.plan.collect ? files : inputs).filter(file => !verified.has(file.path))
+        if (stale.length && (task.plan.collect
+          ? this.db.prepare("SELECT 1 FROM workflow_nodes WHERE run_id=? AND node_id=? AND state='completed'")
+            .get(runId, task.plan.node.nodeId)
+          : this.db.prepare(`SELECT 1 FROM workflow_samples WHERE run_id=?
+            AND node_id=? AND item_key=? AND state IN ('completed','pending_reuse','skipped_business_error')`)
+            .get(runId, task.plan.node.nodeId, task.sample?.batch ? task.sample.itemKey : ''))) {
+          startedAt = performance.now()
+          await this.verifyInputs(stale, deadline, control.signal)
+          verified.clear()
+          for (const file of stale) verified.add(file.path)
+          this.write(runId, fence, () => {
+            this.db.prepare('UPDATE workflow_runs SET execution_ms=execution_ms+? WHERE run_id=?').run(elapsed(), runId)
+          })
+          startedAt = undefined
+        }
         const claim = this.claim(runId, fence, task, schedule, only !== undefined)
         if (claim === 'stop') return this.getRunSnapshot(runId)
         if (claim === 'skip') continue
@@ -534,12 +588,22 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           const timer = remaining <= 2_147_483_647 ? AbortSignal.timeout(remaining) : undefined
           const signal = timer ? AbortSignal.any([control.signal, timer]) : control.signal
           const publication = { started: false }
+          const expectedInputs = Object.freeze(Object.fromEntries(inputs.map(file => [file.path, file])))
+          verified.clear()
           try {
             result = await this.executeWorkflowNode(this.agent, {
               compiled, runId, nodeId: node.nodeId, bindings: claim.bindings,
-              ...(sample?.batch && { batch: { itemKey: sample.itemKey, outputTargets: outputTargets ?? {} } }),
+              ...(sample?.batch && { batch: { itemKey: sample.itemKey, outputTargets: outputTargets ?? {}, expectedInputs } }),
               ...(plan.extensionBinding && { extensionSnapshot: plan.extensionBinding }),
               onInputSnapshot(path, sha256, sizeBytes) {
+                for (const file of inputs) {
+                  const member = file.members && path.startsWith(file.path + '/')
+                  const pin = member ? file.members[path.slice(file.path.length + 1)] : file.path === path ? file : undefined
+                  if (member && !pin || pin && (pin.sha256 !== sha256 || pin.sizeBytes !== sizeBytes)) {
+                    throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+                  }
+                  if (pin) return
+                }
                 const files = claim.receipt.metadata.inputFiles ??= []
                 const prior = files.find(file => file.path === path)
                 if (prior && (prior.sha256 !== sha256 || prior.sizeBytes !== sizeBytes)) throw new WorkflowReceiptError()

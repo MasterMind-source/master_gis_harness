@@ -3,10 +3,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { WorkspaceAdapter } from './workspace.ts'
+export { WorkspaceDirectoryReader, WorkspaceError } from './workspace.ts'
+export type { WorkspaceDirectoryRequest, WorkspaceDirectoryPage, WorkspaceDirectoryEntry } from './workspace.ts'
 /** Deployment page and path budgets. */
 export interface Config {
   /** Maximum entries allowed by the deployment. */
   maxEntries: number
+  /** Maximum visited directory entries across a scan. */
+  maxScanEntries: number
+  /** Maximum cumulative stat bytes across a scan. */
+  maxScanBytes: number
   /** Maximum path length allowed by the deployment. */
   maxPathLength: number
   /** Execution deadline in milliseconds. */
@@ -14,6 +20,8 @@ export interface Config {
 /** Maximum page size, path length and cooperative timeout. */
 export const Config: z<Config> = z.object({
   maxEntries: z.number().step(1).min(1).max(200).default(50),
+  maxScanEntries: z.number().step(1).min(1).max(1_000_000).default(10_000),
+  maxScanBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(Number.MAX_SAFE_INTEGER),
   maxPathLength: z.number().step(1).min(64).max(4096).default(1024),
   timeoutMs: z.number().step(1).min(1).max(60000).default(15000),
 })
@@ -35,9 +43,9 @@ export function apply(ctx: Context, config: Config): void {
     name: 'workspace.discover', description: 'List one Session workspace directory as a bounded page. Extension candidates are hints, never GIS validation.',
     parameters: {
       path,
-      offset: { type: 'integer', description: 'Zero-based position in native directory order, 0 to 1000000. Follow nextOffset until null.' },
+      offset: { type: 'integer', description: 'Use nextOffset from the previous page. Start with no offset.' },
       limit: { type: 'integer', description: `Number of directory entries to inspect, 1 to ${config.maxEntries}. Defaults to the maximum. Omitted entries count toward this limit.` },
-      version: { type: 'string', description: 'Previous directory version required for nonzero offsets. Restart on stale.' },
+      version: { type: 'string', description: 'Opaque version from the immediately preceding page. Keep path and limit unchanged.' },
     }, output,
     async execute(args, exec) { return adapter.run('discover', args, exec) },
   })))

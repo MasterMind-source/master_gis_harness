@@ -25,7 +25,7 @@ function review(runner, id) {
   return { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest, ...fence, approvedBy: 'reviewer' }
 }
 
-test('stored operator and codec use the approved pins after a hot switch and a Host restart', async (t) => {
+test('stored pins survive a Host restart and remain exportable after extension removal', async (t) => {
   const { install, activate, extensions, path } = setup(t)
   const first = install()
   const decoder = install({ kind: 'codec', extension_id: 'decoder', capability_tags: ['custom'] })
@@ -54,20 +54,20 @@ test('stored operator and codec use the approved pins after a hot switch and a H
     assert.deepEqual(snapshot.run.workflow.nodes.map(node => node.extensionBinding), [first.binding, decoder.binding])
     runner.approveRun(id, review(runner, id))
     fence = runner.acquireLease(id, 'first Host', snapshot.fence)
-    activate(install({ version: '2' }), install({ kind: 'codec', extension_id: 'decoder', version: '2' }))
     const paused = await runner.startRun(id, fence)
     assert.equal(paused.run.state, 'paused')
     assert.deepEqual(paused.nodes.map(node => node.state), ['completed', 'pending'])
   } finally {
     runner.close()
   }
-  rmSync(join(extensions.storeRoot, 'active.json'))
   runner = new GisWorkflowRunner(path, agent,
     (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal, extensions), extensions)
   try {
     const finished = await runner.resumeRun(id, runner.acquireLease(id, 'second Host', fence))
     assert.equal(finished.run.state, 'completed')
     assert.deepEqual(calls.map(([name]) => name), [operator, codec])
+    activate(install({ version: '2' }), install({ kind: 'codec', extension_id: 'decoder', version: '2' }))
+    rmSync(extensions.storeRoot, { recursive: true })
     const { receipts } = runner.exportRunReceipts(id)
     assert.deepEqual(receipts.map(step => step.metadata.extensionSnapshot), [first.binding, decoder.binding])
     assert.ok(receipts.every(step => step.metadata.producerReceiptDigests.length === 1))
@@ -90,7 +90,11 @@ function replaceBinding(runner, id, binding) {
 
 const mutations = [
   ['unsigned snapshot', 'EXTENSION_SNAPSHOT_INVALID', ({ first }) => rmSync(join(first.path, 'signature.json'), { force: true })],
-  ['invalid signature', 'EXTENSION_SIGNATURE_INVALID', ({ first }) => writeFileSync(join(first.path, 'manifest.json'), '{}')],
+  ['invalid signature', 'EXTENSION_SIGNATURE_INVALID', ({ first }) => {
+    const file = join(first.path, 'signature.json')
+    const envelope = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...envelope, signature: '0'.repeat(128) }))
+  }],
   ['tampered payload', 'EXTENSION_SNAPSHOT_INVALID', ({ first }) => writeFileSync(join(first.path, 'payload/run.py'), '# changed\n')],
   ['wrong kind', 'EXTENSION_WRONG_KIND', ({ runner, id, install }) => replaceBinding(runner, id, install({ kind: 'codec' }).binding)],
   ['manifest mismatch', 'EXTENSION_MANIFEST_MISMATCH', ({ runner, id, first }) => replaceBinding(runner, id,

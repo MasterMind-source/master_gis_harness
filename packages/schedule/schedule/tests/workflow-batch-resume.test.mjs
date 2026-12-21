@@ -53,6 +53,9 @@ function result(request, artifacts = []) {
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'gis-batch-resume-'))
   const path = join(root, 'workflow.sqlite')
+  for (const region of ['east', 'north', 'west', 'north-new', '𐀀', '中', '\uE000']) {
+    for (const ext of ['.gpkg', '.tif']) writeFileSync(join(root, region + ext), region)
+  }
   const opened = new Set()
   t.after(() => {
     for (const runner of opened) runner.close()
@@ -61,7 +64,7 @@ function setup(t) {
   return {
     root,
     open(execute, batchPolicy = policy) {
-      const runner = new GisWorkflowRunner(path, {}, execute, undefined, batchPolicy)
+      const runner = new GisWorkflowRunner(path, { session: { header: { cwd: root } } }, execute, undefined, batchPolicy)
       opened.add(runner)
       return runner
     },
@@ -78,8 +81,12 @@ function approve(runner, id) {
   return fence
 }
 
-function ready(runner, input = workflow()) {
-  const id = runner.createRun(input, 'owner-session')
+async function prepare(runner, input) {
+  return (await runner.prepareWorkflow(input, { workspaceRoot: runner.agent.session.header.cwd })).workflow
+}
+
+async function ready(runner, input = workflow()) {
+  const id = runner.createRun(await prepare(runner, input), 'owner-session')
   return { id, fence: runner.acquireLease(id, 'owner', approve(runner, id)) }
 }
 
@@ -95,7 +102,7 @@ test('restart and a successor revision reuse exact checkpoints and retain overwr
     return result(request)
   })
   const input = workflow()
-  const { id, fence } = ready(previous, input)
+  const { id, fence } = await ready(previous, input)
   const interrupted = previous.startRun(id, fence)
   await entered.promise
   const east = previous.getStepReceipt(id, 'work', key('east'))
@@ -112,7 +119,7 @@ test('restart and a successor revision reuse exact checkpoints and retain overwr
   const before = current.listStepReceipts(id, 'work')
 
   input.nodes[0].params.batch.sources.data.rows[1].path = 'north-new.tif'
-  const rev2 = current.updateWorkflowRevision(id, input, resumed)
+  const rev2 = current.updateWorkflowRevision(id, await prepare(current, input), resumed)
   current.db.prepare("UPDATE workflow_samples SET input_digest=NULL WHERE run_id=? AND node_id='work' AND item_key=?")
     .run(id, key('west'))
   approve(current, id)
@@ -133,7 +140,7 @@ test('restart and a successor revision reuse exact checkpoints and retain overwr
   assert.deepEqual(current.exportBatchSummary(id).rows.map(row => row.status), ['reused', 'completed', 'completed'])
 
   // Change an upstream receipt without changing the row digest.
-  const rev3 = current.updateWorkflowRevision(id, input, { ...rev2, preserveApprovalIfSafe: true })
+  const rev3 = current.updateWorkflowRevision(id, await prepare(current, input), { ...rev2, preserveApprovalIfSafe: true })
   current.db.prepare("UPDATE workflow_samples SET input_digest=NULL WHERE run_id=? AND node_id='each' AND item_key=?")
     .run(id, key('east'))
   await current.startRun(id, rev3)
@@ -163,12 +170,12 @@ test('a changed row publishes to its newly approved destination and retains the 
   manifest.outputs.output = '{region}-{generation}.gpkg'
   manifest.sources.data.columns.generation = 'string'
   for (const row of manifest.sources.data.rows) row.generation = 'first'
-  const { id, fence } = ready(current, input)
+  const { id, fence } = await ready(current, input)
   await current.startRun(id, fence)
   const original = current.getStepReceipt(id, 'work', key('north'))
   calls.length = 0
   Object.assign(manifest.sources.data.rows[1], { path: 'north-new.gpkg', generation: 'second' })
-  const revision = current.updateWorkflowRevision(id, input, fence)
+  const revision = current.updateWorkflowRevision(id, await prepare(current, input), fence)
   approve(current, id)
   await current.startRun(id, revision)
   assert.deepEqual(calls, [key('north')])
@@ -185,10 +192,10 @@ test('single-node repair of a legacy checkpoint invalidates its completed collec
   const calls = []
   const current = setup(t).open((_, request) => { calls.push(request.batch.itemKey); return result(request) })
   const input = workflow()
-  const { id, fence } = ready(current, input)
+  const { id, fence } = await ready(current, input)
   await current.startRun(id, fence)
   const collected = current.getStepReceipt(id, 'collect')
-  const revision = current.updateWorkflowRevision(id, input, { ...fence, preserveApprovalIfSafe: true })
+  const revision = current.updateWorkflowRevision(id, await prepare(current, input), { ...fence, preserveApprovalIfSafe: true })
   current.db.prepare("UPDATE workflow_samples SET input_digest=NULL WHERE run_id=? AND node_id='work' AND item_key=?")
     .run(id, key('north'))
   calls.length = 0
@@ -217,7 +224,7 @@ for (const publication of ['none', 'renamed', 'unpublished']) {
       await finish.promise
       throw error('BUSINESS_NO_VALID_PIXELS')
     })
-    const { id, fence } = ready(old, workflow({ writes: true }))
+    const { id, fence } = await ready(old, workflow({ writes: true }))
     const interrupted = old.startRun(id, fence)
     await entered.promise
     const current = open(() => assert.fail('A non-idempotent call must not dispatch again'))
@@ -248,7 +255,7 @@ test('business skips remain durable and a collection excludes skipped values wit
   const input = workflow({ writes: true })
   input.nodes.push({ nodeId: 'individual', kind: 'output', params: { dataType: 'vector' } })
   input.edges.push(wire('work', 'individual'))
-  const { id, fence } = ready(current, input)
+  const { id, fence } = await ready(current, input)
   const snapshot = await current.startRun(id, fence)
   assert.equal(snapshot.run.state, 'completed')
   assert.deepEqual(seen, [key('east'), key('north'), key('west')])
@@ -296,11 +303,11 @@ test('a revision reopens business skips before an unrelated single node can fini
     return result(request)
   })
   const input = workflow({ regions: ['east', 'north'] })
-  const { id, fence } = ready(current, input)
+  const { id, fence } = await ready(current, input)
   await current.startRun(id, fence)
   assert.equal(current.exportBatchSummary(id).counts.skipped_business_error, 1)
   input.nodes.push({ nodeId: 'extra', kind: 'input', params: { dataType: 'string', value: 'extra' } })
-  const revision = current.updateWorkflowRevision(id, input, fence)
+  const revision = current.updateWorkflowRevision(id, await prepare(current, input), fence)
   const revised = current.getRunSnapshot(id)
   assert.notEqual(revised.nodes.find(node => node.nodeId === 'work').state, 'completed')
   assert.equal(revised.samples.find(sample => sample.nodeId === 'work' && sample.itemKey === key('north')).state, 'pending')
@@ -327,7 +334,7 @@ test('a completed node cannot hide a missing, substituted, unfinished or unverif
     'DELETE FROM workflow_samples',
   ]) {
     const current = setup(t).open((_, request) => result(request))
-    const { id, fence } = ready(current)
+    const { id, fence } = await ready(current)
     await current.startRun(id, fence)
     current.db.prepare(mutation + " WHERE node_id='work' AND item_key=?").run(key('north'))
     assert.equal(current.verifyRunReceiptChain(id), false, mutation)
@@ -338,7 +345,7 @@ test('a completed node cannot hide a missing, substituted, unfinished or unverif
 test('all skipped composite keys follow Unicode code point order across receipts and summaries', async t => {
   const current = setup(t).open(() => { throw error('BUSINESS_NO_VALID_PIXELS') })
   const regions = ['𐀀', '中', '\uE000']
-  const { id, fence } = ready(current, workflow({ regions }))
+  const { id, fence } = await ready(current, workflow({ regions }))
   await current.startRun(id, fence)
   const expected = ['中', '\uE000', '𐀀'].map(key)
   const bundle = current.exportRunReceipts(id)
@@ -360,16 +367,16 @@ test('a business error after publication cannot settle as a skip', async t => {
     confirm()
     throw error('BUSINESS_NO_VALID_PIXELS')
   })
-  const { id, fence } = ready(current, workflow({ writes: true }))
+  const { id, fence } = await ready(current, workflow({ writes: true }))
   await assert.rejects(current.startRun(id, fence), { code: 'TOOL_FAILED' })
   assert.equal(current.getRunSnapshot(id).artifacts[0].publicationState, 'published')
   assert.equal(current.getStepReceipt(id, 'work', key('east')), undefined)
   assert.deepEqual(current.exportBatchSummary(id).rows.map(row => row.status), ['failed', 'aborted', 'aborted'])
 })
 
-test('cancelling before dispatch retains every planned key in the terminal report', t => {
+test('cancelling before dispatch retains every planned key in the terminal report', async t => {
   const current = setup(t).open(() => assert.fail('Unexpected dispatch'))
-  const { id, fence } = ready(current)
+  const { id, fence } = await ready(current)
   current.cancelRun(id, fence)
   const report = current.exportBatchSummary(id)
   assert.equal(report.counts.aborted, 3)
@@ -378,7 +385,7 @@ test('cancelling before dispatch retains every planned key in the terminal repor
 
 test('a collection can be empty when every planned key has a business skip', async t => {
   const current = setup(t).open(() => { throw error('BUSINESS_NO_VALID_PIXELS') })
-  const { id, fence } = ready(current)
+  const { id, fence } = await ready(current)
   await current.startRun(id, fence)
   const receipt = current.getStepReceipt(id, 'collect')
   assert.deepEqual(receipt.metadata.inputBindings.input, [])
@@ -407,7 +414,7 @@ for (const [label, failure, code, batchPolicy] of [
 ]) test(label + ' aborts the batch and reports every unstarted key', async t => {
   const calls = []
   const current = setup(t).open((_, request) => { calls.push(request.batch.itemKey); throw failure }, batchPolicy)
-  const { id, fence } = ready(current)
+  const { id, fence } = await ready(current)
   await assert.rejects(current.startRun(id, fence), thrown => thrown === failure)
   assert.deepEqual(calls, [key('east')])
   assert.equal(current.getRunSnapshot(id).run.error.code, code)

@@ -326,10 +326,11 @@ test('packed manifest YAML inserts exactly one disabled row through the real inc
 test('real managed preview child is terminated and joined on index cancellation and disposal',async()=>{
  for(const action of ['abort','dispose']){
   const directory=await mkdtemp(join(tmpdir(),'metadata-child-')),launcher=join(directory,'python-gate'),ready=join(directory,'ready')
-  await writeFile(launcher,`#!${python}\nimport os,pathlib,time\npathlib.Path(${JSON.stringify(ready)}).write_text(str(os.getpid()))\ntime.sleep(60)\n`);await chmod(launcher,0o700)
+  await writeFile(launcher,`#!${python}\nimport os,pathlib,sys\npathlib.Path(${JSON.stringify(ready)}).write_text(str(os.getpid()))\nsys.stdin.buffer.read()\n`);await chmod(launcher,0o700)
   let s
+  const hostPython = process.env.GIS_HOST_PYTHON
   try{
-   s=await setup({},launcher);const before=digest(await readFile(join(s.root,'a.tif'))),ac=new AbortController()
+   s=await setup();process.env.GIS_HOST_PYTHON=launcher;const before=digest(await readFile(join(s.root,'a.tif'))),ac=new AbortController()
    const pending=s.service.refreshPreview('a.tif',{...s.exec,signal:ac.signal})
    let pid;const deadline=Date.now()+10000
    while(!pid&&Date.now()<deadline){try{pid=Number(await readFile(ready,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e}if(!pid)await new Promise(r=>setTimeout(r,10))}
@@ -338,6 +339,10 @@ test('real managed preview child is terminated and joined on index cancellation 
    await assert.rejects(pending,{code:action==='abort'?'CANCELLED':'INDEX_UNAVAILABLE'});if(closing)await closing
    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});assert.equal(digest(await readFile(join(s.root,'a.tif'))),before)
    if(action==='abort')assert.equal((await s.service.query({},s.exec)).total,0)
-  }finally{if(s)await s.cleanup();await rm(directory,{recursive:true,force:true})}
+  }finally{
+   if(hostPython===undefined)delete process.env.GIS_HOST_PYTHON
+   else process.env.GIS_HOST_PYTHON=hostPython
+   if(s)await s.cleanup();await rm(directory,{recursive:true,force:true})
+  }
  }
 })

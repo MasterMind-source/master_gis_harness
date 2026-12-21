@@ -208,8 +208,8 @@
       "files": [
         {
           "path": "codecs/scientific/scientific-decode.py",
-          "sha256": "b314c9ddb0226716157391dfd749ecec458c5d406d1d9e72bc495b117f7906d6",
-          "size": 36022
+          "sha256": "e65e6f4451563542837a594ca93311bd98a21e3106ee89538160e186e570891e",
+          "size": 36289
         },
         {
           "path": "codecs/scientific/scientific_cog.py",

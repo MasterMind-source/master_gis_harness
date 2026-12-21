@@ -24,6 +24,8 @@ kind: package-bundle
 
 GIS 工作台组合包挂载 `gis_discover_capabilities`，逻辑 ID 为 `gis.discover_capabilities`。受限的卡片列出已准入工具、候选能力与候选技能，以及来源新鲜度和后端就绪状态。每次调用使用原生 Agent 和当前步骤解析出的工具集。跨步骤查询时将 `catalogVersion` 作为 `expectedCatalogVersion` 传入。`snapshotRef` 标识当前步骤的视图。
 
+精确能力查询按签名扩展类型检查对应执行工具。QGIS 脚本和模型使用 `gis_ext_qgis_processing.run`，编解码器使用 `gis_format_decode`，其他算子使用 `gis_extension_run_operator`。官方索引不完整或不一致时，未匹配的请求返回 `unknown`。卸载时服务拒绝新请求，取消在途读取并等待它们结束。
+
 <a id="host-discovery"></a>
 ## 宿主发现
 

@@ -26,6 +26,7 @@ export function installDiscoveryTool(ctx: Context, presetId: string, runtime: Ru
       text: { type: 'string', description: 'Optional name or category fragment.' },
       limit: { type: 'integer', description: 'Maximum cards per group (1–20, default 10).' },
       expectedCatalogVersion: { type: 'string', description: 'Catalog version from a previous discovery.' },
+      capabilities: { type: 'array', items: { type: 'string' }, description: 'Exact capability IDs, tool names, library pack or asset IDs, or approved extension tags to assess (up to 20).' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },

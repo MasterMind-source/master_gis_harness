@@ -1,5 +1,6 @@
 """Host-only dataset admission, pinned traversal and exclusive publication."""
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 WINDOWS = os.name == 'nt'
 BLOCK = 1024 * 1024
 LARGE = 16 * BLOCK
+DIGEST_MISMATCH = 'APPROVAL_DIGEST_MISMATCH'
 SIDECARS = {'.shp', '.dbf', '.shx', '.prj', '.cpg', '.qpj', '.qix', '.sbn', '.sbx',
             '.aih', '.ain', '.atx', '.ixs', '.mxs', '.fbn', '.fbx', '.shp.xml', '.fix'}
 
@@ -174,21 +176,28 @@ class Directory:
             raise Refusal('PUBLICATION_UNKNOWN') from error
 
 
-def stream(source, limit, check, output=None, *, public=False, empty=False):
+def stream(source, limit, check, output=None, *, public=False, empty=False, expected=None):
+    size = expected.get('sizeBytes') if expected else None
+    if size is not None:
+        limit = min(limit, size)
     digest = hashlib.sha256()
     total = 0
     tail = b''
     while chunk := source.read(min(BLOCK, limit - total + 1)):
         check()
         total += len(chunk)
+        require(size is None or total <= size, DIGEST_MISMATCH)
         require(total <= limit, 'BUDGET_EXCEEDED')
         if public:
             tail = public_bytes(chunk, tail)
         digest.update(chunk)
         if output is not None:
             output.write(chunk)
+    actual = digest.hexdigest()
+    require((size is None or total == size) and
+            (expected is None or expected.get('sha256', actual) == actual), DIGEST_MISMATCH)
     require(total or empty, 'INPUT_SIZE')
-    return dict(bytes=total, sha256=digest.hexdigest())
+    return dict(bytes=total, sha256=actual)
 
 
 def backup(file, original, dest, limit, reserve, check):
@@ -243,19 +252,65 @@ def backup(file, original, dest, limit, reserve, check):
         return stream(result, limit, check, public=True)
 
 
+def exact_bytes(spec):
+    return spec.get('exactBytes') or 'sha256' in spec or 'sizeBytes' in spec
+
+
+def check_frozen_database(path):
+    import sqlite3
+
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+            db.execute('PRAGMA trusted_schema=OFF')
+            db.execute('PRAGMA schema_version').fetchone()
+    except sqlite3.Error as error:
+        raise Refusal('INVALID_DATABASE') from error
+
+
+def create_parents(target, parent, rollback):
+    if parent == target or parent.is_dir():
+        return
+    create_parents(target, parent.parent, rollback)
+    parent.mkdir()
+    rollback.callback(parent.rmdir)
+
+
 class Snapshot:
     def __init__(self, stack, root, target, specs, quota, reserve, check):
         self.sources = []
         self.groups = []
+        self.directories = []
         self.entries = {}
         self.check = check
+        trees = self.collect(stack, root, specs)
+        with ExitStack() as rollback:
+            self.copy(target, quota, reserve, rollback)
+            for alias, spec in trees:
+                self.verify_tree_digest(alias, spec)
+            self.verify()
+            rollback.pop_all()
+
+    def collect(self, stack, root, specs):
+        trees = []
         for spec in specs:
             *parents, name = parts(spec['path'])
-            directory = Directory(stack, root.joinpath(*parents), root if spec.get('sameMount') else None)
             alias = '/'.join(parts(spec['name']))
-            self.admit(directory, name, alias, spec)
+            mount_root = root if spec.get('sameMount') else None
+            try:
+                if 'members' in spec:
+                    self.admit_tree(stack, root.joinpath(*parents, name), alias, spec, mount_root)
+                    trees.append((alias, spec))
+                    continue
+                directory = Directory(stack, root.joinpath(*parents), mount_root)
+                self.admit(directory, name, alias, spec)
+            except (FileNotFoundError, NotADirectoryError) as error:
+                if 'sha256' in spec or 'sizeBytes' in spec:
+                    raise Refusal(DIGEST_MISMATCH) from error
+                raise
             if name.lower().endswith('.shp'):
                 require(alias.lower().endswith('.shp'))
+                # A main-file digest cannot authenticate any of the automatically staged companions.
+                require('sha256' not in spec and 'sizeBytes' not in spec, DIGEST_MISMATCH)
                 group = self.sidecars(directory, name)
                 require({'.shx', '.dbf'} <= group.keys(), 'MISSING_SIDECAR')
                 self.groups.append((directory, name, group))
@@ -268,41 +323,41 @@ class Snapshot:
                 shm = os.path.lexists(directory.held / (name + '-shm'))
                 require(wal == shm, 'INPUT_BUSY')
                 if wal:
-                    require(not spec.get('exactBytes'), 'INPUT_BUSY')
+                    require(not exact_bytes(spec), 'INPUT_BUSY')
                     for suffix in ('-wal', '-shm'):
                         self.admit(directory, name + suffix, None, spec)
                     wal_file = self.sources[-2][2]
                     require(wal_file.read(4) in (b'7\x7f\x06\x82', b'7\x7f\x06\x83'), 'INPUT_BUSY')
+        return trees
+
+    def copy(self, target, quota, reserve, rollback):
         total = sum(entry[3].st_size for entry in self.sources)
         require(total <= quota, 'BUDGET_EXCEEDED')
         require(shutil.disk_usage(target).free >= total + reserve, 'DISK_FULL')
         cached = {}
         remaining = quota
         for directory, name, file, info, alias, spec in self.sources:
-            check()
+            self.check()
             if alias is None:
                 continue
             dest = target / alias
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            require(not os.path.lexists(dest))
+            create_parents(target, dest.parent, rollback)
             limit = min(remaining, spec['maxBytes'])
             require(shutil.disk_usage(target).free >= info.st_size + reserve, 'DISK_FULL')
-            database = name.lower().endswith('.gpkg')
-            if database:
-                raw = stream(file, limit, check, public=True)
+            database = name.lower().endswith('.gpkg') and not spec.get('treeMember')
+            online_backup = database and not exact_bytes(spec)
+            with dest.open('xb') as output:
+                rollback.callback(dest.unlink, missing_ok=True)
+                raw = stream(file, limit, self.check, None if online_backup else output,
+                             public=True, empty=spec.get('treeMember', False), expected=spec)
+            require(raw['bytes'] == info.st_size, 'INPUT_CHANGED')
+            if online_backup:
                 directory.check()
-                result = backup(file, directory.path / name, dest, limit, reserve, check)
-                if spec.get('exactBytes'):
-                    # Archives and signed catalogs identify the original, checkpointed bytes.
-                    dest.unlink()
-                    file.seek(0)
-                    with dest.open('xb') as output:
-                        result = stream(file, limit, check, output)
-                    require(result == raw, 'INPUT_CHANGED')
+                result = backup(file, directory.path / name, dest, limit, reserve, self.check)
             else:
-                with dest.open('xb') as output:
-                    result = raw = stream(file, limit, check, output, public=True)
-            require(raw['bytes'] == info.st_size and spec.get('sha256', raw['sha256']) == raw['sha256'], 'INPUT_CHANGED')
+                if database:
+                    check_frozen_database(dest)
+                result = raw
             remaining -= result['bytes']
             staged = dest.lstat()
             regular(staged)
@@ -320,7 +375,52 @@ class Snapshot:
             self.entries[alias] = dict(**result, sourceSha256=raw['sha256'], identity=dict(
                 device=info.st_dev, inode=info.st_ino, byteSize=info.st_size,
                 modifiedMs=info.st_mtime_ns / 1e6, changedMs=info.st_ctime_ns / 1e6))
-        self.verify()
+
+    def admit_tree(self, stack, path, alias, spec, mount_root):
+        members = spec['members']
+        require(isinstance(members, dict) and members and 'sizeBytes' in spec and 'sha256' in spec, 'CONFIG')
+        public_path(path)
+        seen = set()
+        count = total = 0
+
+        def visit(path, prefix, depth):
+            nonlocal count, total
+            self.check()
+            require(depth <= 32, 'BUDGET_EXCEEDED')
+            directory = Directory(stack, path, mount_root)
+            names = set()
+            self.directories.append((directory, names))
+            with os.scandir(directory.held) as listing:
+                for item in listing:
+                    self.check()
+                    count += 1
+                    require(count <= 16_384, 'BUDGET_EXCEEDED')
+                    name = leaf(item.name)
+                    public_path(name)
+                    names.add(name)
+                    member = prefix + name
+                    if item.is_dir(follow_symlinks=False):
+                        require(member not in members, DIGEST_MISMATCH)
+                        visit(path / name, member + '/', depth + 1)
+                    else:
+                        require(member in members, DIGEST_MISMATCH)
+                        pin = members[member]
+                        member_spec = dict(sha256=pin['sha256'], sizeBytes=pin['sizeBytes'],
+                                           maxBytes=spec['maxBytes'], treeMember=True)
+                        total += self.admit(directory, name, alias + '/' + member, member_spec)
+                        require(total <= spec['maxBytes'], 'BUDGET_EXCEEDED')
+                        seen.add(member)
+
+        visit(path, '', 1)
+        require(seen == members.keys() and total == spec['sizeBytes'], DIGEST_MISMATCH)
+
+    def verify_tree_digest(self, alias, spec):
+        # Approval uses compact UTF-8 JSON and JavaScript's UTF-16 code unit order.
+        names = sorted(spec['members'], key=lambda name: name.encode('utf-16-be'))
+        rows = [(name, self.entries[alias + '/' + name]['bytes'], self.entries[alias + '/' + name]['sha256'])
+                for name in names]
+        digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+        require(digest == spec['sha256'], DIGEST_MISMATCH)
 
     def sidecars(self, directory, name):
         result = {}
@@ -338,17 +438,19 @@ class Snapshot:
         if alias:
             public_path(alias)
         file, info = directory.open(name)
+        require('sizeBytes' not in spec or info.st_size == spec['sizeBytes'], DIGEST_MISMATCH)
         require(info.st_size <= spec['maxBytes'], 'BUDGET_EXCEEDED')
         self.sources.append((directory, name, file, info, alias, spec))
+        return info.st_size
 
     def source_hashes(self):
         self.verify()
         result = {}
-        for _, _, file, info, alias, _ in self.sources:
+        for _, _, file, info, alias, spec in self.sources:
             if alias is None:
                 continue
             file.seek(0)
-            digest = stream(file, info.st_size, self.check)['sha256']
+            digest = stream(file, info.st_size, self.check, empty=spec.get('treeMember', False))['sha256']
             require(digest == self.entries[alias]['sourceSha256'], 'INPUT_CHANGED')
             result[alias] = digest
         self.verify()
@@ -356,12 +458,31 @@ class Snapshot:
 
     def verify(self):
         self.check()
+        for directory, names in self.directories:
+            self.check()
+            try:
+                directory.check()
+                remaining = names.copy()
+                with os.scandir(directory.held) as listing:
+                    for item in listing:
+                        self.check()
+                        require(item.name in remaining, DIGEST_MISMATCH)
+                        remaining.remove(item.name)
+                require(not remaining, DIGEST_MISMATCH)
+            except (FileNotFoundError, NotADirectoryError) as error:
+                raise Refusal(DIGEST_MISMATCH) from error
         for directory, name, group in self.groups:
             require(self.sidecars(directory, name) == group, 'INPUT_CHANGED')
         for directory, name, file, info, alias, spec in self.sources:
-            directory.check()
-            require(version(info) == version(os.fstat(file.fileno())) ==
-                    version((directory.held / name).lstat()), 'INPUT_CHANGED')
+            code = DIGEST_MISMATCH if 'sizeBytes' in spec or 'sha256' in spec else 'INPUT_CHANGED'
+            try:
+                directory.check()
+                require(version(info) == version(os.fstat(file.fileno())) ==
+                        version((directory.held / name).lstat()), code)
+            except FileNotFoundError as error:
+                raise Refusal(code) from error
+            if spec.get('treeMember'):
+                continue
             if name.lower().endswith('.gpkg'):
                 for suffix in ('-wal', '-shm', '-journal'):
                     present = any(d is directory and n == name + suffix for d, n, *_ in self.sources)

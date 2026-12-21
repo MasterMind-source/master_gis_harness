@@ -13410,6 +13410,9 @@ importers:
 
   packages/gis/metadata-index:
     dependencies:
+      '@deepseek-ai/dsh-gis-sandbox-runner':
+        specifier: workspace:*
+        version: link:../sandbox-runner
       zod:
         specifier: 4.4.3
         version: 4.4.3

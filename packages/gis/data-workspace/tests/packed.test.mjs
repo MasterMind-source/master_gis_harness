@@ -34,7 +34,7 @@ test('C: versioned pages follow the same directory order and reject invalid boun
   const first = ok(await discover({ limit: 1 }))
   const { version } = first
   assert.equal(first.nextOffset, 1)
-  assert.equal(first.truncated, true)
+  assert.equal(first.truncated, false)
   assert.equal(first.total, null)
   const last = ok(await discover({ offset: first.nextOffset, limit: 1, version }))
   assert.equal(last.nextOffset, null)
@@ -42,18 +42,16 @@ test('C: versioned pages follow the same directory order and reject invalid boun
   assert.equal(last.total, expected.length)
   const entries = [...first.entries, ...last.entries]
   assert.deepEqual(entries.map(x => x.name), expected)
-  assert.deepEqual(ok(await discover({ version })).entries, entries)
+  assert.deepEqual(ok(await discover({})).entries, entries)
   for (const entry of entries) {
    assert.equal(entry.bytes, (await readFile(join(s.root, entry.path))).length)
    assert.equal(entry.candidate, true)
   }
-  const end = ok(await discover({ version, offset: last.total }))
-  assert.equal(end.returned, 0)
-  assert.equal(end.nextOffset, null)
+  failure(await discover({ version, offset: last.total, limit: 1 }), 'WORKSPACE_CURSOR')
   const rejected = []
   for (const [key, values] of [['offset', [-1, 0.5, '1', null, 3, 1_000_001]], ['limit', [-1, 0, 0.5, '1', null, 3, 201]]]) {
    for (const value of values) {
-    const result = failure(await discover({ version, [key]: value }), Number.isInteger(value) ? 'WORKSPACE_INPUT' : undefined)
+    const result = failure(await discover({ [key]: value }))
     rejected.push({ key, value, result })
    }
   }

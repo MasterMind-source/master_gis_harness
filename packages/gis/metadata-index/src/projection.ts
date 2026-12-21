@@ -1,6 +1,6 @@
 /** Whitelisted metadata projections; producer images, attributes and diagnostics are never indexed. */
 import { z } from 'zod'
-import { IndexError } from './source.ts'
+import { IndexError, type ScientificDiscovery } from './source.ts'
 const text = z.string().max(16384)
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -29,10 +29,26 @@ const validation = z.object({
   }),
   validationStatus: z.enum(['passed', 'failed']), engine: z.object({ gdal: z.string().max(64) }),
 })
+const axisRange = z.union([z.tuple([z.number(), z.number()]).refine(([min, max]) => min <= max), z.literal('unknown')])
+const coordinate = z.strictObject({ name: z.string().min(1).max(256), extent: axisRange,
+  units: z.string().max(256).nullable(), calendar: z.string().max(64).nullable() })
+const dimension = z.strictObject({ name: z.string().max(256).nullable(), size: count })
+const scientific = z.strictObject({
+  storage: z.enum(['netcdf4', 'cdf-1', 'cdf-2', 'cdf-5', 'hdf5', 'zarr-v2', 'zarr-v3']),
+  variables: z.array(z.strictObject({ name: z.string().min(1).max(256), dtype: z.string().min(1).max(64), crs: text.nullable(),
+    dimensions: z.array(dimension).max(8),
+    axes: z.strictObject({ X: coordinate.nullable(), Y: coordinate.nullable(), T: coordinate.nullable() }) })).max(512),
+})
+
+/** Bounded scientific container facts and per-variable coordinate ranges in CRS or declared CF units. */
+export type ScientificMetadata = z.infer<typeof scientific>
+
 /** One bounded source-bound producer observation; diagnostics and feature values are excluded. */
 export interface Projection {
   path: string
-  sourceHash: string
+  sourceHash: string | null
+  discoveryVersion?: string
+  scientific?: ScientificMetadata
   format: string
   layers: { name: string; crs: string | null; featureCount: { value: number | null; scope: 'exact' | 'unknown' }; fields: z.infer<typeof field>[] | null; geometryType: string | null }[]
   extent: { value: number[] | null; scope: 'reported' | 'unknown' }
@@ -86,9 +102,42 @@ export function projectValidation(raw: unknown, path: string, layer: string, ses
   }
 }
 
+/** @param raw - Scientific worker response. @param source - Rechecked discovery evidence.
+ * @param sessionId - Authorized native Session. @returns Bounded header facts with explicit unknown coordinates. */
+export function projectScientific(raw: unknown, source: ScientificDiscovery, sessionId: string): Projection {
+  const report = z.union([z.strictObject({ value: scientific }), z.strictObject({ code: z.string().max(64) })]).safeParse(raw)
+  if (!report.success) throw new IndexError('INVALID_PRODUCER_RESULT')
+  if ('code' in report.data) throw new IndexError(report.data.code === 'SCIENTIFIC_LIMIT_EXCEEDED' ? 'LIMIT_EXCEEDED' : 'PRODUCER_UNAVAILABLE')
+  const value = report.data.value
+  const expectedStorage = source.format === 'netcdf' ? ['netcdf4', 'cdf-1', 'cdf-2', 'cdf-5']
+    : source.format === 'hdf5' ? ['hdf5'] : ['zarr-v2', 'zarr-v3']
+  if (!expectedStorage.includes(value.storage) || new Set(value.variables.map(v => v.name)).size !== value.variables.length) {
+    throw new IndexError('INVALID_PRODUCER_RESULT')
+  }
+  const bounds = value.variables.flatMap((v) => {
+    const x = v.axes.X?.extent, y = v.axes.Y?.extent
+    return v.crs && Array.isArray(x) && Array.isArray(y) ? [{ crs: v.crs, box: [x[0], y[0], x[1], y[1]] }] : []
+  })
+  const first = bounds[0]
+  const extent = first && bounds.every(item => item.crs === first.crs && item.box.every((n, i) => n === first.box[i]))
+    ? first.box : null
+  return {
+    path: source.path, sourceHash: null, discoveryVersion: source.version, scientific: value, format: source.format,
+    layers: [], extent: { value: extent, scope: extent ? 'reported' : 'unknown' }, raster: null,
+    missing: [...(!extent ? ['extent'] : []), ...(!value.variables.some(v => v.crs) ? ['crs'] : [])],
+    producer: { plugin: 'gis-metadata-index', version: null, backendVersion: null, method: 'refreshScientific',
+      acquisition: 'direct-host-service', sessionId, callId: null, qc: null },
+    validation: null, scienceStatus: 'UNVERIFIED',
+  }
+}
+
 /** @param previous - Hidden prior observations, usable only for identical bytes.
  * @param next - Newly checked producer observation. @returns At most nine deduplicated observations and eight layers. */
 export function combine(previous: Metadata | undefined, next: Projection): Metadata {
+  if (next.scientific) {
+    const { producer: _producer, validation: _validation, ...facts } = next
+    return { ...facts, projections: [next] }
+  }
   const key = (p: Projection) => JSON.stringify([p.producer.method,
     p.producer.method === 'preview' ? null : p.layers.map(l => l.name)])
   const retained = previous?.sourceHash === next.sourceHash ? previous.projections.filter(p => key(p) !== key(next)) : []

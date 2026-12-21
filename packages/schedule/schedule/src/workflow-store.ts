@@ -10,7 +10,7 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
   compareWorkflowKeys, compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
   type WorkflowHardFault, type CompiledGisWorkflowV2, type GisWorkflowV2, type WorkflowApprovalDigests,
-  type WorkflowExtensionConfig,
+  resolveWorkflowContent, type WorkflowContentOptions, type WorkflowExtensionConfig,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { decodeRow, openWorkflowDb, rows } from './workflow-db.ts'
 import { importFrozenWorkflowV1ToV2, safeRevision, type FrozenImportOptions } from './workflow-plan.ts'
@@ -18,11 +18,11 @@ import {
   persistReceipt, readReceipt, receiptDefinition, receiptHash, WorkflowReceiptError,
   type ReceiptClaim, type WorkflowReceiptBundle, type WorkflowStepReceipt,
 } from './workflow-receipts.ts'
-import { batchSample, keyedBatchScopes } from './workflow-runner-batch.ts'
+import { batchPaths, batchSample, keyedBatchScopes } from './workflow-runner-batch.ts'
 import { WorkflowRunError } from './workflow-run-error.ts'
 import { buildWorkflowBatchSummary, type WorkflowBatchSummary } from './workflow-batch-summary.ts'
 import { isWorkflowBusinessError } from './workflow-batch-errors.ts'
-import { commitFile, fileDigest, fileIdentity } from './workflow-publication.ts'
+import { preparePublication, measurePublication, reserveCopy } from './workflow-publication.ts'
 
 import type { WorkflowFence } from './workflow-remote-types.ts'
 
@@ -52,6 +52,16 @@ function digests(d: WorkflowApprovalDigests) {
   return [d.graphDigest, d.paramsDigest, d.assetSnapshotDigest, d.budgetDigest]
 }
 
+// File-backed compilation must finish before BEGIN IMMEDIATE. Report refusals only after checking the fence.
+function preflight<T>(check: () => T): () => T {
+  try {
+    const value = check()
+    return () => value
+  } catch (error) {
+    return () => { throw error }
+  }
+}
+
 /** A single consistent read of the current revision, including per-sample facts. */
 export interface WorkflowSnapshot {
   run: Omit<Run, 'runId' | 'workflow'> & { runId: WorkflowRunId; workflow: GisWorkflowV2 }
@@ -73,6 +83,8 @@ const runListRow = rows.run.pick({
 /** Private local file shared by cooperating Hosts. Close after all outstanding dispatches settle. */
 export class GisWorkflowStore {
   protected readonly db: DatabaseSync
+  // Only an immutable, locally measured draft can supply path identities to a new write.
+  private readonly prepared = new WeakSet<object>()
 
   /** @param path - Private database file in an existing Host-owned directory.
    * @param extensions - Trusted store and signing key settings shared with the executor.
@@ -114,21 +126,32 @@ export class GisWorkflowStore {
     })
   }
 
-  private checkedPlan(run: Run): CompiledGisWorkflowV2 {
-    const compiled = compileGisWorkflowV2(run.workflow, { extensions: this.extensions, requireFrozenExtensions: true })
+  private planBeforeWrite(runId: WorkflowRunId) {
+    const observed = this.readRun(runId)
+    const plan = preflight(() => compileGisWorkflowV2(observed.workflow,
+      { extensions: this.extensions, requireFrozenExtensions: true }))
+    return (current: Run) => {
+      if (!isDeepStrictEqual(current.workflow, observed.workflow)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      const compiled = plan()
+      this.checkDigests(current, compiled)
+      return compiled
+    }
+  }
+
+  private checkDigests(run: Run, compiled: CompiledGisWorkflowV2) {
     if (!matches(run, compiled.approvalDigests) || compiled.workflow.revision !== run.revision ||
       compiled.workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
-    return compiled
   }
 
   protected approved<T>(runId: WorkflowRunId, fence: WorkflowFence, change: (run: Run, compiled: CompiledGisWorkflowV2) => T): T {
+    const plan = this.planBeforeWrite(runId)
     const result = this.write(runId, fence, (run) => {
       if (run.state === 'cancelled') throw new WorkflowRunError('INVALID_STATE')
       if (run.error?.kind === 'hard_fault') throw new WorkflowRunError('INVALID_STATE')
       if (!run.approvalId) return { refusal: 'APPROVAL_REQUIRED' as const }
       let compiled: CompiledGisWorkflowV2
       try {
-        compiled = this.checkedPlan(run)
+        compiled = plan(run)
       } catch (error) {
         if (!(error instanceof WorkflowValidationError) && !(error instanceof WorkflowRunError)) throw error
         const refusal = error.code === 'UNDECLARED_WORKFLOW_CONTRACT' ? error.code : 'APPROVAL_DIGEST_MISMATCH'
@@ -264,7 +287,8 @@ export class GisWorkflowStore {
       if (sessionId !== undefined && run.sessionId !== sessionId) throw new WorkflowRunError('RUN_NOT_FOUND')
       if (run.state !== 'completed') throw new WorkflowReceiptError()
       try {
-        const compiled = this.checkedPlan(run)
+        const compiled = compileGisWorkflowV2(run.workflow, { historicalEvidence: true })
+        this.checkDigests(run, compiled)
         const receipts = this.completedReceipts(runId, compiled)
         if (!receipts?.length) throw new WorkflowReceiptError()
         const { workflowId, revision, graphDigest, state } = run
@@ -340,6 +364,7 @@ export class GisWorkflowStore {
     const skipped = this.coveredSamples(runId, compiled)
     if (!skipped) return
     const { workflow: { revision }, approvalDigests: { graphDigest }, nodePlans } = compiled
+    const scopes = keyedBatchScopes(compiled)
     const byStep = new Map(nodePlans.map(plan => [plan.node.nodeId, plan]))
     const checkpoints = this.db.prepare(`WITH current AS (
       SELECT node_id, '' AS item_key, receipt_digest, outputs_json, verified_facts_json FROM workflow_nodes n
@@ -368,6 +393,8 @@ export class GisWorkflowStore {
         if (error instanceof SyntaxError) throw new WorkflowReceiptError(error)
         throw error
       }
+      const tables = scopes.get(step.stepId)
+      if (tables && step.metadata.batchInputDigest !== batchSample(tables, step.itemKey).inputDigest) throw new WorkflowReceiptError()
       const upstreamIds = new Set(plan.incoming.map(edge => edge.fromNodeId))
       const { collectedFrom, batchSource, skippedBatchItems } = step.metadata
       const collection = collectedFrom ?? (skippedBatchItems?.length ? [...upstreamIds][0] : undefined)
@@ -437,14 +464,65 @@ export class GisWorkflowStore {
     }
   }
 
+  /** Compile untrusted edits without treating previously saved content as current discovery.
+   * @param input - Authored or edited workflow.
+   * @returns Metadata-only preview without approval evidence for workspace paths.
+   */
+  compileDraft(input: unknown): CompiledGisWorkflowV2 {
+    const parsed = gisWorkflowV2Schema.safeParse(input)
+    if (!parsed.success) {
+      throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path: parsed.error.issues[0]?.path.join('.') ?? '' })
+    }
+    for (const node of parsed.data.nodes) {
+      const batch = node.params.batch
+      if (node.kind === 'input' && batch && typeof batch === 'object' && !Array.isArray(batch)) delete batch.content
+    }
+    return compileGisWorkflowV2(parsed.data, { extensions: this.extensions })
+  }
+
+  /** Measure path slots before review. Caller-supplied content is discarded, including on revision.
+   * @param input - Draft workflow or an edited copy of a stored workflow.
+   * @param options - Authorized Session root and Host limits.
+   * @returns Frozen plan. Pass its workflow once to createRun or updateWorkflowRevision on this store.
+   */
+  async prepareWorkflow(input: unknown, options: WorkflowContentOptions): Promise<CompiledGisWorkflowV2> {
+    const draft = this.compileDraft(input)
+    const paths = new Map(draft.nodePlans.flatMap(({ node, batch }) => batch ? [[node.nodeId, batchPaths(batch)]] : []))
+    const timeoutMs = Math.min(options.timeoutMs ?? 60_000, Math.ceil(draft.workflow.budget.maxWallClockSec * 1000))
+    const measured = await resolveWorkflowContent([...paths.values()].flat(), { ...options, timeoutMs })
+    options.signal?.throwIfAborted()
+    const workflow = structuredClone(draft.workflow)
+    for (const node of workflow.nodes) {
+      const names = paths.get(node.nodeId)
+      const batch = node.params.batch
+      if (!names?.length || !batch || typeof batch !== 'object' || Array.isArray(batch)) continue
+      batch.content = names.map((path) => {
+        const file = measured.get(path)
+        if (!file) throw new WorkflowRunError('INVALID_BINDINGS')
+        return { path, kind: file.kind, sizeBytes: file.sizeBytes, sha256: file.sha256 }
+      })
+    }
+    const plan = compileGisWorkflowV2(workflow, { extensions: this.extensions, requireFrozenExtensions: true })
+    this.prepared.add(plan.workflow)
+    return plan
+  }
+
+  private requirePrepared(input: unknown, compiled: CompiledGisWorkflowV2) {
+    if (compiled.nodePlans.some(({ batch }) => batch && batchPaths(batch).length) &&
+      (!input || typeof input !== 'object' || !this.prepared.delete(input))) {
+      throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+    }
+  }
+
   /**
    * Persist a compiled workflow and its pending nodes in one transaction.
-   * @param input - Decoded gis-workflow.v2.json.
+   * @param input - Decoded gis-workflow.v2.json. Path tables require the workflow returned by prepareWorkflow.
    * @param sessionId - Owning Session when created for a tool or Remote caller.
    * @returns Fresh run ID at the approval gate, with generation zero.
    */
   createRun(input: unknown, sessionId?: SessionId): WorkflowRunId {
     const compiled = compileGisWorkflowV2(input, { extensions: this.extensions })
+    this.requirePrepared(input, compiled)
     const { workflow, approvalDigests, nodePlans } = compiled
     const runId = brandString<WorkflowRunId>(randomUUID())
     const now = Date.now()
@@ -479,8 +557,12 @@ export class GisWorkflowStore {
    */
   approveRun(runId: WorkflowRunId, approval: WorkflowApproval): string {
     const expectedLeaseGeneration = approval.expectedLeaseGeneration ?? this.readRun(runId).leaseGeneration
+    const plan = this.planBeforeWrite(runId)
     return this.write(runId, { ...approval, expectedLeaseGeneration }, (run) => {
-      const { approvalDigests } = this.checkedPlan(run)
+      const { approvalDigests, nodePlans } = plan(run)
+      if (nodePlans.some(({ batch }) => batch && !batch.content && batchPaths(batch).length)) {
+        throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      }
       if (!matches(approval, approvalDigests)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       if (run.state !== 'awaiting_approval' || !approval.approvedBy.trim()) throw new WorkflowRunError('INVALID_STATE')
       const id = randomUUID()
@@ -513,6 +595,7 @@ export class GisWorkflowStore {
    * @returns Updated counters for subsequent writes.
    */
   acquireLease(runId: WorkflowRunId, ownerId: string, fence: WorkflowFence, options?: { requireIdle: boolean }): WorkflowFence {
+    const plan = this.planBeforeWrite(runId)
     const next = this.write(runId, fence, (run) => {
       if (!ownerId.trim() || run.state === 'cancelled' || run.error?.kind === 'hard_fault') throw new WorkflowRunError('INVALID_STATE')
       const active = this.db.prepare("SELECT node_id FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)
@@ -520,7 +603,7 @@ export class GisWorkflowStore {
         throw new WorkflowRunError('INVALID_STATE')
       }
       if (active && !run.publicationIntent) {
-        this.settleInterrupted(runId, this.checkedPlan(run))
+        this.settleInterrupted(runId, plan(run))
       }
       this.db.prepare(`UPDATE workflow_runs SET owner_id=?,lease_generation=lease_generation+1,
         state=CASE WHEN state='running' THEN 'paused' ELSE state END WHERE run_id=?`).run(ownerId, runId)
@@ -564,7 +647,7 @@ export class GisWorkflowStore {
    * Monitor revisions check stored approval before validating the proposal. A mismatch commits a hard fault.
    * A manual revision can replace a legacy plan that no longer compiles but must obtain fresh approval.
    * @param runId - Workflow to revise.
-   * @param nextWorkflowV2 - Replacement intent. The store assigns the successor revision.
+   * @param nextWorkflowV2 - Replacement intent. Use prepareWorkflow for path tables. The store assigns the next revision.
    * @param options - Both counters and explicit opt-in to bounded approval reuse.
    * @returns Counters for the new revision.
    */
@@ -574,7 +657,22 @@ export class GisWorkflowStore {
       requireInactive?: boolean
       monitor?: { rationale: string; maxProposals: number }
     }): WorkflowFence {
+    const observed = this.readRun(runId)
+    const previous = gisWorkflowV2Schema.parse(observed.workflow)
+    const priorPlan = options.monitor || options.preserveApprovalIfSafe
+      ? preflight(() => compileGisWorkflowV2(previous, { extensions: this.extensions, requireFrozenExtensions: true })) : undefined
+    const successor = preflight(() => {
+      const draft = gisWorkflowV2Schema.safeParse(nextWorkflowV2)
+      if (!draft.success) {
+        const path = ['workflow', ...(draft.error.issues[0]?.path ?? [])].join('.')
+        throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path })
+      }
+      return compileGisWorkflowV2({ ...draft.data, revision: observed.revision + 1 }, { extensions: this.extensions })
+    })
     const result = this.write(runId, options, (run) => {
+      if (observed.revision !== run.revision || !isDeepStrictEqual(observed.workflow, run.workflow)) {
+        throw new WorkflowRunError('STALE_REVISION_OR_LEASE')
+      }
       if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
       if (run.state === 'cancelled' || (options.monitor && run.error?.kind === 'hard_fault')) {
         throw new WorkflowRunError('INVALID_STATE')
@@ -586,11 +684,10 @@ export class GisWorkflowStore {
       if (options.monitor && this.db.prepare("SELECT 1 FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)) {
         throw new WorkflowRunError('INVALID_STATE')
       }
-      const previous = gisWorkflowV2Schema.parse(run.workflow)
       let prior: CompiledGisWorkflowV2 | undefined
-      if (options.monitor || options.preserveApprovalIfSafe) {
+      if (priorPlan) {
         try {
-          prior = compileGisWorkflowV2(previous, { extensions: this.extensions, requireFrozenExtensions: true })
+          prior = priorPlan()
         } catch (error) {
           if (!(error instanceof WorkflowValidationError)) throw error
           if (options.monitor) {
@@ -613,13 +710,9 @@ export class GisWorkflowStore {
           throw new WorkflowRunError('MONITOR_BUDGET_EXHAUSTED')
         }
       }
-      const draft = gisWorkflowV2Schema.safeParse(nextWorkflowV2)
-      if (!draft.success) {
-        const path = ['workflow', ...(draft.error.issues[0]?.path ?? [])].join('.')
-        throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path })
-      }
-      const revision = run.revision + 1
-      const next = compileGisWorkflowV2({ ...draft.data, revision }, { extensions: this.extensions })
+      const next = successor()
+      const revision = next.workflow.revision
+      this.requirePrepared(nextWorkflowV2, next)
       const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
       const keep = Boolean(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' &&
         run.approvalId && matches(run, prior.approvalDigests)
@@ -650,8 +743,7 @@ export class GisWorkflowStore {
           SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id AND s.state<>'completed'
         )`).all(runId)
       const fingerprints = Object.fromEntries(completed.map(row => [String(row.node_id), String(row.node_fingerprint)]))
-      const changes = computeDirtyNodes(prior ?? previous, next, fingerprints,
-        { extensions: this.extensions, requireFrozenExtensions: true })
+      const changes = computeDirtyNodes(prior ?? previous, next, fingerprints, { historicalEvidence: true })
       this.db.prepare(`UPDATE workflow_runs SET revision=?,workflow_json=?,graph_digest=?,params_digest=?,asset_snapshot_digest=?,
         budget_digest=?,approval_id=?,approved_by=?,approved_at=?,state=?,error_json=? WHERE run_id=?`)
         .run(revision, JSON.stringify(next.workflow), ...digests(next.approvalDigests), keep ? run.approvalId : null,
@@ -733,9 +825,10 @@ export class GisWorkflowStore {
     sandboxSiblings?: readonly SandboxPublication[]
   }): string {
     const { nodeId, stagedPath, targetPath, sampleId } = request
+    const staged = [request, ...(request.sandboxSiblings ?? [])].map(file => measurePublication(file.stagedPath))
     return this.approved(runId, request, (run) => {
       if (run.publicationIntent) throw new WorkflowRunError('PUBLICATION_PENDING')
-      const sha256 = fileDigest(stagedPath)
+      const sha256 = staged[0]?.()?.sha256
       if (!sha256 || (request.sha256 !== undefined && request.sha256 !== sha256) || !isAbsolute(targetPath) || stagedPath === targetPath) {
         throw new WorkflowRunError('PUBLICATION_CONFLICT')
       }
@@ -747,8 +840,8 @@ export class GisWorkflowStore {
         WHERE run_id=? AND node_id=? AND sample_id=?`).get(runId, nodeId, sampleId)) throw new WorkflowRunError('INVALID_STATE')
       const artifactId = randomUUID()
       const { revision, leaseGeneration } = run
-      const sandboxSiblings = request.sandboxSiblings?.map((file) => {
-        if (!isAbsolute(file.targetPath) || file.stagedPath === file.targetPath || fileDigest(file.stagedPath) !== file.sha256) {
+      const sandboxSiblings = request.sandboxSiblings?.map((file, index) => {
+        if (!isAbsolute(file.targetPath) || file.stagedPath === file.targetPath || staged[index + 1]?.()?.sha256 !== file.sha256) {
           throw new WorkflowRunError('PUBLICATION_CONFLICT')
         }
         return { ...file, artifactId: randomUUID() }
@@ -793,7 +886,30 @@ export class GisWorkflowStore {
     if (this.settlePublication(runId, fence, artifactId, claim) !== 'published') throw new WorkflowRunError('PUBLICATION_CONFLICT')
   }
 
+  private checkPublication(runId: WorkflowRunId, run: Run, intent: NonNullable<Run['publicationIntent']>, expectedId?: string) {
+    const { nodeId, revision, leaseGeneration, sandboxSiblings } = intent
+    const files = [intent, ...(sandboxSiblings ?? [])]
+    const pending = this.db.prepare(`SELECT 1 FROM workflow_artifacts WHERE run_id=? AND artifact_id=? AND node_id=?
+      AND staged_path=? AND target_path=? AND sha256=? AND revision=? AND lease_generation=?
+      AND publication_state='intent_recorded'`)
+    if (run.revision !== revision || run.leaseGeneration < leaseGeneration ||
+      (expectedId !== undefined && run.leaseGeneration !== leaseGeneration) ||
+      files.some(file => !pending.get(runId, file.artifactId, nodeId, file.stagedPath, file.targetPath, file.sha256,
+        revision, leaseGeneration))) {
+      throw new WorkflowRunError('PUBLICATION_CONFLICT')
+    }
+  }
+
   private settlePublication(runId: WorkflowRunId, fence: WorkflowFence, expectedId?: string, claim?: ReceiptClaim) {
+    const observed = this.readRun(runId).publicationIntent
+    const pending = observed && (expectedId === undefined || expectedId === observed.artifactId) ? observed : null
+    const temporary = pending && this.approved(runId, fence, (run) => {
+      if (!isDeepStrictEqual(run.publicationIntent, pending)) throw new WorkflowRunError('PUBLICATION_CONFLICT')
+      this.checkPublication(runId, run, pending, expectedId)
+      return pending.sandboxSiblings ? undefined : reserveCopy(pending)
+    })
+    const targets = pending?.sandboxSiblings && [pending, ...pending.sandboxSiblings].map(file => measurePublication(file.targetPath))
+    const publish = pending && temporary ? preparePublication(pending, temporary) : undefined
     return this.approved(runId, fence, (run, compiled) => {
       const intent = run.publicationIntent
       if (expectedId !== undefined && intent?.artifactId !== expectedId) {
@@ -803,25 +919,19 @@ export class GisWorkflowStore {
         throw new WorkflowRunError('PUBLICATION_CONFLICT')
       }
       if (!intent) return null
+      if (!isDeepStrictEqual(intent, observed)) throw new WorkflowRunError('PUBLICATION_CONFLICT')
+      this.checkPublication(runId, run, intent, expectedId)
       const { nodeId, revision, leaseGeneration, sandboxSiblings } = intent
       const files = [intent, ...(sandboxSiblings ?? [])]
-      const pending = this.db.prepare(`SELECT 1 FROM workflow_artifacts WHERE run_id=? AND artifact_id=? AND node_id=?
-        AND staged_path=? AND target_path=? AND sha256=? AND revision=? AND lease_generation=?
-        AND publication_state='intent_recorded'`)
-      if (run.revision !== revision || run.leaseGeneration < leaseGeneration ||
-        (expectedId !== undefined && run.leaseGeneration !== leaseGeneration) ||
-        files.some(file => !pending.get(runId, file.artifactId, nodeId, file.stagedPath, file.targetPath, file.sha256,
-          revision, leaseGeneration))) {
-        throw new WorkflowRunError('PUBLICATION_CONFLICT')
-      }
       // The sandbox alone owns its exclusive rename and cleanup. Recovery never copies a partial directory.
       const confirmed: WorkflowStepReceipt['outputArtifacts'] = []
-      const state = sandboxSiblings === undefined ? commitFile(intent) : files.every((file) => {
-        const identity = fileIdentity(file.targetPath)
+      const state = sandboxSiblings === undefined ? publish?.() : files.every((file, index) => {
+        const identity = targets?.[index]?.()
         if (!identity || identity.sha256 !== file.sha256) return false
         confirmed.push({ path: file.artifactPath ?? file.targetPath, ...identity, publicationState: 'published' })
         return true
       }) ? 'published' : 'rolled_back'
+      if (!state) throw new WorkflowRunError('PUBLICATION_CONFLICT')
       const update = this.db.prepare('UPDATE workflow_artifacts SET publication_state=?,updated_at=? WHERE artifact_id=?')
       for (const file of files) update.run(state, Date.now(), file.artifactId)
       // A recovered rename alone cannot establish which invocation produced a verified result.

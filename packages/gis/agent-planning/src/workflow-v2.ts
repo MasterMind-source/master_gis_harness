@@ -1,8 +1,8 @@
 /** Compile GIS workflow intent and compare canonical node identities across revisions. */
-import { compileWorkflowBatch, type CompiledWorkflowBatch, type BatchOutputOwners } from './workflow-batch.ts'
+import { compileWorkflowBatch, workflowBatchSlot, type CompiledWorkflowBatch, type BatchOutputOwners } from './workflow-batch.ts'
 import { canonicalHash, compare } from './canonical.ts'
 import {
-  lookupWorkflowToolContract, workflowExtensionTool, workflowToolContractSchema, type WorkflowToolContract,
+  lookupWorkflowToolContract, workflowExtensionIdField, workflowExtensionTool, workflowToolContractSchema, type WorkflowToolContract,
 } from './workflow-contracts.ts'
 import { gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { failWorkflow, resolveWorkflowPorts, type WorkflowPortValue } from './workflow-ports.ts'
@@ -15,10 +15,13 @@ import { freezeWorkflowExtension } from './workflow-extension.ts'
 import type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export {
-  gisWorkflowV2Schema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
+  gisWorkflowV2Schema, workflowExtensionBindingSchema, WorkflowValidationError, type GisWorkflowV2, type WorkflowBudget,
   type WorkflowDiagnostic, type WorkflowEdgeV2, type WorkflowNodeV2, type WorkflowExtensionBinding,
 } from './workflow-schema.ts'
-export { compareWorkflowKeys } from './workflow-batch.ts'
+export {
+  resolveWorkflowContent, type WorkflowContent, type WorkflowContentOptions, type WorkflowExpectedInput,
+} from './workflow-content.ts'
+export { compareWorkflowKeys, workflowBatchSlot } from './workflow-batch.ts'
 export type { WorkflowBatchManifest, CompiledWorkflowBatch, CompiledWorkflowSample } from './workflow-batch.ts'
 export type { WorkflowExtensionConfig } from './workflow-extension-store.ts'
 export type { WorkflowPortValue } from './workflow-ports.ts'
@@ -32,6 +35,8 @@ export interface WorkflowCompilerOptions {
   extensions?: WorkflowExtensionConfig | undefined
   /** Require persisted snapshots and exact native arguments for every extension node. */
   requireFrozenExtensions?: boolean
+  /** Reconstruct historical receipts from persisted bindings without consulting the live extension store. */
+  historicalEvidence?: boolean
 }
 
 /** A topologically ordered node with its validated bindings and reuse identity. */
@@ -122,7 +127,9 @@ function resolveContract({ node, incoming, outgoing }: GraphNode, options: Workf
   if (node.kind !== 'tool') return
   const reviewed = lookupWorkflowToolContract(node.toolName, node.params)
   // Keep the persisted approval identity for existing literal-only extension calls.
-  if (reviewed && workflowExtensionTool(node.toolName) && !incoming.size && outgoing.every(edge => edge.fromPort === 'result')) {
+  const extension = workflowExtensionTool(node.toolName, node.params)
+  if (reviewed && (extension?.kind === 'operator' || extension?.kind === 'codec') &&
+    !incoming.size && outgoing.every(edge => edge.fromPort === 'result')) {
     return { ...reviewed, contractVersion: '0.1.0', inputs: [], outputs: reviewed.outputs.filter(port => port.name === 'result') }
   }
   if (!reviewed && node.toolName === 'gis_ext_qgis_processing.run') {
@@ -158,7 +165,17 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
   for (const graph of orderGraph(workflow)) {
     const { node, incoming, outgoing } = graph
     if (node.kind === 'tool') {
-      freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true, incoming.has('input_path'))
+      if (options.historicalEvidence) {
+        const kind = workflowExtensionTool(node.toolName, node.params)?.kind
+        const binding = node.extensionBinding
+        if (kind !== binding?.kind || binding && (node.params.snapshot_id !== binding.snapshot_id ||
+          node.params.expected_manifest_sha256 !== binding.manifest_sha256 ||
+          node.params[workflowExtensionIdField(binding.kind)] !== binding.extension_id)) {
+          failWorkflow(node, 'EXTENSION_MANIFEST_MISMATCH', { path: 'extensionBinding' })
+        }
+      } else {
+        freezeWorkflowExtension(node, options.extensions, options.requireFrozenExtensions === true, incoming.has('input_path'))
+      }
       if (node.extensionBinding?.kind === 'operator' && incoming.has('input') &&
         (incoming.has('inputs') || Object.hasOwn(node.params, 'inputs'))) {
         failWorkflow(node, 'DUPLICATE_INPUT_BINDING', { port: 'inputs' })
@@ -206,6 +223,16 @@ export function compileGisWorkflowV2(input: unknown, options: WorkflowCompilerOp
       const value = plans.get(edge.fromNodeId)?.outputs[edge.fromPort]
       return value && collect ? { ...value, dataType: value.dataType + '[]' } : value
     })
+    if (contract && !options.historicalEvidence) {
+      for (const port of contract.inputs) {
+        const edge = incoming.get(port.name)
+        const fan = edge && plans.get(edge.fromNodeId)
+        if (fan?.node.kind !== 'fan_out') continue
+        const collection = fan.incoming[0]
+        const batch = collection && plans.get(collection.fromNodeId)?.batch
+        if (batch) workflowBatchSlot(node, port, batch.slots)
+      }
+    }
     const batch = compileWorkflowBatch(node, workflow.budget.maxFanOutItems, targets)
     const bindings = [...incoming.values()]
     const upstream = bindings.map((edge) => {

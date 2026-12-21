@@ -64,19 +64,21 @@ def main():
             run(['node', tsc, '-p', 'tsconfig.isolated.json', '--noEmit'])
             manifest = json.loads((package/'package.json').read_text())
             report['resolvedPeers'] = {}
-            for section in ['peerDependencies', 'devDependencies']:
+            for section in ['dependencies', 'peerDependencies', 'devDependencies']:
                 for name, version in manifest.get(section, {}).items():
                     if version.startswith('workspace:'):
                         resolved = json.loads((packages[name]/'package.json').read_text())['version']
                         manifest[section][name] = resolved
-                        report['resolvedPeers'][name] = resolved
+                        if section != 'dependencies':
+                            report['resolvedPeers'][name] = resolved
             (package/'package.json').write_text(json.dumps(manifest, indent=2)+'\n')
             run(['npm', 'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', out])
             zod_pack = json.loads(run(['npm', 'pack', zod, '--offline', '--ignore-scripts', '--json', '--pack-destination', root]))[0]['filename']
             archive = out/f"deepseek-ai-dsh-gis-metadata-index-{manifest['version']}.tgz"
             installed = root/'installed'
             installed.mkdir(); (installed/'package.json').write_text('{"private":true,"type":"module"}\n')
-            run(['npm', 'install', '--offline', '--ignore-scripts', '--legacy-peer-deps', '--omit=dev', '--no-audit', '--no-fund', archive, root/zod_pack], installed)
+            run(['npm', 'install', '--offline', '--ignore-scripts', '--legacy-peer-deps', '--omit=dev', '--no-audit', '--no-fund',
+                 '--install-links=false', archive, root/zod_pack, packages['@deepseek-ai/dsh-gis-sandbox-runner']], installed)
             for name, location in packages.items():
                 link = installed/'node_modules'/name
                 link.parent.mkdir(parents=True, exist_ok=True)
@@ -97,11 +99,13 @@ def main():
             for entry, dest in [('data-preview/src/index.ts', 'data-preview.js'), ('schema-clean/src/index.ts', 'schema-clean.js')]:
                 run([esbuild, candidate/'packages/gis'/entry, '--bundle', '--platform=node', '--format=esm', '--target=es2022', '--packages=external', '--tsconfig='+str(package/'tsconfig.isolated.json'), '--outfile='+str(helpers/dest)], package)
             shutil.copy2(candidate/'packages/gis/schema-clean/src/backend.py', helpers/'backend.py')
+            shutil.copytree(candidate/'packages/gis/data-preview/workers', root/'workers')
             env['METADATA_HELPERS'] = str(helpers)
+            env['GIS_RESOURCE_BROKER_DB'] = str(root/'resource-broker.sqlite')
             report['producerSourceHashes'] = {str(p.relative_to(candidate)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [candidate/'packages/gis/data-preview/src/index.ts', candidate/'packages/gis/data-preview/src/preview.ts', candidate/'packages/gis/schema-clean/src/index.ts', candidate/'packages/gis/schema-clean/src/backend.py']}
             run(['node', '--test', '--test-concurrency=1', 'tests/native.test.mjs'], executable)
             report['artifact'] = {'path': str(archive), 'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}
-            report['installation'] = 'npm offline tarball install with local zod tarball; explicit read-only native peer links'
+            report['installation'] = 'npm offline tarball install with local zod tarball; local sandbox runner and native peer links'
         report['instanceRemoved'] = True
         report['ABC'] = {'A': 'verified real public raster/vector native producer ingestion and query', 'B': 'verified standalone metadata index implementation and deterministic negative cases; not independent scientific certification', 'C': 'verified offline tarball installation and native Cordis ToolRuntime invocation/disposal'}
         report['unverified'] = ['Windows/macOS', 'PluginManager/Registry integration', 'persistent index recovery', 'global raster statistics/scientific truth', 'feature pagination and large-layer inspection', 'public fixture redistribution license review']

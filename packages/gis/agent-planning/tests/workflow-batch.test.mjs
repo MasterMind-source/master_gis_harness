@@ -1,7 +1,19 @@
 /** Collection preflight through the public V2 compiler. */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { compileGisWorkflowV2, WorkflowValidationError } from '../src/index.ts'
+import { WorkspaceDirectoryReader } from '../../data-workspace/src/directory-reader.ts'
+import { discoverScientificSource } from '../../metadata-index/src/source.ts'
+import { compileGisWorkflowV2, resolveWorkflowContent, WorkflowValidationError } from '../src/index.ts'
+
+function workspace(t) {
+  const root = mkdtempSync(join(tmpdir(), 'workflow-content-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  return root
+}
 
 function manifest() {
   const keys = { product: 'string', year: 'year', region: 'string' }
@@ -242,4 +254,88 @@ test('slot type and column selection bind the digest even when their current val
   assert.notEqual(compile(batch)[0].inputDigest, changed.inputDigest)
   tiles.columns.year = 'integer'
   refuses(batch, 'TYPE_MISMATCH', { path: 'year', source: 'tiles' })
+})
+
+test('approval streams every file byte and folds nested Zarr members in canonical relative path order', async t => {
+  const workspaceRoot = workspace(t)
+  const data = Buffer.alloc(150_003, 17)
+  data[data.length - 1] = 23
+  writeFileSync(join(workspaceRoot, 'input.nc'), data)
+  const root = join(workspaceRoot, 'cube.zarr')
+  mkdirSync(join(root, 'x'), { recursive: true })
+  writeFileSync(join(root, 'x', '0'), data)
+  writeFileSync(join(root, '.zgroup'), '{}')
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+  const paths = ['input.nc', 'cube.zarr', 'input.nc']
+  const exact = 2 * data.length + 2
+  const reader = new WorkspaceDirectoryReader()
+  const discovery = new Map()
+  for (const path of new Set(paths)) {
+    discovery.set(path, await discoverScientificSource(workspaceRoot, 'session', path, {
+      maxDepth: 8, maxMembers: 10, maxStoredBytes: exact, readDirectory: reader.read.bind(reader),
+    }, 5000, new AbortController().signal, async () => true))
+  }
+  const files = await resolveWorkflowContent(paths, { workspaceRoot, maxBytes: exact, discovery })
+  assert.equal(files.size, 2)
+  assert.equal(files.get('input.nc').sha256, sha(data))
+  const cube = files.get('cube.zarr')
+  assert.equal(cube.sizeBytes, data.length + 2)
+  assert.equal(cube.sha256, sha(JSON.stringify([['.zgroup', 2, sha('{}')], ['x/0', data.length, sha(data)]])))
+  assert.deepEqual(cube.members['x/0'], { sizeBytes: data.length, sha256: sha(data) })
+  await assert.rejects(resolveWorkflowContent(paths, { workspaceRoot, maxBytes: exact - 1 }), { code: 'BUDGET_EXCEEDED' })
+  await assert.rejects(resolveWorkflowContent(paths, { workspaceRoot, authorize: async path => !path.endsWith('/0') }),
+    { code: 'INVALID_BATCH_FIELD' })
+  writeFileSync(join(root, 'x', '1'), 'x')
+  await assert.rejects(resolveWorkflowContent(paths, { workspaceRoot, discovery }), { code: 'INVALID_BATCH_FIELD' })
+  assert.notEqual((await resolveWorkflowContent(paths, { workspaceRoot })).get('cube.zarr').sha256, cube.sha256)
+  symlinkSync('../input.nc', join(root, 'link'))
+  await assert.rejects(resolveWorkflowContent(paths, { workspaceRoot }), { code: 'INVALID_BATCH_FIELD' })
+})
+
+test('large reads require a separate grant, respect cancellation in flight and remain bounded by time', async t => {
+  const workspaceRoot = workspace(t)
+  const path = join(workspaceRoot, 'large.nc')
+  const maxBytes = 512 * 2 ** 20 + 1
+  writeFileSync(path, '')
+  truncateSync(path, maxBytes)
+  const read = options => resolveWorkflowContent(['large.nc'], { workspaceRoot, ...options })
+  await assert.rejects(read({}), { code: 'BUDGET_EXCEEDED' })
+  await assert.rejects(read({ maxBytes }), { code: 'BUDGET_EXCEEDED' })
+  const grant = { maxBytes, allowLargeFiles: true }
+  await assert.rejects(read({ ...grant, timeoutMs: 1 }), { code: 'BUDGET_EXCEEDED' })
+  const controller = new AbortController()
+  const pending = read({ ...grant, signal: controller.signal })
+  setTimeout(() => controller.abort(), 10)
+  await assert.rejects(pending, { name: 'AbortError' })
+  const content = await read(grant)
+  assert.equal(content.get('large.nc').sizeBytes, maxBytes)
+})
+
+test('fan-out validates named and single-slot bindings against the destination input type', () => {
+  for (const [toolName, dataType, port, type] of [
+    ['raster.inspect', 'raster', 'input', 'path'],
+    ['workspace.reference', 'workspace-file', 'path', 'path'],
+    ['spatial.pattern.analyze', 'polygon-dataset-id', 'input_ref', 'resource'],
+  ]) {
+    for (const slot of [port, 'only']) {
+      const table = { columns: { id: 'string', file: type }, inputs: { [slot]: 'file' }, rows: [{ id: 'a', file: 'data.tif' }] }
+      const spec = workflow({ keyFields: ['id'], sources: { tiles: table } })
+      spec.nodes[0].params.dataType = dataType + '[]'
+      if (dataType === 'raster') Object.assign(spec.nodes[0], { declaredCrs: 'EPSG:26918', declaredUnit: 'meter' })
+      spec.nodes[1].params.dataType = dataType
+      spec.nodes.push({ kind: 'tool', nodeId: 'consumer', toolName, params: {} })
+      spec.edges.push({ edgeId: 'sample', fromNodeId: 'each', fromPort: 'output', toNodeId: 'consumer', toPort: port })
+      assert.doesNotThrow(() => compileGisWorkflowV2(spec))
+      table.columns.file = type === 'path' ? 'resource' : 'path'
+      assert.throws(() => compileGisWorkflowV2(spec), {
+        code: 'TYPE_MISMATCH', diagnostic: { code: 'TYPE_MISMATCH', nodeId: 'consumer', toolName, port, source: 'tiles', path: 'file' },
+      })
+    }
+  }
+})
+
+test('batch approval refuses a Shapefile without companion digests', async t => {
+  const root = workspace(t)
+  for (const suffix of ['SHP', 'shx', 'dbf']) writeFileSync(join(root, 'roads.' + suffix), suffix)
+  await assert.rejects(resolveWorkflowContent(['roads.SHP'], { workspaceRoot: root }), { code: 'INVALID_BATCH_FIELD' })
 })

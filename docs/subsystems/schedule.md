@@ -199,7 +199,46 @@ exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
  * @param input - Reviewed successor and observed revision and lease generation.
  * @returns Committed counters for the successor awaiting a new approval.
  */
-@Remote({ resources: { session: sessionId => sessionId } }) saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowFence
+@Remote({ resources: { session: sessionId => sessionId } }) async saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): Promise<WorkflowFence>
+
+/**
+ * Generate an unsaved batch draft for a trusted Host caller.
+ * @param workflow - Proposed workflow containing the collection input.
+ * @param nodeId - Collection input receiving the manifest.
+ * @param input - Approved declarations and source CSV tables.
+ * @param scan - Complete authorized listing when pairing against workspace files.
+ * @returns The projected workflow and metadata-only preview. Creating a run still requires prepared file evidence.
+ */
+draftCsvBatch(workflow: unknown, nodeId: string, input: WorkflowCsvDraft, scan?: WorkflowCsvScan): { workflow: GisWorkflowV2; preview: WorkflowDraftPreview }
+
+/**
+ * Save uncompiled workflow intent in the live Session for a trusted Host caller.
+ * @param agent - Owner registered in this Host.
+ * @param workflow - Proposed workflow document.
+ * @param expected - Current identity for an edit. Omit to replace the owner's draft with a new identity.
+ * @returns Exact draft identity for a future authoring request.
+ */
+saveSessionDraft(agent: Agent, workflow: unknown, expected?: SessionWorkflowDraftIdentity): SessionWorkflowDraftIdentity
+
+/**
+ * Attach authoring advice from the owning Agent's current discovery assessment.
+ * @param agent - Live owner of the draft.
+ * @param draft - Exact draft identity assessed by discovery.
+ * @param nodeId - Extension tool node requiring the missing capability.
+ * @param guidance - Advice from planCapabilityGap produced in the owner's scope.
+ * @returns Pending handoff. The caller obtains independent authoring authorization before acting on it.
+ */
+requestDraftCreation(agent: Agent, draft: SessionWorkflowDraftIdentity, nodeId: string, guidance: GapPlanningGuidance): WorkflowCreationHandoff
+
+/**
+ * Validate, prepare and create a new run from the independently reviewed extension.
+ * @param agent - Original live draft owner, supplied by the trusted Host caller.
+ * @param input - Pending handoff identity and exact signed snapshot pins returned by authoring.
+ * @param signal - Optional cancellation of preparation and run creation.
+ * @returns Run awaiting fresh human approval. Pre-commit failures leave the draft available and create no run.
+ * If readback fails after commit, inspect the Session run list.
+ */
+async backfillSessionDraft(agent: Agent, input: WorkflowCreationBackfill, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot>
 
 /**
  * Read a run and its artifacts only within the owning Session.
@@ -215,7 +254,7 @@ exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
  * @param input - Decoded GIS workflow document.
  * @returns The run at the human approval gate.
  */
-@Remote({ resources: { session: sessionId => sessionId } }) createRun(sessionId: SessionId, input: WorkflowCreateRequest): WorkflowRemoteSnapshot
+@Remote({ resources: { session: sessionId => sessionId } }) async createRun(sessionId: SessionId, input: WorkflowCreateRequest): Promise<WorkflowRemoteSnapshot>
 
 /**
  * Record human approval only when all four digests and both counters match.
@@ -250,7 +289,7 @@ exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
 @Remote({ resources: { session: sessionId => sessionId } }) controlRun(sessionId: SessionId, input: WorkflowRunRequest & { action: 'pause' | 'resume' | 'cancel' }): { queued?: true }
 ```
 
-Types: [SessionId](core.md) · [WorkflowApprovalDigests](gis.md)
+Types: [Agent](core.md) · [GapPlanningGuidance](gis.md) · [GisWorkflowV2](gis.md) · [SessionId](core.md) · [SessionWorkflowDraftIdentity](gis.md) · [WorkflowApprovalDigests](gis.md) · [WorkflowCreationBackfill](gis.md) · [WorkflowCreationHandoff](gis.md) · [WorkflowCsvDraft](gis.md) · [WorkflowCsvScan](gis.md)
 
 Source: [`packages/schedule/schedule/src/workflow-dag-host.ts`](../../packages/schedule/schedule/src/workflow-dag-host.ts)
 

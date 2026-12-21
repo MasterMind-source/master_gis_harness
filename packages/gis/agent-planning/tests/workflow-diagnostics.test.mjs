@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { reportWorkflowValidation, workflowDiagnosticReport } from '../src/workflow-diagnostics.ts'
+import { WorkflowValidationError } from '../src/workflow-schema.ts'
+
+test('output collisions retain both coordinates without rendering the path, key or cause', () => {
+  const marker = 'private-output.tif'
+  const error = new WorkflowValidationError({
+    code: 'OUTPUT_PATH_CONFLICT', nodeId: 'files', port: 'image', source: 'scene', row: 5,
+    path: marker, itemKey: '{"region":"private-region"}',
+    conflict: { nodeId: 'prior', source: 'other', row: 3, itemKey: '{"region":"private-other"}' },
+  }, { cause: new Error('private-cause') })
+  const report = reportWorkflowValidation(error)
+  assert.deepEqual(report.location, { nodeId: 'files', port: 'image', field: 'outputs', file: 'scene', row: 5 })
+  assert.deepEqual(report.conflict, { nodeId: 'prior', file: 'other', row: 3 })
+  assert.doesNotMatch(JSON.stringify(report), /private/u)
+  assert.match(report.remediation, /distinct path/u)
+})
+
+test('schema and digest guidance uses schema positions and omits actual digests', () => {
+  const error = new WorkflowValidationError({ code: 'INVALID_BATCH', path: 'params.batch.sources.private-name.columns' })
+  assert.deepEqual(reportWorkflowValidation(error).location, { field: 'params.batch' })
+  const drift = workflowDiagnosticReport('APPROVAL_DIGEST_MISMATCH')
+  assert.match(drift.summary, /differ from the reviewed version/u)
+  assert.match(drift.remediation, /fresh approval/u)
+})

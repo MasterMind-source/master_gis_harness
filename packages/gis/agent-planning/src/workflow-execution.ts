@@ -12,9 +12,10 @@ import {
 import { z } from 'zod'
 import { compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2, type CompiledWorkflowNode, type WorkflowBudget,
   type WorkflowExtensionBinding, type WorkflowExtensionConfig } from './workflow-v2.ts'
-import { workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
+import { qgisProcessingKind, qgisProcessingTool, workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
 import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
+import type { WorkflowExpectedInput } from './workflow-content.ts'
 import { canonicalHash } from './canonical.ts'
 import { extensionJsonObject, portableExtensionPath } from './workflow-extension-store.ts'
 import { freezeWorkflowExtension } from './workflow-extension.ts'
@@ -29,7 +30,12 @@ export interface WorkflowNodeRequest {
   readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void
   readonly bindings?: Readonly<Record<string, ToolExecutionSuccess['value']>>
   /** Canonical sample and approved rendered destinations for a table-driven call. */
-  readonly batch?: { readonly itemKey: string; readonly outputTargets: Readonly<Record<string, string>> }
+  readonly batch?: {
+    readonly itemKey: string
+    readonly outputTargets: Readonly<Record<string, string>>
+    /** Workspace-relative path to reverified file or Zarr root and its member hashes. */
+    readonly expectedInputs?: Readonly<Record<string, WorkflowExpectedInput>>
+  }
   /** Pin captured by the Host when claiming a step. */
   readonly extensionSnapshot?: WorkflowExtensionBinding
 }
@@ -43,6 +49,11 @@ export interface WorkflowNodeResult extends WorkflowEvidence {
   value: ToolExecutionSuccess['value']
   /** Verified extension ports derived from the signed invocation result. */
   outputPorts?: Record<string, ToolExecutionSuccess['value']>
+  /** Readback from the native Processing verifier, tied to the approved extension and output files. */
+  qgisProcessing?: {
+    artifactSha256: string
+    outputs: { path: string; crs: string; layer: string; featureCount: number }[]
+  }
 }
 
 /** Metadata on exec.toolSet.gisWorkflow, separate from native tool arguments. */
@@ -61,6 +72,7 @@ export interface WorkflowInvocation {
   readonly authScope: WorkflowToolContract['authScope']
   readonly inputPorts: readonly string[]
   readonly itemKey?: string
+  readonly expectedInputs?: Readonly<Record<string, WorkflowExpectedInput>>
   readonly extensionBinding?: WorkflowExtensionBinding
   /** Workbench guard only. @param lifetime - Aborted when the authorizing preset unloads. */
   confirmPolicy(lifetime: AbortSignal): void
@@ -129,7 +141,8 @@ function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnaps
       if (cause.diagnostic.code === 'UNDECLARED_WORKFLOW_CONTRACT') {
         throw new WorkflowExecutionError('UNDECLARED_WORKFLOW_CONTRACT', { cause })
       }
-      if (cause.diagnostic.toolName && workflowExtensionTool(cause.diagnostic.toolName)) {
+      if (cause.diagnostic.toolName && (workflowExtensionTool(cause.diagnostic.toolName) ||
+        (cause.diagnostic.toolName === qgisProcessingTool && cause.diagnostic.nodeId === nodeId && plan.extensionBinding))) {
         throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH', { cause })
       }
     }
@@ -141,7 +154,7 @@ function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnaps
   }
   if (!checked || checked.node.kind !== 'tool' || !checked.workflowContract ||
     !isDeepStrictEqual(checked, plan) || !isDeepStrictEqual(current.approvalDigests, compiled.approvalDigests)) {
-    throw new WorkflowExecutionError(workflowExtensionTool(toolName) ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_NODE')
+    throw new WorkflowExecutionError(workflowExtensionTool(toolName, plan.node.params) ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_NODE')
   }
   if ((extensionSnapshot !== undefined || batch !== undefined) && !isDeepStrictEqual(extensionSnapshot, checked.extensionBinding)) {
     throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
@@ -155,6 +168,7 @@ function prepare({ compiled, nodeId, runId, bindings = {}, batch, extensionSnaps
     workflowId, runId, nodeId, revision, toolName, assetSnapshotDigest, budget,
     nodeFingerprint: checked.nodeFingerprint, resourceClass: checked.workflowContract.resourceClass,
     ...(batch && { itemKey: batch.itemKey }),
+    ...(batch?.expectedInputs && { expectedInputs: batch.expectedInputs }),
     ...(checked.extensionBinding && { extensionBinding: checked.extensionBinding }),
   }
   const params = batch ? { ...checked.node.params, ...approvedTargets(current, checked, batch) } : checked.node.params
@@ -173,7 +187,10 @@ function extensionArguments(node: Extract<CompiledWorkflowNode['node'], { kind: 
   bindings: NonNullable<WorkflowNodeRequest['bindings']>, extensions: WorkflowExtensionConfig | undefined) {
   const { input, inputs, input_path } = bindings
   if (input_path !== undefined) node.params = { ...node.params, input_path: referencePath(input_path) }
-  if (input !== undefined) node.params = { ...node.params, inputs: { source: referencePath(input) } }
+  if (input !== undefined) {
+    const path = referencePath(input)
+    node.params = node.toolName === qgisProcessingTool ? { ...node.params, input: path } : { ...node.params, inputs: { source: path } }
+  }
   if (inputs !== undefined) {
     if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new WorkflowExecutionError('INVALID_BINDINGS')
     const paths = Object.fromEntries(Object.entries(inputs).map(([alias, value]) => [alias, referencePath(value)]))
@@ -187,6 +204,10 @@ function extensionArguments(node: Extract<CompiledWorkflowNode['node'], { kind: 
         { cause })
     }
     throw cause
+  }
+  if (node.toolName === qgisProcessingTool) {
+    const { expected_manifest_sha256: _approvalPin, ...nativeParams } = node.params
+    return nativeParams
   }
   return node.params
 }
@@ -271,6 +292,66 @@ function extensionEvidence(value: unknown, binding: WorkflowExtensionBinding,
   }
 }
 
+const processingDigest = z.string().regex(/^[a-f0-9]{64}$/u)
+const processingReadback = z.object({ crs: z.string().min(1), layer: z.string().min(1), featureCount: z.int().nonnegative() })
+const processingFile = z.object({ sha256: processingDigest, sizeBytes: z.int().positive() })
+const processingPath = z.string().refine(portableExtensionPath)
+const processingOutput = z.union([
+  processingReadback.extend({ ...processingFile.shape, path: processingPath, mode: z.literal('single').optional(), files: z.never().optional() }),
+  z.object({ path: processingPath, mode: z.literal('directory'), sizeBytes: z.int().positive(),
+    files: z.array(z.object({ relative_path: processingPath, sha256: processingDigest, bytes: z.int().positive(),
+      format: z.literal('gpkg'), readback: processingReadback })).min(1).max(128) }),
+])
+const processingReceipt = z.object({
+  tool: z.literal(qgisProcessingTool), success: z.literal(true), algorithmId: qgisProcessingKind,
+  callId: z.string(), sessionId: z.string(), extension_id: z.string(), snapshot_id: processingDigest,
+  manifest_sha256: processingDigest, assetSnapshotDigest: processingDigest, artifact_kind: qgisProcessingKind,
+  artifact_sha256: processingDigest, recipeSha256: processingDigest, recipeId: z.null(), parametersHash: processingDigest,
+  backend: z.object({ providerId: z.literal('qgis-processing'), identity: processingDigest, schemaHash: processingDigest }),
+  qc: z.object({ status: z.literal('PASS') }), scientificValidation: z.literal('UNVERIFIED'),
+  input: z.object({ path: processingPath, layer: z.string(), sha256: processingDigest }), output: processingOutput,
+})
+
+function processingEvidence(value: unknown, binding: WorkflowExtensionBinding, params: Record<string, unknown>,
+  { sessionId, callId }: WorkflowFactContext, itemKey: string | undefined):
+  WorkflowEvidence & Pick<WorkflowNodeResult, 'outputPorts' | 'qgisProcessing'> {
+  const parsed = processingReceipt.safeParse(value)
+  if (!parsed.success) throw new WorkflowExecutionError('TOOL_FAILED')
+  const row = parsed.data
+  const { extension_id, snapshot_id, manifest_sha256, kind } = binding
+  if (row.extension_id !== extension_id || row.snapshot_id !== snapshot_id || row.assetSnapshotDigest !== snapshot_id ||
+    row.manifest_sha256 !== manifest_sha256 || row.artifact_kind !== kind || row.algorithmId !== kind) {
+    throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
+  }
+  const { input, output } = row
+  if (row.sessionId !== sessionId || row.callId !== callId || row.artifact_sha256 !== row.recipeSha256 ||
+    input.path !== params.input || input.layer !== params.layer || output.path !== params.output) {
+    throw new WorkflowExecutionError('TOOL_FAILED')
+  }
+  const files = output.mode === 'directory' ? output.files.map(({ relative_path, sha256, bytes, readback }) =>
+    ({ path: `${output.path}/${relative_path}`, sha256, sizeBytes: bytes, ...readback })) : [output]
+  if (new Set(files.map(file => file.path.toLowerCase())).size !== files.length ||
+    files.some(file => !/\.gpkg$/iu.test(file.path)) || files.reduce((size, file) => size + file.sizeBytes, 0) !== output.sizeBytes) {
+    throw new WorkflowExecutionError('TOOL_FAILED')
+  }
+  const outputs = files.map(({ path, crs, layer, featureCount }) => ({ path, crs, layer, featureCount }))
+  const artifacts = files.map(({ path, sha256, sizeBytes, crs, layer, featureCount }) => ({
+    path, sha256, sizeBytes, crs, layer, metadata: { featureCount },
+  }))
+  const receiptDigest = canonicalHash(value)
+  const item = itemKey === undefined ? {} : { itemKey }
+  const refs = artifacts.map(artifact => ({ ...artifact, kind: 'artifact_ref', receiptDigest, ...item }))
+  const [single] = refs
+  return {
+    verified: true, sources: ['value'], verifiedFacts: [], artifacts, receiptDigests: [receiptDigest],
+    qgisProcessing: { artifactSha256: row.artifact_sha256, outputs },
+    outputPorts: {
+      output: output.mode === 'directory' ? null : single ?? null, files: refs,
+      receipt_ref: { kind: 'receipt_ref', receiptDigest, extension_id, snapshot_id, manifest_sha256, artifact_kind: kind, ...item },
+    },
+  }
+}
+
 async function readNativeEvidence(ctx: Context, agent: Agent, value: unknown, context: WorkflowFactContext,
   plugin: string, ramMiB: number, signal: AbortSignal) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return
@@ -302,8 +383,9 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
   signal.throwIfAborted()
   const { invocation, contract, params, bindings, node } = prepare(request, extensions)
   const { toolName, nodeFingerprint, assetSnapshotDigest } = invocation
+  const processing = toolName === qgisProcessingTool && invocation.extensionBinding !== undefined
   const capability = gisCapability(toolName)
-  const pluginId = capability?.id ?? workflowExtensionTool(toolName)?.pluginId
+  const pluginId = capability?.id ?? workflowExtensionTool(toolName, params)?.pluginId
   const activation = ctx.get('gisPluginActivation') as Activation | undefined
   if (!pluginId || !activation?.workflowAdmission) throw new WorkflowExecutionError('UNADMITTED_PLUGIN')
   const modelSelection = agent.model.current()
@@ -338,6 +420,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     })
     let imageDigest: string | undefined
     const { results } = await withWorkflowSandbox({
+      ...(invocation.expectedInputs && { expectedInputs: invocation.expectedInputs }),
       budget: invocation.budget, runId: invocation.runId, signal, ...(request.beforeCommit && { beforeCommit: request.beforeCommit }),
       onInputSnapshot(root, path, sha256, sizeBytes) {
         if (request.onInputSnapshot && root === agent.session.header.cwd) request.onInputSnapshot(path, sha256, sizeBytes)
@@ -365,7 +448,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     const { value } = reply.result
     const image = imageDigest === undefined ? {} : { imageDigest }
     if (invocation.extensionBinding) {
-      const evidence = extensionEvidence(value, invocation.extensionBinding, effectiveParams, invocation.itemKey)
+      const evidence = processing
+        ? processingEvidence(value, invocation.extensionBinding, effectiveParams,
+          { toolName, sessionId: agent.session.id, callId }, invocation.itemKey)
+        : extensionEvidence(value, invocation.extensionBinding, effectiveParams, invocation.itemKey)
       return { callId, nodeFingerprint, value, ...image, ...evidence }
     }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined

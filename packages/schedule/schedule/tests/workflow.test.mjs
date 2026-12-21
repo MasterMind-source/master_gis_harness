@@ -418,21 +418,21 @@ open('/output/result', 'w').write('bounded')
     const invalid = await invoke('validate', { workflow: { ...workflow, nodes: [{ ...workflow.nodes[0], toolName: 'missing' }] }, runId }, false)
     assert.equal(invalid.diagnostic.code, 'UNDECLARED_WORKFLOW_CONTRACT')
     assert.equal(host.getRunSnapshot(agent.session.id, runId).run.revision, 1)
-    assert.throws(() => host.getRunSnapshot('other-session', runId), /RUN_NOT_FOUND/)
+    assert.throws(() => host.getRunSnapshot('other-session', runId), remoteRefusal('RUN_NOT_FOUND'))
     assert.deepEqual(host.listRuns(agent.session.id).map(run => run.runId), [runId])
     assert.deepEqual(host.listRuns('other-session'), [])
     const status = await host.getHardwareStatus(agent.session.id, new AbortController().signal)
     assert.equal(status.backends.cpu.runnableInSandbox, true)
     assert.deepEqual(status.activeLeases, { count: 1, cpuThreads: 1, ramMiB: 64 })
-    const draftRun = host.createRun(agent.session.id, { workflow })
+    const draftRun = await host.createRun(agent.session.id, { workflow })
     const edited = { ...workflow, revision: 2, nodes: [{ ...workflow.nodes[0], params: { verify: false } }] }
     const request = { runId: draftRun.run.runId, ...draftRun.fence, workflow: edited }
     const preview = host.validateDraft(agent.session.id, request)
     assert.equal(preview.paramsDigest, computeApprovalDigests(edited).paramsDigest)
     assert.equal(preview.dirtyNodes[0].status, 'dirty')
-    assert.throws(() => host.saveRevision('other-session', request), /RUN_NOT_FOUND/)
-    assert.equal(host.saveRevision(agent.session.id, request).expectedRevision, 2)
-    assert.throws(() => host.saveRevision(agent.session.id, request), /STALE_REVISION_OR_LEASE/)
+    await assert.rejects(host.saveRevision('other-session', request), remoteRefusal('RUN_NOT_FOUND'))
+    assert.equal((await host.saveRevision(agent.session.id, request)).expectedRevision, 2)
+    await assert.rejects(host.saveRevision(agent.session.id, request), remoteRefusal('STALE_REVISION_OR_LEASE'))
     assert.equal(host.getRunSnapshot(agent.session.id, draftRun.run.runId).run.state, 'awaiting_approval')
 
 
@@ -641,6 +641,10 @@ test('unlisted values, topology, assets and budget edits require fresh approval'
   }
 })
 
+function remoteRefusal(code) {
+  return error => error.code === 'gis-workflow/refused' && error.details.code === code
+}
+
 async function withWorkflowHost({ root, path }, operation) {
   const previous = process.env.GIS_RESOURCE_BROKER_DB
   process.env.GIS_RESOURCE_BROKER_DB = join(root, 'broker.sqlite')
@@ -716,16 +720,16 @@ test('Host upgrades a stored version selector only with a pinned digest and fres
     .run(JSON.stringify(legacy), computeParamsDigest(legacy), runId)
   store.db.prepare("UPDATE workflow_nodes SET node_fingerprint=? WHERE run_id=? AND node_id='activate'")
     .run('c'.repeat(64), runId)
-  await withWorkflowHost(files, host => {
+  await withWorkflowHost(files, async host => {
     const invalid = { runId, ...fence, workflow: { ...legacy, revision: 2 } }
-    assert.throws(() => host.validateDraft('session', invalid), /PACK_DIGEST_REQUIRED/)
-    assert.throws(() => host.saveRevision('session', invalid), /PACK_DIGEST_REQUIRED/)
+    assert.throws(() => host.validateDraft('session', invalid), remoteRefusal('PACK_DIGEST_REQUIRED'))
+    await assert.rejects(host.saveRevision('session', invalid), remoteRefusal('PACK_DIGEST_REQUIRED'))
     assert.throws(() => store.updateWorkflowRevision(runId, legacy, fence), { code: 'PACK_DIGEST_REQUIRED' })
     assert.equal(store.getRunSnapshot(runId).run.revision, 1)
     const draft = { runId, ...fence, workflow: { ...workflow, revision: 2 } }
     const preview = host.validateDraft('session', draft)
     assert.deepEqual(preview.dirtyNodes.map(node => [node.nodeId, node.status]), [['activate', 'dirty'], ['list', 'clean']])
-    const saved = host.saveRevision('session', draft)
+    const saved = await host.saveRevision('session', draft)
     assert.deepEqual(saved, { ...fence, expectedRevision: 2 })
     const { run, nodes } = store.getRunSnapshot(runId)
     assert.equal(run.revision, 2)
@@ -754,7 +758,7 @@ test('Host refuses resume while a UUID-only or live PID lease owns a publication
         const snapshot = host.getRunSnapshot('session', runId)
         assert.equal(snapshot.run.state, 'running')
         assert.equal(snapshot.artifacts[0].publicationState, 'intent_recorded')
-        assert.throws(() => host.controlRun('session', { runId, ...fence, action: 'resume' }), /INVALID_STATE/)
+        assert.throws(() => host.controlRun('session', { runId, ...fence, action: 'resume' }), remoteRefusal('INVALID_STATE'))
         assert.equal(host.jobs.has('session'), false)
         assert.deepEqual(host.getRunSnapshot('session', runId), snapshot)
         owner.confirmPublication(runId, fence, intent)

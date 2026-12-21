@@ -1,5 +1,5 @@
 /** Classifications accepted from the guarded tool executor and recorded in batch summaries. */
-import { WorkflowExecutionError } from '@deepseek-ai/dsh-gis-agent-planning'
+import { WorkflowExecutionError, type WorkflowContentOptions } from '@deepseek-ai/dsh-gis-agent-planning'
 import { z } from 'zod'
 
 /** Business outcomes that a Host may explicitly allow a table-driven workflow to skip. */
@@ -12,6 +12,7 @@ export type WorkflowBusinessErrorCode = typeof workflowBusinessErrorCodes[number
 
 /** Deployment allowlist for sample-level business skips. An omitted or empty list stops on any failure. */
 export interface WorkflowBatchPolicy {
+  readonly content?: Omit<WorkflowContentOptions, 'workspaceRoot' | 'signal' | 'discovery'>
   readonly skipBusinessErrors?: readonly WorkflowBusinessErrorCode[]
 }
 

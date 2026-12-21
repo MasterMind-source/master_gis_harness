@@ -70,7 +70,7 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 两个 GeoAI 指南插件均归属 `gis-pack-geoai-dev`。开发包启动器补丁获得授权后，模型可按需加载五份 GeoAI 技能及五份核心技能。标准配置按任务选用部分技能。编译器限制每个配置和启动器补丁最多启用十份模型技能。
 
-[profiles.json](profiles.json) 保留五套历史配置投影。用 `--check` 检查文件和依赖。无参数运行编译器会重新生成描述文件和补丁，`--pack-profiles` 输出四套历史分发目标。参见[离线验证](../../../scripts/gis-pack/README.zh.md)。
+[profiles.json](profiles.json) 保留五套历史配置投影。用 `--check` 检查文件和依赖。无参数运行编译器会重新生成描述文件、补丁、`lib/index.json` 以及发现服务用于核对紧凑 JSON 清单的 SHA-256 摘要。`--pack-profiles` 输出四套历史分发目标。参见[离线验证](../../../scripts/gis-pack/README.zh.md)。
 
 <a id="interaction-details"></a>
 ## 交互说明

@@ -33,7 +33,7 @@ Canonical II-A `gis-data-workspace`, thin native adapter, package `@deepseek-ai/
 
 Mount the bundle alongside native tools, sessions, sandboxPolicy and SandboxedFileSystem. The plugin requires a live executing Session in ctx.sessions, an existing absolute Session header.cwd and the sandboxed local provider. It does not borrow a fallback root or accept Session/root input.
 
-- workspace.discover({path, offset?, limit?, version?}): direct children, version-bound pagination, returned/total/nextOffset/truncated/omitted. Use . for root; descend through returned directory paths. Extension candidates are hints, never GIS validation. maxEntries defaults to 50 (1–200). Choose an integer limit from 1 through maxEntries. Offsets range from 0 through 1,000,000. Nonzero offsets require the previous directory version.
+- `workspace.discover({path, offset?, limit?, version?})` 分页读取直接子项。用 `.` 表示根目录。续页须保持路径和页大小，并传入紧邻上一页返回的 `nextOffset` 和 `version`。`maxEntries` 默认 50，可设为 1–200。科学格式和 GIS 扩展名只提示候选数据。
 - workspace.reference({path, layer?, metadata?}): transient DatasetRef projection with canonical native Session URI, relative path, opaque freshness version and optional bytes. Layer (1–256 printable characters) and metadata label/note (1–512 each) remain user annotations. No registry is created.
 - workspace.resolve({ref}): pass the complete returned ref. Rechecks Session, URI, path, links, containment, existence and version; returns a canonical absolute path for a native consumer. The consumer reauthorizes its actual read; the URI/result is not a grant.
 - workspace.initializeDirectory({path}): atomically create path/README.md with GIS organization guidance through native writeText createIfAbsent and current sandboxPolicy. Creates parents, never overwrites an existing README. Does not create bare empty directories.
@@ -45,7 +45,7 @@ maxPathLength defaults to 1024 (64–4096). Paths are relative, without empty/do
 
 Native workspace-files permits some outside-file reads. This adapter deliberately confines all actions to the executing Session workspace using native resolve/lstat/stat/contains/processPath and sandboxPolicy.resolve({session}). Discovery opens a Node directory stream only for the authorized canonical local directory and checks child metadata through the sandboxed provider. Reads work in read-only mode; writes follow native current policy. Extra writable roots cannot widen this adapter scope. Native file-address helpers own URI encoding/parsing.
 
-Stable sanitized failure prefixes: WORKSPACE_INPUT, WORKSPACE_UNAUTHORIZED, WORKSPACE_ROOT, WORKSPACE_KIND, WORKSPACE_MISSING, WORKSPACE_STALE, WORKSPACE_ALREADY_EXISTS, WORKSPACE_CANCELLED, WORKSPACE_BACKEND, WORKSPACE_IO. Native diagnostic paths are not echoed in errors. After cancelled/failed initialization inspect the target before retrying; newly created parent directories may remain even if atomic file publication fails.
+Stable sanitized failure prefixes: WORKSPACE_INPUT, WORKSPACE_CURSOR, WORKSPACE_UNAUTHORIZED, WORKSPACE_ROOT, WORKSPACE_KIND, WORKSPACE_MISSING, WORKSPACE_STALE, WORKSPACE_ALREADY_EXISTS, WORKSPACE_CANCELLED, WORKSPACE_BACKEND, WORKSPACE_IO. Native diagnostic paths are not echoed in errors. After cancelled/failed initialization inspect the target before retrying; newly created parent directories may remain even if atomic file publication fails.
 
 Calls combine caller, disposal and deployment timeout signals (timeoutMs defaults to 15000; 1–60000 milliseconds); disposal removes registrations, aborts and joins owned calls. Native cooperative IO is not a hard deadline. Successful JSON includes native call/Session/task/run receipts and timestamps. Opaque version is not parsed or called a hash; replacement is stale, deletion missing, revoked/cross-Session references unauthorized. Layer and metadata roundtrip without professional validation or persistence.
 
@@ -58,7 +58,9 @@ Public GDAL v3.11.5 GeoJSON/TIFF and license are copied byte-for-byte from trace
 
 Linux is the tested scope. Windows, interactive GUI, profile package-manager installation, HMR, shipped-profile recorded model sessions and repository-wide gates remain unverified. These native Tools and README initialization implement the explicit current scope; historical UI-only/DataLibrary APIs are not assumed. Main owns shared integration.
 
-Discovery reads direct children in native directory order, skipping offset positions and inspecting at most limit positions plus one lookahead. Omitted names consume positions. While truncated, total is null. Stop when nextOffset is null, including when more entries exist beyond the offset cap. Restart from zero if the directory changes. Directory versions detect structural changes, not snapshots of all file contents. Trusted local single-user Host semantics retain native canonicalize/use TOCTOU limitations with hostile concurrent writers; no multi-tenant or kernel isolation claim is made.
+扫描页按本机目录顺序返回条目。持续读取到 `nextOffset` 为 null，并且只在末页 `truncated` 为 false 时将清单视为完整。超过条目、文件总字节或时长预算，或因名称及权限跳过成员时，末页会标明截断及原因。默认累计扫描 10000 项，字节预算默认为最大安全整数。游标签名绑定会话、路径、页大小和扫描进度。目录及已扫前缀的文件状态发生变化时，需从第一页重新扫描。
+
+主机调用方可创建 `WorkspaceDirectoryReader`，用授权回调执行目录扫描。递归模式还限制深度。用同一 reader、扫描参数和返回的 `nextCursor` 续页。条目的 `version` 来自文件状态，可辅助复查。自动配对须等到完整末页。
 
 <a id="dev-note"></a>
 ## 开发备注

@@ -1,7 +1,7 @@
 /** JSON schema and compile diagnostics for version 2 GIS workflows. */
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
-import { portName } from './workflow-contracts.ts'
+import { portName, qgisProcessingKind } from './workflow-contracts.ts'
 
 const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/u)
 const positiveInteger = z.int().positive()
@@ -17,13 +17,32 @@ const json: z.ZodType<JsonValue> = z.json()
 /** Identity of the signed extension snapshot approved for a tool node. */
 export const workflowExtensionBindingSchema = z.strictObject({
   extension_id: z.string().regex(/^[a-z][a-z0-9_-]{0,95}$/u),
-  kind: z.enum(['operator', 'codec']),
+  kind: z.enum(['operator', 'codec', ...qgisProcessingKind.options]),
   snapshot_id: z.string().regex(/^[a-f0-9]{64}$/u),
   manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   image_profile: z.enum(['cpu', 'sci']),
-})
+}).refine(({ kind, image_profile }) => kind === 'operator' || kind === 'codec' || image_profile === 'cpu')
 /** Frozen identity persisted alongside the exact native invocation arguments. */
 export type WorkflowExtensionBinding = z.infer<typeof workflowExtensionBindingSchema>
+
+const gpkg = z.string().regex(/\.gpkg$/iu).refine(path => Buffer.byteLength(path) <= 1024
+  && path.split('/').every(part => /^[\p{L}\p{N}_ .-]+$/u.test(part) && part.trim() === part && !part.endsWith('.')
+    && Buffer.byteLength(part) <= 255 && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(part)))
+const processingFields = {
+  extension_id: workflowExtensionBindingSchema.shape.extension_id.optional(),
+  snapshot_id: workflowExtensionBindingSchema.shape.snapshot_id.optional(),
+  expected_manifest_sha256: workflowExtensionBindingSchema.shape.manifest_sha256.optional(),
+  input: gpkg.optional(), // A DAG edge may supply the GeoPackage.
+  layer: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,62}$/u),
+  output: gpkg,
+}
+
+/** DAG arguments for signed custom QGIS Processing. The manifest digest is a Host approval pin. */
+export const workflowQgisProcessingParamsSchema = z.discriminatedUnion('algorithmId', [
+  z.strictObject({ ...processingFields, algorithmId: z.literal('qgis_script'),
+    parameters: z.strictObject({ DISTANCE: z.number().min(0.001).max(100_000) }) }),
+  z.strictObject({ ...processingFields, algorithmId: z.literal('qgis_model'), parameters: z.strictObject({}).optional() }),
+])
 const fields = {
   nodeId: id,
   params: z.record(z.string(), json),

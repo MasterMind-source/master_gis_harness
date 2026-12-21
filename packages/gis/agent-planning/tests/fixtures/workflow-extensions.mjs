@@ -24,14 +24,14 @@ export function extensionFixture(root) {
     extension_id = 'sample-extension', kind = 'operator', version = '1', image_profile = 'cpu',
     capability_tags = kind === 'operator' ? ['measure'] : ['netcdf'], signed = true, trustDomain = 'local-authoring',
     schema = { type: 'object', properties: { scale: { type: 'integer', enum: [1, 2] } }, required: ['scale'], additionalProperties: false },
+    contract = {}, entrypoint = { runtime: 'python', module: 'run', callable: 'main' },
+    payload = { 'run.py': Buffer.from('# fixture version ' + version + '\n') },
   } = {}) {
-    const body = Buffer.from('# fixture version ' + version + '\n')
-    const files = [{ path: 'run.py', size_bytes: body.length, sha256: hash(body) }]
+    const files = Object.keys(payload).sort().map(path => ({ path, size_bytes: payload[path].length, sha256: hash(payload[path]) }))
     const payload_sha256 = hash(canonical(files))
     const timestamp = '2026-12-14T00:00:00Z'
     const descriptor = {
-      extension_id, kind, version, image_profile, capability_tags, schema, trustDomain, contract: {}, created_at: timestamp,
-      entrypoint: { runtime: 'python', module: 'run', callable: 'main' },
+      extension_id, kind, version, image_profile, capability_tags, schema, trustDomain, contract, created_at: timestamp, entrypoint,
       approval: { approved_by: 'reviewer', approved_at: timestamp, review_digest: 'a'.repeat(64), payload_sha256 },
     }
     const snapshot_id = hash(canonical({ descriptor, payload_sha256 }))
@@ -41,7 +41,7 @@ export function extensionFixture(root) {
     const manifest_sha256 = hash(bytes)
     const path = join(extensions.storeRoot, 'snapshots', snapshot_id)
     mkdirSync(join(path, 'payload'), { recursive: true })
-    writeFileSync(join(path, 'payload/run.py'), body)
+    for (const file of files) writeFileSync(join(path, 'payload', file.path), payload[file.path])
     writeFileSync(join(path, 'manifest.json'), bytes)
     if (signed) writeFileSync(join(path, 'signature.json'), canonical({
       algorithm: 'Ed25519', key_fingerprint, manifest_sha256, signature: sign(null, bytes, privateKey).toString('hex'),
@@ -69,7 +69,7 @@ export const extensionWorkflow = (toolName, params, nodeId = 'extension') => ({
 
 export function inspectingDispatch(invoke) {
   const agent = {
-    id: 'session', session: { id: 'session' }, model: { current: () => ({}) },
+    id: 'session', session: { id: 'session', header: {} }, model: { current: () => ({}) },
     runMaintenance: task => task(new AbortController().signal),
   }
   const grant = new AbortController()

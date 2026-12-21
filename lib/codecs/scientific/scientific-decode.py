@@ -368,7 +368,12 @@ def spatial_values(coord, max_bytes, crs, axis):
     return values
 
 
-def regular_axis(coord, size, max_bytes, axis, crs):
+def regular_axis(coord, size, max_bytes, axis, crs, *, extent_only=False):
+    if extent_only:
+        if coord is None or size * max(8, coord.dtype.itemsize) > max_bytes:
+            return 'unknown'
+        values = spatial_values(coord, max_bytes, crs, axis)
+        return [float(values.min()), float(values.max())]
     if coord is None or size < 2:
         refuse('target_grid', 'Grid needs a geotransform or at least two centers per axis',
                coordinate=coord.name if coord else None, size=size)

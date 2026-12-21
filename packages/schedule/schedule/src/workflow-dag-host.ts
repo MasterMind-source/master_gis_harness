@@ -6,9 +6,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  compileGisWorkflowV2, computeDirtyNodes, describeWorkflowPorts, lookupWorkflowToolContract,
+  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, describeWorkflowPorts, lookupWorkflowToolContract,
   WorkflowExecutionError, WorkflowValidationError, workflowDagRequests, workflowDraftRequest,
-  type GisWorkflowV2, type WorkflowDagInput, type WorkflowDagResult, type WorkflowDagTools, type WorkflowApprovalDigests,
+  projectWorkflowCsvDraft, reportWorkflowValidation, WorkflowCsvDraftError, workflowDiagnosticField, workflowDiagnosticReport,
+  SessionWorkflowDrafts, type CompiledGisWorkflowV2, type GapPlanningGuidance, type GisWorkflowV2,
+  type SessionWorkflowDraftIdentity, type WorkflowCreationBackfill, type WorkflowCreationHandoff, type WorkflowCsvDraft,
+  type WorkflowCsvScan, type WorkflowDagInput, type WorkflowDagResult, type WorkflowDagTools, type WorkflowApprovalDigests,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { ResourceBroker, resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type {} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
@@ -32,6 +35,7 @@ import type {
 /** Deployment-owned workflow database configuration. */
 export interface Config {
   readonly databasePath: string
+  readonly content?: { maxBytes: number; allowLargeFiles: boolean; timeoutMs: number }
   readonly maxMonitorProposals: number
   readonly refreshIntervalMs: number
   readonly skipBusinessErrors?: WorkflowBusinessErrorCode[]
@@ -63,17 +67,24 @@ function summary(snapshot: WorkflowSnapshot) {
 }
 
 function diagnostic(error: unknown) {
-  if (error instanceof WorkflowValidationError) return error.diagnostic
-  if (error instanceof WorkflowRunError || error instanceof WorkflowExecutionError) return { code: error.code }
-  if (error instanceof z.ZodError) return { code: 'INVALID_WORKFLOW_REQUEST', path: error.issues[0]?.path.join('.') ?? '' }
+  if (error instanceof WorkflowCsvDraftError) return error.report
+  if (error instanceof WorkflowValidationError) return reportWorkflowValidation(error)
+  if (error instanceof WorkflowRunError || error instanceof WorkflowExecutionError) return workflowDiagnosticReport(error.code)
+  if (error instanceof z.ZodError) {
+    const field = workflowDiagnosticField(error.issues[0]?.path.join('.'))
+    return workflowDiagnosticReport('INVALID_WORKFLOW_REQUEST', field ? { field } : {})
+  }
 }
 
 function portViews(workflow: GisWorkflowV2): WorkflowNodePorts[] {
   return workflow.nodes.map((node) => {
-    const contract = node.kind === 'tool' ? lookupWorkflowToolContract(node.toolName) : undefined
+    const contract = node.kind === 'tool' ? lookupWorkflowToolContract(node.toolName, node.params) : undefined
     const { inputs, outputs } = describeWorkflowPorts(node, contract)
     function view(port: (typeof inputs)[number]) {
-      const raw = port.crsFromParam === undefined ? node.declaredCrs : node.params[port.crsFromParam]
+      const raw = port.crsFromParam === undefined ? (port.crsPolicy === 'any_declared' ? node.declaredCrs : undefined)
+        : port.crsFromParam.split('.').reduce<unknown>((value, key) =>
+          value && typeof value === 'object' && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined,
+        node.params)
       const crs = typeof raw === 'number' ? `EPSG:${raw}` : typeof raw === 'string' ? raw : port.crsPolicy
       const unit = port.unitPolicy === 'any_declared' ? node.declaredUnit ?? port.unitPolicy : port.unitPolicy
       return { name: port.name, dataType: port.dataType, crs, unit }
@@ -87,6 +98,11 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   static inject = ['agents', 'gisAgentPlanning']
   static Config: Schema<Config> = Schema.object({
     databasePath: Schema.string().required(),
+    content: Schema.object({
+      maxBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 2 ** 20),
+      allowLargeFiles: Schema.boolean().default(false),
+      timeoutMs: Schema.number().step(1).min(1).max(2_147_483_647).default(60_000),
+    }),
     maxMonitorProposals: Schema.number().step(1).min(0).max(MAX_AI_PROPOSALS).default(MAX_AI_PROPOSALS),
     skipBusinessErrors: Schema.array(Schema.union(workflowBusinessErrorCodes.map(code => Schema.const(code)))).default([]),
     refreshIntervalMs: Schema.number().step(1).min(1).max(2_147_483_647).default(2000),
@@ -96,7 +112,9 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   private readonly broker: ResourceBroker
   private readonly owner = `host:${process.pid}:${randomUUID()}`
   private readonly jobs = new Map<SessionId, Job>()
+  private readonly drafts = new SessionWorkflowDrafts()
   private closed = false
+  private readonly stopped = new AbortController()
 
   /** @param ctx - Host plugin scope.
    * @param config - Private SQLite path, proposal cap and optional batch business skip policy.
@@ -117,6 +135,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     })
     ctx.effect(() => async () => {
       this.closed = true
+      this.stopped.abort()
       for (const job of this.jobs.values()) {
         job.cancel.abort()
         job.runner?.abortDispatch(job.runId)
@@ -136,11 +155,17 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
 
   private remote<T>(operation: () => T): T {
     try {
-      return operation()
+      const value = operation()
+      if (value instanceof Promise) return value.catch((error: unknown) => this.remote(() => { throw error })) as T
+      return value
     } catch (error) {
       const detail = diagnostic(error)
       if (!detail) throw error
-      throw new RemoteError('gis-workflow/refused', detail.code, { ...detail })
+      const { nodeId, edgeId, port, field } = detail.location
+      const details = {
+        ...detail, ...(nodeId && { nodeId }), ...(edgeId && { edgeId }), ...(port && { port }), ...(field && { path: field }),
+      }
+      throw new RemoteError('gis-workflow/refused', `${detail.summary} ${detail.remediation}`, details)
     }
   }
 
@@ -270,18 +295,21 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
    * @returns Committed counters for the successor awaiting a new approval.
    */
   @Remote({ resources: { session: sessionId => sessionId } })
-  saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowFence {
+  async saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): Promise<WorkflowFence> {
     return this.remote(() => {
       const { workflow, ...fence } = workflowDraftRequest.parse(input)
       const prior = this.reviewedRun(sessionId, fence)
       if (this.jobs.get(sessionId)?.runId === fence.runId) throw new WorkflowRunError('INVALID_STATE')
-      const compiled = compileGisWorkflowV2(workflow, { extensions: this.ctx.gisAgentPlanning.extensions })
-      const current = summary(prior)
-      if (compiled.approvalDigests.graphDigest === current.graphDigest &&
-        compiled.approvalDigests.paramsDigest === current.paramsDigest &&
-        compiled.approvalDigests.assetSnapshotDigest === current.assetSnapshotDigest &&
-        compiled.approvalDigests.budgetDigest === current.budgetDigest) throw new WorkflowRunError('INVALID_STATE')
-      return this.store.updateWorkflowRevision(prior.run.runId, compiled.workflow, { ...fence, requireInactive: true })
+      return this.withContent(sessionId, workflow, (prepared) => {
+        if (this.jobs.get(sessionId)?.runId === fence.runId) throw new WorkflowRunError('INVALID_STATE')
+        const compiled = compileGisWorkflowV2(prepared, { extensions: this.ctx.gisAgentPlanning.extensions })
+        const current = summary(prior)
+        if (compiled.approvalDigests.graphDigest === current.graphDigest &&
+          compiled.approvalDigests.paramsDigest === current.paramsDigest &&
+          compiled.approvalDigests.assetSnapshotDigest === current.assetSnapshotDigest &&
+          compiled.approvalDigests.budgetDigest === current.budgetDigest) throw new WorkflowRunError('INVALID_STATE')
+        return this.store.updateWorkflowRevision(prior.run.runId, prepared, { ...fence, requireInactive: true })
+      })
     })
   }
 
@@ -295,7 +323,10 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   private preview(workflow: unknown, prior: WorkflowSnapshot | undefined): WorkflowDraftPreview {
-    const next = compileGisWorkflowV2(workflow, { extensions: this.ctx.gisAgentPlanning.extensions })
+    return this.previewCompiled(this.store.compileDraft(workflow), prior)
+  }
+
+  private previewCompiled(next: CompiledGisWorkflowV2, prior: WorkflowSnapshot | undefined): WorkflowDraftPreview {
     const completed = Object.fromEntries((prior?.nodes ?? []).filter(node => node.state === 'completed' && node.verified)
       .map(node => [node.nodeId, node.nodeFingerprint]))
     return { ...next.approvalDigests, revision: next.workflow.revision,
@@ -303,6 +334,90 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       dirtyNodes: computeDirtyNodes(prior?.run.workflow ?? next, next, completed,
         { extensions: this.ctx.gisAgentPlanning.extensions, requireFrozenExtensions: true }).map(change => ({ ...change })),
       ports: portViews(next.workflow) }
+  }
+
+  /**
+   * Generate an unsaved batch draft for a trusted Host caller.
+   * @param workflow - Proposed workflow containing the collection input.
+   * @param nodeId - Collection input receiving the manifest.
+   * @param input - Approved declarations and source CSV tables.
+   * @param scan - Complete authorized listing when pairing against workspace files.
+   * @returns The projected workflow and metadata-only preview. Creating a run still requires prepared file evidence.
+   */
+  draftCsvBatch(workflow: unknown, nodeId: string, input: WorkflowCsvDraft, scan?: WorkflowCsvScan):
+  { workflow: GisWorkflowV2; preview: WorkflowDraftPreview } {
+    return this.remote(() => {
+      if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+      const draft = gisWorkflowV2Schema.parse(workflow)
+      const node = draft.nodes.find(candidate => candidate.nodeId === nodeId)
+      if (node?.kind !== 'input') {
+        throw new WorkflowCsvDraftError(workflowDiagnosticReport('INVALID_BATCH', { field: 'nodes' }))
+      }
+      const { manifest, locate } = projectWorkflowCsvDraft(node.nodeId, input, scan)
+      node.params.batch = manifest
+      try {
+        const plan = this.store.compileDraft(draft)
+        return { workflow: plan.workflow, preview: this.previewCompiled(plan, undefined) }
+      } catch (error) {
+        if (error instanceof WorkflowValidationError && error.diagnostic.nodeId === node.nodeId) {
+          throw new WorkflowCsvDraftError(reportWorkflowValidation(error, locate))
+        }
+        throw error
+      }
+    })
+  }
+
+  private draftOwner(agent: Agent): SessionId {
+    const sessionId = agent.session.id
+    if (this.closed || this.ctx.agents.get(sessionId) !== agent) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
+    return sessionId
+  }
+
+  /**
+   * Save uncompiled workflow intent in the live Session for a trusted Host caller.
+   * @param agent - Owner registered in this Host.
+   * @param workflow - Proposed workflow document.
+   * @param expected - Current identity for an edit. Omit to replace the owner's draft with a new identity.
+   * @returns Exact draft identity for a future authoring request.
+   */
+  saveSessionDraft(agent: Agent, workflow: unknown, expected?: SessionWorkflowDraftIdentity): SessionWorkflowDraftIdentity {
+    this.draftOwner(agent)
+    return this.drafts.save(agent, workflow, expected)
+  }
+
+  /**
+   * Attach authoring advice from the owning Agent's current discovery assessment.
+   * @param agent - Live owner of the draft.
+   * @param draft - Exact draft identity assessed by discovery.
+   * @param nodeId - Extension tool node requiring the missing capability.
+   * @param guidance - Advice from planCapabilityGap produced in the owner's scope.
+   * @returns Pending handoff. The caller obtains independent authoring authorization before acting on it.
+   */
+  requestDraftCreation(agent: Agent, draft: SessionWorkflowDraftIdentity, nodeId: string,
+    guidance: GapPlanningGuidance): WorkflowCreationHandoff {
+    this.draftOwner(agent)
+    return this.drafts.requestCreation(agent, draft, nodeId, guidance)
+  }
+
+  /**
+   * Validate, prepare and create a new run from the independently reviewed extension.
+   * @param agent - Original live draft owner, supplied by the trusted Host caller.
+   * @param input - Pending handoff identity and exact signed snapshot pins returned by authoring.
+   * @param signal - Optional cancellation of preparation and run creation.
+   * @returns Run awaiting fresh human approval. Pre-commit failures leave the draft available and create no run.
+   * If readback fails after commit, inspect the Session run list.
+   */
+  async backfillSessionDraft(agent: Agent, input: WorkflowCreationBackfill, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot> {
+    const sessionId = this.draftOwner(agent)
+    signal?.throwIfAborted()
+    const { workflow, commit } = this.drafts.prepareBackfill(agent, input, this.ctx.gisAgentPlanning.extensions)
+    this.validate(sessionId, workflow)
+    return this.withContent(sessionId, workflow, (prepared) => {
+      this.draftOwner(agent)
+      signal?.throwIfAborted()
+      const runId = commit(() => this.create(sessionId, prepared))
+      return this.readback(this.store.getRunSnapshot(runId))
+    }, signal)
   }
 
   /**
@@ -343,8 +458,9 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
    * @returns The run at the human approval gate.
    */
   @Remote({ resources: { session: sessionId => sessionId } })
-  createRun(sessionId: SessionId, input: WorkflowCreateRequest): WorkflowRemoteSnapshot {
-    return this.remote(() => this.readback(this.create(sessionId, workflowDagRequests.create.parse(input))))
+  async createRun(sessionId: SessionId, input: WorkflowCreateRequest): Promise<WorkflowRemoteSnapshot> {
+    return this.remote(() => this.withContent(sessionId, workflowDagRequests.create.parse(input).workflow,
+      workflow => this.readback(this.store.getRunSnapshot(this.create(sessionId, workflow)))))
   }
 
   /**
@@ -415,9 +531,30 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     return decision
   }
 
-  private create(sessionId: SessionId, input: WorkflowDagInput<'create'>) {
+  private withContent<T>(sessionId: SessionId, workflow: unknown, commit: (workflow: unknown) => T,
+    signal?: AbortSignal, store = this.store): T | Promise<T> {
+    const draft = gisWorkflowV2Schema.safeParse(workflow)
+    if (!draft.success || !draft.data.nodes.some(node => node.kind === 'input' && node.params.batch)) return commit(workflow)
+    const agent = this.ctx.agents.get(sessionId)
+    const workspaceRoot = agent?.session.header.cwd
+    if (!workspaceRoot) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
+    const lifetime = signal ? AbortSignal.any([signal, this.stopped.signal]) : this.stopped.signal
+    return store.prepareWorkflow(draft.data, { ...this.config.content, workspaceRoot, signal: lifetime }).then((plan) => {
+      lifetime.throwIfAborted()
+      if (this.ctx.agents.get(sessionId) !== agent) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
+      return commit(plan.workflow)
+    })
+  }
+
+  private create(sessionId: SessionId, workflow: unknown) {
     if (this.closed) throw new WorkflowRunError('INVALID_STATE')
-    return this.store.getRunSnapshot(this.store.createRun(input.workflow, sessionId))
+    return this.store.createRun(workflow, sessionId)
+  }
+
+  private validate(sessionId: SessionId, workflow: unknown, runId?: string) {
+    const { ports: _ports, dirtyNodes, ...preview } =
+      this.preview(workflow, runId === undefined ? undefined : this.access(sessionId, runId))
+    return { ...preview, dirtyNodes: dirtyNodes.map(change => ({ ...change })) }
   }
 
   private approve(sessionId: SessionId, input: WorkflowDagInput<'approve'>, approvedBy: string) {
@@ -455,12 +592,9 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
 
   private toolOperations(): WorkflowDagTools {
     return {
-      create: (input, { agent }) => this.tool(agent, session => summary(this.create(session, input))),
-      validate: (input, { agent }) => this.tool(agent, (session) => {
-        const { ports: _ports, dirtyNodes, ...preview } =
-          this.preview(input.workflow, input.runId === undefined ? undefined : this.access(session, input.runId))
-        return { ...preview, dirtyNodes: dirtyNodes.map(change => ({ ...change })) }
-      }),
+      create: (input, { agent, signal }) => this.tool(agent, session =>
+        this.withContent(session, input.workflow, workflow => summary(this.store.getRunSnapshot(this.create(session, workflow))), signal)),
+      validate: (input, { agent }) => this.tool(agent, session => this.validate(session, input.workflow, input.runId)),
       import_v1: (input, { agent }) => this.tool(agent, (session) => {
         const { declarations, ...options } = input.options
         const runId = this.store.importV1Run(input.workflow, declarations ? { ...options, declarations } : options, session)
@@ -481,11 +615,15 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       run: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'run')),
       run_node: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'single', input.nodeId)),
       control: (input, { agent }) => this.tool(agent, session => this.control(session, input)),
-      propose_revision: (input, { agent }) => this.tool(agent, (session) => {
+      propose_revision: (input, { agent, signal }) => this.tool(agent, (session) => {
         const { workflow, rationale } = input
-        const decision = this.reviewObservation(session, input.runId, input, { proposal: { workflow, rationale } })
-        if (decision.kind === 'hard_fault') throw new WorkflowRunError(decision.code)
-        return { ...summary(decision.snapshot), disposition: decision.kind }
+        this.reviewedRun(session, input)
+        const job = this.jobs.get(session)
+        return this.withContent(session, workflow, (prepared) => {
+          const decision = this.reviewObservation(session, input.runId, input, { proposal: { workflow: prepared, rationale } })
+          if (decision.kind === 'hard_fault') throw new WorkflowRunError(decision.code)
+          return { ...summary(decision.snapshot), disposition: decision.kind }
+        }, signal, job?.runId === input.runId ? job.runner : undefined)
       }),
       status: (input, { agent }) => this.tool(agent, session => ({
         ...summary(this.access(session, input.runId)), queued: this.queued(session, input.runId),
