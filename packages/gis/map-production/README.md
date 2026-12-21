@@ -29,9 +29,13 @@ Pass `raster`, `style`, `title` and an unused `output` path in the workspace. Us
 
 ### Fixed layout
 
-Omit `layoutVersion` for a 1260 × 840 map of up to four million source pixels. Use an ASCII title and root-level ASCII .png filename. Optional `overlay` and `overlayLayer` identify a same-CRS GeoPackage layer. Polygon outlines preserve raster colors.
+Omit `layoutVersion` for a 1260 × 840 map of up to four million source pixels. Use a single-line title of up to 80 characters and legend labels of up to 40 characters. Both accept printable Unicode and require covering fonts in the PyQGIS runtime. Use literal text without QGIS template expressions. Use a root-level ASCII `.png` filename. Optional `overlay` and `overlayLayer` identify a same-CRS GeoPackage layer with a printable ASCII name without `|`. Polygon outlines preserve raster colors.
 
 A `schemaVersion: 1` style pairs `upperBounds` with `classes`, or supplies `breaks`, `labels` and `colors`. Both forms require `noData`. Each finite upper bound belongs to the lower class.
+
+For the parcel-map scenario, load `copyStarterDataset(workspaceRoot)` from the installed map-production package's `lib/copy-starter.js`. Pass the absolute path of a real workspace your application has authorized for writes. The helper creates `parcel-map-starter` and returns its absolute path. An optional second argument selects another ASCII child name. Existing files, directories and symbolic links are refused.
+
+The signed starter directory contains `entrances.gpkg`, `flood.gpkg`, `dem.tif` and `dem-style.json`. The spatial data use EPSG:32654. Buffer the entrances by 50 m with dissolve disabled, intersect with the flood zone, then render the intersection over the DEM with `map.produce`. Pass the intersection and PNG producer call IDs to `gis.delivery.export` in `bundle-mixed-v1` mode. Start the new `.zip` filename with an ASCII letter and use only ASCII letters, digits, underscores or hyphens in the stem.
 
 ### Thematic layout
 

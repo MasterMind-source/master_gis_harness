@@ -235,7 +235,10 @@ test('bad signatures and frozen byte drift block install, list, verify and start
   run(signer, 'test-sign', source)
   const directory = installRelease(source, store, 'dev-test')
   const home = policy(root, directory)
-  const app = await testLauncher(home)
+  const app = await testLauncher(home, false, {
+    credential: async () => 'fixture',
+    transport: async () => assert.fail('No requests before signature verification'),
+  })
   try {
     await app.dispatch({ action: 'create', id: 'map', packs: [id], mode: 'oci' })
     assert.equal((await app.dispatch({ action: 'list' })).packOptions[0].id, id)
@@ -258,6 +261,8 @@ test('bad signatures and frozen byte drift block install, list, verify and start
     assert.equal(existsSync(marker), false)
   } finally { await app.close() }
   const normal = await launcher(policy(root, directory, { trustDomain: 'dev-test' }))
-  try { await assert.rejects(normal.dispatch({ action: 'list' }), /CHECK_RELEASE_PATHS/) }
-  finally { await normal.close() }
+  try {
+    await assert.rejects(normal.dispatch({ action: 'list' }), /CHECK_RELEASE_PATHS/)
+    await assert.rejects(normal.probe('flash'), /CHECK_RELEASE_PATHS/)
+  } finally { await normal.close() }
 })

@@ -37,7 +37,11 @@ export function settings(value: unknown): Settings {
   return { packs: [...new Set<string>(packs)], mode: modeOf(mode), engine }
 }
 
-function replace(path: string, value: unknown) {
+/** Atomically replace a launcher-owned JSON file using a private sibling.
+ * @param path - Destination in a private instance or launcher directory.
+ * @param value - Complete JSON document.
+ */
+export function replaceJson(path: string, value: unknown): void {
   const temp = path + '.' + randomUUID()
   try {
     writeFileSync(temp, JSON.stringify(value) + '\n', { mode: 0o600, flag: 'wx' })
@@ -82,7 +86,7 @@ export function instances(root: string): {
   }
   function update(id: string, input: unknown) {
     const config = settings(input)
-    replace(join(path(id), 'config.json'), config)
+    replaceJson(join(path(id), 'config.json'), config)
     return config
   }
   return {
@@ -102,7 +106,7 @@ export function instances(root: string): {
     },
     select(id: string) {
       get(id)
-      replace(current, id)
+      replaceJson(current, id)
       return id
     },
     delete(id: string) {

@@ -1,0 +1,113 @@
+/** Instance isolation at the signed DSH process boundary. */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { doctor } from '../src/doctor.ts'
+import { supervise } from '../src/supervisor.ts'
+import { installed } from './release-fixture.mjs'
+
+function environment(t, values) {
+  for (const [name, value] of Object.entries(values)) {
+    const before = process.env[name]
+    process.env[name] = value
+    t.after(() => {
+      if (before === undefined) delete process.env[name]
+      else process.env[name] = before
+    })
+  }
+}
+
+function setup(t, bin = '') {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gis-isolation-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const release = installed(t, bin)
+  function launch(name) {
+    const dir = join(root, name)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    return supervise({ dir, ...release, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
+      config: { mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'] },
+      session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 200, readyMs: 5000 })
+  }
+  return { root, launch }
+}
+
+test('signed children use private sibling roots and a fresh doctor result for each process', async t => {
+  const { root, launch } = setup(t, `
+    import { writeFileSync } from 'node:fs'
+    import { basename, dirname } from 'node:path'
+    const { DSH_HOME: home, GIS_WORKSPACE_ROOT: workspace, DSH_FS_READ_ROOTS: read,
+      GIS_ASSET_ROOT: assets, GIS_ASSET_IMPORT_ROOT: imports, GIS_DOCTOR_SNAPSHOT: snapshot,
+      GIS_QGIS_PROCESSING_SHA256: digest, GIS_SCIENTIFIC_MEMORY_TIER_GIB: tier } = process.env
+    const leaked = ['GIS_OTHER', 'DEEPSEEK_API_KEY', 'GIS_LAUNCHER_ENV_FILE'].some(key => key in process.env)
+    writeFileSync('receipt.json', JSON.stringify({ home, workspace, read, assets, imports, snapshot,
+      digest, tier, leaked, profile: process.argv[3] }))
+    if (basename(dirname(workspace)) === 'second') process.exit(1)
+    console.log('dsh web: http://127.0.0.1:3210/?token=local')
+    process.stdin.ref()
+  `)
+  const digest = 'ab'.repeat(32)
+  environment(t, {
+    GIS_ASSET_ROOT: root, GIS_ASSET_IMPORT_ROOT: root, GIS_WORKSPACE_ROOT: root,
+    DSH_FS_READ_ROOTS: root, GIS_DOCTOR_SNAPSHOT: join(root, 'forged.json'), GIS_OTHER: 'ambient',
+    GIS_QGIS_PROCESSING_SHA256: digest, GIS_SCIENTIFIC_MEMORY_TIER_GIB: '6', DEEPSEEK_API_KEY: 'fixture',
+    GIS_LAUNCHER_ENV_FILE: join(root, 'unused'),
+  })
+  function receipt(name) {
+    const dir = join(root, name)
+    const workspace = join(dir, 'workspace')
+    const row = JSON.parse(readFileSync(join(workspace, 'receipt.json'), 'utf8'))
+    assert.equal(row.workspace, workspace)
+    assert.equal(row.read, workspace)
+    assert.equal(row.digest, digest)
+    assert.equal(row.tier, '6')
+    assert.equal(row.leaked, false)
+    assert.equal(row.profile, 'gis-core')
+    const siblings = new Set([row.workspace, row.home, row.assets, row.imports])
+    assert.equal(siblings.size, 4)
+    for (const path of siblings) {
+      assert.equal(dirname(realpathSync(path)), dir)
+      assert.ok(statSync(path).isDirectory())
+    }
+    assert.equal(dirname(row.snapshot), dir)
+    return row
+  }
+  const started = Date.now()
+  const first = launch('first')
+  let snapshot
+  try {
+    await first.ready
+    const row = receipt('first')
+    snapshot = row.snapshot
+    const info = statSync(snapshot)
+    if (process.platform !== 'win32') assert.equal(info.mode & 0o777, 0o600)
+    const report = JSON.parse(readFileSync(snapshot, 'utf8'))
+    assert.ok(report.observedAt >= started && report.observedAt <= Date.now())
+    const { ready } = doctor('native', join(root, 'first'), 2 ** 30)
+    assert.deepEqual(report, { schemaVersion: 1, observedAt: report.observedAt, profiles: [{ name: row.profile, ready }] })
+
+    const second = launch('second')
+    try {
+      await assert.rejects(second.ready, /DSH_EXITED/)
+      await second.exit
+      assert.equal(existsSync(receipt('second').snapshot), false)
+      assert.equal(statSync(snapshot).mtimeMs, info.mtimeMs)
+    } finally { await second.stop() }
+  } finally { await first.stop() }
+  assert.equal(existsSync(snapshot), false)
+})
+
+test('supervisor refuses aliased roots, ambiguous read paths and invalid deployment values', t => {
+  const { root, launch } = setup(t)
+  const dir = join(root, 'alias')
+  mkdirSync(join(dir, 'assets'), { recursive: true })
+  symlinkSync(join(dir, 'assets'), join(dir, 'asset-imports'), 'junction')
+  assert.throws(() => launch('alias'), /UNSAFE_DIRECTORY/)
+  assert.throws(() => launch('two' + delimiter + 'roots'), /UNSAFE_DIRECTORY/)
+  environment(t, { GIS_QGIS_PROCESSING_SHA256: 'x'.repeat(64) })
+  assert.throws(() => launch('bad'), /INVALID_QGIS_DIGEST/)
+  process.env.GIS_QGIS_PROCESSING_SHA256 = 'a'.repeat(64)
+  environment(t, { GIS_SCIENTIFIC_MEMORY_TIER_GIB: '12' })
+  assert.throws(() => launch('bad'), /INVALID_SCIENTIFIC_MEMORY_TIER/)
+})

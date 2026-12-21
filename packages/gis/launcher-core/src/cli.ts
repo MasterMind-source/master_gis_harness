@@ -1,6 +1,9 @@
-/** JSON command CLI and private newline-delimited IPC over inherited pipes. */
-import { fstatSync } from 'node:fs'
+/** JSON commands and private newline-delimited IPC. Use configure with {"policy":{...}} and probe with
+ * {"model":"..."} plus --live for a billable check. Credentials come only from the host.
+ */
+import { fstatSync, unwatchFile, watchFile } from 'node:fs'
 import { Socket } from 'node:net'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { record, Refusal } from './common.ts'
 import { launcher } from './index.ts'
@@ -41,11 +44,20 @@ async function main() {
       const payload = args.find(text => !text.startsWith('--'))
       const fields = record(JSON.parse(payload ?? '{}'))
       const result = await app.dispatch({ ...fields, action,
+        live: args.includes('--live'),
         authorizeGeoaiDev: args.includes('--authorize-geoai-dev') })
       if (action === 'start') {
         const ready = record(result)
         console.log(JSON.stringify(pipe ? ready : { url: ready.url }))
-        await Promise.race([done.promise, app.exited(String(ready.id))])
+        const policy = join(root, 'policy.json')
+        const warn = () => {
+          const warning = app.restartWarning()
+          if (warning) console.error(warning)
+        }
+        watchFile(policy, warn)
+        warn()
+        try { await Promise.race([done.promise, app.exited(String(ready.id))]) }
+        finally { unwatchFile(policy, warn) }
       } else console.log(JSON.stringify(result))
     }
   } finally {

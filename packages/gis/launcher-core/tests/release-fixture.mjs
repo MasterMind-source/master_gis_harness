@@ -53,7 +53,7 @@ export function fixture(t, bin = '') {
       if (process.argv[2] === '--pack-options') console.log(JSON.stringify([
         { id: '${id}', kind: 'core', requiresSeparateAuthorization: false }
       ]))
-      else console.log('[]')`,
+      else console.log('- id: gis-context-bridge')`,
     'packages/gis/bundle-manifest/packs.mjs': '',
     'packages/gis/bundle-manifest/packs/fixture.json': '{}',
     'packages/gis/bundle-manifest/profiles.json': '{}',

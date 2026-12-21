@@ -13,6 +13,39 @@ const cleanEnv = {
   GDAL_DRIVER_PATH: 'disable', GDAL_PYTHON_DRIVER_PATH: 'disable', QT_QPA_PLATFORM: 'offscreen',
 }
 
+const installs = new Map(Object.entries({
+  python: ['python3.14'], webPythonSandbox: ['python3.14'],
+  gdal: ['python3-gdal'], proj: ['proj-data', 'proj-data'],
+  qgis: ['qgis'], grass: ['grass'], bwrap: ['bubblewrap'], webBwrap: ['bubblewrap'],
+  mv: ['coreutils'], webMv: ['coreutils'], sha256sum: ['coreutils'], timeout: ['coreutils'],
+  tar: ['tar'], prlimit: ['util-linux'],
+  xpra: ['xpra'], 'xpra-html5': ['xpra-html5'], gdal_translate: ['gdal', 'gdal-bin'],
+}))
+
+const extraHints = new Map([
+  ['xpra', 'Install Xpra for interactive QGIS windows.'],
+  ['xpra-html5', 'Install the HTML5 client to view interactive QGIS in a browser.'],
+  ['gdal_translate', 'Install the host CLI for manual raster conversion.'],
+])
+
+function remediation(id, check) {
+  const [fedora, debian = fedora] = installs.get(id) ?? installs.get(check.kind) ?? []
+  const linux = fedora ? [['Fedora', 'sudo dnf install ' + fedora], ['Debian / Ubuntu', 'sudo apt install ' + debian]]
+    : check.kind === 'pysheds' ? [['CPython 3.14 venv', 'python3.14 -m venv .gis-python && .gis-python/bin/python -m pip install "pysheds>=0.5,<0.6"']]
+      : check.kind === 'userns' ? [['Check user namespaces', 'unshare --user --map-root-user true']]
+        : check.kind === 'proc' ? [['Check /proc', 'findmnt /proc && readlink /proc/self/ns/user']]
+          : [['Recheck deployment', 'node scripts/gis-doctor/cli.mjs --human']]
+  const mac = id === 'gdal_translate' ? ['Homebrew', 'brew install gdal']
+    : ['Linux VM', 'brew install --cask multipass && multipass launch']
+  const windows = id === 'gdal_translate' ? ['Conda (PowerShell)', 'conda install -c conda-forge gdal']
+    : ['Linux in WSL2 (PowerShell)', 'wsl --install']
+  return [
+    ...linux.map(([label, command]) => ({ platform: 'linux', label, command })),
+    { platform: 'darwin', label: mac[0], command: mac[1] },
+    { platform: 'win32', label: windows[0], command: windows[1] },
+  ]
+}
+
 const gdalProbe = `
 import json
 from osgeo import gdal, ogr, osr
@@ -116,6 +149,21 @@ async function probe(profile, id, spec, previous, options, details) {
   const python = (code, path = dependency?.configuredPath) => command(path, ['-I', '-B', '-c', code], signal)
 
   switch (spec.kind) {
+    case 'html5': {
+      details.configuredSource = 'env-spec.paths'
+      for (const root of spec.paths) {
+        try {
+          const client = join(root, 'js', 'Client.js')
+          if (!(await stat(client)).isFile()) continue
+          await access(client, constants.R_OK)
+          await locate([join(root, 'index.html')], false, details)
+          return
+        } catch (error) {
+          if (!['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) throw error
+        }
+      }
+      throw new Error('No readable Xpra HTML5 client assets found')
+    }
     case 'proc':
       if (process.platform !== 'linux') throw new Error('Linux /proc is required')
       await readFile('/proc/self/mountinfo', 'utf8')
@@ -245,14 +293,20 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
         signal?.throwIfAborted()
         result.status = result.required ? 'fail' : 'warn'
         result.reason = error.code ? error.code + ': ' + error.message : error.message
-        result.hint = check.kind === 'userns' || check.kind === 'proc'
+        result.hint = extraHints.get(id) ?? (check.kind === 'userns' || check.kind === 'proc'
           ? 'Use a Linux host with /proc and permitted rootless user and mount namespaces.'
-          : 'Verify the deployment paths and version bounds in env-spec.json, then retry.'
+          : 'Verify the deployment paths and version bounds in env-spec.json, then retry.')
+      }
+      if (result.status !== 'ok') {
+        const target = unavailable ?? id
+        result.remediation = remediation(target, spec.checks[target] ?? check)
+        if (id === 'pysheds' && !unavailable) result.hint = 'Use a CPython 3.14 venv and set GIS_FLOW_PYTHON to its absolute Python executable.'
       }
       previous.set(id, result)
     }
     const checks = [...previous.values()]
-    profiles.push({ name, ready: checks.every(check => !check.required || check.status === 'ok'), checks })
+    profiles.push({ name, ready: checks.every(check => !check.required || check.status === 'ok'),
+      degraded: checks.some(check => !check.required && check.status !== 'ok'), checks })
   }
   const restart = 'Finish active work. Send SIGTERM to dsh, wait for shutdown to drain and verify the port is free. '
     + 'Run dsh --profile <profile> for a ready target. Authenticate in the browser with the new URL and start a fresh session.'
@@ -260,16 +314,17 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
 }
 
 /** Format profile readiness and diagnostics for a terminal. */
-export function formatHuman(report) {
-  const lines = report.profiles.map(({ name, ready, checks }) => {
+export function formatHuman(report, platform = process.platform) {
+  const lines = report.profiles.map(({ name, ready, degraded, checks }) => {
     const issues = checks.filter(check => check.status !== 'ok')
-      .map(check => `  ${check.status} ${check.id} — ${check.reason}. ${check.hint}`)
+      .flatMap(check => [`  ${check.status} ${check.id} (${check.required ? 'required' : 'optional'}) — ${check.reason}. ${check.hint}`,
+        ...(check.remediation ?? []).filter(fix => fix.platform === platform).map(fix => `    ${fix.label}\n    ${fix.command}`)])
     const ok = checks.filter(check => check.status === 'ok').length
     const status = ids => checks.filter(check => ids.includes(check.id))
       .map(check => [check.id, check.status, check.version].filter(Boolean).join(' ')).join(', ')
     const sandbox = status(['bwrap', 'userns', 'webBwrap', 'webUserns'])
     const engines = status(['python', 'gdal', 'proj', 'qgis', 'grass', 'pysheds'])
-    return [`${name} — ${ready ? 'ready' : 'blocked'} (${ok}/${checks.length} checks OK)`,
+    return [`${name} — ${ready ? degraded ? 'ready, optional features degraded' : 'ready' : 'blocked'} (${ok}/${checks.length} checks OK)`,
       sandbox && '  Sandbox — ' + sandbox, engines && '  Local engines — ' + engines, ...issues].filter(Boolean).join('\n')
   })
   return [...lines, report.restart].join('\n')

@@ -16,6 +16,7 @@ export type Usage = {
   pending: number
   overruns: number
   failed: boolean
+  fullLauncherRestartRequired?: boolean
 }
 export type Snapshot = {
   selected: string | null
@@ -25,6 +26,7 @@ export type Snapshot = {
   usage: Usage
   packOptions: PackOption[]
 }
+type Remediation = { platform: string; label: string; command: string }
 export type Doctor = {
   mode: Mode
   os: string
@@ -32,15 +34,56 @@ export type Doctor = {
   node: string
   freeBytes: number
   ready: boolean
-  checks: { name: string; ok: boolean; action: string }[]
-  engines: { engine: string; installed: boolean; ready: boolean }[]
+  checks: { name: string; ok: boolean; action: string; required?: boolean; remediation?: Remediation[] }[]
+  engines: { engine: string; installed: boolean; ready: boolean; remediation?: Remediation[] }[]
 }
 type Command =
   | { action: 'list' | 'usage' }
+  | { action: 'configure'; policy: InitialPolicy }
+  | { action: 'probe'; model: string; live: boolean }
   | { action: 'gis-doctor'; mode: Mode }
   | ({ action: 'create' | 'update' } & Instance)
   | { action: 'select' | 'delete' | 'stop'; id: string }
   | { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }
+
+/** First-run release and tariff settings. The host resolves credentials separately. */
+export type InitialPolicy = {
+  directory: string
+  rates: Record<string, { context: number; input: number; output: number }>
+  budgetCap: number | null
+}
+
+/** Redacted outcome of a host-side model probe. */
+export type Probe = { credential: boolean; rate: boolean; connected: boolean | null }
+
+/** In-memory choices for a first-run setup. The workspace is managed by the selected instance. */
+export type Setup = {
+  policy?: { model: string; fields: InitialPolicy }
+  configured?: boolean
+  probe?: Probe
+  modelComplete?: boolean
+  workspace?: Omit<Instance, 'packs'>
+}
+
+/** @param snapshot - Current authenticated pack options from the host.
+ * @param setup - Progress for an active first-run setup.
+ * @returns The visible step, or null for the regular instance editor.
+ */
+export function onboardingStep(snapshot: Pick<Snapshot, 'packOptions'>, setup?: Setup) {
+  if (!setup && snapshot.packOptions.length) return null
+  if (setup?.workspace) return 'scenario'
+  if (setup?.modelComplete && setup.probe?.credential && setup.probe.rate) return 'workspace'
+  return setup?.policy ? 'model' : 'policy'
+}
+
+/** @param usage - Shared policy status reported by the launcher.
+ * @returns Localized full-restart instructions when a policy change was detected.
+ */
+export function restartNotice(usage: Pick<Usage, 'fullLauncherRestartRequired'>) {
+  return usage.fullLauncherRestartRequired
+    ? 'policy.json 已更改。请退出并重新打开整个启动器。单独重启实例不足以应用新策略，代理与账本仍使用原预算。'
+    : ''
+}
 
 const groupTitles = {
   core: '核心领域', extension: '扩展', flagship: '旗舰', scenario: '场景微预设', alias: '兼容选项',
@@ -57,6 +100,40 @@ const labels: Readonly<Record<string, string>> = {
   'gis-pack-scenario-accessibility': '可达性分析', 'gis-pack-scenario-aerial-reconstruction': '航测重建',
   'gis-pack-scenario-change-detection': '变化检测', 'gis-pack-scenario-parcel-map': '地块制图',
   'gis-pack-scenario-survey-model': '测量建模', 'gis-pack-scenario-watershed-map': '流域制图',
+}
+
+const scenarios: Readonly<Record<string, { task: string; packs: readonly string[]; domains: readonly string[] }>> = {
+  'gis-pack-scenario-accessibility': { task: '用路网计算服务范围与出行可达性。',
+    packs: ['vector-data', 'spatial-analytics'], domains: ['gis-network-build', 'gis-network-access'] },
+  'gis-pack-scenario-aerial-reconstruction': { task: '从航摄影像重建场景并处理点云或三维模型。',
+    packs: ['photogrammetry', '3d-pointcloud'], domains: ['gis-photo-reconstruction', 'gis-pointcloud-processing'] },
+  'gis-pack-scenario-change-detection': { task: '比较多期遥感影像，定位变化并做栅格统计。',
+    packs: ['remote-sensing', 'terrain-hydro'], domains: ['gis-rs-change', 'gis-raster-statistics'] },
+  'gis-pack-scenario-parcel-map': { task: '叠加地块与专题数据，生成可交付地图。',
+    packs: ['vector-data', 'cartography-pro'], domains: ['gis-map-production', 'gis-map-layout'] },
+  'gis-pack-scenario-survey-model': { task: '处理测量成果，建立点云或三维模型。',
+    packs: ['geodesy-survey', '3d-pointcloud'], domains: ['gis-survey-adjustment', 'gis-3d-modeling'] },
+  'gis-pack-scenario-watershed-map': { task: '划分流域并制作专题地图。',
+    packs: ['terrain-hydro', 'cartography-pro'], domains: ['gis-hydro-watershed', 'gis-map-production'] },
+}
+
+/** Shown for development capabilities alongside ordinary scenarios. */
+export const developerNotice = 'GeoAI / 插件创建需要发行包在打包时指定 --include-dev。'
+  + '选择 GeoAI 开发包后，验签和启动仍须逐次单独授权（dev-auth）。'
+
+/** @param option - Signed pack choice from the host.
+ * @returns Scenario task, domain dependencies, and separated developer requirements for display.
+ */
+export function packDetails(option: PackOption) {
+  const scenario = option.kind === 'scenario' ? scenarios[option.id] : undefined
+  return {
+    task: scenario?.task,
+    library: scenario && 'lib/ 领域依赖 · ' + scenario.packs.map(id => labels['gis-pack-' + id]).join('、')
+      + '（例如 ' + scenario.domains.join('、') + '）',
+    packs: scenario?.packs.map(id => 'gis-pack-' + id),
+    domains: scenario?.domains,
+    authorization: option.requiresSeparateAuthorization ? developerNotice : undefined,
+  }
 }
 
 /** @param options - Composable options returned by the core.
@@ -126,6 +203,9 @@ const hints: Record<string, string> = {
   python: '安装包含 SQLite 的 Python 3.13 或更高版本',
   bwrap: '安装 bubblewrap 并启用用户命名空间',
   gdal: '为 /usr/bin/python3 安装 GDAL 绑定与栅格驱动',
+  gdal_translate: '宿主机命令行栅格转换需要 gdal_translate',
+  xpra: 'QGIS 交互窗口需要 Xpra',
+  'xpra-html5': '浏览器交互查看 QGIS 需要 Xpra HTML5 客户端',
   wsl2: '执行 wsl --install，启用虚拟化并设置 WSL2，或启动 Linux 虚拟机',
 }
 
@@ -137,30 +217,35 @@ const hints: Record<string, string> = {
 export function doctorCard(report: Doctor, engine: Instance['engine']) {
   const { checks, os, arch, mode, node, freeBytes, engines } = report
   const local = os === 'linux'
-  const actions = new Set<string>()
+  const issues: { name: string; required: boolean; hint: string; remediation: Remediation[] }[] = []
+  const add = (check: Doctor['checks'][number], hint = hints[check.name] ?? check.action) => {
+    issues.push({ name: check.name, required: check.required ?? true, hint, remediation: check.remediation ?? [] })
+  }
   for (const check of checks) {
     if (check.ok) continue
     if (check.name === 'keyring') {
-      actions.add(local ? '安装 libsecret 工具并解锁桌面密钥环' : os === 'win32'
+      add(check, local ? '安装 libsecret 工具并解锁桌面密钥环' : os === 'win32'
         ? '交互登录后在 Windows 凭据管理器添加 gis-launcher-core/deepseek，或用 PowerShell 配置 DPAPI 凭据' : '解锁 macOS 登录钥匙串')
     } else if (mode === 'native' && !local && ['bwrap', 'gdal'].includes(check.name)) {
-      actions.add('Windows 和 macOS 请切换至 OCI')
-    } else if (!['engine', 'vm'].includes(check.name)) {
-      actions.add(hints[check.name] ?? check.action)
-    }
+      add(check, 'Windows 和 macOS 请切换至 OCI')
+    } else if (!['engine', 'vm'].includes(check.name)) add(check)
   }
   const selected = engines.find(row => row.engine === engine)
   if (mode === 'oci' && !selected?.ready) {
     const name = engine === 'docker' ? (local ? 'Docker' : 'Docker Desktop') : 'Podman'
-    actions.add(!selected?.installed ? '安装 ' + name + ' 并将命令行工具加入 PATH'
+    const hint = !selected?.installed ? '安装 ' + name + ' 并将命令行工具加入 PATH'
       : local ? '启动 ' + name + ' 并检查用户权限'
-        : engine === 'docker' ? '切换 Docker Desktop 到 Linux 容器模式' : '执行 podman machine start')
+        : engine === 'docker' ? '切换 Docker Desktop 到 Linux 容器模式' : '执行 podman machine start'
+    const remediation = selected?.remediation ?? checks.find(check => check.name === 'vm')?.remediation ?? []
+    issues.push({ name: engine, required: true, hint, remediation })
   }
   return {
-    ready: report.ready && actions.size === 0,
+    ready: report.ready && issues.every(issue => !issue.required),
+    degraded: issues.some(issue => !issue.required),
     detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch, mode, 'Node ' + node,
       (freeBytes / 2 ** 30).toFixed(1) + ' GiB 可用'].join(' · '),
-    actions: [...actions],
+    actions: [...new Set(issues.map(issue => issue.hint))],
+    issues,
   }
 }
 
@@ -176,6 +261,8 @@ declare global {
  */
 export function send(request: { action: 'list' }): Promise<Snapshot>
 export function send(request: { action: 'gis-doctor'; mode: Mode }): Promise<Doctor>
+export function send(request: { action: 'configure'; policy: InitialPolicy }): Promise<{ configured: true }>
+export function send(request: { action: 'probe'; model: string; live: boolean }): Promise<Probe>
 export function send(request: { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }): Promise<{ digest?: string }>
 export function send(request: Command): Promise<unknown>
 export function send(request: Command): Promise<unknown> {

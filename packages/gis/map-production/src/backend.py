@@ -5,10 +5,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from files import Refusal, Snapshot, identity, parent, png_leaf, publish, relative, require, workspace
 from runtime import deny_network
+from thematic import printable
 
 TOOL = 'map.produce'
 WIDTH, HEIGHT = 1260, 840
 LEGEND_TITLE = 'Raster classes'
+CJK_FAMILIES = ['Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Zen Hei', 'Droid Sans Fallback']
 
 
 def unique_object(pairs):
@@ -19,6 +21,11 @@ def unique_object(pairs):
 
 def nonfinite(_value):
     raise Refusal('STYLE', 'JSON contains a nonfinite constant')
+
+
+def fixed_text(value, limit):
+    """Accept bounded, single-line text without QGIS layout expressions."""
+    return printable(value, limit) and '[%' not in value
 
 
 def read_style(snapshot):
@@ -46,15 +53,16 @@ def read_style(snapshot):
             and all(type(v) in (int, float) and math.isfinite(v) for v in breaks)
             and all(a < b for a, b in zip(breaks, breaks[1:])), 'STYLE', 'Breaks must be finite and increasing')
     require(isinstance(labels, list) and len(labels) == len(breaks) + 1
-            and all(isinstance(v, str) and 1 <= len(v) <= 40 and v == v.strip() for v in labels),
-            'STYLE', 'Labels must match breaks plus one')
+            and all(fixed_text(v, 40) for v in labels),
+            'STYLE', 'Supply one more legend label than breaks, each with up to 40 printable characters and no expressions')
     require(isinstance(colors, list) and len(colors) == len(labels)
             and all(isinstance(v, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', v) for v in colors),
             'STYLE', 'Colors must be #RRGGBB values')
     no_data = value['noData']
     require(isinstance(no_data, dict) and set(no_data) == {'label', 'color'}
-            and isinstance(no_data['label'], str) and 1 <= len(no_data['label']) <= 40
-            and re.fullmatch(r'#[0-9a-fA-F]{6}', no_data['color']), 'STYLE', 'Invalid NoData legend entry')
+            and fixed_text(no_data['label'], 40) and isinstance(no_data['color'], str)
+            and re.fullmatch(r'#[0-9a-fA-F]{6}', no_data['color']),
+            'STYLE', 'Use a NoData label with up to 40 printable characters and no expressions, plus a #RRGGBB color')
     require(len({c.lower() for c in colors + [no_data['color']]}) == len(colors) + 1,
             'STYLE', 'Legend colors must be unique')
     return {'schemaVersion': 1, 'breaks': list(breaks), 'labels': list(labels),
@@ -94,6 +102,25 @@ def verify_overlay(path, layer_name, crs_authid):
                                     ogr.wkbPoint, ogr.wkbMultiPoint), 'OVERLAY', 'Unsupported overlay geometry')
     require(srs.GetAuthorityCode(None) and f'EPSG:{srs.GetAuthorityCode(None)}' == crs_authid,
             'CRS', 'Overlay CRS differs from raster CRS')
+
+
+def use_covering_font(text_format, strings):
+    """Use Qt font fallback and reject text that would export with missing glyphs."""
+    from qgis.PyQt.QtGui import QTextLayout
+
+    if all(text.isascii() for text in strings):
+        return
+    font = text_format.font()
+    font.setFamilies([font.family(), *CJK_FAMILIES])
+    for text in strings:
+        line = QTextLayout(text, font)
+        line.beginLayout()
+        line.createLine()
+        line.endLayout()
+        require(all(0 not in run.glyphIndexes() for run in line.glyphRuns()),
+                'MISSING_GLYPH', 'Install a system font covering the map title and legend')
+    text_format.setFont(font)
+    text_format.setFamilies(font.families())
 
 
 def render(raster_path, overlay_path, overlay_name, style, title, png_path):
@@ -136,15 +163,24 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
         project.addMapLayer(overlay)
     layout = QgsPrintLayout(project)
     layout.initializeDefaults()
-    layout.pageCollection().pages()[0].setPageSize(QgsLayoutSize(210, 140))
+    page_width = 210
+    layout.pageCollection().pages()[0].setPageSize(QgsLayoutSize(page_width, 140))
 
     def label(text, y, size, bold=False):
         item = QgsLayoutItemLabel(layout)
         item.setText(text)
-        font = QFont('DejaVu Sans', size)
-        font.setBold(bold)
-        item.setFont(font)
+        text_format = item.textFormat()
+        text_format.setFont(QFont('DejaVu Sans', size, QFont.Bold if bold else QFont.Normal))
+        text_format.setSize(size)
+        use_covering_font(text_format, [text])
+        item.setTextFormat(text_format)
         layout.addLayoutItem(item)
+        available_width = page_width - 16
+        while item.sizeForText().width() > available_width:
+            size -= 1
+            require(size >= 5, 'LAYOUT', 'Shorten the fixed-layout title to fit on the page')
+            text_format.setSize(size)
+            item.setTextFormat(text_format)
         item.adjustSizeToText()
         item.attemptMove(QgsLayoutPoint(8, y))
 
@@ -160,6 +196,11 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
     legend = QgsLayoutItemLegend(layout); layout.addLayoutItem(legend); legend.setTitle(LEGEND_TITLE); legend.setLinkedMap(item)
     legend.setAutoUpdateModel(False); legend.model().rootGroup().removeAllChildren()
     QgsLegendRenderer.setNodeLegendStyle(legend.model().rootGroup().addLayer(raster), QgsLegendStyle.Hidden)
+    legend_style = legend.style(Qgis.LegendComponent.SymbolLabel)
+    legend_format = legend_style.textFormat()
+    use_covering_font(legend_format, style['labels'] + [style['noData']['label']])
+    legend_style.setTextFormat(legend_format)
+    legend.setStyle(Qgis.LegendComponent.SymbolLabel, legend_style)
     legend.attemptMove(QgsLayoutPoint(152, 27)); legend.attemptResize(QgsLayoutSize(50, 82)); legend.adjustBoxSize()
     scale = QgsLayoutItemScaleBar(layout); layout.addLayoutItem(scale); scale.setStyle('Single Box'); scale.setLinkedMap(item)
     target = item.extent().width() / 10; require(math.isfinite(target) and target > 0, 'LAYOUT', 'Cannot fit a metric scale bar')
@@ -195,9 +236,13 @@ def execute(job, temp):
         optional = {'layoutVersion', 'subtitle', 'unit', 'rasterMode', 'qaRaster'}
     require(required <= set(args) <= required | optional, 'INPUT', 'Unexpected or missing layout parameters')
     if version == 1:
-        require(isinstance(args['title'], str) and 1 <= len(args['title']) <= 80 and args['title'] == args['title'].strip()
-                and all(32 <= ord(c) <= 126 for c in args['title']), 'INPUT', 'Title must be printable ASCII')
+        require(fixed_text(args['title'], 80), 'INPUT', 'Use a printable title up to 80 characters without expressions')
         require(('overlay' in args) == ('overlayLayer' in args), 'OVERLAY', 'Supply overlay and overlayLayer together')
+        if 'overlayLayer' in args:
+            layer_name = args['overlayLayer']
+            require(isinstance(layer_name, str) and layer_name.isascii() and layer_name.isprintable()
+                    and layer_name.strip() and '|' not in layer_name,
+                    'OVERLAY', 'Use a printable ASCII overlay layer name without a vertical bar')
         output = png_leaf(args['output'])
     else:
         try:

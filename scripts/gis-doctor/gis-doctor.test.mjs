@@ -45,6 +45,37 @@ test('real host report has stable profile and executable identities', { skip: !l
   assert.ok(output.endsWith(report.restart))
 })
 
+test('missing host extras degrade a ready task and expose platform commands', { skip: !linux }, async t => {
+  const dir = await fixture(t)
+  const spec = await loadEnvSpec()
+  const extras = ['xpra', 'xpra-html5', 'gdal_translate']
+  assert.ok(Object.values(spec.profiles).every(entry => extras.every(id => entry.optional.includes(id) && !entry.required.includes(id))))
+  spec.profiles.task = { required: ['python'], optional: extras }
+  spec.checks.python = { kind: 'version', paths: [process.execPath] }
+  for (const id of extras) spec.checks[id].paths = [join(dir, id)]
+  const report = await diagnose({ profile: 'task', spec })
+  const [task] = report.profiles
+  assert.equal(report.schemaVersion, 1)
+  assert.equal(task.name, 'task')
+  assert.equal(task.ready, true)
+  assert.equal(task.degraded, true)
+  for (const id of extras) {
+    const result = checks(report)[id]
+    assert.equal(result.required, false)
+    assert.equal(result.status, 'warn')
+    assert.deepEqual([...new Set(result.remediation.map(fix => fix.platform))], ['linux', 'darwin', 'win32'])
+  }
+  assert.match(formatHuman(report, 'linux'), /xpra-html5 \(optional\)[\s\S]+sudo apt install xpra-html5/u)
+  assert.match(formatHuman(report, 'darwin'), /brew install gdal/u)
+  assert.match(formatHuman(report, 'win32'), /conda install -c conda-forge gdal/u)
+  spec.checks.python.paths = [join(dir, 'missing-python')]
+  const blocked = await diagnose({ profile: 'task', spec })
+  assert.equal(blocked.profiles[0].ready, false)
+  assert.equal(checks(blocked).python.required, true)
+  assert.equal(checks(blocked).python.status, 'fail')
+  assert.match(formatHuman(blocked), /fail python \(required\)[\s\S]+sudo dnf install python3\.14/u)
+})
+
 test('plugin config wins over environment and records both paths', { skip: !linux }, async t => {
   const dir = await fixture(t)
   const pythonPath = join(dir, 'python')

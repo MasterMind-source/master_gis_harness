@@ -9,7 +9,7 @@ def box(x, y, w, h):
     return f'POLYGON (({x} {y},{x+w} {y},{x+w} {y+h},{x} {y+h},{x} {y}))'
 
 
-def make(path, wkts, epsg=32654, fields=None, geom=ogr.wkbPolygon):
+def make(path, wkts, epsg=32654, fields=None, geom=ogr.wkbPolygon, values=None):
     ds = ogr.GetDriverByName('GPKG').CreateDataSource(str(path))
     s = None
     if epsg:
@@ -22,7 +22,9 @@ def make(path, wkts, epsg=32654, fields=None, geom=ogr.wkbPolygon):
         f = ogr.Feature(l.GetLayerDefn())
         if wkt is not None:
             f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
-        vals = ['feature-' + str(i+1), 9007199254740993 + i, None, 2.25 + i] if len(fields) == 4 else ['conflict'] * len(fields)
+        vals = values
+        if vals is None:
+            vals = ['feature-' + str(i+1), 9007199254740993 + i, None, 2.25 + i] if len(fields) == 4 else ['conflict'] * len(fields)
         for j, v in enumerate(vals):
             if v is None: f.SetFieldNull(j)
             else: f.SetField(j, v)
@@ -37,6 +39,8 @@ def fixtures(root):
     make(root/'crs.gpkg',[box(0,0,1,1)],4326)
     make(root/'other-crs.gpkg',[box(0,0,1,1)],3857)
     make(root/'unknown.gpkg',[box(0,0,1,1)],None)
+    make(root/'feet.gpkg',[box(0,0,1,1)],2263)
+    make(root/'geographic-3d.gpkg',[box(0,0,1,1)],4979)
     make(root/'invalid.gpkg',['POLYGON ((0 0,4 4,0 4,4 0,0 0))'])
     make(root/'null.gpkg',[None])
     make(root/'emptygeom.gpkg',['POLYGON EMPTY'])
@@ -45,7 +49,20 @@ def fixtures(root):
     make(root/'m.gpkg',['POLYGON M ((0 0 1,4 0 1,4 4 1,0 0 1))'],geom=ogr.wkbPolygonM)
     make(root/'collision.gpkg',[box(0,0,1,1)],fields=[('overlay_name',ogr.OFTString)])
     make(root/'reserved.gpkg',[box(0,0,1,1)],fields=[('source_a_fid',ogr.OFTString)])
+    make(root/'quoted-field.gpkg', [box(0,0,1,1)], fields=[('名称";--', ogr.OFTString)])
+    make(root/'control-field.gpkg', [box(0,0,1,1)], fields=[('名称\n字段', ogr.OFTString)])
+    make(root/'control-value.gpkg', [box(0,0,1,1)], fields=[('名称', ogr.OFTString)], values=['地块\n甲'])
+    make(root/'long-field.gpkg', [box(0,0,1,1)], fields=[('地' * 19, ogr.OFTString)])
+
+
+def unicode_fixtures(root, epsg):
+    root = Path(root)
+    make(root/'a.gpkg', [box(0,0,4,4)], epsg, fields=[('地块名称', ogr.OFTString)], values=["甲'号地块"])
+    make(root/'b.gpkg', [box(2,1,5,2)], epsg, fields=[('洪水等级', ogr.OFTString)], values=['高风险（一级）'])
 
 
 if __name__ == '__main__':
-    fixtures(sys.argv[1])
+    if len(sys.argv) == 3:
+        unicode_fixtures(sys.argv[1], int(sys.argv[2]))
+    else:
+        fixtures(sys.argv[1])

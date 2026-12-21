@@ -20,7 +20,7 @@ node scripts/gis-doctor/cli.mjs --profile all --json
 node scripts/gis-doctor/cli.mjs --profile all --human
 ```
 
-The JSON report uses schema version 1. Required checks must return `ok` for a profile to be ready. An optional failure returns `warn`. A check with an unavailable prerequisite returns `skip`. The CLI exits with 0 when all selected profiles are ready, 1 when a required capability is unavailable, and 2 for invalid arguments or input.
+The JSON report uses schema version 1. Required checks must return `ok` for a profile to be ready. Missing optional dependencies such as `xpra`, `xpra-html5` and `gdal_translate` return `warn` and mark the profile as degraded. A check with an unavailable prerequisite returns `skip`. Each unresolved check has platform-labeled `remediation` commands. The terminal prints the current platform’s commands. On macOS and Windows, the native-profile commands guide you to a Linux environment. The CLI exits with 0 when all selected profiles are ready, 1 when a required capability is unavailable, and 2 for invalid arguments or input.
 
 The terminal report lists `bwrap`, user namespaces and local engines for each profile. JSON includes the same restart guidance under `restart`. Check that the target is ready, finish active work and send one `SIGTERM` to the old `dsh` process. Wait for cleanup and exit. Check `ss -H -lntp` for the old port and investigate any remaining listener before proceeding. Run `dsh --profile <profile>` with the target name. Authenticate in the browser using the new URL and start a fresh session. A running process cannot switch profiles in place.
 

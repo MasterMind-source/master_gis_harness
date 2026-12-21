@@ -29,6 +29,8 @@ The host checks directories from the volume root, including the Windows drive. O
 
 The Tool accepts two explicit `{input,layer}` references, a `mode`, directed `predicate`, new `output`, and the mode-specific arguments in [CONTRACT.md](CONTRACT.md). Paths are Session-relative single closed `.gpkg` files under authorized existing parents. URLs, traversal, compound data sources and symlink components are refused. No implicit reprojection, geometry repair, first match, field renaming, backend fallback or network access occurs.
 
+Both inputs must declare identical CRS WKT. On `CRS_MISMATCH`, reproject both inputs to a common CRS before joining. Field identifiers may include Chinese and must start with a letter. Each name, including any prefix or generated suffix, must fit in 63 UTF-8 bytes. Use ASCII for layer names and `b_prefix`. For delivery, choose ASCII filenames for the GeoPackage and ZIP.
+
 The complete receipt is limited to 192 KiB, including metadata, before publication. Backend facts are schema-validated and checked against the request and both QC passes; malformed or oversized facts fail without publication. A successful call returns hashes, backend versions, field definitions, counts and full OGR readback QC. The model receives a bounded projection of status, predicate, output, metrics and QC rather than source records. Missing prerequisites, invalid inputs, cancellation and limits fail the native call. An `OUTCOME_UNKNOWN` error identifies uncertain publication or process termination; stop dependent work and inspect retained paths and hashes before retrying. A published file is retained if a final check becomes uncertain. Cleanup never deletes an unrecognized or replaced inode.
 
 ## Verification

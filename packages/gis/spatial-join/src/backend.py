@@ -19,6 +19,9 @@ from qgis.core import Qgis, QgsApplication, QgsFeature, QgsGeometry, QgsSpatialI
 
 gdal.UseExceptions()
 ogr.UseExceptions()
+MAX_FIELD_NAME_BYTES = 63
+MAX_ATTRIBUTE_TEXT_BYTES = 65536
+TEXT_CONTROLS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
 class Refusal(Exception):
@@ -38,8 +41,10 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def safe_name(value):
-    return isinstance(value, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,62}', value) is not None
+def safe_field_name(value):
+    """Accept letter-led Unicode identifiers up to the plugin's UTF-8 field name limit."""
+    return (isinstance(value, str) and value.isidentifier() and value[0].isalpha()
+            and len(value.encode('utf-8')) <= MAX_FIELD_NAME_BYTES)
 
 
 def null_value(feature, i):
@@ -101,7 +106,9 @@ class Work:
             if 'group_by' in r:
                 require(isinstance(r['group_by'],list) and 0<len(r['group_by'])<=32, 'SCHEMA', 'Omit group_by for per-A output, or provide nonempty A fields')
             for spec in r['aggregates']:
-                require(isinstance(spec,dict) and set(spec)=={'b_field','reducer','output_field'} and spec['reducer'] in ('sum','mean','min','max') and safe_name(spec['output_field']), 'SCHEMA', 'Use explicit reducer, b_field and output_field')
+                require(isinstance(spec, dict) and set(spec) == {'b_field', 'reducer', 'output_field'}
+                        and spec['reducer'] in ('sum', 'mean', 'min', 'max') and safe_field_name(spec['output_field']),
+                        'SCHEMA', 'Use explicit reducer, b_field and a letter-led output_field of at most 63 UTF-8 bytes')
 
     def source(self, side):
         ref = self.r[side]
@@ -120,7 +127,10 @@ class Work:
         fields = [definition.GetFieldDefn(i) for i in range(definition.GetFieldCount())]
         require(len(fields)<=self.r['maxFields'], 'RESOURCE_LIMIT', 'Too many source fields')
         names = [f.GetName() for f in fields]
-        require(all(safe_name(n) for n in names) and len({n.lower() for n in names})==len(names), 'FIELD_CONFLICT', 'Source field names must be safe and case-insensitively unique')
+        require(all(safe_field_name(n) for n in names), 'FIELD_CONFLICT',
+                'Use source field identifiers beginning with a letter and at most 63 UTF-8 bytes')
+        require(len({n.casefold() for n in names}) == len(names), 'FIELD_CONFLICT',
+                'Source field names must be case-insensitively unique')
         scalar_types = (ogr.OFTInteger,ogr.OFTInteger64,ogr.OFTReal,ogr.OFTString,ogr.OFTDate,ogr.OFTDateTime)
         require(all(f.GetType() in scalar_types for f in fields), 'FIELD_TYPE', 'Unsupported source field type')
         data = {'ds':ds, 'layer':layer, 'srs':srs.Clone(), 'type':typ, 'fields':fields, 'names':names, 'count':count}
@@ -158,6 +168,12 @@ class Work:
                 self.empty[side] += 1
             values = [null_value(f,i) for i in range(len(data['fields']))]
             require(all(not isinstance(v,float) or math.isfinite(v) for v in values),'NUMERIC','Nonfinite source attribute')
+            for value in values:
+                if isinstance(value, str):
+                    require(len(value.encode('utf-8')) <= MAX_ATTRIBUTE_TEXT_BYTES, 'RESOURCE_LIMIT',
+                            'Attribute text must fit within 65536 UTF-8 bytes')
+                    require(not TEXT_CONTROLS.search(value), 'FIELD_TYPE',
+                            'Attribute text must not contain control characters')
             yield {'fid':fid, 'wkb':wkb if side == 'a' else None, 'q':q, 'values':values}
         require(count == data['count'], 'INPUT_CHANGED', 'Snapshot count changed')
 
@@ -167,7 +183,11 @@ class Work:
         names=[]
         definitions=[]
         def add(name,typ,subtype=ogr.OFSTNone):
-            require(safe_name(name) and name.lower() not in {'fid','geom','geometry'} and name.lower() not in {n.lower() for n in names},'FIELD_CONFLICT','Output name collides with source, generated or reserved field')
+            require(safe_field_name(name), 'FIELD_CONFLICT',
+                    'Output field identifiers including prefixes and suffixes must fit within 63 UTF-8 bytes')
+            folded = name.casefold()
+            require(folded not in {'fid','geom','geometry'} and folded not in {n.casefold() for n in names},
+                    'FIELD_CONFLICT', 'Output name collides with source, generated or reserved field')
             names.append(name)
             d=ogr.FieldDefn(name,typ)
             d.SetSubType(subtype)
@@ -302,7 +322,8 @@ class Work:
 
     def execute(self):
         self.validate();a=self.source('a');b=self.source('b')
-        require(a['srs'].IsSame(b['srs']) and a['srs'].ExportToWkt()==b['srs'].ExportToWkt(),'CRS_MISMATCH','Sources must declare the same CRS; reproject explicitly')
+        require(a['srs'].IsSame(b['srs']) and a['srs'].ExportToWkt()==b['srs'].ExportToWkt(), 'CRS_MISMATCH',
+                'Input CRS definitions differ. Reproject the inputs to a common CRS before spatial joining, then retry.')
         names,fields=self.schema(a,b)
         if self.r['mode']=='relation_count' or self.r['mode']=='relation_aggregate' and 'group_by' not in self.r or self.r['mode']=='relation_join' and self.r['join_type']=='left':
             require(a['count']<=self.budgets['max_output_rows'],'RESOURCE_LIMIT','Predictable per-A/left minimum exceeds row budget')

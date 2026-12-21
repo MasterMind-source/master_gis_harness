@@ -30,9 +30,13 @@ kind: package-bundle
 
 ### 固定版式
 
-省略 `layoutVersion` 即可将不超过 400 万像元的栅格导出为 1260 × 840 地图。标题和工作区根目录下的 .png 文件名须使用 ASCII。可选的 `overlay` 和 `overlayLayer` 指向同坐标系的 GeoPackage 图层。多边形仅绘制轮廓，保留底图颜色。
+省略 `layoutVersion` 即可将不超过 400 万像元的栅格导出为 1260 × 840 地图。标题须为不超过 80 个字符的单行文字，图例标签最多 40 个字符。两者均可使用可打印的 Unicode 字符，PyQGIS 运行环境须具备覆盖所用字符的字体。请使用不含 QGIS 模板表达式的普通文字。`.png` 文件须位于工作区根目录，文件名须使用 ASCII。可选的 `overlay` 和 `overlayLayer` 指向同坐标系的 GeoPackage 图层，图层名须使用可打印的 ASCII 字符且不能含 `|`。多边形仅绘制轮廓，保留底图颜色。
 
 `schemaVersion: 1` 样式可使用 `upperBounds` 和 `classes`，也可使用 `breaks`、`labels` 和 `colors`。两种格式都要求 `noData`。恰好等于有限上界的值归入较低一级。
+
+在地块制图场景中，从已安装的 map-production 包的 `lib/copy-starter.js` 加载 `copyStarterDataset(workspaceRoot)`。传入应用已授权写入的真实工作区绝对路径。该函数创建 `parcel-map-starter` 并返回其绝对路径。可通过第二个参数指定其他 ASCII 子目录名。目标已有文件、目录或符号链接时会拒绝复制。
+
+已签名的样区目录包含 `entrances.gpkg`、`flood.gpkg`、`dem.tif` 和 `dem-style.json`。空间数据采用 EPSG:32654。对入口做 50 米非融合缓冲，与洪水区求交，再用 `map.produce` 将交集叠加到 DEM 上出图。将交集和 PNG 的生产调用 ID 传给 `gis.delivery.export` 的 `bundle-mixed-v1` 模式。新建的 `.zip` 文件名须以 ASCII 字母开头，扩展名前只可使用 ASCII 字母、数字、下划线或连字符。
 
 ### 专题版式
 

@@ -5,16 +5,16 @@ import sys
 
 ogr.UseExceptions()
 
-def make(path, wkts, values=None, geometry=ogr.wkbPoint, epsg=4326):
+def make(path, wkts, values=None, geometry=ogr.wkbPoint, epsg=4326, *, names=('category', 'amount')):
     ds=ogr.GetDriverByName('GPKG').CreateDataSource(str(path))
     srs=osr.SpatialReference();srs.ImportFromEPSG(epsg)
     layer=ds.CreateLayer('features',srs,geometry)
-    layer.CreateField(ogr.FieldDefn('category',ogr.OFTString))
-    layer.CreateField(ogr.FieldDefn('amount',ogr.OFTInteger64))
+    layer.CreateField(ogr.FieldDefn(names[0],ogr.OFTString))
+    layer.CreateField(ogr.FieldDefn(names[1],ogr.OFTInteger64))
     for i,wkt in enumerate(wkts):
         f=ogr.Feature(layer.GetLayerDefn());f.SetFID(i+1)
-        group,amount=values[i] if values else ('same',i+1)
-        for name,value in [('category',group),('amount',amount)]:
+        attributes=values[i] if values else ('same',i+1)
+        for name,value in zip(names, attributes, strict=True):
             if value is None:f.SetFieldNull(name)
             else:f.SetField(name,value)
         if wkt is not None:f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))

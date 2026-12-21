@@ -112,7 +112,81 @@ def test_invalid_or_unsupported_geometry(tmp_path,wkt,typ):
 
 def test_crs_mismatch(tmp_path):
     make(tmp_path/'a.gpkg',['POINT(0 0)']);make(tmp_path/'b.gpkg',['POINT(0 0)'],epsg=3857)
-    assert run(request(tmp_path),False)['error']['code']=='CRS_MISMATCH'
+    error = run(request(tmp_path), False)['error']
+    assert error['code'] == 'CRS_MISMATCH'
+    assert 'Reproject the inputs to a common CRS before spatial joining' in error['message']
+    assert not (tmp_path/'result.gpkg').exists()
+
+
+def test_chinese_fields_and_values_in_metric_projected_crs(tmp_path):
+    a_name = '区' * 21
+    b_name = '类' * 19
+    point = 'POINT(500000 3500000)'
+    make(tmp_path/'a.gpkg', [point, 'POINT(500100 3500000)'], [('海淀区', 1), ('朝阳区', 2)],
+         epsg=4547, names=(a_name, '编号'))
+    make(tmp_path/'b.gpkg', [point], [('公共服务', 12)], epsg=4547, names=(b_name, '数量'))
+
+    join_request = request(tmp_path, b_fields=[b_name, '数量'])
+    joined = run(join_request)
+    assert joined['metrics']['pairs'] == 1
+    assert a_name in joined['field_mapping'] and f'right_{b_name}' in joined['field_mapping']
+    assert run({**join_request, 'action': 'qc'})['qc']['readbackPassed']
+    rows = read(tmp_path/'result.gpkg')
+    assert [(row[a_name], row[f'right_{b_name}'], row['right_数量']) for row in rows] == [
+        ('海淀区', '公共服务', 12), ('朝阳区', None, None),
+    ]
+    ds = ogr.Open(join_request['output'])
+    srs = ds.GetLayerByName('relations').GetSpatialRef()
+    assert srs.GetAuthorityCode(None) == '4547' and srs.IsProjected() and srs.GetLinearUnits() == 1
+
+    count_path = tmp_path/'count.gpkg'
+    run(request(tmp_path, mode='relation_count', output=str(count_path)))
+    assert [(row[a_name], row['match_count']) for row in read(count_path)] == [('海淀区', 1), ('朝阳区', 0)]
+
+    group_path = tmp_path/'group.gpkg'
+    specs = [{'b_field': '数量', 'reducer': 'sum', 'output_field': '总量'}]
+    run(request(tmp_path, mode='relation_aggregate', group_by=[a_name], aggregates=specs, output=str(group_path)))
+    assert [(row[a_name], row['总量'], row['总量_valid_value_count']) for row in read(group_path)] == [
+        ('海淀区', 12, 1), ('朝阳区', None, 0),
+    ]
+
+
+@pytest.mark.parametrize('name', ['区域 名称', '区域\n名称', '_区域', '区' * 22])
+def test_invalid_source_field_identifiers(tmp_path, name):
+    make(tmp_path/'a.gpkg', ['POINT(0 0)'], names=(name, 'amount'))
+    make(tmp_path/'b.gpkg', ['POINT(0 0)'])
+    assert run(request(tmp_path), False)['error']['code'] == 'FIELD_CONFLICT'
+
+
+@pytest.mark.parametrize('side,control', [('a', '\n'), ('b', '\x85')])
+def test_attribute_text_rejects_control_characters(tmp_path, side, control):
+    for source in ('a', 'b'):
+        label = f'区域{control}名称' if source == side else '区域名称'
+        make(tmp_path/f'{source}.gpkg', ['POINT(0 0)'], [(label, 1)], names=('名称', 'amount'))
+    error = run(request(tmp_path, b_fields=['名称']), False)['error']
+    assert error['code'] == 'FIELD_TYPE'
+    assert 'control characters' in error['message']
+
+
+def test_attribute_text_budget_counts_utf8_bytes(tmp_path):
+    text = '区' * 21845 + 'a'
+    make(tmp_path/'a.gpkg', ['POINT(0 0)'], [(text, 1)])
+    make(tmp_path/'b.gpkg', ['POINT(0 0)'])
+    run(request(tmp_path))
+    assert read(tmp_path/'result.gpkg')[0]['category'] == text
+
+    make(tmp_path/'long.gpkg', ['POINT(0 0)'], [(text + 'a', 1)])
+    changed = {'input': str(tmp_path/'long.gpkg'), 'layer': 'features'}
+    error = run(request(tmp_path, b=changed, output=str(tmp_path/'long-result.gpkg')), False)['error']
+    assert error['code'] == 'RESOURCE_LIMIT'
+    assert '65536 UTF-8 bytes' in error['message']
+
+
+@pytest.mark.parametrize('a_name,b_name', [('RIGHT_区域ß', '区域SS'), ('名称', '区' * 20)])
+def test_prefixed_unicode_field_collision_and_byte_limit(tmp_path, a_name, b_name):
+    make(tmp_path/'a.gpkg', ['POINT(0 0)'], names=(a_name, 'amount'))
+    make(tmp_path/'b.gpkg', ['POINT(0 0)'], names=(b_name, 'amount'))
+    assert run(request(tmp_path, b_fields=[b_name]), False)['error']['code'] == 'FIELD_CONFLICT'
 
 
 def test_pair_weighted_group_and_overflow(tmp_path):

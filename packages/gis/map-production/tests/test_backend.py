@@ -1,7 +1,9 @@
 """Run with system Python, GDAL, PyQGIS and Linux CJK fonts."""
+from hashlib import sha256
 from itertools import combinations
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from osgeo import gdal, osr
-from PIL import Image
+from osgeo import gdal, ogr, osr
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import backend
@@ -38,6 +40,108 @@ def raster(values, path='', origin=450000):
     band.SetNoDataValue(-999 if values.dtype.kind == 'f' else 0)
     band.WriteArray(values)
     return data
+
+
+class FixedOverlay(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        with raster(np.array([[1, 2], [2, 1]]), self.root / 'base.tif'):
+            pass
+        crs = osr.SpatialReference()
+        crs.ImportFromEPSG(32613)
+        with ogr.GetDriverByName('GPKG').CreateDataSource(str(self.root / 'overlay.gpkg')) as overlay:
+            geom = ogr.CreateGeometryFromWkt(
+                'POLYGON ((450005 4399995, 450045 4399995, 450045 4399955, 450005 4399995))')
+            for name in ('flood_areas', '洪涝区'):
+                layer = overlay.CreateLayer(name, crs, ogr.wkbPolygon)
+                feature = ogr.Feature(layer.GetLayerDefn())
+                feature.SetGeometry(geom)
+                layer.CreateFeature(feature)
+        self.style = dict(schemaVersion=1, breaks=[1.5], labels=['低风险', '高风险'],
+                          colors=['#87aade', '#af3718'], noData=dict(label='无数据', color='#ffffff'))
+        self.style_path = self.root / 'style.json'
+        self.write_style()
+        self.args = dict(raster='base.tif', style='style.json', overlay='overlay.gpkg', overlayLayer='flood_areas',
+                         title='Parcel 洪涝风险图', output='map.png')
+
+    def write_style(self):
+        self.style_path.write_text(json.dumps(self.style, ensure_ascii=False), encoding='utf-8')
+
+    def job(self, **overrides):
+        return dict(args=dict(self.args, **overrides), tool=backend.TOOL, context=dict(sessionId='test', callId='one'),
+                    root=str(self.root), trustedRoots=[str(self.root)],
+                    limits=dict(maxFileBytes=8 << 20, maxOutputBytes=8 << 20, memoryBytes=1 << 30))
+
+    def run_worker(self, **overrides):
+        from qgis.core import Qgis
+
+        job = dict(self.job(**overrides), qgisPrefix='/usr', qgisVersion=Qgis.QGIS_VERSION)
+        with TemporaryDirectory() as folder:
+            request = Path(folder) / 'job.json'
+            request.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')
+            process = subprocess.run([sys.executable, '-B', backend.__file__, '--job', str(request)],
+                                     cwd=folder, capture_output=True, timeout=30)
+        self.assertEqual(process.returncode, 0, process.stderr.decode(errors='replace'))
+        receipt = json.loads(process.stdout)
+        self.assertTrue(receipt['success'], receipt)
+        return receipt
+
+    def assert_refused(self, code, **overrides):
+        with TemporaryDirectory() as folder, self.assertRaises(Refusal) as caught:
+            backend.execute(self.job(**overrides), Path(folder))
+        self.assertEqual(caught.exception.code, code)
+        self.assertFalse((self.root / overrides.get('output', self.args['output'])).exists())
+
+    def test_chinese_overlay_title_and_legend_publish_png(self):
+        receipt = self.run_worker()
+        self.assertEqual((receipt['tool'], receipt['callId']), ('map.produce', 'one'))
+        self.assertEqual(receipt['map']['title'], self.args['title'])
+        self.assertTrue(receipt['map']['overlay'])
+        self.assertEqual([row['label'] for row in receipt['map']['legend']], ['低风险', '高风险', '无数据'])
+        png = self.root / 'map.png'
+        self.assertGreater(png.stat().st_size, 0)
+        self.assertEqual(receipt['output'], dict(path='map.png', sizeBytes=png.stat().st_size,
+                                                sha256=sha256(png.read_bytes()).hexdigest(), mediaType='image/png'))
+        with Image.open(png) as image:
+            self.assertEqual((image.format, image.size), ('PNG', (1260, 840)))
+            image.verify()
+        self.style['labels'] = ['浅水区', '深水区']
+        self.write_style()
+        self.run_worker(title='Parcel 森林变化图', output='other.png')
+        # Replacing equal-length Chinese text changes the rendered title and legend.
+        with Image.open(png) as first, Image.open(self.root / 'other.png') as second:
+            for region in ((0, 0, 1260, 100), (910, 160, 1260, 680)):
+                self.assertNotEqual(first.crop(region).tobytes(), second.crop(region).tobytes())
+
+    def test_title_at_character_limit_fits_page(self):
+        title = '洪' * 80
+        self.assertEqual(self.run_worker(title=title)['map']['title'], title)
+        with Image.open(self.root / 'map.png') as image:
+            header = image.crop((0, 0, 1260, 100)).convert('RGB')
+            background = Image.new('RGB', header.size, header.getpixel((0, 0)))
+            left, _, right, _ = ImageChops.difference(header, background).getbbox()
+            self.assertGreater(right - left, 900)
+            self.assertLessEqual(right, 1212)
+
+    def test_title_rejects_controls_and_excessive_length(self):
+        for invalid in ('洪涝\n风险', '洪涝\x00风险', '洪涝\x85风险', '洪涝\u202e风险', '洪涝\u2028风险', '洪' * 81):
+            with self.subTest(title=invalid):
+                self.assert_refused('INPUT', title=invalid)
+
+    def test_overlay_layer_and_output_names_require_ascii(self):
+        self.assert_refused('OVERLAY', overlayLayer='洪涝区')
+        self.assert_refused('PATH', output='洪涝图.png')
+
+    def test_legend_rejects_controls_and_excessive_length(self):
+        self.style['labels'][0] = '低\t风险'
+        self.write_style()
+        self.assert_refused('STYLE')
+        self.style['labels'][0] = '低风险'
+        self.style['noData']['label'] = '无' * 41
+        self.write_style()
+        self.assert_refused('STYLE')
 
 
 class Thematic(unittest.TestCase):

@@ -13,8 +13,11 @@ import { backendSchema, outputSchema } from './schema.ts'
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
 export class SpatialJoinError extends Error {
-  /** @param code - stable refusal category. @param message - actionable bounded diagnostic. */
-  constructor(readonly code: string, message: string) { super(`[${code}] ${message}`) }
+  /** @param code - Stable refusal category.
+   * @param message - Actionable bounded diagnostic.
+   * @param cause - Original sandbox refusal, if any.
+   */
+  constructor(readonly code: string, message: string, cause?: SandboxError) { super(`[${code}] ${message}`, { cause }) }
 }
 function fail(code: string, message: string): never { throw new SpatialJoinError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
@@ -112,7 +115,12 @@ export class SpatialJoinEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
-      if (error instanceof SandboxError) throw error
+      if (error instanceof SandboxError) {
+        if (error.code === 'CRS_MISMATCH') {
+          throw new SpatialJoinError(error.code, 'Reproject both inputs to a common CRS before running the spatial join.', error)
+        }
+        throw error
+      }
       if (error instanceof SpatialJoinError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'OUTCOME_UNKNOWN'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'Spatial relation stopped; managed process and cleanup joined')
       if (error instanceof SpatialJoinError) throw error

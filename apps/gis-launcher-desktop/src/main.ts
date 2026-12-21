@@ -1,6 +1,6 @@
 /** Single-window instance editor. Live snapshots refresh runtime state without overwriting drafts. */
-import { authorize, doctorCard, groups, invalid, send, usageCard,
-  type Doctor, type Instance, type Mode, type PackOption, type Snapshot } from './model.ts'
+import { authorize, developerNotice, doctorCard, groups, invalid, onboardingStep, packDetails, restartNotice, send, usageCard,
+  type Doctor, type Instance, type Mode, type PackOption, type Setup, type Snapshot } from './model.ts'
 
 function el(id: string) {
   const element = document.getElementById(id)
@@ -13,8 +13,21 @@ const mode = el('mode') as HTMLSelectElement
 const engine = el('engine') as HTMLSelectElement
 const settings = el('settings') as HTMLFieldSetElement
 const editor = el('packs') as HTMLFieldSetElement
+const wizard = document.createElement('section')
+const wizardFields = document.createElement('fieldset')
+const restart = document.createElement('section')
+wizard.hidden = restart.hidden = true
+restart.className = 'warn'
+restart.setAttribute('role', 'alert')
+wizard.append(wizardFields)
+el('error').before(restart)
+el('progress').after(wizard)
 const boxes = new Map<string, HTMLInputElement>()
 let state: Snapshot | undefined
+let setup: Setup | undefined
+let policyDraft: Setup['policy']
+let shownStep: ReturnType<typeof onboardingStep> = null
+let shownSetup: Setup | undefined
 let current: string | null = null
 let diagnosis: Doctor | undefined
 let busy = false
@@ -27,9 +40,15 @@ const messages: Record<string, string> = {
   DUPLICATE_ID: '此 ID 已存在，请使用其他名称',
   INVALID_SETTINGS: '请至少选择一个支持的整合包',
   DEVELOPER_GRANT_REQUIRED: '旗舰与开发包互斥。开发包需逐次确认',
-  CHECK_RELEASE_PATHS: '请在 policy.json 中配置可信仓库、签名包目录和独立公钥',
+  CHECK_RELEASE_PATHS: '请核对 install 返回的签名发行版绝对路径',
   CHECK_LAUNCHER_PATHS: '请检查 Node.js、核心程序路径和私有目录后重启',
   CONFIGURE_TARIFF: '请在 policy.json 中配置模型费率后重启',
+  INVALID_UNITS: '请检查整数费率、上下文长度和预算上限',
+  CREDENTIAL_UNAVAILABLE: '找不到可用的系统凭据。请核对当前用户的 gis-launcher-core / deepseek 凭据后重试',
+  POLICY_ALREADY_CONFIGURED: '已有 policy.json。请在宿主机核对发行目录和费率，再完整重启启动器',
+  FULL_LAUNCHER_RESTART_REQUIRED: restartNotice({ fullLauncherRestartRequired: true }),
+  PROBE_FAILED: '模型连通探测失败。重试前请检查网络、模型可用性与代理用量中的待结算费用',
+  BUDGET: '剩余预算不足以预留本次探测费用',
   CHECK_CLEANUP_LOG: '清理结果不确定。请检查实例日志和残留进程后重启',
   CHECK_SBOM_AND_COMPILER: '检查 Python 版本、包清单和编译器',
   WORKBENCH_FAILED: '工作台窗口无法打开，已停止实例。请检查系统 WebView',
@@ -40,6 +59,11 @@ const messages: Record<string, string> = {
   SIGNATURE_INVALID: '签名无效，请核对固定公钥和发布包',
   HASH_INVALID: '整合包摘要不匹配，请恢复可信发布包',
   PACK_SET_INVALID: '所选整合包不在完整签名集合内，请检查发布目录',
+  UNSAFE_RELEASE: '发行目录校验失败。请重新安装可信发行版，并使用 install 返回的原始路径',
+}
+
+function defaultMode(): Mode {
+  return /Linux/.test(navigator.platform) ? 'native' : 'oci'
 }
 
 function part(tag: string, text: string, className = '') {
@@ -72,7 +96,7 @@ function load(id: string | null) {
   const row = state?.instances.find(item => item.id === id)
   current = row?.id ?? null
   input.value = ''
-  mode.value = row?.mode ?? (/Linux/.test(navigator.platform) ? 'native' : 'oci')
+  mode.value = row?.mode ?? defaultMode()
   engine.value = row?.engine ?? 'docker'
   const options = state?.packOptions ?? []
   const first = options.find(pack => pack.id === 'gis-pack-vector-data') ?? options.find(pack => pack.kind === 'core') ?? options.at(0)
@@ -82,7 +106,12 @@ function load(id: string | null) {
 }
 
 function controls() {
-  const locked = busy || stale || !state
+  const notice = state ? restartNotice(state.usage) : ''
+  if (restart.textContent !== notice) restart.textContent = notice
+  restart.hidden = !notice
+  showSetup()
+  const locked = busy || stale || !state || !wizard.hidden
+  wizardFields.disabled = busy || stale || Boolean(notice)
   const running = current !== null && state?.running.includes(current)
   const failed = current !== null && state?.cleanupFailed.includes(current)
   const saved = state?.instances.find(item => item.id === current)
@@ -119,7 +148,8 @@ function controls() {
   button('verify').hidden = !current || Boolean(running)
   button('start').hidden = !current || Boolean(running)
   button('start').textContent = dirty ? '保存并启动' : '启动工作台'
-  button('verify').disabled = button('start').disabled = frozen || Boolean(invalid(packs, options))
+  button('verify').disabled = frozen || Boolean(invalid(packs, options))
+  button('start').disabled = button('verify').disabled || Boolean(notice)
   button('stop').hidden = !running
   button('stop').disabled = locked
   for (const item of el('instances').querySelectorAll('button')) item.disabled = locked
@@ -128,8 +158,35 @@ function controls() {
 function cards() {
   if (diagnosis && diagnosis.mode === mode.value) {
     const card = doctorCard(diagnosis, draft().engine)
-    el('health').replaceChildren(part('strong', card.ready ? '环境就绪' : '需要处理', card.ready ? 'ok' : 'warn'),
-      part('p', card.detail), ...card.actions.map(hint => part('div', hint, 'hint')))
+    const health = card.ready ? card.degraded ? '环境就绪 · 可选功能受限' : '环境就绪' : '必需依赖未就绪'
+    el('health').replaceChildren(part('strong', health, card.ready && !card.degraded ? 'ok' : 'warn'),
+      part('p', card.detail), ...card.issues.map((issue) => {
+        const entry = part('div', '', 'hint')
+        entry.append(part('p', (issue.required ? '必需' : '可选') + ' · ' + issue.name + ' · ' + issue.hint))
+        for (const { label, command } of issue.remediation) {
+          const line = part('div', '', 'row')
+          const code = part('code', command)
+          const copy = document.createElement('button')
+          copy.textContent = '复制'
+          copy.setAttribute('aria-label', '复制命令 · ' + label)
+          copy.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(command)
+              copy.textContent = '已复制'
+            } catch (_error) {
+              const selection = window.getSelection()
+              const range = document.createRange()
+              range.selectNodeContents(code)
+              selection?.removeAllRanges()
+              selection?.addRange(range)
+              copy.textContent = '请手动复制'
+            }
+          }
+          line.append(part('small', label), code, copy)
+          entry.append(line)
+        }
+        return entry
+      }))
   } else el('health').textContent = '等待体检结果'
   if (!state) return
   const card = usageCard(state.usage)
@@ -147,10 +204,10 @@ function render(next: Snapshot) {
   stale = false
   const previous = state
   state = next
-  if (!previous) {
+  if (!previous || !previous.packOptions.length && next.packOptions.length) {
     renderPackOptions(next.packOptions)
     load(next.selected)
-  }
+  } else if (!setup && !wizard.hidden) load(next.selected)
   if (current && !next.instances.some(row => row.id === current)) load(null)
   const nav = el('instances')
   const items = next.instances.map(({ id }) => {
@@ -172,6 +229,178 @@ function render(next: Snapshot) {
   }
   cards()
   controls()
+}
+
+function setupForm(title: string, submit: string, onSubmit: () => void) {
+  const form = document.createElement('form')
+  const heading = part('h2', title)
+  heading.tabIndex = -1
+  wizardFields.replaceChildren(heading, form)
+  const fields = part('div', '', 'group')
+  const actions = part('div', '', 'row')
+  const next = document.createElement('button')
+  next.type = 'submit'
+  next.className = 'primary'
+  next.textContent = submit
+  actions.append(next)
+  form.append(fields, actions)
+  form.onsubmit = (event) => { event.preventDefault(); onSubmit() }
+  return { fields, actions, heading }
+}
+
+function setupInput(fields: HTMLElement, title: string, value = '', type = 'text') {
+  const label = part('label', title)
+  const field = document.createElement('input')
+  label.style.flexWrap = 'wrap'
+  field.style.width = '100%'
+  field.type = type
+  field.value = value
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  field.required = true
+  label.append(field)
+  fields.append(label)
+  return field
+}
+
+function setupButton(actions: HTMLElement, title: string, click: () => void) {
+  const control = document.createElement('button')
+  control.type = 'button'
+  control.textContent = title
+  control.onclick = click
+  actions.prepend(control)
+}
+
+function showSetup() {
+  if (!state) return
+  const step = onboardingStep(state, setup)
+  const wasHidden = wizard.hidden
+  wizard.hidden = !step
+  for (const element of [document.querySelector('main > header'), settings, editor.parentElement]) {
+    if (element instanceof HTMLElement) element.hidden = Boolean(step)
+  }
+  if (!step || step === shownStep && setup === shownSetup && !wasHidden) return
+  const changedStep = shownStep !== step || wasHidden
+  shownStep = step
+  shownSetup = setup
+  const { fields, actions, heading } = (() => {
+    if (step === 'policy') {
+      const form = setupForm('首次设置 · 策略与预算', '继续到模型凭据', () => {
+        policyDraft = { model: model.value, fields: { directory: directory.value.trim(),
+          rates: { [model.value]: { context: context.valueAsNumber, input: rateIn.valueAsNumber, output: rateOut.valueAsNumber } },
+          budgetCap: budget.value ? budget.valueAsNumber : null } }
+        setup = { policy: policyDraft }
+        controls()
+      })
+      const rate = policyDraft?.fields.rates[policyDraft.model]
+      const directory = setupInput(form.fields, '已安装签名发行版的绝对路径', policyDraft?.fields.directory)
+      const model = setupInput(form.fields, 'DeepSeek 模型 ID', policyDraft?.model)
+      model.pattern = '[a-z0-9.\\-]{1,80}'
+      const context = setupInput(form.fields, '上下文上限（Token）', String(rate?.context ?? ''), 'number')
+      const rateIn = setupInput(form.fields, '输入费率（十亿分之一货币单位 / Token）', String(rate?.input ?? ''), 'number')
+      const rateOut = setupInput(form.fields, '输出费率（十亿分之一货币单位 / Token）', String(rate?.output ?? ''), 'number')
+      const budget = setupInput(form.fields, '共享预算上限（留空表示不限额）', String(policyDraft?.fields.budgetCap ?? ''), 'number')
+      for (const field of [context, rateIn, rateOut, budget]) {
+        field.min = field === budget ? '0' : '1'
+        field.max = String(Number.MAX_SAFE_INTEGER)
+      }
+      budget.required = false
+      return form
+    }
+    if (step === 'model' && setup?.policy) {
+      const progress = setup
+      const { model, fields: policy } = setup.policy
+      const form = setupForm('首次设置 · 模型凭据', progress.probe ? '继续到工作区' : '保存策略并离线检查', () => {
+        if (progress.probe) {
+          setup = { ...progress, modelComplete: true }
+          controls()
+          return
+        }
+        void run('核对模型', async () => {
+          if (!progress.configured) {
+            await send({ action: 'configure', policy })
+            setup = { ...progress, configured: true }
+          }
+          const probe = await send({ action: 'probe', model, live: false })
+          setup = { ...progress, configured: true, probe }
+        })
+      })
+      const provision = /Win/.test(navigator.platform) ? '打开 Windows 凭据管理器。'
+        : /Mac/.test(navigator.platform) ? '打开 macOS 钥匙串访问。' : '打开系统密钥环管理器（libsecret）。'
+      const target = /Win/.test(navigator.platform) ? '添加名为 gis-launcher-core/deepseek 的通用凭据。'
+        : '保存服务 gis-launcher-core、账户 deepseek 的凭据。'
+      const keyring = part('p', provision + target + ' 启动器从系统密钥库读取凭据，离线检查同时核对模型费率。')
+      if (/Linux/.test(navigator.platform)) {
+        keyring.append(document.createElement('br'), part('code', "secret-tool store --label='DeepSeek for GIS Launcher' service gis-launcher-core account deepseek"))
+      }
+      form.fields.append(keyring)
+      if (progress.probe) {
+        form.fields.append(part('p', progress.probe.connected ? '模型连通检查通过，费用已计入代理用量。'
+          : '凭据和费率已通过离线检查。可选的连通探测会发出一笔计费请求，并占用预算。', 'ok'))
+        if (!progress.probe.connected) setupButton(form.actions, '探测连接（计费）', () => void run('探测连接', async () => {
+          setup = { ...progress, probe: await send({ action: 'probe', model, live: true }) }
+        }))
+      } else if (!progress.configured) setupButton(form.actions, '返回策略', () => { setup = {}; controls() })
+      return form
+    }
+    if (step === 'workspace') {
+      const form = setupForm('首次设置 · 工作区', '继续到场景预设', () => {
+        if (state?.instances.some(row => row.id === id.value)) {
+          report('选择工作区', 'DUPLICATE_ID')
+          return
+        }
+        setup = { ...setup, workspace: { id: id.value, mode: platform.value as Mode,
+          engine: runtime.value as Instance['engine'] } }
+        controls()
+      })
+      form.fields.append(part('p', '输入实例 ID 来选择新工作区。启动器会使用 instances/<ID>/workspace 作为此实例的隔离数据目录。'))
+      const id = setupInput(form.fields, '实例 ID', 'first-map')
+      id.pattern = '(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$)[a-z0-9][a-z0-9_\\-]{0,62}'
+      const platform = mode.cloneNode(true) as HTMLSelectElement
+      platform.removeAttribute('id')
+      platform.value = defaultMode()
+      const runtime = engine.cloneNode(true) as HTMLSelectElement
+      runtime.removeAttribute('id')
+      const platformLabel = part('label', '运行模式')
+      const runtimeLabel = part('label', '容器引擎')
+      platformLabel.append(platform)
+      runtimeLabel.append(runtime)
+      runtimeLabel.hidden = platform.value !== 'oci'
+      platform.onchange = () => { runtimeLabel.hidden = platform.value !== 'oci' }
+      form.fields.append(platformLabel, runtimeLabel)
+      return form
+    }
+    const workspace = setup?.workspace
+    const choices = state.packOptions.filter(pack => pack.kind === 'scenario')
+    const form = setupForm('首次设置 · 场景预设', choices.length ? '创建工作区' : '打开实例编辑器', () => {
+      if (!choices.length) { setup = undefined; controls(); return }
+      const selected = form.fields.querySelector<HTMLInputElement>('input:checked')
+      if (!workspace || !selected) return
+      void run('创建工作区', async () => {
+        await send({ action: 'create', ...workspace, packs: [selected.value] })
+        setup = undefined
+        await send({ action: 'select', id: workspace.id })
+      }).then(() => { if (current === workspace.id) void run('体检', diagnose) })
+    })
+    form.fields.append(part('p', developerNotice, 'warn'))
+    if (!choices.length) form.fields.append(part('p', '此发行版没有可用的场景预设。可在实例编辑器中选择已安装的整合包。'))
+    for (const [index, option] of choices.entries()) {
+      const choice = document.createElement('input')
+      choice.type = 'radio'
+      choice.name = 'scenario'
+      choice.value = option.id
+      choice.checked = index === 0
+      const label = document.createElement('label')
+      const display = groups([option])[0].packs[0]
+      label.append(choice, packLabel(display))
+      form.fields.append(label)
+    }
+    return form
+  })()
+  fields.style.marginBlock = '12px'
+  for (const note of fields.querySelectorAll('p')) note.style.gridColumn = '1 / -1'
+  actions.style.justifyContent = 'flex-end'
+  if (changedStep) heading.focus()
 }
 
 async function diagnose() {
@@ -224,11 +453,24 @@ async function save(row: Instance) {
   }
 }
 
+function packLabel(option: PackOption & { label: string }) {
+  const details = packDetails(option)
+  const description = document.createElement('span')
+  description.append(part('span', option.label))
+  for (const detail of [details.task, details.library, details.authorization]) {
+    if (detail) description.append(document.createElement('br'), part('small', detail, detail === details.authorization ? 'warn' : ''))
+  }
+  return description
+}
+
 function renderPackOptions(options: readonly PackOption[]) {
+  boxes.clear()
+  editor.replaceChildren()
   for (const { title, packs } of groups(options)) {
     const group = part('div', '', 'group')
     group.append(part('h3', title))
-    for (const { id, label, requiresSeparateAuthorization } of packs) {
+    for (const option of packs) {
+      const { id, label, requiresSeparateAuthorization } = option
       const choice = document.createElement('label')
       const box = document.createElement('input')
       box.type = 'checkbox'
@@ -241,7 +483,7 @@ function renderPackOptions(options: readonly PackOption[]) {
         verified = ''
         controls()
       }
-      choice.append(box, label)
+      choice.append(box, packLabel(option))
       group.append(choice)
     }
     editor.append(group)
@@ -279,7 +521,7 @@ button('doctor').onclick = () => run('体检', diagnose)
 
 void run('初始化', async () => {
   render(await send({ action: 'list' }))
-  await diagnose()
+  if (wizard.hidden) await diagnose()
 })
 
 async function poll() {

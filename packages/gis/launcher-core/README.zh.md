@@ -30,7 +30,9 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" s
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" list
 ```
 
-向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查 GDAL Python 绑定。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。启动前置条件由 `checks` 和 `ready` 表示。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
+向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查必需的 GDAL Python 绑定。Linux Xpra 组件和宿主 `gdal_translate` 命令行工具均为可选项。缺少可选项时报告 `degraded`，`ready` 由必需检查判定。失败检查提供对应平台的 `remediation`。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
+
+启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器将检查时间和配置档就绪结果原子写入各实例的私有快照。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
 
 通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。配置发行目录后，`list` 从已验签版本加载可选包 `packOptions`。
 
@@ -39,7 +41,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 按[发行步骤](../../../scripts/gis-pack/README.zh.md)完成 `release-build`、`stage`、`sign`、`verify` 和 `install`。在 `root/policy.json` 中将 `directory`（即 `policy.directory`）设为 `install` 返回的绝对版本路径。启动器在列出、验证和启动实例前复核固定发行公钥、清单签名、运行文件和包摘要。开发包须单独安装，每次使用都要传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`，且不能与旗舰包组合。
 
-按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
+按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。新工作台默认使用已配置费率的 `deepseek-flash`，若未配置该模型的费率，则使用 `rates` 中的首个模型。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 
 libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
 

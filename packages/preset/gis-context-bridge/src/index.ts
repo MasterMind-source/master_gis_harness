@@ -1,6 +1,6 @@
 /** Profile-owned GIS discovery and workspace context composition. */
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { lstat, open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import { DiscoveryError, installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
@@ -23,9 +23,9 @@ export interface Config extends ContextConfig {
   modelSkillAllowlist: readonly string[]
   /** MCP tools eligible for admission. */
   mcpToolAllowlist?: readonly string[]
-  /** Recorded runtime readiness check. */
+  /** Absolute path to a private doctor report. Missing or invalid reports give unknown readiness. */
   doctorSnapshot?: string
-  /** Lifetime of the environment check in milliseconds. */
+  /** Lifetime in milliseconds, defaulting to one minute and capped at fifteen minutes. */
   doctorTtlMs?: number
   /** Host module configuration and authorization for deferred GIS tools. */
   thematicActivation?: ThematicActivationConfig
@@ -33,6 +33,7 @@ export interface Config extends ContextConfig {
 
 const report = z.object({
   schemaVersion: z.literal(1),
+  observedAt: z.number().int().nonnegative().optional(),
   profiles: z.array(z.object({ name: z.string(), ready: z.boolean() })).max(32),
 })
 const doctorLimit = 64 * 1024
@@ -42,23 +43,37 @@ async function readDoctor(config: Config, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!config.doctorSnapshot || !isAbsolute(config.doctorSnapshot)) return undefined
   try {
+    // O_NOFOLLOW is unavailable on some hosts. Check the directory entry as well as the handle.
+    const entry = await lstat(config.doctorSnapshot)
+    signal.throwIfAborted()
+    if (!entry.isFile()) return undefined
     await using file = await open(config.doctorSnapshot, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     signal.throwIfAborted()
     const before = await file.stat()
     signal.throwIfAborted()
-    if (!before.isFile() || before.size <= 0 || before.size > doctorLimit) return undefined
+    if (!before.isFile() || before.dev !== entry.dev || before.ino !== entry.ino
+      || before.size <= 0 || before.size > doctorLimit) return undefined
     const bytes = Buffer.alloc(before.size + 1)
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0)
     signal.throwIfAborted()
-    const after = await file.stat()
+    // An open descriptor can outlive instance cleanup or an atomic report replacement.
+    const after = await lstat(config.doctorSnapshot)
     signal.throwIfAborted()
-    if (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || bytesRead !== before.size) return undefined
+    if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino
+      || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+      || bytesRead !== before.size || after.size !== before.size) return undefined
     const result = report.safeParse(JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')))
     if (!result.success) return undefined
-    const profile = result.data.profiles.find(item => item.name === config.profile)
-    if (!profile) return undefined
+    const [profile, duplicate] = result.data.profiles.filter(item => item.name === config.profile)
+    if (!profile || duplicate) return undefined
+    // A later write time cannot renew a launcher check. Standalone reports are published by rename.
+    const modified = Math.floor(after.mtimeMs)
+    const checked = result.data.observedAt ?? (after.birthtimeMs > 0 ? Math.floor(after.birthtimeMs) : modified)
+    const now = Date.now()
+    if (modified > now || checked > now) return undefined
+    // The catalog retains expired source metadata and discards its readiness value.
     return {
-      observedAt: Math.floor(after.mtimeMs),
+      observedAt: Math.min(checked, modified),
       ttlMs: Math.min(config.doctorTtlMs ?? 60_000, maxDoctorTtl),
       value: { profile: profile.name, ready: profile.ready },
     }

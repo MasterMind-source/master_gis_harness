@@ -66,10 +66,23 @@ if ($c -isnot [PSCredential]) {exit 1}
 export function memoryKey(text: string, model: string): string | undefined {
   const env = parseEnv(text)
   if (env.DEEPSEEK_API_KEY) return env.DEEPSEEK_API_KEY
-  if (env.API_MODEL !== model || !env.API_BASE_URL || new URL(env.API_BASE_URL).href !== 'https://api.deepseek.com/') {
+  if (env.API_MODEL !== model || !env.API_BASE_URL || URL.parse(env.API_BASE_URL)?.href !== 'https://api.deepseek.com/') {
     throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
   }
   return env.API_KEY
+}
+
+/** Apply the same credential checks before startup and before each request.
+ * @param lookup - Private credential source. Its diagnostics stay local.
+ * @param model - Model with a validated tariff.
+ * @returns A header-safe key for the trusted transport only.
+ */
+export async function requireCredential(lookup: ReturnType<typeof credentials>, model: string): Promise<string> {
+  let secret
+  try { secret = await lookup(model) }
+  catch { throw new Refusal('CREDENTIAL_UNAVAILABLE', 503) }
+  if (!secret || !/^[!-~]{1,4096}$/u.test(secret)) throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
+  return secret
 }
 
 /** Keychain lookup under the current OS user or explicitly authorized headless Linux input.

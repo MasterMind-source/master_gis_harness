@@ -22,7 +22,7 @@ node scripts/gis-doctor/cli.mjs --profile all --json
 node scripts/gis-doctor/cli.mjs --profile all --human
 ```
 
-JSON 报告使用 schema 版本 1。所有必需检查均返回 `ok` 时，Profile 为就绪状态。可选检查失败返回 `warn`。前置条件不可用时，检查返回 `skip`。所选 Profile 全部就绪时 CLI 返回 0，必需能力不可用时返回 1，参数或输入无效时返回 2。
+JSON 报告使用 schema 版本 1。所有必需检查均返回 `ok` 时，Profile 为就绪状态。缺少 `xpra`、`xpra-html5` 或 `gdal_translate` 等可选依赖时返回 `warn`，并标记该 Profile 的可选功能受限。前置条件不可用时，检查返回 `skip`。未通过的检查提供标明平台的 `remediation` 命令。终端输出当前平台的命令。macOS 和 Windows 上，原生 Profile 的命令指引用户进入 Linux 环境。所选 Profile 全部就绪时 CLI 返回 0，必需能力不可用时返回 1，参数或输入无效时返回 2。
 
 终端报告列出各配置的 `bwrap`、用户命名空间和本地引擎状态。JSON 的 `restart` 字段给出重启步骤。切换前先确认目标配置就绪，等待当前工作完成，向原 `dsh` 进程发送一次 `SIGTERM`，等待资源释放和进程退出。用 `ss -H -lntp` 确认原端口已释放。如果端口仍被占用，先核对监听进程。运行 `dsh --profile <profile>` 启动目标配置，在浏览器中用新地址重新认证并新建会话。运行中的进程不能热切换配置。
 

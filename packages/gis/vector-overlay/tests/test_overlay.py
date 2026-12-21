@@ -79,17 +79,76 @@ def test_direction_is_asymmetric(workspace):
     assert sum(f['area'] for f in inspect(workspace/'out.gpkg'))==6
 
 
-@pytest.mark.parametrize('source,code',[('crs','CRS'),('other-crs','CRS'),('unknown','CRS'),('invalid','GEOMETRY'),('null','GEOMETRY'),('emptygeom','GEOMETRY'),('point','GEOMETRY'),('z','GEOMETRY'),('m','GEOMETRY'),('collision','PARAMETER'),('reserved','PARAMETER')])
+@pytest.mark.parametrize('source,code', [
+    ('crs', 'CRS'), ('other-crs', 'CRS'),
+    ('invalid', 'GEOMETRY'), ('null', 'GEOMETRY'), ('emptygeom', 'GEOMETRY'), ('point', 'GEOMETRY'),
+    ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('collision', 'PARAMETER'), ('reserved', 'PARAMETER'),
+    ('quoted-field', 'PARAMETER'), ('control-field', 'PARAMETER'), ('control-value', 'PARAMETER'),
+])
 def test_refusal(workspace,source,code):
     child,r=run(workspace,request(workspace,input=str(workspace/(source+'.gpkg'))))
     assert child.returncode==2 and r['error']['code']==code,(r,child.stderr)
     assert not (workspace/'out.gpkg').exists()
 
 
-@pytest.mark.parametrize('changes,code',[({'maxFeatures':0},'LIMIT'),({'maxFields':3},'LIMIT'),({'maxComparisons':0},'LIMIT'),({'qgisVersion':'wrong'},'NOT_READY'),({'layer':'missing'},'LAYER')])
+@pytest.mark.parametrize('source', ['unknown', 'feet', 'geographic-3d'])
+def test_unsupported_crs_with_identical_inputs(workspace, source):
+    path = str(workspace/(source + '.gpkg'))
+    child, r = run(workspace, request(workspace, input=path, overlay=path))
+    assert child.returncode == 2 and r['error']['code'] == 'CRS', (r, child.stderr)
+    assert not (workspace/'out.gpkg').exists()
+
+
+@pytest.mark.parametrize('changes,code',[({'maxFeatures':0},'LIMIT'),({'maxFields':3},'LIMIT'),({'maxComparisons':0},'LIMIT'),({'qgisVersion':'wrong'},'NOT_READY'),({'layer':'missing'},'LAYER'),({'layer':'地块'},'LAYER')])
 def test_limits_and_readiness(workspace,changes,code):
     child,r=run(workspace,request(workspace,**changes))
     assert child.returncode==2 and r['error']['code']==code,(r,child.stderr)
+
+
+def test_overlay_prefix_counts_toward_field_name_byte_limit(workspace):
+    q = request(workspace, overlay=str(workspace/'long-field.gpkg'))
+    child, r = run(workspace, q)
+    assert child.returncode == 2 and r['error']['code'] == 'PARAMETER', (r, child.stderr)
+    assert 'overlay_ prefix' in r['error']['message']
+    assert not (workspace/'out.gpkg').exists()
+
+
+def test_union_budget_counts_both_directions(workspace):
+    q = request(workspace, 'union', input=str(workspace/'same-side.gpkg'), maxComparisons=3)
+    child, r = run(workspace, q)
+    assert child.returncode == 2 and r['error']['code'] == 'LIMIT', (r, child.stderr)
+    assert 'maxComparisons' in r['error']['message']
+    assert not (workspace/'out.gpkg').exists()
+    child, r = run(workspace, dict(q, maxComparisons=4))
+    assert child.returncode == 0 and r['qc']['comparisons'] == 4, (r, child.stderr)
+
+
+@pytest.mark.parametrize('operation,epsg,areas,area_unit', [
+    ('intersection', 32650, [4], 'square metres'),
+    ('union', 3857, [4, 6, 12], 'square metres'),
+    ('difference', 4547, [12], 'square metres'),
+    ('erase', 26918, [12], 'square metres'),
+    ('intersection', 4490, [4], 'square degrees'),
+])
+def test_chinese_fields_in_supported_crs(tmp_path, operation, epsg, areas, area_unit):
+    subprocess.run([PYTHON, '-I', '-B', str(PACKAGE/'tests/fixture.py'), str(tmp_path), str(epsg)], check=True)
+    q = request(tmp_path, operation)
+    child, r = run(tmp_path, q)
+    crs = f'EPSG:{epsg}'
+    assert child.returncode == 0, (r, child.stderr)
+    assert r['inputA']['crs'] == r['inputB']['crs'] == r['output']['crs'] == crs
+    assert r['output']['layer'] == 'overlay'
+    assert r['qc']['areaUnit'] == area_unit and r['qc']['geometryValid'] and r['qc']['attributesPreserved']
+    assert bool(r['warnings']) == (area_unit == 'square degrees')
+    rows = inspect(tmp_path/'out.gpkg')
+    assert sorted(row['area'] for row in rows) == areas
+    for row in rows:
+        attrs = row['attributes']
+        assert attrs['地块名称'] == ("甲'号地块" if attrs['source_a_row'] else None)
+        if operation in ('intersection', 'union'):
+            assert attrs['overlay_洪水等级'] == ('高风险（一级）' if attrs['source_b_row'] else None)
+        else:
+            assert 'overlay_洪水等级' not in attrs
 
 
 def test_independent_qc_detects_attribute_and_geometry_corruption(workspace):

@@ -170,13 +170,73 @@ fn private_session_retains_selection_and_closes_wal() {
 
 #[test]
 fn only_typed_actions_cross_the_pipe() {
+    assert!(serde_json::from_value::<Request>(json!({"action":"probe","model":"flash","live":false})).is_ok());
+    assert!(serde_json::from_value::<Request>(json!({"action":"configure","policy":{
+        "directory":"/signed/version","rates":{"flash":{"context":100,"input":1,"output":2}},"budgetCap":500
+    }})).is_ok());
     for message in [
         json!({"action":"shutdown"}),
         json!({"action":"start","id":"a"}),
+        json!({"action":"start","id":"a","authorizeGeoaiDev":false,"env":{"GIS_SCIENTIFIC_MEMORY_TIER_GIB":"6"}}),
+        json!({"action":"gis-doctor","mode":"native","doctorSnapshot":"/tmp/forged"}),
+        json!({"action":"probe","model":"flash","apiKey":"fixture"}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"apiKey":"fixture"}}),
         json!({"action":"list","path":"/"}),
         json!({"action":"stop"}),
     ] {
         assert!(serde_json::from_value::<Request>(message).is_err());
+    }
+}
+
+#[test]
+fn trusted_launcher_environment() {
+    // Give each case an isolated parent environment without racing other cargo tests.
+    let Ok(case) = env::var("IPC_ENV_CASE") else {
+        for (case, digest, tier) in [
+            ("valid", "ab".repeat(32), "6"),
+            ("INVALID_QGIS_DIGEST", "z".repeat(64), "6"),
+            ("INVALID_SCIENTIFIC_MEMORY_TIER", "ab".repeat(32), "12"),
+        ] {
+            let status = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "trusted_launcher_environment"])
+                .env("IPC_ENV_CASE", case)
+                .env("GIS_QGIS_PROCESSING_SHA256", digest)
+                .env("GIS_SCIENTIFIC_MEMORY_TIER_GIB", tier)
+                .env("GIS_DOCTOR_SNAPSHOT", "ambient")
+                .env("GIS_ASSET_ROOT", "ambient")
+                .env("GIS_ASSET_IMPORT_ROOT", "ambient")
+                .env("DSH_FS_READ_ROOTS", "ambient")
+                .env("NODE_OPTIONS", "--invalid-preload")
+                .env("DEEPSEEK_API_KEY", "fixture")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{case}");
+        }
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let trusted = root.path().join("trusted");
+    mock(
+        &trusted,
+        r#"
+        import {createInterface} from 'node:readline'
+        const absent = ['IPC_ENV_CASE', 'GIS_DOCTOR_SNAPSHOT', 'GIS_ASSET_ROOT',
+          'GIS_ASSET_IMPORT_ROOT', 'DSH_FS_READ_ROOTS', 'NODE_OPTIONS', 'DEEPSEEK_API_KEY']
+        const result = absent.every(key => !(key in process.env)) &&
+          process.env.GIS_QGIS_PROCESSING_SHA256 === 'ab'.repeat(32) &&
+          process.env.GIS_SCIENTIFIC_MEMORY_TIER_GIB === '6'
+        for await (const line of createInterface({input:process.stdin})) {
+          if (JSON.parse(line).action === 'shutdown') break
+          console.log(JSON.stringify({result}))
+        }"#,
+    );
+    let spawned = Core::spawn_test(&trusted, root.path());
+    if case == "valid" {
+        let mut core = spawned.unwrap();
+        assert_eq!(data(&mut core, json!({"action":"usage"})), true);
+        core.shutdown().unwrap();
+    } else {
+        assert_eq!(spawned.err().unwrap(), case);
     }
 }
 

@@ -20,12 +20,37 @@ const CLEANUP: &str = "CHECK_CLEANUP_LOG";
 const PATHS: &str = "CHECK_LAUNCHER_PATHS";
 const ENTRY_DIR: &str = "packages/gis/launcher-core/src";
 
+/// First-run policy fields accepted from the main window. Credentials stay in the OS keyring.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InitialPolicy {
+    directory: String,
+    rates: BTreeMap<String, ModelRate>,
+    budget_cap: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelRate {
+    context: u64,
+    input: u64,
+    output: u64,
+}
+
 /// The renderer cannot select a CLI, a root, a URL or the shutdown action.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     List {},
     Usage {},
+    Configure {
+        policy: InitialPolicy,
+    },
+    Probe {
+        model: String,
+        #[serde(default)]
+        live: bool,
+    },
     GisDoctor {
         mode: String,
     },
@@ -228,6 +253,22 @@ impl Core {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);
             }
+        }
+        // Only the native host supplies deployment settings. Core owns all instance paths.
+        if let Some(digest) = env::var_os("GIS_QGIS_PROCESSING_SHA256") {
+            let value = digest.to_str().ok_or("INVALID_QGIS_DIGEST")?;
+            if value.len() != 64
+                || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err("INVALID_QGIS_DIGEST".into());
+            }
+            command.env("GIS_QGIS_PROCESSING_SHA256", digest);
+        }
+        if let Some(tier) = env::var_os("GIS_SCIENTIFIC_MEMORY_TIER_GIB") {
+            if tier != "6" {
+                return Err("INVALID_SCIENTIFIC_MEMORY_TIER".into());
+            }
+            command.env("GIS_SCIENTIFIC_MEMORY_TIER_GIB", tier);
         }
         #[cfg(windows)]
         {

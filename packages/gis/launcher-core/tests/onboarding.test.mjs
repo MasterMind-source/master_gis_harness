@@ -1,0 +1,298 @@
+/** Offline onboarding, policy lifetime and billable probes through the real launcher listener. */
+import assert from 'node:assert/strict'
+import childProcess, { spawnSync } from 'node:child_process'
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { Server } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { test } from 'node:test'
+import { load } from 'js-yaml'
+import { testLauncher } from '../src/index.ts'
+import { installed } from './release-fixture.mjs'
+
+const key = 'fixture-private-credential'
+const rate = { context: 100, input: 1, output: 2 }
+const policy = { rates: { flash: rate }, budgetCap: 500 }
+const probe = { action: 'probe', model: 'flash', live: true }
+
+function setup(t) {
+  const root = mkdtempSync(join(tmpdir(), 'gis-onboarding-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const calls = []
+  const provider = {
+    credential: async () => key,
+    async transport(body, secret) {
+      calls.push(JSON.parse(body))
+      assert.ok(secret === key)
+      const reply = { type: 'message', content: 'private-response', usage: { input_tokens: 3, output_tokens: 1 } }
+      return Object.assign(Readable.from([JSON.stringify(reply)]), { statusCode: 200, complete: true })
+    },
+  }
+  return { root, provider, calls, path: join(root, 'policy.json'), host: join(root, 'host') }
+}
+
+test('first configuration validates credentials before publishing policy and starting the writer or listener', async t => {
+  const { root, provider, calls, path, host } = setup(t)
+  const listen = t.mock.method(Server.prototype, 'listen')
+  const gate = Promise.withResolvers()
+  const checking = Promise.withResolvers()
+  provider.credential = () => {
+    checking.resolve()
+    return gate.promise
+  }
+  const app = await testLauncher(root, false, provider)
+  try {
+    assert.equal((await app.dispatch({ action: 'list' })).usage.requests, 0)
+    await assert.rejects(app.dispatch({ action: 'configure', policy: { ...policy, apiKey: key } }), /INVALID_POLICY/)
+    const pending = app.dispatch({ action: 'configure', policy })
+    const offline = app.probe('flash')
+    await checking.promise
+    assert.equal(existsSync(path), false)
+    assert.equal(existsSync(host), false)
+    assert.equal(listen.mock.callCount(), 0)
+    gate.resolve(key)
+    assert.deepEqual(await pending, { configured: true })
+    const saved = readFileSync(path, 'utf8')
+    assert.ok(!saved.includes(key))
+    assert.deepEqual(JSON.parse(saved).rates, policy.rates)
+    if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600)
+    await assert.rejects(app.dispatch({ action: 'configure', policy }), /POLICY_ALREADY_CONFIGURED/)
+    await assert.rejects(app.probe('missing', true), /CONFIGURE_TARIFF/)
+    assert.deepEqual(await offline, { credential: true, rate: true, connected: null })
+    assert.equal(existsSync(host), false)
+    assert.equal(listen.mock.callCount(), 0)
+    assert.deepEqual(calls, [])
+    assert.deepEqual(await app.dispatch(probe), { credential: true, rate: true, connected: true })
+    assert.equal(listen.mock.callCount(), 1)
+    assert.ok(existsSync(join(host, 'usage.sqlite')))
+    assert.deepEqual(calls, [{ model: 'flash', max_tokens: 1, stream: false, messages: [{ role: 'user', content: 'Hi' }] }])
+    const usage = await app.dispatch({ action: 'usage' })
+    assert.equal(usage.committed, 5)
+    assert.equal(usage.requests, 1)
+    assert.equal(usage.pending, 0)
+  } finally { await app.close() }
+})
+
+test('invalid tariffs, private lookup errors and policy drift during validation cannot start billing', async t => {
+  const { root, provider, path, host, calls } = setup(t)
+  provider.credential = async () => { throw new Error(key) }
+  const app = await testLauncher(root, false, provider)
+  try {
+    for (const input of [0, -1, 1.5, Number.MAX_SAFE_INTEGER]) {
+      const rates = { flash: { ...rate, input } }
+      await assert.rejects(app.dispatch({ action: 'configure', policy: { rates } }), /INVALID_UNITS/)
+    }
+    await assert.rejects(app.dispatch({ action: 'configure', policy }), { message: 'CREDENTIAL_UNAVAILABLE' })
+    assert.equal(existsSync(path), false)
+  } finally { await app.close() }
+  writeFileSync(path, JSON.stringify(policy))
+  provider.credential = async () => {
+    writeFileSync(path, JSON.stringify({ ...policy, budgetCap: 0 }))
+    return key
+  }
+  const next = await testLauncher(root, false, provider)
+  try {
+    await assert.rejects(next.dispatch(probe), /FULL_LAUNCHER_RESTART_REQUIRED/)
+    assert.equal(existsSync(host), false)
+    assert.deepEqual(calls, [])
+  } finally { await next.close() }
+})
+
+test('an invalid release path leaves the first-run policy available for correction', async t => {
+  const { root, provider, path } = setup(t)
+  const app = await testLauncher(root, false, provider)
+  try {
+    await assert.rejects(app.dispatch({ action: 'configure', policy: { ...policy, directory: join(root, 'missing') } }),
+      { message: 'CHECK_RELEASE_PATHS' })
+    assert.equal(existsSync(path), false)
+    assert.deepEqual((await app.dispatch({ action: 'list' })).packOptions, [])
+  } finally { await app.close() }
+})
+
+test('policy edits require a complete restart and a lower cap includes settled and uncertain probes', async t => {
+  const { root, provider, path, calls } = setup(t)
+  writeFileSync(path, JSON.stringify(policy))
+  const send = provider.transport
+  let attempts = 0
+  provider.transport = async (...args) => {
+    if (++attempts > 1) throw new Error(key)
+    return send(...args)
+  }
+  const app = await testLauncher(root, false, provider)
+  let before
+  try {
+    await app.dispatch(probe)
+    await assert.rejects(app.dispatch(probe), { message: 'PROBE_FAILED' })
+    before = await app.dispatch({ action: 'usage' })
+    assert.equal(before.committed, 205)
+    assert.equal(before.pending, 1)
+    assert.equal(before.requests, 2)
+    assert.equal(before.fullLauncherRestartRequired, false)
+    for (const text of ['{', JSON.stringify({ ...policy, budgetCap: 204 })]) {
+      writeFileSync(path, text)
+      const { usage } = await app.dispatch({ action: 'list' })
+      assert.deepEqual(usage, await app.dispatch({ action: 'usage' }))
+      assert.equal(usage.fullLauncherRestartRequired, true)
+      assert.match(usage.warning, /entire launcher.*one instance.*proxy and ledger/)
+      assert.equal(usage.budgetCap, 500)
+      await assert.rejects(app.dispatch({ action: 'start', id: 'map' }), /FULL_LAUNCHER_RESTART_REQUIRED/)
+      await assert.rejects(app.dispatch(probe), /FULL_LAUNCHER_RESTART_REQUIRED/)
+    }
+  } finally { await app.close() }
+  const restarted = await testLauncher(root, false, provider)
+  try {
+    const after = { ...before, budgetCap: 204 }
+    assert.deepEqual(await restarted.dispatch({ action: 'usage' }), after)
+    await assert.rejects(restarted.dispatch(probe), { message: 'BUDGET' })
+    assert.deepEqual(await restarted.dispatch({ action: 'usage' }), after)
+    assert.equal(calls.length, 1)
+    assert.equal(attempts, 2)
+  } finally { await restarted.close() }
+})
+
+async function workbench(t, fields) {
+  const { root, provider, calls } = setup(t)
+  const { release } = installed(t, `
+    import { writeFileSync } from 'node:fs'
+    writeFileSync('launch.json', JSON.stringify({
+      patch: process.argv[process.argv.indexOf('--patch') + 1],
+      snapshot: process.env.GIS_DOCTOR_SNAPSHOT,
+      profile: process.argv[process.argv.indexOf('--profile') + 1],
+    }))
+    console.log('dsh web: http://127.0.0.1:3210/?token=fixture')
+    process.stdin.ref()
+  `)
+  const app = await testLauncher(root, false, provider)
+  await app.dispatch({ action: 'configure', policy: { ...policy, ...release, ...fields } })
+  async function start(id) {
+    await app.dispatch({ action: 'create', id, mode: 'native', packs: ['gis-pack-vector-data'] })
+    await app.dispatch({ action: 'start', id })
+    return JSON.parse(readFileSync(join(root, 'instances', id, 'workspace', 'launch.json'), 'utf8'))
+  }
+  return { app, calls, start }
+}
+
+test('first chat uses the single probed model from the signed workbench launch patch',
+  { skip: process.platform !== 'linux' }, async t => {
+    const model = 'deepseek-v4-pro'
+    const { app, calls, start } = await workbench(t, { rates: { [model]: rate } })
+    try {
+      await app.dispatch({ ...probe, model })
+      const { patch } = await start('map')
+      const rows = load(readFileSync(patch, 'utf8'))
+      const selection = rows.find(row => row.id === 'agent-default-model').config
+      assert.deepEqual(selection, { provider: 'deepseek-official', model })
+      assert.deepEqual(rows.find(row => row.id === 'llm-deepseek').config, { apiKeyEnv: 'GIS_SESSION_TOKEN' })
+      const chat = { model: selection.model, max_tokens: 5, messages: [{ role: 'user', content: 'Map' }] }
+      const response = await app.messages('map', 'first', JSON.stringify(chat), AbortSignal.timeout(5000))
+      assert.equal(response.status, 200)
+      await response.body.cancel()
+      assert.deepEqual(calls.map(call => call.model), [model, model])
+    } finally { await app.close() }
+  })
+
+test('startup and explicit rechecks apply the same disk policy and replace only live snapshots',
+  { skip: process.platform !== 'linux' }, async t => {
+    const minBytes = 4 * 2 ** 30
+    const { app, start } = await workbench(t, { minBytes })
+    let free = 2 * 2 ** 30
+    const disk = t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }))
+    const run = childProcess.spawnSync
+    const commands = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+      if (['which', 'gdbus', '/usr/bin/python3', '/usr/bin/bwrap'].includes(command) && options?.timeout === 5000) {
+        return { status: 0, stdout: 'ok' }
+      }
+      return run(command, args, options)
+    })
+    syncBuiltinESMExports()
+    const read = path => JSON.parse(readFileSync(path, 'utf8'))
+    const check = () => app.dispatch({ action: 'gis-doctor', mode: 'native' })
+    try {
+      const { snapshot, profile } = await start('map')
+      const other = await start('second')
+      assert.equal(read(snapshot).profiles[0].ready, false)
+      const low = await check()
+      assert.equal(low.minBytes, minBytes)
+      assert.equal(low.ready, false)
+      const stale = { ...read(snapshot), observedAt: Date.now() - 16 * 60_000 }
+      writeFileSync(snapshot, JSON.stringify(stale))
+      const previous = statSync(snapshot)
+      free = minBytes
+      await app.dispatch({ action: 'list' })
+      assert.deepEqual(read(snapshot), stale)
+      const before = Date.now()
+      assert.equal((await check()).ready, true)
+      for (const file of [snapshot, other.snapshot]) {
+        const info = statSync(file)
+        assert.ok(info.size <= 64 * 1024)
+        assert.equal(info.mode & 0o777, 0o600)
+        const { observedAt } = read(file)
+        assert.ok(observedAt >= before && observedAt <= Date.now())
+        assert.deepEqual(read(file), { schemaVersion: 1, observedAt, profiles: [{ name: profile, ready: true }] })
+      }
+      assert.notEqual(statSync(snapshot).ino, previous.ino)
+      await app.dispatch({ action: 'stop', id: 'second' })
+      free = minBytes - 1
+      assert.equal((await check()).ready, false)
+      assert.equal(read(snapshot).profiles[0].ready, false)
+      assert.equal(existsSync(other.snapshot), false)
+    } finally {
+      commands.mock.restore()
+      disk.mock.restore()
+      syncBuiltinESMExports()
+      await app.close()
+    }
+  })
+
+test('a running instance retains its original budget and a second launcher cannot delete it',
+  { skip: process.platform !== 'linux' }, async t => {
+    const { root, provider, path, calls } = setup(t)
+    const { release } = installed(t, `
+      import { createServer } from 'node:http'
+      const server = createServer()
+      server.listen(0, '127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + server.address().port + '/?token=fixture'))
+      process.on('SIGTERM', () => server.close())
+    `)
+    const app = await testLauncher(root, false, provider)
+    const id = 'map'
+    try {
+      await app.dispatch({ action: 'configure', policy: { ...policy, ...release } })
+      await app.dispatch({ action: 'create', id, mode: 'native', packs: ['gis-pack-vector-data'] })
+      await app.dispatch({ action: 'start', id })
+      const other = await testLauncher(root, false, provider)
+      try {
+        await assert.rejects(other.dispatch({ action: 'delete', id }), /LEDGER_UNAVAILABLE/)
+      } finally { await other.close() }
+      writeFileSync(path, JSON.stringify({ ...policy, ...release, budgetCap: 0 }))
+      const body = JSON.stringify({ model: 'flash', max_tokens: 5, messages: [] })
+      const response = await app.messages(id, 'original', body, AbortSignal.timeout(5000))
+      assert.equal(response.status, 200)
+      await response.body?.cancel()
+      assert.equal(calls.length, 1)
+      await app.dispatch({ action: 'stop', id })
+      await assert.rejects(app.dispatch({ action: 'start', id }), /FULL_LAUNCHER_RESTART_REQUIRED/)
+      assert.equal((await app.dispatch({ action: 'usage' })).budgetCap, 500)
+    } finally { await app.close() }
+  })
+
+test('CLI checks host credentials without echoing file contents or opening a ledger',
+  { skip: process.platform !== 'linux' }, t => {
+    const { root, host } = setup(t)
+    const file = join(setup(t).root, 'private.env')
+    const run = (action, data) => spawnSync(process.execPath,
+      [join(import.meta.dirname, '../src/cli.ts'), root, action, JSON.stringify(data), '--authorize-memory'],
+      { env: { GIS_LAUNCHER_ENV_FILE: file }, timeout: 5000, encoding: 'utf8' })
+    writeFileSync(file, 'DEEPSEEK_API_KEY=' + key, { mode: 0o600 })
+    const configured = run('configure', { policy })
+    const valid = run('probe', { model: 'flash' })
+    writeFileSync(file, 'API_KEY=' + key + '\nAPI_MODEL=flash\nAPI_BASE_URL=bad-' + key)
+    const invalid = run('probe', { model: 'flash' })
+    for (const proc of [configured, valid, invalid]) assert.ok(!(proc.stdout + proc.stderr).includes(key))
+    assert.equal(configured.status, 0)
+    assert.deepEqual(JSON.parse(valid.stdout), { credential: true, rate: true, connected: null })
+    assert.equal(invalid.status, 1)
+    assert.deepEqual(JSON.parse(invalid.stderr), { error: 'CREDENTIAL_UNAVAILABLE' })
+    assert.equal(existsSync(host), false)
+  })

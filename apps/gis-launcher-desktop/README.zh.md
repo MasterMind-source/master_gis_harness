@@ -19,11 +19,11 @@ description: "创建隔离的 GIS 实例，核验均衡整合包，查看宿主�
 <a id="host-setup"></a>
 ## 宿主配置
 
-将 `GIS_LAUNCHER_TRUSTED_DIR` 设为[发行工具](../../scripts/gis-pack/README.zh.md)通过 `release-build` 生成的只读目录的绝对路径。桌面端启动 Node 前会核对编译时固定的 `launcher.json` 摘要、入口文件、依赖和权限。请在可信 PATH 上提供 Node 24.9+ 和 Python 3.13+。将 `GIS_LAUNCHER_ROOT` 设为独立的私有数据目录，默认使用系统应用数据目录下的 `core`。按[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)将 `policy.directory` 设为 `install` 返回的版本路径并配置系统密钥库。
+将 `GIS_LAUNCHER_TRUSTED_DIR` 设为[发行工具](../../scripts/gis-pack/README.zh.md)通过 `release-build` 生成的只读目录的绝对路径。桌面端启动 Node 前会核对编译时固定的 `launcher.json` 摘要、入口文件、依赖和权限。请在可信 PATH 上提供 Node 24.9+ 和 Python 3.13+。将 `GIS_LAUNCHER_ROOT` 设为独立的私有数据目录，默认使用系统应用数据目录下的 `core`。首次启动时输入 `install` 返回的签名版本路径、模型费率和可选的共享预算。按[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)在系统密钥库存储凭据。向导会离线核对凭据与费率，并提供单独计费的连通探测。输入实例 ID 以选择由启动器管理的工作区，再选择场景。
 
-界面列出核心返回的可组合业务包与场景预设。验签会保存组合并显示核心返回的已签名发行清单的摘要。启动时再次保存和验签。旗舰包排除开发包。勾选 GeoAI 开发包时须确认，每次验签或启动都要重新授权。修复依赖后可重新体检。Windows 和 macOS 使用 OCI。
+界面列出签名发行版中的业务包与场景预设，并显示各场景的 `lib/` 领域依赖。验签会保存组合并显示核心返回的已签名发行清单的摘要。启动时再次保存和验签。GeoAI 和插件创建要求打包时指定 `--include-dev`，每次验签或启动都要重新授权。旗舰包排除开发包。体检标明必需检查和可选能力，并提供适用于宿主系统的可复制命令。Windows 和 macOS 使用 OCI。
 
-桌面端汇总显示全部实例的请求数、提示 Token、生成 Token 和总 Token。待结算预留计入占用。上限仅由宿主策略设置。核心缺少 Token 汇总时，界面显示未上报。桌面端仅读取核心响应。清理失败后请检查实例日志和残留进程或容器，再重新启动。
+桌面端汇总显示全部实例的请求数、提示 Token、生成 Token 和总 Token。待结算预留计入占用。上限仅由宿主策略设置。编辑 `policy.json` 后，请退出并重新打开整个启动器。单独重启实例时，共享代理和账本仍使用原预算。核心缺少 Token 汇总时，界面显示未上报。清理失败后请检查实例日志和残留进程或容器，再重新启动。
 
 <a id="build"></a>
 ## 构建

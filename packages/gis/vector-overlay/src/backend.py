@@ -18,6 +18,8 @@ gdal.SetConfigOption('OGR_SQLITE_JOURNAL', 'OFF')
 gdal.SetConfigOption('OGR_SQLITE_SYNCHRONOUS', 'OFF')
 POLYGONS = (ogr.wkbPolygon, ogr.wkbMultiPolygon)
 LINEAGE = ('source_a_fid', 'source_a_row', 'source_b_fid', 'source_b_row')
+MAX_FIELD_NAME_BYTES = 63
+TEXT_CONTROLS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
 class Refusal(Exception):
@@ -56,6 +58,29 @@ def check_geometry(g, label):
         fail('GEOMETRY', label + ': invalid geometry; run an explicit geometry repair separately')
 
 
+def validate_crs(srs):
+    """Require a canonical two-axis EPSG definition with metre or degree units."""
+    code = srs.GetAuthorityCode(None) if srs is not None else None
+    if not code or srs.GetAuthorityName(None) != 'EPSG' or not re.fullmatch('[0-9]+', code):
+        fail('CRS', 'Explicit EPSG CRS required; no reprojection')
+    expected = osr.SpatialReference()
+    try:
+        epsg = int(code)
+        status = expected.ImportFromEPSG(epsg)
+    except (RuntimeError, ValueError, OverflowError):
+        fail('CRS', 'Declared EPSG code is unknown or invalid')
+    if status != ogr.OGRERR_NONE:
+        fail('CRS', 'Declared EPSG code is unknown or invalid')
+    expected.SetAxisMappingStrategy(srs.GetAxisMappingStrategy())
+    if not srs.IsSame(expected):
+        fail('CRS', 'CRS definition must match its declared EPSG identity')
+    geographic = srs.IsGeographic() and math.isclose(srs.GetAngularUnits(), math.pi / 180, rel_tol=1e-12)
+    metric = srs.IsProjected() and srs.GetLinearUnits() == 1.0
+    if srs.IsCompound() or srs.GetAxesCount() != 2 or not (geographic or metric):
+        fail('CRS', 'Use a two-dimensional projected EPSG CRS in metres or geographic EPSG CRS in degrees')
+    return epsg, geographic
+
+
 def load(q, path, layer_name):
     if not simple(layer_name):
         fail('LAYER', 'Explicit simple layer name required')
@@ -69,14 +94,7 @@ def load(q, path, layer_name):
     if layer is None:
         fail('LAYER', 'Explicit source layer does not exist')
     srs = layer.GetSpatialRef()
-    if srs is None or srs.GetAuthorityName(None) != 'EPSG' or srs.GetAuthorityCode(None) not in ('4326', '32654'):
-        fail('CRS', 'Explicit EPSG:4326 or EPSG:32654 required; no reprojection')
-    epsg = int(srs.GetAuthorityCode(None))
-    expected = osr.SpatialReference()
-    expected.ImportFromEPSG(epsg)
-    expected.SetAxisMappingStrategy(srs.GetAxisMappingStrategy())
-    if not srs.IsSame(expected):
-        fail('CRS', 'CRS definition must match its declared EPSG identity')
+    epsg, geographic = validate_crs(srs)
     if layer.GetGeomType() not in POLYGONS:
         fail('GEOMETRY', 'Only linear 2D polygon layers are supported')
     definition = layer.GetLayerDefn()
@@ -86,10 +104,12 @@ def load(q, path, layer_name):
     for i in range(definition.GetFieldCount()):
         field = definition.GetFieldDefn(i)
         key = field.GetName()
-        if not simple(key) or field.GetType() not in (ogr.OFTString, ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal):
-            fail('PARAMETER', 'Source fields require simple names and scalar string/integer/real types')
+        if not key.isidentifier() or not key[0].isalpha() or len(key.encode('utf-8')) > MAX_FIELD_NAME_BYTES:
+            fail('PARAMETER', 'Use field identifiers beginning with a letter and at most 63 UTF-8 bytes')
+        if field.GetType() not in (ogr.OFTString, ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal):
+            fail('PARAMETER', 'Source fields require scalar string/integer/real types')
         fields.append((key, field.GetType(), field.GetSubType(), field.GetWidth(), field.GetPrecision()))
-    if len(set(f[0].lower() for f in fields)) != len(fields):
+    if len({f[0].casefold() for f in fields}) != len(fields):
         fail('PARAMETER', 'Case-insensitive field collision')
     count = layer.GetFeatureCount()
     if not 0 <= count <= q['maxFeatures']:
@@ -103,12 +123,14 @@ def load(q, path, layer_name):
         values = [feature.GetField(i) for i in range(len(fields))]
         if any(isinstance(v, float) and not math.isfinite(v) or isinstance(v, str) and len(v.encode()) > 65536 for v in values):
             fail('LIMIT', 'Attribute values must be finite and at most 65536 UTF-8 bytes')
+        if any(isinstance(v, str) and TEXT_CONTROLS.search(v) for v in values):
+            fail('PARAMETER', 'Attribute text must not contain control characters')
         records.append(dict(fid=str(feature.GetFID()), row=ordinal, geometry=g.Clone(), values=values))
     if len(records) != count:
         fail('INPUT_CHANGED', 'Input feature count changed')
-    return dict(fields=fields, records=records, srs=srs.Clone(), epsg=epsg,
+    return dict(fields=fields, records=records, srs=srs.Clone(), epsg=epsg, geographic=geographic,
                 fact=dict(crs='EPSG:' + str(epsg), geometryType=ogr.GeometryTypeToName(layer.GetGeomType()), count=count,
-                          axisOrder='traditional_xy', coordinateUnit=srs.GetAngularUnitsName() if epsg == 4326 else srs.GetLinearUnitsName()))
+                          axisOrder='traditional_xy', coordinateUnit=srs.GetAngularUnitsName() if geographic else srs.GetLinearUnitsName()))
 
 
 def field_plan(a, b, operation, limit):
@@ -116,9 +138,11 @@ def field_plan(a, b, operation, limit):
     result = list(a['fields']) + [('source_a_fid', ogr.OFTString, 0, 0, 0), ('source_a_row', ogr.OFTInteger64, 0, 0, 0)]
     if both:
         result += [('overlay_' + f[0], *f[1:]) for f in b['fields']] + [('source_b_fid', ogr.OFTString, 0, 0, 0), ('source_b_row', ogr.OFTInteger64, 0, 0, 0)]
-    names = [f[0].lower() for f in result]
-    if len(names) != len(set(names)) or any(n in ('fid', 'geom') or len(n) > 63 for n in names):
+    names = [f[0].casefold() for f in result]
+    if len(names) != len(set(names)) or any(n in ('fid', 'geom') for n in names):
         fail('PARAMETER', 'Attribute prefix or reserved lineage collision; rename fields explicitly before overlay')
+    if any(len(f[0].encode('utf-8')) > MAX_FIELD_NAME_BYTES for f in result):
+        fail('PARAMETER', 'Output field names including the overlay_ prefix must fit within 63 UTF-8 bytes')
     if len(result) > limit:
         fail('LIMIT', 'Combined output field budget exceeded')
     return result
@@ -128,6 +152,8 @@ def memory_layer(data, side):
     from qgis.core import QgsVectorLayer, QgsField, QgsFeature, QgsGeometry
     from qgis.PyQt.QtCore import QVariant
     layer = QgsVectorLayer('MultiPolygon?crs=EPSG:' + str(data['epsg']), side, 'memory')
+    if not layer.crs().isValid():
+        fail('CRS', 'Declared EPSG CRS is unavailable in QGIS')
     provider = layer.dataProvider()
     fields = []
     for key, kind, subtype, width, precision in data['fields']:
@@ -336,7 +362,7 @@ def qc(q, a, b, fields, expected, comparisons):
     return dict(readbackPassed=True, attributesPreserved=True, geometryValid=True, operationCheck=True,
                 featureCount=count, emptyResult=count == 0, sourceGroups=len(groups), comparisons=comparisons,
                 absoluteAreaTolerance=q['qcAbsoluteAreaTolerance'], relativeAreaTolerance=q['qcRelativeAreaTolerance'],
-                maxSymmetricDifferenceArea=max_error, areaUnit='square degrees' if a['epsg'] == 4326 else 'square metres')
+                maxSymmetricDifferenceArea=max_error, areaUnit='square degrees' if a['geographic'] else 'square metres')
 
 
 def main(q):
@@ -363,7 +389,7 @@ def main(q):
                             fragments='per source pair plus side-only remainders; no dissolve across source identities',
                             lineage='FID strings and 1-based iteration rows bound to input hashes', dimensions='linear XY polygons only', precision='engine native; no snap grid'),
                 engine=dict(engine, algorithmId=algorithm), qc=checks, scientificStatus='UNVERIFIED', businessStatus='UNVERIFIED',
-                warnings=['EPSG:4326 uses planar longitude/latitude topology; no ground area, length or accuracy claim.'] if a['epsg'] == 4326 else [], cleanupWarnings=[])
+                warnings=[a['fact']['crs'] + ' uses planar longitude/latitude topology; no ground area, length or accuracy claim.'] if a['geographic'] else [], cleanupWarnings=[])
 
 
 

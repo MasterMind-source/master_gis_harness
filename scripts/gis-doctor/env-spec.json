@@ -19,7 +19,7 @@
         "schemaProj",
         "qgis"
       ],
-      "optional": []
+      "optional": ["xpra", "xpra-html5", "gdal_translate"]
     },
     "gis-terrain-hydro": {
       "required": [
@@ -41,7 +41,10 @@
         "flowPython",
         "flowGdal",
         "flowProj",
-        "pysheds"
+        "pysheds",
+        "xpra",
+        "xpra-html5",
+        "gdal_translate"
       ]
     },
     "gis-remote-sensing": {
@@ -59,7 +62,10 @@
         "prlimit"
       ],
       "optional": [
-        "qgis"
+        "qgis",
+        "xpra",
+        "xpra-html5",
+        "gdal_translate"
       ]
     },
     "gis-3d-survey": {
@@ -82,7 +88,10 @@
         "webMv"
       ],
       "optional": [
-        "qgis"
+        "qgis",
+        "xpra",
+        "xpra-html5",
+        "gdal_translate"
       ]
     },
     "gis-dev-authoring": {
@@ -106,11 +115,27 @@
       "optional": [
         "grass",
         "flowPython",
-        "pysheds"
+        "pysheds",
+        "xpra",
+        "xpra-html5",
+        "gdal_translate"
       ]
     }
   },
   "checks": {
+    "xpra": {
+      "kind": "version",
+      "paths": ["/usr/local/bin/xpra", "/usr/bin/xpra"]
+    },
+    "xpra-html5": {
+      "kind": "html5",
+      "paths": ["/usr/local/share/xpra/www", "/usr/local/share/xpra-html5", "/usr/local/share/xpra-html5/www",
+        "/usr/share/xpra/www", "/usr/share/xpra-html5", "/usr/share/xpra-html5/www"]
+    },
+    "gdal_translate": {
+      "kind": "version",
+      "paths": ["/opt/homebrew/bin/gdal_translate", "/usr/local/bin/gdal_translate", "/usr/bin/gdal_translate"]
+    },
     "python": {
       "kind": "python",
       "config": [

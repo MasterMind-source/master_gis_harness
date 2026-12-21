@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, closeSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
@@ -70,7 +70,7 @@ test('stdio JSON IPC handles malformed records and persists selection across CLI
   assert.ok(rows[0].error)
   assert.equal(rows[3].result.selected, 'x')
   assert.equal(JSON.parse(run('list').stdout).selected, 'x')
-  assert.deepEqual(readdirSync(join(dir, 'host')), ['usage.sqlite'])
+  assert.equal(existsSync(join(dir, 'host')), false)
 })
 
 test('a file cannot receive a private IPC response', t => {
@@ -142,6 +142,28 @@ test('doctor includes hardware evidence without changing prerequisite readiness'
   assert.equal(hardwareProfile.backends.cuda.detected, true)
   assert.equal(hardwareProfile.backends.cuda.runnableInSandbox, false)
   assert.match(hardwareProfile.backends.cuda.reason, /bwrap/)
+})
+
+test('host extras degrade diagnostics without blocking native or OCI launch', () => {
+  const linux = probes('linux', { xpra: null, '/usr/bin/test': null, gdal_translate: null })
+  const healthy = doctor('native', '/', 10, linux)
+  assert.equal(healthy.ready, true)
+  assert.equal(healthy.degraded, true)
+  assert.deepEqual(healthy.checks.filter(check => !check.required && !check.ok).map(check => check.name),
+    ['xpra', 'xpra-html5', 'gdal_translate'])
+  assert.ok(healthy.checks.find(check => check.name === 'xpra-html5').remediation.some(fix => fix.command === 'sudo apt install xpra-html5'))
+  const blocked = doctor('native', '/', 10, probes('linux', { 'osgeo.gdal': null }))
+  assert.equal(blocked.ready, false)
+  assert.ok(blocked.checks.find(check => check.name === 'gdal').required)
+  for (const [os, expected] of [['darwin', 'brew install'], ['win32', 'winget install']]) {
+    const report = doctor('oci', '/', 10, probes(os, { docker: null, podman: null, gdal_translate: null }))
+    assert.equal(report.ready, false)
+    assert.equal(report.degraded, true)
+    const engine = report.checks.find(check => check.name === 'engine')
+    assert.ok(engine.required)
+    assert.ok(engine.remediation.some(fix => fix.platform === os && fix.command.startsWith(expected)))
+    assert.ok(report.checks.find(check => check.name === 'gdal_translate').remediation.every(fix => fix.platform === os))
+  }
 })
 
 test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {
@@ -260,7 +282,7 @@ test('supervisor filters environment, converts DSH auth, archives safe events an
   let revoked = 0
   let host, ready
   try {
-    host = supervise({ dir, ...release, config,
+    host = supervise({ dir, ...release, config, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
       session: { token, revoke: async () => { revoked++ } }, url: 'http://127.0.0.1:' + server.address().port,
       graceMs: 75, readyMs: 3000 })
     ready = await host.ready
@@ -284,7 +306,7 @@ test('supervisor filters environment, converts DSH auth, archives safe events an
 
 test('DSH exit before readiness never reports ready and discards the overlay', async t => {
   const dir = temp(t)
-  const child = supervise({ dir, ...installed(t, 'process.exit(1)'), config,
+  const child = supervise({ dir, ...installed(t, 'process.exit(1)'), config, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
     session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 100, readyMs: 3000 })
   try { await assert.rejects(child.ready, /DSH_EXITED/) }
   finally { await child.stop() }

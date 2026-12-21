@@ -101,7 +101,8 @@ test('GIS workspace isolation', { skip: process.platform !== 'linux' }, async t 
             await assert.rejects(read('../' + name + '/sample.tif'), { code: 'PATH' })
             const alias = name + '.tif'
             symlinkSync(file, join(work, alias))
-            await assert.rejects(read(alias), { code: 'SYMLINK' })
+            // Sandbox staging rejects the link before the raster worker sees it.
+            await assert.rejects(read(alias), { code: 'PATH_DENIED' })
           }
         })
       }

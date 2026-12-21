@@ -17,6 +17,49 @@ export interface Usage {
   completion: number
 }
 
+/** Validate prices and the maximum debit before allocating any launcher resources.
+ * @param rate - Operator's context bound and per-token prices.
+ * @returns Worst-case debit in the budget's integer units.
+ */
+export function reservation(rate: Rate): number {
+  return units(units(rate.context, 1) * Math.max(units(rate.input, 1), units(rate.output, 1)))
+}
+
+function ledgerFile(directory: string, create: boolean) {
+  if (create) privateDir(directory)
+  else {
+    const dir = lstatSync(directory, { throwIfNoEntry: false })
+    if (!dir) return
+    if (!dir.isDirectory() || (process.getuid && dir.uid !== process.getuid())) throw new Refusal('UNSAFE_LEDGER')
+  }
+  const file = join(directory, 'usage.sqlite')
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    const path = file + suffix
+    let info = lstatSync(path, { throwIfNoEntry: false })
+    if (!info) {
+      if (suffix) continue
+      if (!create) return
+      writeFileSync(path, '', { flag: 'wx', mode: 0o600 })
+      info = lstatSync(path)
+    }
+    if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid())) {
+      throw new Refusal('UNSAFE_LEDGER')
+    }
+    if (create && process.platform !== 'win32') chmodSync(path, 0o600)
+  }
+  return file
+}
+
+function readLedger<T>(directory: string, read: (db?: DatabaseSync) => T): T {
+  const file = ledgerFile(directory, false)
+  if (!file) return read()
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    db.prepare('PRAGMA trusted_schema=OFF').run()
+    return read(db)
+  } finally { db.close() }
+}
+
 /** The engine releases EXCLUSIVE locking on process death. Outstanding debits survive it. */
 export class Ledger {
   #db: DatabaseSync
@@ -26,20 +69,8 @@ export class Ledger {
 
   constructor(directory: string, budgetCap?: number | null) {
     this.#cap = budgetCap == null ? null : units(budgetCap)
-    privateDir(directory)
-    const file = join(directory, 'usage.sqlite')
-    for (const suffix of ['', '-wal', '-shm', '-journal']) {
-      const path = file + suffix
-      if (!lstatSync(path, { throwIfNoEntry: false })) {
-        if (!suffix) writeFileSync(path, '', { flag: 'wx', mode: 0o600 })
-        else continue
-      }
-      const info = lstatSync(path)
-      if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid())) {
-        throw new Refusal('UNSAFE_LEDGER')
-      }
-      if (process.platform !== 'win32') chmodSync(path, 0o600)
-    }
+    const file = ledgerFile(directory, true)
+    if (!file) throw new Refusal('LEDGER_UNAVAILABLE', 503)
     this.#db = new DatabaseSync(file)
     try {
       this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF')
@@ -90,7 +121,7 @@ export class Ledger {
    * @param rate - Operator's upper bound for the model.
    */
   reserve(id: string, instance: string, model: string, rate: Rate): void {
-    const amount = units(units(rate.context, 1) * Math.max(units(rate.input, 1), units(rate.output, 1)))
+    const amount = reservation(rate)
     this.#write(() => {
       if (this.#db.prepare('SELECT 1 FROM requests WHERE requestId=?').get(id)) throw new Refusal('DUPLICATE', 409)
       if (this.#cap !== null) {
@@ -121,6 +152,30 @@ export class Ledger {
     if (status === 'overrun') throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
   }
 
+  /** Inspect prior charges without creating a database or starting a writer during onboarding.
+   * @param directory - Private launcher host directory.
+   * @param cap - Budget from the launcher policy.
+   * @returns Historical usage or empty counters for a new root.
+   */
+  static history(directory: string, cap: number | null): ReturnType<Ledger['summary']> {
+    return readLedger(directory, db => Ledger.#totals(db, cap, false))
+  }
+
+  /** Keep offline instance edits mutually exclusive with another launcher's running hosts.
+   * @param directory - Private launcher host directory.
+   * @param edit - Synchronous instance mutation.
+   * @returns The edit result while an existing database is held for reading.
+   */
+  static whileIdle<T>(directory: string, edit: () => T): T {
+    return readLedger(directory, (db) => {
+      try {
+        db?.prepare('BEGIN').run()
+        db?.prepare('SELECT 1 FROM requests LIMIT 1').get()
+      } catch { throw new Refusal('LEDGER_UNAVAILABLE', 503) }
+      return edit()
+    })
+  }
+
   /** Include unsettled reservations from prior processes.
    * @returns Budget, committed amount, request counts, provider-reported token totals and write failure state.
    */
@@ -135,15 +190,21 @@ export class Ledger {
     overruns: number
     failed: boolean
   } {
-    const row = this.#db.prepare(`SELECT coalesce(sum(coalesce(estimatedCost,reserved)),0) AS committed,
+    return Ledger.#totals(this.#db, this.#cap, this.#failed)
+  }
+
+  static #totals(db: DatabaseSync | undefined, budgetCap: number | null, failed: boolean) {
+    if (!db) return { budgetCap, committed: 0, pending: 0, promptTokens: 0, completionTokens: 0,
+      totalTokens: 0, requests: 0, overruns: 0, failed }
+    const row = db.prepare(`SELECT coalesce(sum(coalesce(estimatedCost,reserved)),0) AS committed,
       coalesce(sum(promptTokens),0) AS promptTokens, coalesce(sum(completionTokens),0) AS completionTokens,
       coalesce(sum(totalTokens),0) AS totalTokens,
       count(*) FILTER (WHERE estimatedCost IS NULL) AS pending, count(*) AS requests,
       count(*) FILTER (WHERE status='overrun') AS overruns FROM requests`).get()
     if (!row) throw new Refusal('LEDGER_UNAVAILABLE', 503)
-    return { budgetCap: this.#cap, committed: units(row.committed), pending: units(row.pending),
+    return { budgetCap, committed: units(row.committed), pending: units(row.pending),
       promptTokens: units(row.promptTokens), completionTokens: units(row.completionTokens), totalTokens: units(row.totalTokens),
-      requests: units(row.requests), overruns: units(row.overruns), failed: this.#failed }
+      requests: units(row.requests), overruns: units(row.overruns), failed }
   }
 
   /** Release ownership after all requests have drained. */

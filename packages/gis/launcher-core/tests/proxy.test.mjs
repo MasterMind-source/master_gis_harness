@@ -107,6 +107,20 @@ test('shared usage sums reported tokens across instances and restarts without es
   assert.deepEqual(totals(restarted.db), [8, 4, 12])
 })
 
+test('a lower cap after restart counts both the original reservation and the settled cost', async t => {
+  const location = directory(t)
+  const first = await rig(t, { location, cap: 500 })
+  assert.equal((await first.send('spent')).status, 200)
+  first.db.reserve('outstanding', 'second', 'flash', rate)
+  const before = first.db.summary()
+  assert.equal(before.committed, 208)
+  await first.close()
+  const restarted = await rig(t, { location, cap: 407 })
+  assert.equal((await restarted.send('blocked')).status, 402)
+  assert.deepEqual(restarted.hits, [])
+  assert.deepEqual(restarted.db.summary(), { ...before, budgetCap: 407 })
+})
+
 test('1 | simultaneous reservations across instances cannot oversubscribe the cap', async t => {
   const gate = Promise.withResolvers()
   const { send, a, b, hits, db } = await rig(t, {

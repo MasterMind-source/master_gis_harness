@@ -1,8 +1,9 @@
 /** One listener and one global concurrency limit for every live DSH session. */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { record, Refusal, units } from './common.ts'
+import { requireCredential } from './credentials.ts'
 import { Ledger, type Rate } from './ledger.ts'
 import { relay } from './messages.ts'
 import { upstream } from './transport.ts'
@@ -61,13 +62,7 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     const abort = new AbortController()
     res.once('close', () => { abort.abort() })
     const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
-    let secret: string | undefined
-    try {
-      secret = await options.credential(model)
-    } catch {
-      throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
-    }
-    if (!secret || !/^[!-~]{1,4096}$/u.test(secret)) throw new Refusal('CREDENTIAL_UNAVAILABLE', 503)
+    const secret = await requireCredential(options.credential, model)
     signal.throwIfAborted()
     ledger.reserve(id, session.instance, model, rate)
     let source: IncomingMessage | undefined
@@ -149,4 +144,31 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
       await closed
     },
   }
+}
+
+/** Send one billable Messages request through normal admission and settlement. Discard all response data.
+ * @param proxy - Launcher-owned loopback listener.
+ * @param model - Model with a validated tariff.
+ * @returns Once the ledger has committed the final usage. Uncertain calls retain their reservation.
+ */
+export async function probeModel(proxy: Awaited<ReturnType<typeof listen>>, model: string): Promise<void> {
+  const timeout = 30_000
+  const grant = proxy.issue('@probe', timeout)
+  let status
+  try {
+    const response = await fetch(proxy.url + '/v1/messages', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: { authorization: 'Bearer ' + grant.token, 'x-deepseek-harness-request-id': randomUUID() },
+      body: JSON.stringify({ model, max_tokens: 1, stream: false, messages: [{ role: 'user', content: 'Hi' }] }),
+    })
+    status = response.status
+    await response.body?.cancel()
+  } catch {
+    throw new Refusal('PROBE_FAILED', 502)
+  } finally {
+    await grant.revoke()
+  }
+  if (status === 402) throw new Refusal('BUDGET', 402)
+  if (status === 429) throw new Refusal('CONCURRENCY', 429)
+  if (status !== 200) throw new Refusal('PROBE_FAILED', 502)
 }

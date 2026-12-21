@@ -40,6 +40,21 @@ async function setup(overrides={},loader=false) {
  }catch(error){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true});throw error}
 }
 async function expectClean(s){assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-spatial-join-')),false)}
+test('spatial.relate explains how to resolve a CRS mismatch reported through the sandbox', async () => {
+  const s = await setup()
+  try {
+    s.fixture()
+    execFileSync(python, ['-I', '-B', '-c', `
+import runpy, sys
+make = runpy.run_path('tests/fixture.py')['make']
+make(sys.argv[1], ['POINT(500000 4000000)'], epsg=32654)
+`, join(s.root, 'projected.gpkg')])
+    const result = await s.call({ ...args, b: { ...args.b, input: 'projected.gpkg' } })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /CRS_MISMATCH.*Reproject both inputs to a common CRS before running the spatial join/)
+    assert.ok(!(await readdir(s.root)).includes(args.output))
+  } finally { await s.cleanup() }
+})
 test('packed native Tools.execute: three modes, source identity, exact readback and unique registration',async()=>{
  const s=await setup();try{
  s.fixture();const before=await readFile(join(s.root,'a.gpkg'));assert.deepEqual(s.ctx.tools.schemas().map(x=>x.name),['spatial.relate']);assert.equal('default' in Plugin,false)

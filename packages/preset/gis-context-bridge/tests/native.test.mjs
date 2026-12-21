@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import '../../../gis/sandbox-runner/tests/isolated-broker.mjs'
 import inputs from '../../../../scripts/gis-e2e/g4-inputs.json' with { type: 'json' }
 
 const root = new URL('../../../../', import.meta.url)

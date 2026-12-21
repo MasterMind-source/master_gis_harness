@@ -19,12 +19,12 @@ export const productionParameters = {
   widthMm: { type: 'integer', description: 'v2 paper width, 180–420 mm.' },
   heightMm: { type: 'integer', description: 'v2 paper height, 140–420 mm.' },
   dpi: { type: 'integer', description: 'v2 resolution, 96–300 dpi. Maximum 4800 pixels per side and 16 million pixels total.' },
-  raster: { ...text, description: 'Workspace-relative single-band GeoTIFF to render.' },
-  overlay: { type: 'string', description: 'Optional v1 workspace-relative GeoPackage overlay.' },
-  overlayLayer: { type: 'string', description: 'Required when overlay is supplied.' },
-  style: { ...text, description: 'Workspace-relative schemaVersion 1 or 2 visual class JSON.' },
-  title: { ...text, description: 'Map title, printable ASCII in v1 or Unicode in v2.' },
-  output: { ...text, description: 'New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode.' },
+  raster: { ...text, description: 'Workspace-relative single-band GeoTIFF in a local projected EPSG CRS in metres, excluding EPSG:3857.' },
+  overlay: { type: 'string', description: 'Optional v1 workspace-relative GeoPackage overlay in the raster CRS.' },
+  overlayLayer: { type: 'string', description: 'Required with overlay. Use a printable ASCII layer name without |.' },
+  style: { ...text, description: 'Workspace-relative schemaVersion 1 or 2 visual class JSON. Legend labels may include Chinese.' },
+  title: { ...text, description: 'Printable single-line title up to 80 characters. Both layouts support UTF-8 Chinese with a suitable font. Use plain text without expressions.' },
+  output: { ...text, description: 'New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode. Use an ASCII filename for the delivery ZIP.' },
 } as const
 export const productionOutput = { type: 'object', additionalProperties: false, properties: {
   success: yes,

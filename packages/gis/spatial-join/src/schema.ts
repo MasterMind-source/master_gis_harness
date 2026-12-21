@@ -1,20 +1,20 @@
 /** Closed parameters for one explicitly selected spatial relation operation. */
-const field = { type:'string',description:'Exact ASCII source field name; no expressions.' } as const
+const field = { type:'string',description:'Exact field identifier starting with a letter, including Chinese. Maximum 63 UTF-8 bytes. No expressions.' } as const
 const source = { type:'object',required:true,additionalProperties:false,properties:{
-  input:{ type:'string',required:true,description:'Session-relative closed .gpkg file; no URLs, traversal or symlinks.' },
-  layer:{ type:'string',required:true,description:'Exact layer name.' },
+  input:{ type:'string',required:true,description:'Session-relative closed .gpkg file without URLs, traversal or symlinks. Both inputs must declare identical CRS WKT, including for metre-based projections.' },
+  layer:{ type:'string',required:true,description:'Exact ASCII layer name starting with a letter, then up to 62 letters, digits or underscores.' },
 } } as const
 /** Mode-specific arguments are checked before any GIS processing. */
 export const parameters = {
   a:source,b:source,mode:{ type:'string',required:true,enum:['relation_join','relation_count','relation_aggregate'] },
   predicate:{ type:'string',required:true,enum:['intersects','within','contains','touches','overlaps','crosses','equals'],description:'Exact predicate(A geometry, B geometry), with boundary semantics and no tolerance.' },
-  output:{ type:'string',required:true,description:'New Session-relative .gpkg; existing parent; never overwrite.' },
+  output:{ type:'string',required:true,description:'New Session-relative .gpkg in an existing directory. For delivery, choose ASCII filenames for the output and the separate ZIP archive.' },
   join_type:{ type:'string',enum:['left','inner'],description:'Required only for relation_join.' },
   b_fields:{ type:'array',items:field,description:'Required only for relation_join; [] selects no B attributes.' },
-  b_prefix:{ type:'string',description:'Required only for relation_join; safe nonempty prefix for all selected B attributes.' },
+  b_prefix:{ type:'string',description:'Required only for relation_join. Use an ASCII letter then up to 30 letters, digits or underscores. Each prefixed field must fit in 63 UTF-8 bytes.' },
   group_by:{ type:'array',items:field,description:'Only aggregate: omitted means per A with geometry; nonempty list means one geometry-free row per A key, including NULL keys.' },
   aggregates:{ type:'array',description:'Required nonempty only for aggregate. Each matching pair contributes, including repeated B across A.',items:{ type:'object',additionalProperties:false,properties:{
-    b_field:{ ...field,required:true },reducer:{ type:'string',required:true,enum:['sum','mean','min','max'] },output_field:{ type:'string',required:true,description:'New output name; also reserves <name>_valid_value_count.' },
+    b_field:{ ...field,required:true },reducer:{ type:'string',required:true,enum:['sum','mean','min','max'] },output_field:{ type:'string',required:true,description:'New letter-led identifier, including Chinese. Both the name and <name>_valid_value_count must fit in 63 UTF-8 bytes.' },
   } } },
   limits:{ type:'object',additionalProperties:false,description:'Only tighten Config. Up to 128 MiB per file, 100000 features per input, 100000 rows and 1000000 pairs or candidates per pass.',properties:{
     max_input_features:{ type:'integer' },max_pairs:{ type:'integer' },max_candidates:{ type:'integer' },max_output_rows:{ type:'integer' },max_bytes:{ type:'integer' },deadline_ms:{ type:'integer' },
