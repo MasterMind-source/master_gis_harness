@@ -13,11 +13,11 @@ export default defineConfig({
     { from: 'src/backend.py', to: 'lib' },
     { from: 'src/runtime.py', to: 'lib' },
     { from: 'src/format-decode.py', to: 'lib' },
-    { from: 'src/scientific-decode.py', to: 'lib' },
-    { from: 'src/scientific_source.py', to: 'lib' },
-    { from: 'src/scientific_grid.py', to: 'lib' },
-    { from: 'src/scientific_cog.py', to: 'lib' },
-    { from: 'src/scientific_geoparquet.py', to: 'lib' },
+    {
+      from: ['scientific-decode.py', 'scientific_source.py', 'scientific_grid.py',
+        'scientific_cog.py', 'scientific_geoparquet.py'].map(name => '../../../lib/codecs/scientific/' + name),
+      to: 'lib/codecs/scientific',
+    },
     { from: '../raster-runtime/runtime.py', to: 'lib', rename: 'raster_mask_runtime.py' },
   ],
 })

@@ -1,5 +1,10 @@
 /** Read and authenticate codec selections and immutable v1 snapshots. */
-import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, type KeyObject } from 'node:crypto'
+import {
+  checkSnapshotAccess, extensionRevocationPath, extensionVerificationKey, isInspectionMode, parseExtensionManifest,
+  ReleaseError, RevocationReader, trustDomain, verifyExtensionManifestSignature,
+  type ExtensionManifest, type SnapshotAccess, type SnapshotIdentity, type TrustDomain,
+} from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -10,11 +15,6 @@ import { FormatDecodeError } from './format-decode-error.ts'
 export const digestText = z.string().regex(/^[a-f0-9]{64}$/u)
 /** Canonical active-map key and signed extension identifier. */
 export const extensionId = z.string().regex(/^[a-z][a-z0-9_-]{0,95}$/u)
-/** Nonempty capability tag with no control characters. */
-const tagText = z.string().min(1).refine(value => value.isWellFormed() && !/\p{Cc}/u.test(value))
-const identifier = '[A-Za-z_][A-Za-z0-9_]*'
-const kind = z.enum(['operator', 'codec'])
-const jsonObject = z.record(z.string(), z.json())
 
 /** @param path - Relative payload or workspace path.
  * @returns Whether all segments are portable and omit reserved credential names.
@@ -29,39 +29,6 @@ export function portablePath(path: string): boolean {
 
 /** Flat, portable sandbox input and output name. */
 export const leafName = z.string().regex(/^[\w-][\w.-]{0,127}$/u).refine(portablePath)
-const descriptor = z.strictObject({
-  extension_id: extensionId, snapshot_id: digestText,
-  version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/u),
-  kind, image_profile: z.enum(['cpu', 'sci']),
-  capability_tags: z.array(tagText).min(1).refine(tags => new Set(tags).size === tags.length),
-  created_at: z.iso.datetime(),
-  entrypoint: z.strictObject({
-    runtime: z.literal('python'),
-    module: z.string().regex(new RegExp(`^${identifier}(?:\\.${identifier})*$`, 'u')),
-    callable: z.string().regex(new RegExp(`^${identifier}$`, 'u')),
-  }),
-  schema: jsonObject,
-  contract: jsonObject,
-  approval: z.strictObject({
-    approved_by: tagText, approved_at: z.iso.datetime(), review_digest: digestText, payload_sha256: digestText,
-    approval_note: tagText.optional(),
-    external_bundle: z.strictObject({
-      snapshot_id: digestText, manifest_sha256: digestText, key_fingerprint: digestText.nullable(),
-    }).optional(),
-  }),
-})
-const manifest = z.strictObject({
-  format: z.literal('gis.extension.snapshot.v1'),
-  descriptor,
-  files: z.array(z.strictObject({
-    path: z.string().refine(portablePath), size_bytes: z.number().int().nonnegative(), sha256: digestText,
-  })).min(1),
-  payload_sha256: digestText,
-})
-const signature = z.strictObject({
-  algorithm: z.literal('Ed25519'), key_fingerprint: digestText, manifest_sha256: digestText,
-  signature: z.string().regex(/^[a-f0-9]{128}$/u),
-})
 const active = z.strictObject({
   format: z.literal('gis.extension.active.v1'),
   extensions: z.record(extensionId, z.strictObject({
@@ -69,17 +36,9 @@ const active = z.strictObject({
   })),
 })
 
-interface Snapshot extends z.infer<typeof descriptor> {
-  manifest_sha256: string
-  snapshotDirectory: string
-  publicKeyPem: string
-}
-
-interface Key {
-  pem: string
-  key: KeyObject
-  fingerprint: string
-}
+type Paths = { storeRoot: string; publicKeyPath: string; revocationPublicKeyPath: string; revocationPath: string }
+type Inspection = Exclude<SnapshotAccess, { mode: 'execution' }>
+type Verified = { manifest: ExtensionManifest; identity: SnapshotIdentity; snapshotDirectory: string }
 
 const metadataBytes = 16 * 2 ** 20
 const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -165,7 +124,7 @@ export async function readRegular(path: string, maxBytes: number, signal: AbortS
   }
 }
 
-async function checkPayload(root: string, files: z.infer<typeof manifest>['files'], signal: AbortSignal): Promise<void> {
+async function checkPayload(root: string, files: ExtensionManifest['files'], signal: AbortSignal): Promise<void> {
   const inventory = new Map(files.map(file => [file.path, file]))
   const directories = new Set<string>()
   for (const { path } of files) {
@@ -198,7 +157,7 @@ async function checkPayload(root: string, files: z.infer<typeof manifest>['files
   if (inventory.size) throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID')
 }
 
-async function checkFile(path: string, file: z.infer<typeof manifest>['files'][number], signal: AbortSignal) {
+async function checkFile(path: string, file: ExtensionManifest['files'][number], signal: AbortSignal) {
   const handle = await open(path, flags)
   try {
     const before = await handle.stat()
@@ -226,16 +185,29 @@ async function checkFile(path: string, file: z.infer<typeof manifest>['files'][n
   }
 }
 
-/** Read-only view of the v1 store with independently configured signing trust. */
+/** Verify an extension snapshot against Host-owned signing, activation and revocation state. */
 export class CodecSnapshotStore {
-  readonly #paths: { storeRoot: string; publicKeyPath: string }
+  readonly #paths: Paths
+  readonly #domain: TrustDomain
 
-  /** @param storeRoot - Absolute v1 store. @param publicKeyPath - Independent, absolute public PEM location. */
-  constructor(storeRoot: string, publicKeyPath: string) {
-    if (!isAbsolute(storeRoot) || !isAbsolute(publicKeyPath) || within(resolve(storeRoot), resolve(publicKeyPath))) {
+  /**
+   * @param storeRoot - Absolute extension store.
+   * @param publicKeyPath - Independently pinned extension signing public key outside the store.
+   * @param domain - Host-selected signer domain.
+   * @param revocationPublicKeyPath - Separate revocation authority PEM. Required for nonlocal domains.
+   */
+  constructor(storeRoot: string, publicKeyPath: string, domain: string = 'local-authoring',
+    revocationPublicKeyPath?: string) {
+    const parsedDomain = trustDomain.safeParse(domain)
+    const authority = revocationPublicKeyPath ?? (domain === 'local-authoring' ? publicKeyPath : undefined)
+    if (!parsedDomain.success || !authority || !isAbsolute(storeRoot) || !isAbsolute(publicKeyPath)
+      || !isAbsolute(authority) || within(resolve(storeRoot), resolve(publicKeyPath))
+      || within(resolve(storeRoot), resolve(authority))) {
       throw new FormatDecodeError('INVALID_EXTENSION_CONFIG')
     }
-    this.#paths = { storeRoot: resolve(storeRoot), publicKeyPath: resolve(publicKeyPath) }
+    this.#paths = { storeRoot: resolve(storeRoot), publicKeyPath: resolve(publicKeyPath),
+      revocationPublicKeyPath: resolve(authority), revocationPath: extensionRevocationPath(storeRoot) }
+    this.#domain = parsedDomain.data
   }
 
   /** @param path - Canonical Session cwd. @returns Whether the cwd is outside the store. */
@@ -243,26 +215,49 @@ export class CodecSnapshotStore {
     return !within(this.#paths.storeRoot, path)
   }
 
-  /** @param path - Absolute input or destination. @returns Whether the path avoids the store and key. */
+  /** @param path - Absolute workspace path. @returns Whether it avoids installation and trust files. */
   allowsWorkspacePath(path: string): boolean {
-    const { storeRoot, publicKeyPath } = this.#paths
-    return !within(storeRoot, path) && !within(path, storeRoot) && !within(path, publicKeyPath)
+    const { storeRoot, publicKeyPath, revocationPath, revocationPublicKeyPath } = this.#paths
+    return !within(storeRoot, path) && ![storeRoot, publicKeyPath, revocationPublicKeyPath,
+      revocationPath, revocationPath + '.checkpoint', revocationPath + '.floor', revocationPath + '.checkpoint.next']
+      .some(protectedPath => within(path, protectedPath))
   }
 
-  async #key(signal: AbortSignal): Promise<Key> {
-    const { publicKeyPath } = this.#paths
+  async #pem(path: string, signal: AbortSignal) {
+    await checkedDirectory(dirname(path))
+    const pem = (await readRegular(path, 4096, signal)).toString('utf8')
+    if (!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/u.test(pem)) {
+      throw new FormatDecodeError('EXTENSION_KEY_INVALID')
+    }
+    return pem
+  }
+
+  async #key(signal: AbortSignal) {
     try {
-      await checkedDirectory(dirname(publicKeyPath))
-      const pem = (await readRegular(publicKeyPath, 4096, signal)).toString('utf8')
-      if (!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/u.test(pem)) {
-        throw new FormatDecodeError('EXTENSION_KEY_INVALID')
-      }
-      const key = createPublicKey(pem)
-      if (key.asymmetricKeyType !== 'ed25519') throw new FormatDecodeError('EXTENSION_KEY_INVALID')
-      return { pem, key, fingerprint: sha256(key.export({ type: 'spki', format: 'der' })) }
+      const pem = await this.#pem(this.#paths.publicKeyPath, signal)
+      const key = extensionVerificationKey(pem, this.#domain)
+      return { pem, key }
     } catch (error) {
       signal.throwIfAborted()
       throw new FormatDecodeError('EXTENSION_KEY_INVALID', error)
+    }
+  }
+
+  async #decision(snapshot: SnapshotIdentity, access: SnapshotAccess, signal: AbortSignal) {
+    try {
+      const pem = await this.#pem(this.#paths.revocationPublicKeyPath, signal)
+      const key = createPublicKey(pem)
+      const store = RevocationReader.open(this.#paths.revocationPath, key)
+      const evidence = checkSnapshotAccess(snapshot, access, store)
+      return { evidence, revocationPublicKeyPem: pem }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof ReleaseError) {
+        if (error.code === 'REVOKED') throw new FormatDecodeError('EXTENSION_REVOKED', error)
+        if (error.code === 'ACTIVE_NOT_FOUND') throw new FormatDecodeError('EXTENSION_NOT_ACTIVE', error)
+        if (error.code === 'APPROVAL_REQUIRED') throw new FormatDecodeError('EXTENSION_MANIFEST_MISMATCH', error)
+      }
+      throw new FormatDecodeError('EXTENSION_REVOCATION_INVALID', error)
     }
   }
 
@@ -277,47 +272,83 @@ export class CodecSnapshotStore {
     }
   }
 
-  async #verify(snapshot_id: string, key: Key, signal: AbortSignal): Promise<Snapshot> {
-    const snapshotDirectory = join(this.#paths.storeRoot, 'snapshots', snapshot_id)
+  async #verify(snapshotId: string, key: KeyObject, signal: AbortSignal, metadataOnly = false): Promise<Verified> {
+    if (!digestText.safeParse(snapshotId).success) throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID')
+    const snapshotDirectory = join(this.#paths.storeRoot, 'snapshots', snapshotId)
     try {
       await checkedDirectory(snapshotDirectory)
-      const names = await readdir(snapshotDirectory)
-      if (names.sort().join('/') !== 'manifest.json/payload/signature.json') {
+      if (!metadataOnly && (await readdir(snapshotDirectory)).sort().join('/') !== 'manifest.json/payload/signature.json') {
         throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID')
       }
       const raw = await readRegular(join(snapshotDirectory, 'manifest.json'), metadataBytes, signal)
-      const manifest_sha256 = sha256(raw)
-      const signed = parseCanonical(await readRegular(join(snapshotDirectory, 'signature.json'), 4096, signal), signature)
-      if (signed.key_fingerprint !== key.fingerprint || signed.manifest_sha256 !== manifest_sha256
-        || !verify(null, raw, key.key, Buffer.from(signed.signature, 'hex'))) {
-        throw new FormatDecodeError('EXTENSION_SIGNATURE_INVALID')
-      }
-      const approval = parseCanonical(raw, manifest)
-      const { snapshot_id: declared, ...identity } = approval.descriptor
-      const { files, payload_sha256 } = approval
-      const entrypoint = identity.entrypoint.module.replaceAll('.', '/')
-      const fileOrder = files.map(file => file.path)
-      if (declared !== snapshot_id || sha256(canonical({ descriptor: identity, payload_sha256 })) !== snapshot_id
-        || sha256(canonical(files)) !== payload_sha256 || identity.approval.payload_sha256 !== payload_sha256
-        || !fileOrder.some(path => path === entrypoint + '.py' || path === entrypoint + '/__init__.py')
-        || fileOrder.some((path, index) => {
-          const previous = fileOrder[index - 1]
-          return previous !== undefined && Buffer.compare(Buffer.from(previous), Buffer.from(path)) >= 0
-        })
-        || containsPrivateKey(raw.toString('latin1'))) {
+      const manifest = parseExtensionManifest(raw)
+      const signed = verifyExtensionManifestSignature(raw,
+        await readRegular(join(snapshotDirectory, 'signature.json'), 4096, signal), key, this.#domain)
+      const { snapshot_id, ...descriptor } = manifest.descriptor
+      const { files, payload_sha256 } = manifest
+      const modulePath = descriptor.entrypoint.module.replaceAll('.', '/')
+      if (snapshot_id !== snapshotId || sha256(canonical({ descriptor, payload_sha256 })) !== snapshotId
+        || sha256(canonical(files)) !== payload_sha256 || descriptor.approval.payload_sha256 !== payload_sha256
+        || !files.some(file => file.path === modulePath + '.py' || file.path === modulePath + '/__init__.py')
+        || files.some((file, index) => {
+          const previous = files[index - 1]
+          return previous !== undefined && Buffer.compare(Buffer.from(previous.path), Buffer.from(file.path)) >= 0
+        }) || containsPrivateKey(raw.toString('latin1'))) {
         throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID')
       }
-      await checkPayload(join(snapshotDirectory, 'payload'), files, signal)
-      return { ...approval.descriptor, manifest_sha256, snapshotDirectory, publicKeyPem: key.pem }
+      const identity = { snapshotId, trustDomain: descriptor.trustDomain, keyFingerprint: signed.key_fingerprint,
+        manifestSha256: signed.manifest_sha256, pluginDigest: payload_sha256 }
+      return { manifest, identity, snapshotDirectory }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof FormatDecodeError) throw error
+      if (error instanceof ReleaseError && error.code === 'SIGNATURE_INVALID') {
+        throw new FormatDecodeError('EXTENSION_SIGNATURE_INVALID', error)
+      }
+      throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID', error)
+    }
+  }
+
+  async #execution(snapshot: Verified, publicKeyPem: string, signal: AbortSignal) {
+    const { manifest, identity, snapshotDirectory } = snapshot
+    try {
+      await checkPayload(join(snapshotDirectory, 'payload'), manifest.files, signal)
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof FormatDecodeError) throw error
       throw new FormatDecodeError('EXTENSION_SNAPSHOT_INVALID', error)
     }
+    const active = await this.#active(signal)
+    const id = manifest.descriptor.extension_id
+    const row = Object.hasOwn(active, id) ? active[id] : undefined
+    const { evidence, revocationPublicKeyPem } = await this.#decision(identity,
+      { mode: 'execution', activeSnapshotId: row?.enabled ? row.snapshot_id : undefined }, signal)
+    const mount = { snapshotDirectory, snapshot_id: identity.snapshotId,
+      manifest_sha256: identity.manifestSha256, publicKeyPem,
+      trust: { trustDomain: this.#domain, keyFingerprint: identity.keyFingerprint,
+        revocationPublicKeyPem, revocationCheckpoint: evidence.checkpoint },
+    }
+    return { ...manifest.descriptor, manifest_sha256: mount.manifest_sha256, mount }
   }
 
   /**
-   * Authenticate a frozen snapshot independently of the active map, or resolve an enabled codec.
+   * @param snapshotId - Exact signed snapshot to inspect.
+   * @param access - Approval resume or historical audit.
+   * @param signal - Deadline and cancellation.
+   * @returns Frozen metadata and trust evidence.
+   */
+  async inspectSnapshot(snapshotId: string, access: Inspection, signal: AbortSignal) {
+    if (!isInspectionMode(access.mode)) {
+      throw new FormatDecodeError('EXTENSION_MANIFEST_MISMATCH')
+    }
+    const { manifest, identity } = await this.#verify(snapshotId, (await this.#key(signal)).key, signal, true)
+    const { evidence } = await this.#decision(identity, access, signal)
+    const { extension_id, version, approval } = manifest.descriptor
+    return Object.freeze({ ...evidence, extensionId: extension_id, version, reviewDigest: approval.review_digest })
+  }
+
+  /**
+   * Resolve a requested codec and require its current enabled selection.
    * @param request - Optional ID, capability, snapshot and manifest pins.
    * @param signal - Deadline and cancellation.
    * @returns Verified selection, or undefined when no codec matches the capability.
@@ -327,36 +358,41 @@ export class CodecSnapshotStore {
     capability?: string | undefined
     snapshot_id?: string | undefined
     expected_manifest_sha256?: string | undefined
-  }, signal: AbortSignal): Promise<Snapshot | undefined> {
+  }, signal: AbortSignal) {
     const { extension_id, capability, snapshot_id, expected_manifest_sha256 } = request
-    let snapshot: Snapshot | undefined
+    let snapshot: Verified | undefined
+    let pem: string
     if (snapshot_id !== undefined) {
-      snapshot = await this.#verify(snapshot_id, await this.#key(signal), signal)
+      const trust = await this.#key(signal)
+      pem = trust.pem
+      snapshot = await this.#verify(snapshot_id, trust.key, signal)
     } else {
       const enabled = Object.entries(await this.#active(signal))
         .filter(([id, row]) => row.enabled && (extension_id === undefined || id === extension_id))
-      if (enabled.length) {
-        const key = await this.#key(signal)
-        for (const [id, row] of enabled) {
-          const item = await this.#verify(row.snapshot_id, key, signal)
-          if (item.extension_id !== id) throw new FormatDecodeError('EXTENSION_MANIFEST_MISMATCH')
-          if (extension_id !== undefined) {
-            snapshot = item
-            break
-          }
-          if (item.kind !== 'codec' || capability === undefined || !item.capability_tags.includes(capability)) continue
-          if (snapshot) throw new FormatDecodeError('AMBIGUOUS_CODEC')
+      if (!enabled.length) return
+      const trust = await this.#key(signal)
+      pem = trust.pem
+      for (const [id, row] of enabled) {
+        const item = await this.#verify(row.snapshot_id, trust.key, signal)
+        const descriptor = item.manifest.descriptor
+        if (descriptor.extension_id !== id) throw new FormatDecodeError('EXTENSION_MANIFEST_MISMATCH')
+        if (extension_id !== undefined) {
           snapshot = item
+          break
         }
+        if (descriptor.kind !== 'codec' || capability === undefined || !descriptor.capability_tags.includes(capability)) continue
+        if (snapshot) throw new FormatDecodeError('AMBIGUOUS_CODEC')
+        snapshot = item
       }
     }
     if (!snapshot) return
-    if (snapshot.kind !== 'codec') throw new FormatDecodeError('EXTENSION_WRONG_KIND')
-    if ((extension_id !== undefined && snapshot.extension_id !== extension_id)
-      || (capability !== undefined && !snapshot.capability_tags.includes(capability))
-      || (expected_manifest_sha256 !== undefined && snapshot.manifest_sha256 !== expected_manifest_sha256)) {
+    const descriptor = snapshot.manifest.descriptor
+    if (descriptor.kind !== 'codec') throw new FormatDecodeError('EXTENSION_WRONG_KIND')
+    if ((extension_id !== undefined && descriptor.extension_id !== extension_id)
+      || (capability !== undefined && !descriptor.capability_tags.includes(capability))
+      || (expected_manifest_sha256 !== undefined && snapshot.identity.manifestSha256 !== expected_manifest_sha256)) {
       throw new FormatDecodeError('EXTENSION_MANIFEST_MISMATCH')
     }
-    return snapshot
+    return this.#execution(snapshot, pem, signal)
   }
 }

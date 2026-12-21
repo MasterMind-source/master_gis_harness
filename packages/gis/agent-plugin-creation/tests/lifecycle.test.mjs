@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
-import { createHash, generateKeyPairSync } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { revocationFormat, RevocationReader } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { auditPlugin, scaffoldPlugin, signPlugin, trialPlugin, verifyPlugin, workflowContract } from '../src/lifecycle.ts'
-import { RevocationStore } from '../src/revocation.ts'
+import { RevocationStore, checkSnapshotAccess } from '../src/revocation.ts'
+import { extensionVerificationKey } from '../src/extension-manifest.ts'
 
 const request = { canonicalId: 'gis-candidate-layer-qc', reviewDigest: '1'.repeat(64) }
 const { files } = scaffoldPlugin(request)
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const edit = (tree, file, content) => ({ ...tree, [file]: content })
+const execute = (release, key, store) =>
+  verifyPlugin(release, key, store, { mode: 'execution', activeSnapshotId: release.payload?.snapshotId })
 const keyPair = () => generateKeyPairSync('ed25519')
 
 function setup(t) {
@@ -91,7 +95,7 @@ test('trial and audit are deterministic and never execute the candidate', () => 
 test('Ed25519 release pins all bytes, exact passing report, key and release ID', t => {
   const { release, store, key, sign, audit } = setup(t)
   assert.deepEqual(release, sign().release)
-  const check = (r, anchor = key.publicKey) => verifyPlugin(r, anchor, store)
+  const check = (r, anchor = key.publicKey) => execute(r, anchor, store)
   const verified = check(JSON.parse(JSON.stringify(release)))
   assert.deepEqual(verified.files, files)
   assert(Object.isFrozen(verified.files))
@@ -121,27 +125,59 @@ test('Ed25519 release pins all bytes, exact passing report, key and release ID',
   }
 })
 
-for (const by of ['pluginDigest', 'keyFingerprint', 'releaseId']) {
+for (const by of ['pluginDigest', 'keyFingerprint', 'releaseId', 'trustDomain', 'snapshotId']) {
   test('revocation persists and blocks signing and activation by ' + by, t => {
     const { release, store, key, admin, path, pin, sign } = setup(t)
     const stale = new RevocationStore(path, admin.publicKey, pin)
     const target = { by, value: release.payload[by] }
     assert.throws(() => store.revoke(target, key.privateKey), { code: 'REVOCATION_INVALID' })
     const { checkpoint, receipt } = store.revoke(target, admin.privateKey)
-    assert.equal(receipt.readback.checkpoint, sha(readFileSync(path)))
-    assert.throws(() => verifyPlugin(release, key.publicKey, stale), { code: 'REVOCATION_INVALID' })
+    assert.equal(receipt.readback.checkpoint.logSha256, sha(readFileSync(path)))
+    assert.throws(() => execute(release, key.publicKey, stale), { code: 'REVOCATION_INVALID' })
     const reopened = new RevocationStore(path, admin.publicKey, checkpoint)
     for (const reader of [store, reopened])
-      assert.throws(() => verifyPlugin(release, key.publicKey, reader), { code: 'REVOKED' })
+      assert.throws(() => execute(release, key.publicKey, reader), { code: 'REVOKED' })
     assert.throws(() => sign(), { code: 'REVOKED' })
-    if (by === 'releaseId') assert(verifyPlugin(sign(files, undefined, 'r2').release, key.publicKey, store))
+    if (by === 'releaseId') assert(execute(sign(files, undefined, 'r2').release, key.publicKey, store))
   })
 }
+
+test('business readers have no writer operations and reject stale or missing revocation state', t => {
+  const { path, store, admin, release } = setup(t)
+  const open = () => RevocationReader.open(path, admin.publicKey)
+  const reader = open()
+  assert.equal('initialize' in RevocationReader, false)
+  assert.equal('revoke' in reader, false)
+  assert.equal(reader.isRevoked(release.payload), false)
+  store.revoke({ by: 'snapshotId', value: release.payload.snapshotId }, admin.privateKey)
+  assert.throws(() => reader.isRevoked(release.payload), { code: 'REVOCATION_INVALID' })
+  assert.equal(open().isRevoked(release.payload), true)
+  unlinkSync(path + '.floor')
+  assert.throws(open, { code: 'REVOCATION_IO' })
+})
+
+test('reopening rejects a simultaneous rollback of the log, checkpoint and sibling floor', t => {
+  const { path, store, admin, pin } = setup(t)
+  const journal = revocationFormat.hostFloor(path)
+  const initial = readFileSync(journal)
+  const backups = ['', '.checkpoint', '.floor'].map(suffix => [path + suffix, readFileSync(path + suffix)])
+  const { checkpoint } = store.revoke({ by: 'releaseId', value: 'release-1' }, admin.privateKey)
+  assert.deepEqual(RevocationReader.open(path, admin.publicKey, pin).checkpoint, checkpoint)
+  assert.throws(() => RevocationReader.open(path, admin.publicKey, { ...pin, logSha256: sha('fork') }),
+    { code: 'REVOCATION_INVALID' })
+  for (const [name, bytes] of backups) writeFileSync(name, bytes)
+  for (const reader of [RevocationReader, RevocationStore]) {
+    assert.throws(() => reader.open(path, admin.publicKey), { code: 'REVOCATION_INVALID' })
+    assert.throws(() => reader.open(path, admin.publicKey, checkpoint), { code: 'REVOCATION_INVALID' })
+  }
+  writeFileSync(journal, initial)
+  assert.throws(() => RevocationReader.open(path, admin.publicKey, checkpoint), { code: 'REVOCATION_INVALID' })
+})
 
 test('corrupt, rolled back, missing and symlinked revocation logs fail closed', t => {
   const { dir, path, store, admin, key, release } = setup(t)
   const empty = readFileSync(path)
-  const check = () => verifyPlugin(release, key.publicKey, store)
+  const check = () => execute(release, key.publicKey, store)
   assert.throws(() => RevocationStore.initialize(path, admin.publicKey))
   assert.throws(() => store.revoke({ by: 'unknown', value: 'r' }, admin.privateKey))
   store.revoke({ by: 'releaseId', value: 'other' }, admin.privateKey)
@@ -159,4 +195,97 @@ test('corrupt, rolled back, missing and symlinked revocation logs fail closed', 
   writeFileSync(join(dir, 'copy'), good, { mode: 0o600 })
   symlinkSync('copy', path)
   assert.throws(check)
+})
+
+test('plugin execution needs a live selection and inspection never returns worker files', t => {
+  const { release, store, key, admin, audit } = setup(t)
+  const pending = RevocationStore.open(store.path, admin.publicKey)
+  const inspect = access => verifyPlugin(release, key.publicKey, store, access)
+  const { snapshotId, trustDomain } = release.payload
+  assert.equal(trustDomain, 'local-authoring')
+  assert.throws(() => inspect(), { code: 'ACTIVE_NOT_FOUND' })
+  assert.throws(() => inspect({ mode: 'execution', activeSnapshotId: sha('old') }), { code: 'ACTIVE_NOT_FOUND' })
+  assert.throws(() => signPlugin(files, audit, 'r2', key.privateKey, store, 'release'), { code: 'KEY_INVALID' })
+  const auditOnly = { mode: 'historical-audit' }
+  const evidence = inspect(auditOnly)
+  const resume = { mode: 'approval-resume', expectedManifestSha256: evidence.manifestSha256 }
+  assert.throws(() => inspect({ ...resume, mode: 'unknown' }), { code: 'APPROVAL_REQUIRED' })
+  for (const result of [evidence, inspect(resume)]) {
+    assert(Object.isFrozen(result))
+    assert.equal(result.executable, false)
+    assert(!('files' in result))
+  }
+  assert.throws(() => inspect({ ...resume, expectedManifestSha256: snapshotId }), { code: 'APPROVAL_REQUIRED' })
+  store.revoke({ by: 'snapshotId', trustDomain: 'dev-test', value: snapshotId }, admin.privateKey)
+  assert(execute(release, key.publicKey, store))
+  store.revoke({ by: 'snapshotId', trustDomain, value: snapshotId }, admin.privateKey)
+  assert.throws(() => inspect(resume), { code: 'REVOKED' })
+  assert.throws(() => verifyPlugin(release, key.publicKey, pending, resume), { code: 'REVOKED' })
+  assert.equal(inspect(auditOnly).revoked, true)
+})
+
+test('the durable checkpoint rejects downgraded pins, stale log and pin pairs, forks and missing pins', t => {
+  const { store, path, pin, admin, dir } = setup(t)
+  const empty = readFileSync(path)
+  const originalPin = readFileSync(path + '.checkpoint')
+  const open = checkpoint => new RevocationStore(path, admin.publicKey, checkpoint)
+  const { checkpoint } = store.revoke({ by: 'trustDomain', value: 'release' }, admin.privateKey)
+  assert.equal(checkpoint.sequence, 1)
+  assert(Object.isFrozen(checkpoint))
+  for (const bad of [pin, checkpoint.logSha256, null, { ...checkpoint, sequence: 0 }, { ...checkpoint, sequence: 2 },
+    { ...checkpoint, schema: 'gis.plugin.checkpoint.v1' }, { ...checkpoint, extra: true }])
+    assert.throws(() => open(bad), { code: 'REVOCATION_INVALID' })
+  const current = readFileSync(path)
+  writeFileSync(path, empty)
+  assert.throws(() => open(pin), { code: 'REVOCATION_INVALID' })
+  const latestPin = readFileSync(path + '.checkpoint')
+  writeFileSync(path + '.checkpoint', originalPin)
+  assert.throws(() => RevocationStore.open(path, admin.publicKey), { code: 'REVOCATION_INVALID' })
+  writeFileSync(path + '.checkpoint', latestPin)
+  const fork = join(dir, 'fork')
+  const forkPin = RevocationStore.initialize(fork, admin.publicKey)
+  writeFileSync(path, readFileSync(fork))
+  assert.throws(() => open(forkPin), { code: 'REVOCATION_INVALID' })
+  writeFileSync(path, current)
+  assert(open(checkpoint))
+  unlinkSync(path + '.checkpoint')
+  assert.throws(() => open(checkpoint), { code: 'REVOCATION_IO' })
+})
+
+test('checkpoint contents cannot legitimize invalid record signatures or downgraded schemas', t => {
+  const { store, admin, path } = setup(t)
+  const { checkpoint } = store.revoke({ by: 'releaseId', value: 'current' }, admin.privateKey)
+  const log = readFileSync(path, 'utf8')
+  for (const changed of [log.replace('current', 'invalid'), log.replace('revocations.v2', 'revocations.v1'),
+    log.replace('revocation.v2', 'revocation.v1'), log.replace('"sequence":1', '"sequence":0')]) {
+    const pin = { ...checkpoint, logSha256: sha(changed) }
+    writeFileSync(path, changed)
+    writeFileSync(path + '.checkpoint', JSON.stringify(pin, Object.keys(pin).sort()))
+    assert.throws(() => new RevocationStore(path, admin.publicKey, pin), { code: 'REVOCATION_INVALID' })
+  }
+})
+
+test('each fixed SPKI belongs to one domain and the public test signer never authorizes release', t => {
+  const { store, audit, release } = setup(t)
+  const seed = createHash('sha256').update('gis-release-manifest.v2 public dev-test fixture').digest()
+  const testKey = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
+    format: 'der', type: 'pkcs8' })
+  const publisher = createPublicKey({ type: 'spki', format: 'der',
+    key: Buffer.from('MCowBQYDK2VwAyEAvcbKoO1/Pm+dRUOUyj7unF1hOwIJS5y84mI42/Z5Tbk=', 'base64') })
+  const fixture = createPublicKey(testKey)
+  for (const [key, domain] of [[publisher, 'release'], [fixture, 'dev-test']]) {
+    const pem = key.export({ type: 'spki', format: 'pem' })
+    for (const expected of ['release', 'dev-test', 'local-authoring']) {
+      if (domain === expected) assert(extensionVerificationKey(pem, expected).equals(key))
+      else assert.throws(() => extensionVerificationKey(pem, expected), { code: 'KEY_INVALID' })
+    }
+  }
+  const issued = signPlugin(files, audit, 'sample', testKey, store, 'dev-test').release
+  const active = { mode: 'execution', activeSnapshotId: issued.payload.snapshotId }
+  assert.deepEqual(verifyPlugin(issued, fixture, store, active, 'dev-test').files, files)
+  assert.throws(() => verifyPlugin(issued, fixture, store, active, 'release'), { code: 'KEY_INVALID' })
+  assert.throws(() => signPlugin(files, audit, 'sample', testKey, store, 'release'), { code: 'KEY_INVALID' })
+  const forged = { ...release.payload, trustDomain: 'release', manifestSha256: sha('signed') }
+  assert.throws(() => checkSnapshotAccess(forged, { ...active, activeSnapshotId: forged.snapshotId }, store),
+    { code: 'KEY_INVALID' })
 })

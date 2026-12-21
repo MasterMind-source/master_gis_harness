@@ -19,16 +19,16 @@ description: "创建隔离的 GIS 实例，核验均衡整合包，查看宿主�
 <a id="host-setup"></a>
 ## 宿主配置
 
-使用可信仓库、Node 24.9+、工作区已有的 TypeScript、已构建的 DSH CLI 和启动器核心。将 `GIS_LAUNCHER_ROOT` 设为专用绝对目录，或使用系统应用数据目录下的 `core` 子目录。启动前配置 [policy.json 和系统密钥库](../../packages/gis/launcher-core/README.zh.md#host-policy)。默认入口是构建仓库的 `packages/gis/launcher-core/lib/cli.js`。在其他主机上将 `GIS_LAUNCHER_CORE` 设为当地可信入口的绝对路径，保留同目录文件。确保 PATH 包含 Node。
+将 `GIS_LAUNCHER_TRUSTED_DIR` 设为[发行工具](../../scripts/gis-pack/README.zh.md)通过 `release-build` 生成的只读目录的绝对路径。桌面端启动 Node 前会核对编译时固定的 `launcher.json` 摘要、入口文件、依赖和权限。请在可信 PATH 上提供 Node 24.9+ 和 Python 3.13+。将 `GIS_LAUNCHER_ROOT` 设为独立的私有数据目录，默认使用系统应用数据目录下的 `core`。按[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)将 `policy.directory` 设为 `install` 返回的版本路径并配置系统密钥库。
 
-界面列出核心返回的可组合业务包与场景预设。验签会保存组合并显示核心返回的签名索引摘要。启动时再次保存和验签。旗舰包排除开发包。勾选 GeoAI 开发包时须确认，每次验签或启动都要重新授权。修复依赖后可重新体检。Windows 和 macOS 使用 OCI。
+界面列出核心返回的可组合业务包与场景预设。验签会保存组合并显示核心返回的已签名发行清单的摘要。启动时再次保存和验签。旗舰包排除开发包。勾选 GeoAI 开发包时须确认，每次验签或启动都要重新授权。修复依赖后可重新体检。Windows 和 macOS 使用 OCI。
 
 桌面端汇总显示全部实例的请求数、提示 Token、生成 Token 和总 Token。待结算预留计入占用。上限仅由宿主策略设置。核心缺少 Token 汇总时，界面显示未上报。桌面端仅读取核心响应。清理失败后请检查实例日志和残留进程或容器，再重新启动。
 
 <a id="build"></a>
 ## 构建
 
-从本目录执行。以下命令假设目标工具链、SDK 和 crate 缓存已经就绪。先构建前端，再让 Cargo 嵌入静态文件。产物是依赖宿主的可执行文件，需要保留仓库并单独配置私有根目录。
+从本目录执行。先构建前端，再让 Cargo 嵌入静态文件。在编译桌面端的环境中将 `GIS_LAUNCHER_BUILD_SHA256` 设为发行方独立提供的 `release-build` 输出摘要。缺少该摘要或文件已变更时，启动器会返回 `CHECK_LAUNCHER_PATHS`。请重新安装匹配的可信目录和桌面程序。
 
 ```sh
 node build.mjs
@@ -36,7 +36,7 @@ node --test tests/model.test.mjs
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
 ```
 
-Linux 需要 WebKitGTK 4.1 和 GTK 3 开发库。16 GiB 主机使用两个编译任务。运行本地启动测试时，将 `GIS_TEST_PACKS` 指向包含测试公钥的已签名均衡包目录。最后一条命令运行本地启动测试，无模型调用。
+Linux 需要 WebKitGTK 4.1 和 GTK 3 开发库。要运行最后一项本地启动测试，请将 `GIS_TEST_INSTALLED` 指向 `test-install` 返回的版本目录。
 
 ```sh
 cargo check --offline -j 2 --manifest-path src-tauri/Cargo.toml
@@ -50,7 +50,7 @@ Windows 构建需要 Edge WebView2、带 x64 MSVC 目标的 Rust 工具链、Vis
 
 ```powershell
 $env:GIS_LAUNCHER_ROOT = Join-Path $env:LOCALAPPDATA 'GISLauncher\core'
-$env:GIS_LAUNCHER_CORE = (Resolve-Path '..\..\packages\gis\launcher-core\lib\cli.js').Path
+$env:GIS_LAUNCHER_TRUSTED_DIR = 'D:\GIS\Trusted'
 cargo check --offline --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 cargo test --offline --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc

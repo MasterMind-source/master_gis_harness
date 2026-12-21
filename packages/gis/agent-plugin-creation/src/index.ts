@@ -6,7 +6,7 @@ import {
   type ResolvedToolSet,
 } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { parseContract } from './contract.ts'
+import { parseExtensionContract as parseContract } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { digest } from './integrity.ts'
 import { scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
 
@@ -15,14 +15,18 @@ export { auditExtension, validateExtensionCandidate, type StaticAuditResult, typ
   extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation,
   type ExtensionReadback, type ExtensionResult } from './lifecycle.ts'
 export { ReleaseError } from './integrity.ts'
-export { RevocationStore, type Revocation } from './revocation.ts'
+export { assertExtensionKeyDomain } from './extension-key.ts'
+export { extensionVerificationKey, parseExtensionManifest, verifyExtensionManifestSignature } from './extension-manifest.ts'
+export { RevocationStore, checkSnapshotAccess, trustDomain, type Revocation, type RevocationCheckpoint,
+  type RevocationIdentity, type SnapshotAccess, type SnapshotIdentity, type TrustDomain } from './revocation.ts'
 export { scaffoldPlugin, trialPlugin, auditPlugin, signPlugin, verifyPlugin,
   workflowContract, resourceBudget, type PluginTree } from './lifecycle.ts'
 export { confirmAndMountExtension, exportExtensionBundle, importExternalExtensionBundle,
   type ConfirmExtensionRequest, type ExportExtensionBundleRequest, type ExtensionBundleIdentity,
   type ExtensionConfirmation, type ExtensionImportReview, type ExtensionInstallTarget,
   type ImportExtensionBundleRequest, type InstalledExtension } from './lifecycle.ts'
-export { ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
+export { ExtensionSnapshotStore, extensionRevocationPath, type ExtensionTrust, initializeExtensionSigningKey,
+  inspectExtensionPayload, verifyExtensionSnapshot,
   type ExtensionActiveState, type ExtensionDescriptor, type ExtensionManifest, type ExtensionPayloadFile,
   type ExtensionPublicKey, type ExtensionSelection, type ExtensionSignature, type ExtensionSnapshotInput,
   type VerifiedExtensionSnapshot } from './lifecycle.ts'

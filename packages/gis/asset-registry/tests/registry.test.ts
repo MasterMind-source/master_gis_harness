@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { AssetRegistry, AssetRegistryError, type AssetPackInput, type AssetRegistryErrorCode } from '../src/index.ts'
-import { parseInput } from '../src/schema.ts'
+import { AssetRegistry, AssetRegistryError, readLibraryTemplate, type AssetPackInput, type AssetRegistryErrorCode } from '../src/index.ts'
+import { parseInput } from '../src/validation.ts'
 
 const run = promisify(execFile)
 const safeSvg = '<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg"><defs><path id="a" d="M0 0"/></defs><use href="#a" fill="url(#a)"/></svg>'
@@ -45,6 +45,29 @@ async function fixture(t: TestContext) {
     },
   }
 }
+
+void test('reads official templates explicitly and pins staged copies through normal activation', async (t) => {
+  const { registry, input } = await fixture(t)
+  const initial = await registry.getActiveSnapshot()
+  const templates = await Promise.all(['a4-landscape', 'blue-points', 'map-publication', 'survey-point'].map(readLibraryTemplate))
+  assert.deepEqual(await registry.getActiveSnapshot(), initial)
+  for (const template of templates) {
+    const { templateId, version, kind, filename, bytes, sha256 } = template
+    const staged = await input(templateId, version, { [filename]: bytes.toString('utf8') })
+    const pack = await registry.installPack({ ...staged, kind })
+    assert.equal(pack.files[0]?.sha256, sha256)
+    await registry.activatePack(templateId, version)
+    await writeFile(join(staged.sourceDirectory, filename), 'changed after activation')
+    bytes.fill(0)
+    assert.equal(createHash('sha256').update((await readLibraryTemplate(templateId)).bytes).digest('hex'), sha256)
+  }
+  await registry.verifySnapshot(initial.assetSnapshotDigest)
+  const active = await registry.getActiveSnapshot()
+  assert.equal(active.activePacks.length, templates.length)
+  await registry.verifySnapshot(active.assetSnapshotDigest)
+  await assert.rejects(readLibraryTemplate('scientific'), fails('NOT_FOUND', 'scientific'))
+  await assert.rejects(readLibraryTemplate('../survey-point'), fails('INVALID_SCHEMA'))
+})
 
 void test('refuses executable extensions, undeclared files, symbolic links and ambiguous paths', async (t) => {
   const { registry, input } = await fixture(t)

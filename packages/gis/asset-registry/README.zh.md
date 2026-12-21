@@ -37,6 +37,8 @@ kind: package-reference
 
 向 `installPack` 提供包 ID、版本、类型、源目录和完整的相对文件路径列表。支持 `symbol-pack`、`rule-pack`、`dataset-profile`、`recipe` 和 `template`。ID 和版本使用小写，文件路径使用正斜杠。每个包最多包含 512 个文件，单个文件最多 8 MiB，合计最多 64 MiB。活动集合最多支持 128 个资产包。重新安装相同内容会校验已存储的包。更改已安装版本的内容需要使用新版本。
 
+使用 `readLibraryTemplate(id)` 从 [GIS 库索引](../../../lib/index.json) 读取官方 QML 样式、QPT 布局、SVG 符号或 JSON 规则模板。读取时校验文件大小和 SHA-256，并返回文件内容、文件名、版本和包类型。要在注册表快照中固定模板，将文件内容暂存到专用导入目录，用返回的元数据安装并激活资产包。读取官方库不会改变活动快照。
+
 注册表接收 JSON、YAML、基于 XML 的格式、纯文本、Markdown、CSV、PNG 和 WebP。YAML 指令、显式标签、锚点和别名会被拒绝。Expat 检查 UTF-8 编码的 XML 1.0，并拒绝文档类型声明、处理指令和活动内容。XML 链接仅限本地片段。SVG 可使用展示属性或带本地片段 URL 的内联声明。校验失败时抛出 `AssetRegistryError`，并提供诊断码和适用的文件路径。
 
 `activatePack` 接受已安装的版本或完整包摘要。`rollback` 默认选择上一次激活，也可指定更早的代次或快照摘要。每次回滚都会发布新代次。`uninstallPack` 接受与激活相同的选择条件，省略时选择该包的所有版本。卸载活动包需要 `forceDeactivate: true`。注册表先发布停用结果，再删除已安装文件。历史快照独立保留文件，因此回滚可以将已卸载的包重新加入活动集合。`listPacks` 通过独立的 `installed` 和 `active` 标记表示这一情况。工作流激活和回滚在写锁内核对审批时的 `assetSnapshotDigest`。遇到 `ASSET_SNAPSHOT_DRIFT` 时，需检查当前快照并重新审批。工作流回滚必须在 `targetGeneration` 和 `targetDigest` 中指定一项。

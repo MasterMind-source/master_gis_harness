@@ -6,8 +6,8 @@ import { publishArtifacts, SandboxError, usesOci, withSandbox, type Sandbox } fr
 import { z } from 'zod'
 import { CodecSnapshotStore, containsPrivateKey, leafName, readRegular, sha256, within } from './codec-snapshot.ts'
 import { FormatDecodeError } from './format-decode-error.ts'
-import { checkDecodeSelectors, nativeScientificFormats, resolveDecodeRequest, type ResolvedFormatDecodeRequest } from './format-decode-request.ts'
-import { decodeScientific } from './scientific-decode.ts'
+import { checkDecodeSelectors, resolveDecodeRequest, type ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+import { officialScientificCodec } from './scientific-decode.ts'
 
 /** Trusted signing configuration. Each missing field can be supplied by the Host environment. */
 export interface FormatDecodeExtensionConfig {
@@ -15,6 +15,10 @@ export interface FormatDecodeExtensionConfig {
   storeRoot?: string
   /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
   publicKeyPath?: string
+  /** Independently configured signing domain. Defaults to local authoring. */
+  trustDomain?: 'release' | 'dev-test' | 'local-authoring'
+  /** Independent revocation authority PEM. Required for release and dev-test. */
+  revocationPublicKeyPath?: string
 }
 
 /** Verified file evidence with a workspace-relative path when published. */
@@ -85,9 +89,11 @@ const workerResult = z.strictObject({
 function resolveStore(config: FormatDecodeExtensionConfig | undefined): CodecSnapshotStore | undefined {
   const root = config?.storeRoot ?? process.env.GIS_EXTENSION_STORE_ROOT
   const key = config?.publicKeyPath ?? process.env.GIS_EXTENSION_PUBLIC_KEY_PATH
-  if (root === undefined && key === undefined) return
+  const domain = config?.trustDomain ?? process.env.GIS_EXTENSION_TRUST_DOMAIN
+  const authority = config?.revocationPublicKeyPath ?? process.env.GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH
+  if (root === undefined && key === undefined && domain === undefined && authority === undefined) return
   if (!root || !key) throw new FormatDecodeError('INVALID_EXTENSION_CONFIG')
-  return new CodecSnapshotStore(root, key)
+  return new CodecSnapshotStore(root, key, domain, authority)
 }
 
 function objectSchema(schema: unknown) {
@@ -136,9 +142,9 @@ export class FormatDecoder {
   /** @param options - Trusted workspace, deadline and sandbox sizing. @param builtins - Package-owned decoders by format. */
   constructor(private readonly options: Options, builtins?: ReadonlyMap<string, BuiltinFormatDecoder>) {
     this.#store = resolveStore(options.extensions)
-    this.#builtins = builtins ?? new Map(nativeScientificFormats.map(format => [
+    this.#builtins = builtins ?? new Map(officialScientificCodec.formats.map(format => [
       format, (request, cwd, signal) =>
-        decodeScientific(request, cwd, options, signal, path => this.#store?.allowsWorkspacePath(path) !== false),
+        officialScientificCodec.decode(request, cwd, options, signal, path => this.#store?.allowsWorkspacePath(path) !== false),
     ]))
   }
 
@@ -224,10 +230,7 @@ export class FormatDecoder {
       root: cwd, worker, image,
       inputs: [{ name, path: input_path, maxBytes: maxFileBytes }],
       inputBytes: maxFileBytes, outputBytes: Math.min(maxOutputBytes, selectors.max_decompressed_bytes), stdoutBytes: 8192,
-      extensionSnapshot: {
-        snapshotDirectory: codec.snapshotDirectory, snapshot_id: codec.snapshot_id,
-        manifest_sha256: codec.manifest_sha256, publicKeyPem: codec.publicKeyPem,
-      },
+      extensionSnapshot: codec.mount,
     }, signal, async (job) => {
       const { outputs } = await job.run(invocation)
       const json = Object.hasOwn(outputs, resultFile) ? outputs[resultFile] : undefined

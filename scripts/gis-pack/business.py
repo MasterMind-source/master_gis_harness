@@ -28,11 +28,20 @@ IDENTIFIER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 @cache
 def directory():
     """Resolve the same reviewed definitions used by the launcher and profile compiler."""
-    return json.loads(subprocess.check_output(["node", COMPILER, "--packs"]))
+    return json.loads(subprocess.check_output([os.environ.get("GIS_PACK_NODE", "node"),
+                                               "--no-global-search-paths", COMPILER, "--packs"], cwd=ROOT))
 
 
 def dependencies(metadata):
+    """Connector payloads also include optional peers for offline use."""
     return set(metadata.get("dependencies", {})) | set(metadata.get("peerDependencies", {}))
+
+
+def required_dependencies(metadata):
+    """Only mandatory peers belong in the required runtime closure."""
+    peers = {name for name in metadata.get("peerDependencies", {})
+             if not metadata.get("peerDependenciesMeta", {}).get(name, {}).get("optional")}
+    return set(metadata.get("dependencies", {})) | peers
 
 
 @cache
@@ -110,7 +119,7 @@ def inspect_package(raw):
     return metadata, payload
 
 
-def validate(archive_path):
+def validate(archive_path, installed=None):
     with tarfile.open(archive_path, "r:") as archive:
         payload = members(archive)
     raw = payload.pop("manifest.json")
@@ -139,6 +148,15 @@ def validate(archive_path):
         metadata, files = inspect_package(payload[path])
         if (name, version) != (metadata["name"], metadata["version"]):
             raise ValueError("Package coordinate mismatch")
+        if installed is not None:
+            package = installed.get((name, version))
+            if package is None:
+                raise ValueError(f"Missing installed package {name}")
+            for entry, content in files.items():
+                if entry.startswith("package/lib/") and not entry.endswith((".tsbuildinfo", ".map", ".d.ts", ".pyc")):
+                    target = package / entry.removeprefix("package/")
+                    if not target.is_file() or target.read_bytes() != content:
+                        raise ValueError(f"Installed package mismatch for {name} {entry}")
         if pack is not None:
             if name in mcp_packages():
                 if {dep for dep in dependencies(metadata) if dep.startswith(PREFIX + "mcp-")} != mcp_packages()[name]:
@@ -248,13 +266,17 @@ def pack_packages(output):
             packages[name] = {"version": release["version"], "path": file, "tarball": archive_name,
                               "sha256": digest(file.read_bytes()), "license": release.get("license"),
                               "assets": assets,
-                              "requires": sorted(dependencies(release))}
+                              "requires": sorted(required_dependencies(release))}
     return packages
 
 
 def business_closure(profile, packages):
-    bundle = profile["bundles"][-1]
-    pending = [bundle, PREFIX + "gis-data-preview"]
+    return dependency_closure([profile["bundles"][-1], PREFIX + "gis-data-preview"], packages)
+
+
+def dependency_closure(roots, packages):
+    """Include imported libraries without activating their plugins."""
+    pending = list(roots)
     selected = set()
     while pending:
         name = pending.pop()
@@ -313,22 +335,32 @@ def build_balanced(target, packages):
     (target / "sha256.json").write_bytes(document(balanced_digests(target)))
 
 
-def balanced_digests(target):
+def balanced_digests(target, installed=None):
     """Check archive identity, complete composition and nested payloads before hashing."""
     sums = {}
     for path in sorted(target.glob("*.dspack")):
-        manifest, _ = validate(path)
+        manifest, _ = validate(path, installed)
         if manifest["type"] != "gis-composition" or path.stem != manifest["id"]:
             raise ValueError("Unexpected balanced pack")
         sums[path.stem] = digest(path.read_bytes())
-    if sums.keys() != directory()["packs"].keys():
+    expected = set(directory()["packs"])
+    if set(sums) not in (expected, expected - {"gis-pack-geoai-dev"}):
         raise ValueError("Missing balanced pack")
     return sums
 
 
-def verify_balanced(target):
-    """Check the complete archive set against its detached index."""
-    sums = balanced_digests(target)
+def verify_balanced(target, *, runtime=False):
+    """Check inner archive structure and hashes. The launcher authenticates the entire runtime first."""
+    installed = None
+    if runtime:
+        installed = {}
+        for path in (ROOT / "packages").glob("*/*/package.json"):
+            meta = json.loads(path.read_bytes())
+            coordinate = (meta["name"], meta["version"])
+            if coordinate in installed:
+                raise ValueError("Ambiguous installed package")
+            installed[coordinate] = path.parent
+    sums = balanced_digests(target, installed)
     if document(sums) != (target / "sha256.json").read_bytes():
         raise ValueError("Balanced pack digest mismatch")
     return sums

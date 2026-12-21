@@ -6,7 +6,8 @@
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
   "files": ["src/index.ts", "src/errors.ts", "src/manifests.ts", "src/plugin.ts", "src/registry.ts",
-    "src/resolver.ts", "src/sanitize.ts", "src/schema.ts", "src/storage.ts", "src/types.ts"],
+    "src/resolver.ts", "src/sanitize.ts", "src/schema.ts", "src/storage.ts", "src/types.ts",
+    "src/library-templates.ts", "src/validation.ts"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },

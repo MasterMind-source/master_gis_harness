@@ -5,7 +5,7 @@ import { constants } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, open, opendir, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { AssetRegistryError } from './errors.ts'
-import { encode, indexLimit, isDigest, isPathSegment, parseSnapshot } from './schema.ts'
+import { encode, indexLimit, isDigest, isPathSegment, parseSnapshot } from './validation.ts'
 import { hostPython } from './sanitize.ts'
 import type { AssetSnapshot } from './types.ts'
 

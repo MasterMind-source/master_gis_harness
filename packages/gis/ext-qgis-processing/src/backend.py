@@ -174,7 +174,12 @@ _ARGUMENTS = _LEGACY | {'overlay', 'overlayLayer', 'recipeId', 'parameters', 'as
 _LIMIT = 16 * 2**20
 _MAX_CELLS = 4 * 2**20
 _MAX_FEATURES = 10_000
-_PRIOR_BUILTIN = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
+_HISTORICAL_DIGESTS = (
+    '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf',
+    'cb926b64a2cf7f89c4214ff3c160960e17d33f27fc808bf31f330849c294e97e',
+)
+# Pin the exact catalog bytes covered by the provider's detached signature.
+_EXTENDED_DIGEST = '213f0a5ebc97e72e3b51f25e8f8888b5aebd248a16750212239d2949491fb3a2'
 _OUTPUT_LEAF = re.compile(r'[a-z][a-z0-9_]{0,62}\.(?:tif|gpkg|json)')
 _EPSG = re.compile(r'EPSG:[1-9][0-9]{0,5}')
 _NUMBER = r'-?[0-9]{1,12}(?:\.[0-9]{1,12})?'
@@ -192,7 +197,10 @@ def safe_string(kind, value, rule):
     return matches(pattern, value) and rule['minLength'] <= len(value) <= rule['maxLength']
 
 
-def registry_recipe(staged, snapshot_digest, recipe_id, pack, recipe_digest, resolver_file):
+def registry_parameters(job, staged, resolver_file, spec, supplied):
+    args = job['args']
+    snapshot_digest, recipe_id = job['assetSnapshotDigest'], args['recipeId']
+    pack, recipe_digest = job.get('recipePackId'), job['recipeSha256']
     require(matches(_ASSET_ID, recipe_id) and matches(_ASSET_ID, pack),
             'ASSET_SNAPSHOT_DRIFT', 'Invalid snapshot recipe identity')
     module = importlib.util.spec_from_file_location('asset_snapshot_resolver', resolver_file)
@@ -211,25 +219,45 @@ def registry_recipe(staged, snapshot_digest, recipe_id, pack, recipe_digest, res
             selected = opened.resolve_recipe(recipe_id)
             require(selected['assetSnapshotDigest'] == snapshot_digest and selected['source'] == 'snapshot'
                     and selected['sha256'] == recipe_digest, 'ASSET_SNAPSHOT_DRIFT', 'Recipe digest did not match')
-            return selected['recipe'], resolver.validate_recipe_parameters
+            recipe = selected['recipe']
+            require(recipe['engine'] == 'qgis-processing' and recipe['algorithm'] == args['algorithmId'],
+                    'CAPABILITY_NOT_APPROVED', 'Recipe does not declare the selected QGIS algorithm')
+            require(recipe['parameters'].keys() <= spec['parameters'].keys(),
+                    'INVALID_PARAMETERS', 'The recipe declares a parameter outside the safe QGIS set')
+            return resolver.validate_recipe_parameters(recipe, supplied)
     except (OSError, resolver.AssetRegistryError) as error:
         code = 'INVALID_PARAMETERS' if getattr(error, 'code', None) == 'INVALID_PARAMETERS' else 'ASSET_SNAPSHOT_DRIFT'
         raise Refusal(code, 'Cannot verify the staged recipe snapshot') from error
 
 
 def validate_recipe(job, staged=Path('/input'), deployment=Path(__file__).parent):
-    definitions = (deployment / 'recipes.json').read_bytes()
-    builtin = digest(definitions)
     snapshot = job.get('assetSnapshotDigest')
     recipe_digest = job.get('recipeSha256')
-    require(builtin == job.get('builtinDigest') and matches(_DIGEST, snapshot) and matches(_DIGEST, recipe_digest),
-            'ASSET_SNAPSHOT_DRIFT', 'Missing or inconsistent QGIS recipe digests')
     args = job.get('args')
     require(isinstance(args, dict) and args.keys() <= _ARGUMENTS, 'INVALID_ARGUMENT', 'Undeclared QGIS Processing fields')
+    require(not any(value in _HISTORICAL_DIGESTS
+                    for value in (snapshot, recipe_digest, args.get('assetSnapshotDigest'), job.get('builtinDigest'))),
+            'APPROVAL_REQUIRED', 'Reapprove the Processing recipe with its current snapshot digest')
+    definitions = (deployment / 'recipes.json').read_bytes()
+    builtin = digest(definitions)
+    require(builtin == job.get('builtinDigest') and matches(_DIGEST, snapshot) and matches(_DIGEST, recipe_digest),
+            'ASSET_SNAPSHOT_DRIFT', 'Missing or inconsistent QGIS recipe digests')
     algorithm = args.get('algorithmId')
+    require(isinstance(algorithm, str), 'CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
     algorithms = json.loads(definitions)
-    require(isinstance(algorithm, str) and algorithm in algorithms,
-            'CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
+    catalog_digest = builtin
+    if algorithm not in algorithms:
+        catalog = deployment / 'processing-recipes.json'
+        if snapshot == _EXTENDED_DIGEST or catalog.is_file():
+            try:
+                extended = catalog.read_bytes()
+            except OSError as error:
+                raise Refusal('ASSET_SNAPSHOT_DRIFT', 'The distributed QGIS recipe catalog is unavailable') from error
+            require(digest(extended) == _EXTENDED_DIGEST,
+                    'ASSET_SNAPSHOT_DRIFT', 'The distributed QGIS recipe catalog changed during staging')
+            algorithms = json.loads(extended)
+            catalog_digest = _EXTENDED_DIGEST
+    require(algorithm in algorithms, 'CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
     spec = algorithms[algorithm]
     legacy = algorithm == 'native:centroids' and args.keys() == _LEGACY and args['allParts'] is False
     require((builtin if legacy else args.get('assetSnapshotDigest')) == snapshot,
@@ -239,24 +267,13 @@ def validate_recipe(job, staged=Path('/input'), deployment=Path(__file__).parent
 
     supplied = args.get('parameters', {})
     require(isinstance(supplied, dict), 'INVALID_PARAMETERS', 'Use a parameter object')
-    builtin_match = snapshot == builtin
-    if snapshot == _PRIOR_BUILTIN:
-        prefix, marker, _ = definitions.partition(b',\n  "hydro:watershed_bundle":')
-        prior = prefix + b'\n}\n'
-        builtin_match = bool(marker and digest(prior) == _PRIOR_BUILTIN and algorithm in json.loads(prior))
     if 'recipeId' not in args:
-        require(snapshot == recipe_digest and builtin_match and 'recipePackId' not in job,
-                'ASSET_SNAPSHOT_DRIFT', 'Builtin recipe digests did not match')
+        require(snapshot == recipe_digest == catalog_digest and 'recipePackId' not in job,
+                'ASSET_SNAPSHOT_DRIFT', 'Selected recipe digests did not match')
     else:
-        require(spec.get('engine') != 'hydrology', 'CAPABILITY_NOT_APPROVED', 'Hydrology recipes use the builtin snapshot')
-        require(not builtin_match, 'ASSET_SNAPSHOT_DRIFT', 'Registered recipe requires a registry snapshot')
-        recipe, validate = registry_recipe(staged, snapshot, args['recipeId'], job.get('recipePackId'),
-                                           recipe_digest, deployment / 'resolver.py')
-        require(recipe['engine'] == 'qgis-processing' and recipe['algorithm'] == algorithm,
-                'CAPABILITY_NOT_APPROVED', 'Recipe does not declare the selected QGIS algorithm')
-        require(recipe['parameters'].keys() <= spec['parameters'].keys(),
-                'INVALID_PARAMETERS', 'The recipe declares a parameter outside the safe QGIS set')
-        supplied = validate(recipe, supplied)
+        require(snapshot not in (builtin, _EXTENDED_DIGEST),
+                'ASSET_SNAPSHOT_DRIFT', 'Registered recipe requires a registry snapshot')
+        supplied = registry_parameters(job, staged, deployment / 'resolver.py', spec, supplied)
     require(supplied.keys() <= spec['parameters'].keys(), 'INVALID_PARAMETERS', 'The algorithm does not admit this parameter')
     parameters = {}
     for name, rule in spec['parameters'].items():

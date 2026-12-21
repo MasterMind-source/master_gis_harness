@@ -10,7 +10,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AssetRegistryError } from './errors.ts'
 import { AssetRegistry } from './registry.ts'
 import { AssetSnapshotResolver, type AssetManifestSummaries, type BuiltinAssets } from './resolver.ts'
-import { isDigest, isPackId, isPathSegment, parseInput } from './schema.ts'
+import { isDigest, isPackId, isPathSegment, parseInput } from './validation.ts'
 import { requireDirectory } from './storage.ts'
 import type {
   ActiveAssetSnapshot, AssetGeneration, AssetInventoryView, AssetOperation, AssetPack, AssetPackInput, AssetPackSummary,

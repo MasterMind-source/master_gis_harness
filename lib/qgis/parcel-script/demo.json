@@ -1,0 +1,10 @@
+{
+  "algorithmId": "qgis_script",
+  "extension_id": "parcel-script",
+  "input": "input.gpkg",
+  "layer": "polygons",
+  "output": "zones.gpkg",
+  "parameters": {
+    "DISTANCE": 10
+  }
+}

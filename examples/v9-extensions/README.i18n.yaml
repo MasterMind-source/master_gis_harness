@@ -2,27 +2,33 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/v9-extensions/README.md
-/v9-hot-plug-gis-extensions:
-  en: 1264c711612c90a4
-  zh: e6ad99ba1667498a
-/v9-hot-plug-gis-extensions/run-the-examples:
-  en: 079644a20b07102e
-  zh: 3f9a35f8fc3ae9f4
-/v9-hot-plug-gis-extensions/long-term-time-series:
+/gis-research-extensions:
+  en: 3844f48fd8a4029c
+  zh: 439037c5467f2ac6
+/gis-research-extensions/run-the-research-samples:
+  en: 42db86ed7a8e6f68
+  zh: db5f7e9100e7f5c4
+/gis-research-extensions/run-the-research-samples/activate-from-a-host-action:
+  en: 563c5c82bf427a3b
+  zh: 458b3c4bfd5af29b
+/gis-research-extensions/research-templates:
+  en: 9dc306760223269b
+  zh: 537194e03f918408
+/gis-research-extensions/long-term-time-series:
   en: 7df8912326ffe74b
   zh: 5c96b1ddf38dd897
-/v9-hot-plug-gis-extensions/spatiotemporal-validation:
+/gis-research-extensions/spatiotemporal-validation:
   en: 9d2512f5580d1b4d
   zh: a20bda95c5256519
-/v9-hot-plug-gis-extensions/conservative-grid-resampling:
-  en: 9c5ea7311b11cc5b
-  zh: b6c440ceb333ca3e
-/v9-hot-plug-gis-extensions/spatial-ml-attribution:
-  en: 2e9c26522526a088
-  zh: 753936f19a12c64e
-/v9-hot-plug-gis-extensions/cf-netcdf4-and-hdf5-sensor-qa-codec:
-  en: b0109fc6c7112f20
-  zh: 1aa909b70ab3282b
-/v9-hot-plug-gis-extensions/add-an-example:
-  en: f166be880cef4280
-  zh: 23a046b9bb981d96
+/gis-research-extensions/conservative-grid-resampling:
+  en: 2836b03334e9ff4e
+  zh: d7465353dfc24a49
+/gis-research-extensions/spatial-ml-attribution:
+  en: be911d6b808e5465
+  zh: ebfe614461596653
+/gis-research-extensions/cf-netcdf4-and-hdf5-sensor-qa-codec:
+  en: f2508dbd8eba1030
+  zh: b32777e50b613bd9
+/gis-research-extensions/add-a-research-sample:
+  en: f2d25726c5b068bd
+  zh: b4567fc8669f1e6c

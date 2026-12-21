@@ -188,7 +188,7 @@ def tiled_tiff(path, values, west, north, dx, dy, crs):
 
 
 def run(request):
-    """Use the Phase 1 trial selectors or the normal-workbench decode selectors."""
+    """Accept trial selectors or workbench decode selectors."""
     if request["protocol"] != "gis.extension.invoke.v1" or request["kind"] != "codec":
         raise ValueError("Expected a codec invocation")
     params = request["params"]

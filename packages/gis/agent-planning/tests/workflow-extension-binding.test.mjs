@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { compileGisWorkflowV2, computeDirtyNodes } from '../src/workflow-v2.ts'
+import { auditWorkflowExtension, selectWorkflowExtension } from '../src/workflow-extension-store.ts'
 import { runWorkflowNode } from '../src/workflow-execution.ts'
 import { extensionFixture, extensionReceipt, extensionWorkflow, inspectingDispatch } from './fixtures/workflow-extensions.mjs'
 
@@ -134,7 +135,7 @@ test('compiler rejects untrusted snapshots and inconsistent frozen pins', (t) =>
   delete changed.nodes[0].extensionBinding
   assert.throws(() => compile(changed, { requireFrozenExtensions: true }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
   writeFileSync(join(first.path, 'manifest.json'), '{}')
-  assert.throws(() => compile(draft), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  assert.throws(() => compile(draft), { code: 'EXTENSION_SNAPSHOT_INVALID' })
 })
 
 test('workflow dispatch sends frozen arguments and refuses tampered payload before invoking the tool', async (t) => {
@@ -152,8 +153,36 @@ test('workflow dispatch sends frozen arguments and refuses tampered payload befo
   })
   const execute = () => runWorkflowNode(ctx, agent, { compiled, nodeId: 'extension', runId: 'run' },
     new AbortController().signal, extensions)
+  await assert.rejects(execute(), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.equal(calls, 0)
+  activate(first)
   assert.equal((await execute()).verified, true)
   writeFileSync(join(first.path, 'payload/run.py'), '# fixture version 8\n')
   await assert.rejects(execute(), { code: 'APPROVAL_DIGEST_MISMATCH' })
   assert.equal(calls, 1)
+})
+
+test('workflow selection applies separate execution, approval and historical permissions', t => {
+  const { extensions, install, activate, revoke, compile } = setup(t)
+  const item = install()
+  const foreign = install({ trustDomain: 'dev-test' })
+  activate(foreign)
+  assert.throws(() => compile(extensionWorkflow(operator, measure)), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  const selector = { kind: 'operator', snapshotId: item.binding.snapshot_id, manifestDigest: item.binding.manifest_sha256 }
+  activate({ ...item, enabled: false })
+  assert.throws(() => selectWorkflowExtension(extensions, selector, 'execution'), { code: 'EXTENSION_NOT_ACTIVE' })
+  assert.equal(selectWorkflowExtension(extensions, selector).snapshot_id, item.binding.snapshot_id)
+  assert.throws(() => selectWorkflowExtension(extensions, { ...selector, manifestDigest: '0'.repeat(64) }),
+    { code: 'EXTENSION_MANIFEST_MISMATCH' })
+  activate(item)
+  revoke({ by: 'snapshotId', value: item.binding.snapshot_id, trustDomain: 'local-authoring' })
+  assert.throws(() => selectWorkflowExtension(extensions, selector), { code: 'EXTENSION_REVOKED' })
+  assert.throws(() => selectWorkflowExtension(extensions, selector, 'execution'), { code: 'EXTENSION_REVOKED' })
+  rmSync(join(item.path, 'payload'), { recursive: true })
+  const audit = auditWorkflowExtension(extensions, item.binding.snapshot_id)
+  assert.deepEqual(Object.keys(audit).sort(), ['checkpoint', 'executable', 'extensionId', 'keyFingerprint',
+    'manifestSha256', 'mode', 'pluginDigest', 'reviewDigest', 'revoked', 'snapshotId', 'trustDomain', 'version'])
+  assert.equal(audit.revoked, true)
+  assert.equal(audit.executable, false)
+  assert.ok(Object.isFrozen(audit) && Object.isFrozen(audit.checkpoint))
 })

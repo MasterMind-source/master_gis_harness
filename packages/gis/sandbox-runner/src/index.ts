@@ -13,6 +13,15 @@ import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware
 import { nvidiaDeviceUuids } from './gpu-telemetry.ts'
 
 export * from './resource-broker.ts'
+export * as extensionIntegrity from './extension-integrity.ts'
+export { assertExtensionKeyDomain, ReleaseError, trustDomain, type TrustDomain } from './extension-integrity.ts'
+export * from './extension-manifest.ts'
+export * as extensionFiles from './extension-files.ts'
+export type { ExtensionPayloadFile } from './extension-files.ts'
+export * from './extension-snapshot.ts'
+export { extensionInvocation, extensionSchemas, parseContract as parseExtensionContract,
+  type ExtensionInvocation } from './extension-invocation.ts'
+export * from './extension-revocation.ts'
 export { resourceBrokerPath, adviseHardware, hardwareGuidance, probeHardwareProfile, probeHardwareProfileAsync } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 export type * from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 

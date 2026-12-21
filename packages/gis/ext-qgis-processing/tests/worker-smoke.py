@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 from struct import pack
 import sys
 from tempfile import TemporaryDirectory
@@ -45,8 +46,11 @@ def create_raster(path, srs):
 
 def run_cases(worker, executable, deployment, root):
     raw = (deployment / 'recipes.json').read_bytes()
-    recipes = json.loads(raw)
-    snapshot = hashlib.sha256(raw).hexdigest()
+    core = json.loads(raw)
+    builtin = hashlib.sha256(raw).hexdigest()
+    extended = (deployment / 'processing-recipes.json').read_bytes()
+    recipes = {**core, **json.loads(extended)}
+    extended_digest = hashlib.sha256(extended).hexdigest()
     srs = osr.SpatialReference()
     srs.ImportFromEPSG(3857)
     staged = root / 'input'
@@ -85,6 +89,7 @@ def run_cases(worker, executable, deployment, root):
     }
     for algorithm, (parameters, expected) in cases.items():
         spec = recipes[algorithm]
+        snapshot = builtin if algorithm in core else extended_digest
         args = {'algorithmId': algorithm, 'input': f"source.{spec['input']}", 'output': f"result.{spec['output']}",
                 'assetSnapshotDigest': snapshot, 'parameters': parameters}
         if spec['input'] == 'gpkg':
@@ -92,7 +97,7 @@ def run_cases(worker, executable, deployment, root):
                              'qgis:heatmapkerneldensityestimation': 'points'}.get(algorithm, 'polygons')
         if 'overlay' in spec:
             args.update(overlay='overlay.gpkg', overlayLayer='points' if algorithm == 'native:rastersampling' else 'zones')
-        job = {'args': args, 'version': Qgis.QGIS_VERSION, 'assetSnapshotDigest': snapshot, 'builtinDigest': snapshot,
+        job = {'args': args, 'version': Qgis.QGIS_VERSION, 'assetSnapshotDigest': snapshot, 'builtinDigest': builtin,
                'recipeSha256': snapshot, 'callId': algorithm, 'sessionId': 'qgis-smoke',
                'executable': str(executable), 'executableSha256': hashlib.sha256(executable.read_bytes()).hexdigest(),
                'parameters': {key: parameters.get(key, rule.get('default')) for key, rule in spec['parameters'].items()}}
@@ -134,9 +139,14 @@ def run_cases(worker, executable, deployment, root):
 
 if __name__ == '__main__':
     gdal.UseExceptions()
-    backend, executable = map(Path, sys.argv[1:])
+    backend, executable, extended_catalog = map(Path, sys.argv[1:])
     module = importlib.util.spec_from_file_location('qgis_worker', backend)
     worker = importlib.util.module_from_spec(module)
     module.loader.exec_module(worker)
     with TemporaryDirectory(dir=Path.cwd()) as folder:
-        print(json.dumps(run_cases(worker, executable, backend.parent, Path(folder))))
+        root = Path(folder)
+        deployment = root / 'app'
+        deployment.mkdir()
+        shutil.copyfile(backend.with_name('recipes.json'), deployment / 'recipes.json')
+        shutil.copyfile(extended_catalog, deployment / 'processing-recipes.json')
+        print(json.dumps(run_cases(worker, executable, deployment, root)))

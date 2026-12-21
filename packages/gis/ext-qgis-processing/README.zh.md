@@ -35,7 +35,7 @@ kind: package-bundle
 
 如需使用配方包，将 `assetRegistryRoot` 配置为注册表规范目录，并提供资产注册表包。调用时同时传入精确的 `assetSnapshotDigest`、`recipeId` 和算法 ID。配方清单声明 `engine: qgis-processing`，可为允许的参数指定默认值与范围。适配器仍会施加自身参数限制，并在 Python 中独立复核选中的配方内容与摘要。
 
-使用[已签名的 Processing 扩展](../../../examples/v9-extensions/qgis-custom-processing/README.zh.md)时，安装可选的对等依赖 `@deepseek-ai/dsh-gis-agent-plugin-creation` 以核验快照。在可写工作区外配置 `extensionStoreRoot` 和独立的 Ed25519 公钥 PEM 文件 `extensionPublicKeyPath`，设置 `GIS_SANDBOX_MODE=L1_OCI`。将 `algorithmId` 设为 `qgis_script` 或 `qgis_model`，提供已启用的 `extension_id` 和精确的 `snapshot_id`。宿主在启动前核验签名清单并审计选定的文件。离线工作进程仅从只读载荷中加载该文件，另一个工作进程在发布前通过 OGR 核验输出。回执将 `extension_id`、`snapshot_id`、`manifest_sha256`、`artifact_kind` 和 `artifact_sha256` 与输出元数据关联。
+使用[已签名的 Processing 扩展](../../../examples/v9-extensions/qgis-custom-processing/README.zh.md)时，沙盒运行器负责核验快照和撤销状态。在可写工作区外配置 `extensionStoreRoot` 和独立的 Ed25519 公钥 PEM 文件 `extensionPublicKeyPath`，设置 `GIS_SANDBOX_MODE=L1_OCI`。将 `algorithmId` 设为 `qgis_script` 或 `qgis_model`，提供已启用的 `extension_id` 和精确的 `snapshot_id`。宿主在启动前核验签名清单并审计选定的文件。离线工作进程仅从只读载荷中加载该文件，另一个工作进程在发布前通过 OGR 核验输出。回执将 `extension_id`、`snapshot_id`、`manifest_sha256`、`artifact_kind` 和 `artifact_sha256` 与输出元数据关联。
 
 两类扩展均接收以米为单位的单个投影 GeoPackage 图层和新的 GeoPackage 路径。UTF-8 扩展文件上限为 256 KiB。脚本使用单个 `QgsProcessingAlgorithm` 类，参数为 `INPUT`、`DISTANCE`（0.001–100000 米）和 `OUTPUT`。模型无需额外参数。导出时使用单输入、单输出的原生算法链，最多含 16 个子算法，送审前移除 QGIS 生成的文档类型声明。允许的导入、方法、子算法和输入绑定见[审计规则](src/audit.py)。
 

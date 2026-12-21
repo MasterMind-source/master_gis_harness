@@ -9,10 +9,11 @@ import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extensionPaths, resolveCustom } from './custom.ts'
 import {
-  builtinAssetSnapshotDigest, customSelection, failure, processingAlgorithms, processingParameters, resolveProcessingRecipe,
+  builtinAssetSnapshotDigest, coreProcessingAlgorithms, customSelection, extendedAssetSnapshotDigest, failure,
+  processingAlgorithms, processingParameters, resolveProcessingRecipe,
 } from './recipes.ts'
 
-export { builtinAssetSnapshotDigest } from './recipes.ts'
+export { builtinAssetSnapshotDigest, extendedAssetSnapshotDigest } from './recipes.ts'
 
 export const name = 'gis-ext-qgis-processing'
 export const inject = ['tools', 'sandboxPolicy']
@@ -38,6 +39,10 @@ export interface Config {
   extensionStoreRoot?: string
   /** Independently pinned Ed25519 public PEM outside the store. */
   extensionPublicKeyPath?: string
+  /** Host-selected signing domain. Defaults to local-authoring. */
+  extensionTrustDomain?: 'release' | 'dev-test' | 'local-authoring'
+  /** Pinned revocation authority. Local stores may use their signing key. */
+  extensionRevocationPublicKeyPath?: string
 }
 
 export const Config: z<Config> = z.object({
@@ -50,6 +55,8 @@ export const Config: z<Config> = z.object({
   assetRegistryRoot: z.string(),
   extensionStoreRoot: z.string(),
   extensionPublicKeyPath: z.string(),
+  extensionTrustDomain: z.union(['release', 'dev-test', 'local-authoring']),
+  extensionRevocationPublicKeyPath: z.string(),
 })
 
 interface RoutePolicy {
@@ -153,7 +160,9 @@ export function apply(ctx: Context, config: Config): void {
           description: 'Session-relative GeoPackage for overlays, joins, masks, zonal statistics and raster sampling' },
         overlayLayer: { type: 'string', description: 'Explicit layer in the overlay GeoPackage' },
         recipeId: { type: 'string', description: 'Recipe ID in the pinned asset registry snapshot' },
-        assetSnapshotDigest: { type: 'string', description: `Exact snapshot SHA-256. Builtin recipes use ${builtinAssetSnapshotDigest}.` },
+        assetSnapshotDigest: { type: 'string', description: `Exact snapshot SHA-256. Core recipes (${coreProcessingAlgorithms.join(', ')}) `
+          + `use ${builtinAssetSnapshotDigest}. `
+          + `Distributed recipes use ${extendedAssetSnapshotDigest}. Historical catalog digests require reapproval.` },
         parameters: { type: 'object', additionalProperties: true,
           description: `QGIS parameter values for ${processingParameters}. Vector DISTANCE is in metres. `
             + (paths ? 'Use DISTANCE for qgis_script and no parameters for qgis_model. ' : '')

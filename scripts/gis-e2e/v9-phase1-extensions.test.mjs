@@ -1,4 +1,4 @@
-/** Phase 1 acceptance with the native workbench, signed snapshots and offline workers. */
+/** Signed extension lifecycle and library samples through the offline workbench. */
 import assert from 'node:assert/strict'
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -13,8 +13,8 @@ import Llm from '@deepseek-ai/dsh-llm'
 import PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import Planning, { compileGisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning'
 import {
-  confirmAndMountExtension, exportExtensionBundle, ExtensionSnapshotStore, importExternalExtensionBundle,
-  initializeExtensionSigningKey, inspectExtensionPayload, runExtensionTrial, verifyTrialReceipt,
+  confirmAndMountExtension, exportExtensionBundle, extensionRevocationPath, ExtensionSnapshotStore, importExternalExtensionBundle,
+  initializeExtensionSigningKey, inspectExtensionPayload, RevocationStore, runExtensionTrial, verifyTrialReceipt,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
 import * as Convert from '@deepseek-ai/dsh-gis-io-convert'
 import Activation from '@deepseek-ai/dsh-gis-plugin-activation'
@@ -35,6 +35,7 @@ const measure = { capability_tag: operatorTag, params: { scale: 2 } }
 const cpu = { backend: 'L1_BWRAP', image: 'cpu', network: 'none', exitCode: 0 }
 const sci = { backend: 'L1_OCI', image: 'gis-oci-sci:v9', network: 'none', exitCode: 0 }
 const fixture = name => new URL('./v9-phase1-' + name + '.py', import.meta.url)
+const library = fileURLToPath(new URL('../../lib/', import.meta.url))
 const idOf = snapshot => snapshot.manifest.descriptor.snapshot_id
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -211,16 +212,17 @@ function draft(prefix) {
   }
 }
 
-test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, async t => {
-  const root = await mkdtemp(join(await realpath(tmpdir()), 'gis-phase1-'))
+async function isolatedWorkbench(t, mode) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'gis-extensions-'))
   const scratch = join(root, 'tmp')
   const workspace = join(root, 'work')
   const target = { storeRoot: join(root, 'store'), keyDirectory: join(root, 'keys') }
-  const extensions = { storeRoot: target.storeRoot, publicKeyPath: join(root, 'public.pem') }
-  const snapshots = join(target.storeRoot, 'snapshots')
-  const activeFile = join(target.storeRoot, 'active.json')
+  const publicKeyPath = join(root, 'public.pem')
+  const extensions = { storeRoot: target.storeRoot, publicKeyPath, trustDomain: 'local-authoring',
+    revocationPublicKeyPath: publicKeyPath }
   const cleanup = []
-  const env = { TMPDIR: scratch, GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: undefined }
+  const env = { TMPDIR: scratch, NARB_NATIVE_CACHE_DIR: join(root, 'native-cache'),
+    GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: mode }
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
   t.after(async () => {
     const errors = []
@@ -242,12 +244,17 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
   })
   await mkdir(scratch, { mode: 0o700 })
   await mkdir(workspace, { mode: 0o700 })
-  await mkdir(snapshots, { recursive: true, mode: 0o700 })
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  return { root, workspace, target, extensions, cleanup }
+}
 
+test('the offline workbench releases, selects and imports extensions', { timeout: 450_000 }, async t => {
+  const { root, workspace, target, extensions, cleanup } = await isolatedWorkbench(t)
+  const snapshots = join(target.storeRoot, 'snapshots')
+  const activeFile = join(target.storeRoot, 'active.json')
   // A failed prerequisite already fails its subtest and stops dependent scenarios.
   async function scenario(name, run) {
     let completed = false
@@ -287,6 +294,8 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
   const privatePath = join(target.keyDirectory, 'ed25519-private.pem')
   const privateMaterials = [await readFile(privatePath)]
   await writeFile(extensions.publicKeyPath, key.pem, { mode: 0o600, flag: 'wx' })
+  const revocationPath = extensionRevocationPath(target.storeRoot)
+  const authority = createPublicKey(key.pem)
   const store = new ExtensionSnapshotStore(target.storeRoot, key.pem)
   const codecSample = { params: selectors, inputs: { 'cube.nc': await readFile(join(workspace, 'cube.nc')) } }
   const operatorSample = { params: measure.params, inputs: { 'plane.json': JSON.stringify(plane) } }
@@ -300,11 +309,13 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
       ...target, source, descriptor: spec, trial, approval,
     })
     assert.deepEqual(publicKey, key)
+    assert.equal(snapshot.manifest.descriptor.trustDomain, extensions.trustDomain)
     assert.equal(snapshot.manifest.descriptor.approval.review_digest, trial.trial_digest)
     assert.equal(selection.enabled, true)
     const identity = await signedIdentity(snapshot.snapshotDirectory, key)
     assert.equal(identity.snapshot_id, idOf(snapshot))
     assert.deepEqual((await json(activeFile)).extensions[spec.extension_id], selection)
+    assert.deepEqual(await store.resolveActive(spec.extension_id), snapshot)
     await publicFiles(snapshots, privateMaterials)
     st.diagnostic(spec.extension_id + ' v' + spec.version + ' ' + backend.backend + ' trial ' + trial.sandbox.durationMs + ' ms')
     return { snapshot, identity }
@@ -325,7 +336,7 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
     assert.equal(trial.audit.passed, false)
     assert(trial.audit.findings.some(({ rule, file, line }) => rule === 'PROCESS' && file === 'worker.py' && line === 1))
     await absent(activeFile)
-    assert.deepEqual(await readdir(snapshots), [])
+    await absent(snapshots)
 
     decoder = await release(await candidate(root, 'codec', codec), codec, codecSample, sci, plane, 'plane.json', st)
     first = await release(await candidate(root, 'operator-v1', operatorV1), operatorV1, operatorSample,
@@ -367,7 +378,7 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
     await publishedArtifact(workspace, observed, first.identity, cpu, 'direct-v1/summary.json', summary('1'))
   })) return
 
-  if (!await scenario('Workflow V2 executes and resumes frozen v1 while direct workbench calls run v2', async st => {
+  if (!await scenario('Workflow V2 retains approved pins and resumes after the selected release is restored', async st => {
     const { ctx, agent, call } = host
     const planning = ctx.gisAgentPlanning
     const path = join(root, 'workflow.sqlite')
@@ -410,6 +421,11 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
       const interrupted = approve('interrupted')
       const tampered = approve('tampered')
       pauseId = interrupted.id
+      const continuousRun = await runner.startRun(continuously.id, continuously.fence)
+      const paused = await runner.startRun(interrupted.id, interrupted.fence)
+      assert.equal(paused.run.state, 'paused')
+      assert.deepEqual(paused.nodes.map(node => node.state), ['completed', 'pending'])
+      await absent(join(workspace, 'interrupted-summary'))
       const second = await release(await candidate(root, 'operator-v2', operatorV2), operatorV2, operatorSample,
         sci, summary('2'), 'summary.json', st)
       assert.notEqual(second.identity.snapshot_id, first.identity.snapshot_id)
@@ -423,6 +439,21 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
         output_dir: 'digest-rejected',
       }, 'EXTENSION_MANIFEST_MISMATCH')
       await absent(join(workspace, 'digest-rejected'))
+      await call(operatorTool, {
+        ...directMeasure, snapshot_id: first.identity.snapshot_id, expected_manifest_sha256: first.identity.manifest_sha256,
+        output_dir: 'superseded',
+      }, 'EXTENSION_NOT_ACTIVE')
+      await absent(join(workspace, 'superseded'))
+      await assert.rejects(store.verifySnapshot(first.identity.snapshot_id), { code: 'ACTIVE_NOT_FOUND' })
+      const evidence = await store.inspectSnapshot(first.identity.snapshot_id,
+        { mode: 'approval-resume', expectedManifestSha256: first.identity.manifest_sha256 })
+      const log = RevocationStore.open(revocationPath, authority)
+      assert.deepEqual(evidence.checkpoint, log.checkpoint)
+      assert.equal(evidence.executable, false)
+      assert.equal(evidence.revoked, false)
+      assert.equal(evidence.trustDomain, extensions.trustDomain)
+      assert.deepEqual(compileGisWorkflowV2(paused.run.workflow, { extensions, requireFrozenExtensions: true }).workflow,
+        paused.run.workflow)
       const wrongManifest = runner.getRunSnapshot(continuously.id).run.workflow
       wrongManifest.nodes[1].params.expected_manifest_sha256 = second.identity.manifest_sha256
       assert.throws(() => compileGisWorkflowV2(wrongManifest, { extensions, requireFrozenExtensions: true }),
@@ -440,11 +471,8 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
         await publishedArtifact(workspace, decodeReceipt, decoder.identity, sci, prefix + '-plane/plane.json', plane)
         await publishedArtifact(workspace, measureReceipt, first.identity, cpu, prefix + '-summary/summary.json', summary('1'))
       }
-      await completed(await runner.startRun(continuously.id, continuously.fence), 'continuous')
-      const paused = await runner.startRun(interrupted.id, interrupted.fence)
-      assert.equal(paused.run.state, 'paused')
-      assert.deepEqual(paused.nodes.map(node => node.state), ['completed', 'pending'])
-      await absent(join(workspace, 'interrupted-summary'))
+      await completed(continuousRun, 'continuous')
+      assert.equal((await store.rollback(operatorV1.extension_id)).snapshot_id, first.identity.snapshot_id)
       runner.close()
       runner = undefined
       runner = open()
@@ -476,13 +504,17 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
     }
   })) return
 
-  if (!await scenario('rollback, disable and uninstall take effect in the same workbench', async () => {
+  let localExport
+  if (!await scenario('disable and uninstall take effect in the same workbench', async () => {
     const { call, ctx } = host
     const id = operatorV1.extension_id
-    assert.equal((await store.rollback(id)).snapshot_id, first.identity.snapshot_id)
     assert.equal((await json(activeFile)).extensions[id].snapshot_id, first.identity.snapshot_id)
     const rollback = await call(operatorTool, { ...directMeasure, output_dir: 'rollback-v1' })
     await publishedArtifact(workspace, rollback, first.identity, cpu, 'rollback-v1/summary.json', summary('1'))
+    localExport = await exportExtensionBundle({
+      storeRoot: target.storeRoot, pinnedPublicKeyPem: key.pem, snapshotId: first.identity.snapshot_id,
+      destination: join(root, 'local-export'),
+    })
     assert.equal((await store.setEnabled(id, false)).enabled, false)
     assert.equal((await json(activeFile)).extensions[id].enabled, false)
     await call(operatorTool, { ...directMeasure, output_dir: 'disabled' }, 'EXTENSION_NOT_ACTIVE')
@@ -496,10 +528,6 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
   })) return
 
   await scenario('signed foreign bundles face a fresh trial and explicit confirmation before local re-signing', async st => {
-    const localExport = await exportExtensionBundle({
-      storeRoot: target.storeRoot, pinnedPublicKeyPem: key.pem, snapshotId: first.identity.snapshot_id,
-      destination: join(root, 'local-export'),
-    })
     assert.deepEqual(await signedIdentity(localExport, key, true), first.identity)
     const foreignRoot = join(root, 'foreign-store')
     const foreignKeys = join(root, 'foreign-keys')
@@ -514,10 +542,12 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
       const snapshot = await foreignStore.publishSnapshot({ ...external, approval: {
         approved_by: 'foreign-reviewer', approved_at: external.created_at, payload_sha256, review_digest: sha(name),
       } }, source, foreignKeys)
+      await foreignStore.activate(external.extension_id, idOf(snapshot))
       const bundleDirectory = await exportExtensionBundle({
         storeRoot: foreignRoot, pinnedPublicKeyPem: foreignKey.pem, snapshotId: idOf(snapshot), destination: join(root, name),
       })
-      const bundleIdentity = { ...await signedIdentity(bundleDirectory, foreignKey, true), key_fingerprint: foreignKey.fingerprint }
+      const bundleIdentity = { ...await signedIdentity(bundleDirectory, foreignKey, true), key_fingerprint: foreignKey.fingerprint,
+        trustDomain: foreignKey.trustDomain }
       await publicFiles(bundleDirectory, privateMaterials)
       return { bundleDirectory, bundleIdentity }
     }
@@ -573,4 +603,190 @@ test('Phase 1 closes the offline extension lifecycle', { timeout: 450_000 }, asy
     await publishedArtifact(workspace, result, identity, cpu, 'imported/summary.json', summary('1'))
     st.diagnostic('Foreign import trials ' + reviewed.map(trial => trial.sandbox.durationMs + ' ms').join(', '))
   })
+})
+
+function near(actual, expected) {
+  assert(typeof actual === 'number' && Math.abs(actual - expected) <= 1e-12 * Math.max(1, Math.abs(expected)),
+    'Expected ' + expected + ', received ' + actual)
+}
+
+function checkMetrics(actual, expected) {
+  for (const [key, value] of Object.entries(expected)) {
+    if (typeof value === 'number') near(actual[key], value)
+    else assert.deepEqual(actual[key], value, key)
+  }
+}
+
+function checkTimeSeries(value, rows) {
+  assert.equal(value.n, 8)
+  assert.equal(value.climatology_basis, 'observation_cycle')
+  assert.deepEqual(value.climatology.map(({ period, n, mean }) => ({ period, n, mean })), [
+    { period: 0, n: 4, mean: 14.5 }, { period: 1, n: 4, mean: 14 },
+  ])
+  near(value.climatology[0].std, Math.sqrt(107.25))
+  checkMetrics(value.theil_sen_mann_kendall, {
+    slope: 67 / 24, intercept: 17 / 8, S: 16, variance: 196 / 3, Z: 1.8557687223952255,
+    p_value: 0.06348653056076756, trend: 'no_trend',
+  })
+  checkMetrics(value.segmented, {
+    breakpoint_index: 4, breakpoint_timestamp: '2020-01-05T00:00:00+00:00',
+    pre_slope: 13 / 5, post_slope: -22 / 5, slope_delta: -7, single_sse: 7243 / 21,
+    segmented_sse: 52 / 5, sse_improvement: 7243 / 21 - 52 / 5,
+    delta_bic: 8 * Math.log((7243 / 21) / (52 / 5)) - 3 * Math.log(8),
+  })
+  if (!rows) return
+  assert.equal(rows.length, 8)
+  near(rows[0].anomaly, -12.5)
+  near(rows[0].z_anomaly, -12.5 / Math.sqrt(107.25))
+}
+
+function checkValidation(value, rows) {
+  checkMetrics(value, {
+    n: 4, R: 7 / Math.sqrt(65), R2: 49 / 65, Bias: 2, RMSE: Math.sqrt(5), ubRMSE: 1, MAE: 2,
+    TC: { n: 8, sigma_x: 1, sigma_y: 2, sigma_z: 4, snr_x: 9, snr_y: 9, snr_z: 81 / 16 },
+  })
+  near(value.RMSE ** 2, value.Bias ** 2 + value.ubRMSE ** 2)
+  if (!rows) return
+  assert.deepEqual(rows.map(({ reference, error }) => [reference, error]), [[1, 1], [2, 3], [3, 1], [4, 3]])
+  for (const row of rows) {
+    assert.deepEqual(row.stations.map(({ station_id, time_offset_seconds, weight }) => [station_id, time_offset_seconds, weight]),
+      [['a', 60, 0.25], ['b', 60, 0.75]])
+  }
+}
+
+function checkResampling(value, grid) {
+  assert(value.source_integral > 0)
+  assert(Math.abs(value.source_integral / value.full_source_integral - 1) < 2e-8)
+  near(value.target_integral, value.source_integral)
+  assert(value.relative_mass_error < 1e-12)
+  assert(value.valid_coverage > 0.74 && value.valid_coverage < 0.76)
+  if (!grid) return
+  assert.equal(grid.epsg, 3857)
+  assert.equal(grid.values.length, 5)
+  assert.equal(grid.values[0][0], 2)
+  assert.equal(grid.values[4][0], null)
+  const areas = grid.valid_area_m2.flat()
+  const integral = grid.values.flat().reduce((sum, v, i) => sum + v * areas[i], 0)
+  near(integral, value.target_integral)
+}
+
+function checkKriging(value) {
+  assert.equal(value.mode, 'kriging')
+  assert.equal(value.variogram.model, 'exponential')
+  assert.deepEqual(value.predictions.slice(0, 2).map(({ prediction, variance }) => [prediction, variance]), [[2, 0], [6, 0]])
+  assert(value.predictions.slice(2).every(point => point.variance > 0))
+}
+
+function checkAttribution(value) {
+  assert.equal(value.mode, 'attribution')
+  assert.equal(value.cv.folds, 5)
+  assert(value.cv.R2 > 0.95 && value.fit.RMSE < 0.7)
+  assert.equal(value.feature_importances[0].feature, 'signal')
+  const { grid_values: grid, average } = value.pdp.find(({ feature }) => feature === 'signal')
+  assert.equal(average.length, grid.length)
+  assert(average.every((v, i) => i === 0 || v >= average[i - 1] - 0.1))
+  assert(average.at(-1) - average[0] > 25)
+}
+
+function checkSensor(value, _, { params, decode }) {
+  checkMetrics(value, {
+    format: decode.format, variable: decode.variable, time_slice: 1, epsg: 4326, scale_factor: 0.25, add_offset: 250.5,
+    valid_pixels: 6, shape: [3, 4], geotransform: [7.5, 1, 0, 43.5, 0, -1],
+    tile_shape: [64, 64], readback_verified: true, qa: {
+      qa_variable: params.qa_variable, bit_offset: params.bit_offset, bit_width: params.bit_width, keep_codes: params.keep_codes,
+    },
+  })
+}
+
+const researchCases = [
+  { path: 'operators/long-term-time-series', artifact: 'series.json', checks: [checkTimeSeries] },
+  { path: 'operators/spatiotemporal-validation', artifact: 'matched-pairs.json', checks: [checkValidation] },
+  { path: 'operators/conservative-grid-resampling', artifact: 'resampled-grid.json', checks: [checkResampling] },
+  { path: 'operators/spatial-ml-attribution', artifact: 'spatial-ml.json', checks: [checkKriging, checkAttribution] },
+  { path: 'codecs/cf-qa-scientific-codec', artifact: 'qa-decoded.tif', checks: [checkSensor, checkSensor] },
+]
+
+test('library research samples publish through active snapshots', { timeout: 300_000 }, async t => {
+  const { root, workspace, target, extensions, cleanup } = await isolatedWorkbench(t, 'L1_OCI')
+  const key = await initializeExtensionSigningKey(target.keyDirectory, target.storeRoot)
+  await writeFile(extensions.publicKeyPath, key.pem, { mode: 0o600, flag: 'wx' })
+  const store = new ExtensionSnapshotStore(target.storeRoot, key.pem)
+  let host
+  for (const { path, artifact, checks } of researchCases) {
+    await t.test(path, async () => {
+      const directory = join(library, path)
+      const source = join(directory, 'payload')
+      const descriptor = await json(join(directory, 'descriptor.json'))
+      const { samples } = await json(join(directory, 'demo.json'))
+      const { extension_id, kind, capability_tags } = descriptor
+      assert.equal(samples.length, checks.length)
+      let identity
+      for (const [index, sample] of samples.entries()) {
+        const check = checks[index]
+        const { input_file, input_alias, params, decode } = sample
+        const bytes = await readFile(join(directory, input_file))
+        const trial = await runExtensionTrial({ source, descriptor, params, inputs: { [input_alias]: bytes } })
+        assert.equal(trial.passed, true, JSON.stringify(trial))
+        assert.equal(trial.executed, true)
+        assert.equal(trial.protocol, 'gis.extension.invoke.v1')
+        assert.deepEqual(trial.audit, { passed: true, findings: [] })
+        sandboxEvidence(trial.sandbox, sci)
+        assert.equal(trial.readback.verified, true)
+        assert.deepEqual(trial.readback.result.files, [artifact])
+        assert.deepEqual(trial.readback.outputs.map(({ path }) => path).sort(), [artifact, 'result.json'].sort())
+        check(trial.readback.result.value, undefined, sample)
+
+        if (!identity) {
+          const request = { ...target, source, descriptor, trial, approval }
+          await assert.rejects(confirmAndMountExtension({ ...request, approval: { ...approval, confirmed: false } }),
+            { code: 'APPROVAL_REQUIRED' })
+          const release = await confirmAndMountExtension(request)
+          assert.equal(release.selection.enabled, true)
+          const snapshot = await store.resolveActive(extension_id)
+          assert.deepEqual(snapshot, release.snapshot)
+          assert.equal(snapshot.manifest.descriptor.trustDomain, extensions.trustDomain)
+          assert.equal(snapshot.manifest.descriptor.approval.approved_by, approval.approvedBy)
+          identity = await signedIdentity(snapshot.snapshotDirectory, key)
+          assert.equal((await lstat(join(snapshot.payloadDirectory, 'worker.py'))).mode & 0o222, 0)
+          host ??= await workbench(cleanup, root, workspace, extensions)
+          for (const capability of capability_tags) {
+            const approved = await host.ctx.gisPluginActivation.listApprovedExtensions({ kind, capability })
+            assert.deepEqual(approved.map(({ snapshot_id }) => snapshot_id), [identity.snapshot_id])
+          }
+        }
+
+        const inputPath = extension_id + '-' + input_file
+        await writeFile(join(workspace, inputPath), bytes)
+        const outputDir = extension_id + '-results-' + index
+        const toolName = decode ? codecTool : operatorTool
+        const selectors = decode ? { ...decode, codec_extension_id: extension_id, input_path: inputPath }
+          : { extension_id, params, inputs: { [input_alias]: inputPath } }
+        const request = { ...selectors, snapshot_id: identity.snapshot_id,
+          expected_manifest_sha256: identity.manifest_sha256, output_dir: outputDir }
+        await host.call(toolName, { ...request, expected_manifest_sha256: '0'.repeat(64) }, 'EXTENSION_MANIFEST_MISMATCH')
+        await absent(join(workspace, outputDir))
+        const result = await host.call(toolName, request)
+        assert.equal(result.extension_id, extension_id)
+        assert.equal(result.snapshot_id, identity.snapshot_id)
+        assert.equal(result.manifest_sha256, identity.manifest_sha256)
+        assert.equal(result.image, 'sci')
+        assert.equal(result.sandbox.readback_verified, true)
+        sandboxEvidence(result.sandbox, sci)
+        const path = outputDir + '/' + artifact
+        const output = await readFile(join(workspace, path))
+        const digest = sha(output)
+        assert.deepEqual(result.files, [{ path, size_bytes: output.length, sha256: digest }])
+        assert.equal(trial.readback.outputs.find(file => file.path === artifact).sha256, digest)
+        assert.deepEqual(await json(join(workspace, outputDir, 'result.json')), trial.readback.result)
+        assert.deepEqual(result.value, trial.readback.result.value)
+        if (decode) {
+          assert.equal(result.format, decode.format)
+          assert.equal(result.value.source_sha256, sha(bytes))
+          assert.deepEqual(output.subarray(0, 4), Buffer.from([73, 73, 42, 0]))
+        } else {
+          check(result.value, JSON.parse(output), sample)
+        }
+      }
+    })
+  }
 })

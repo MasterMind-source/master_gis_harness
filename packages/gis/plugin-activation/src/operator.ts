@@ -55,6 +55,8 @@ export interface OperatorResult {
 export const operatorConfigSchema = z.strictObject({
   storeRoot: z.string().min(1).optional(),
   publicKeyPath: z.string().min(1).optional(),
+  trustDomain: z.enum(['release', 'dev-test', 'local-authoring']).optional(),
+  revocationPublicKeyPath: z.string().min(1).optional(),
   maxInputBytes: z.number().int().positive().optional(),
   maxOutputBytes: z.number().int().positive().optional(),
   timeoutMs: z.number().int().positive().max(2 ** 31 - 1).optional(),
@@ -79,10 +81,13 @@ function uniqueNames(names: readonly string[]): boolean {
 export function resolveOperatorConfig(config?: ApprovedExtensionConfig) {
   const store = config?.storeRoot ?? process.env.GIS_EXTENSION_STORE_ROOT
   const key = config?.publicKeyPath ?? process.env.GIS_EXTENSION_PUBLIC_KEY_PATH
-  if (store === undefined && key === undefined && Object.values(config ?? {}).every(value => value === undefined)) return
+  const domain = config?.trustDomain ?? process.env.GIS_EXTENSION_TRUST_DOMAIN
+  const authority = config?.revocationPublicKeyPath ?? process.env.GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH
+  if (store === undefined && key === undefined && domain === undefined && authority === undefined
+    && Object.values(config ?? {}).every(value => value === undefined)) return
   if (!store || !key) throw new ApprovedExtensionError('INVALID_EXTENSION_CONFIG')
   return {
-    store: new ApprovedExtensionStore(store, key),
+    store: new ApprovedExtensionStore(store, key, domain, authority),
     inputBytes: config?.maxInputBytes ?? 512 * 2 ** 20,
     outputBytes: config?.maxOutputBytes ?? 16 * 2 ** 20,
     timeoutMs: config?.timeoutMs ?? 120_000,
@@ -150,10 +155,7 @@ export async function executeOperator(config: NonNullable<ReturnType<typeof reso
     root: cwd, worker, image,
     inputs: sources.map(([name, path]) => ({ name, path, maxBytes: config.inputBytes })),
     inputBytes: config.inputBytes, outputBytes: config.outputBytes, stdoutBytes: 8192,
-    extensionSnapshot: {
-      snapshotDirectory: selected.snapshotDirectory, snapshot_id: selected.snapshot_id,
-      manifest_sha256: selected.manifest_sha256, publicKeyPem: selected.publicKeyPem,
-    },
+    extensionSnapshot: selected.mount,
   }, signal, async (job) => {
     const { outputs } = await job.run(invocation)
     const json = Object.hasOwn(outputs, resultFile) ? outputs[resultFile] : undefined
@@ -223,7 +225,7 @@ export function operatorTool(
 ): ToolDefinition {
   return {
     name: 'gis_extension_run_operator',
-    description: 'Run an approved GIS operator offline. Choose its extension ID or a unique capability tag. Supply a snapshot ID to reuse an approved version.',
+    description: 'Run an approved GIS operator offline. Choose its extension ID or a unique capability tag. Supply a snapshot ID to pin the currently enabled version.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {

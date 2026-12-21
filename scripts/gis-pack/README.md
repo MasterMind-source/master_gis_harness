@@ -4,14 +4,27 @@ English | [中文](README.zh.md)
 
 Run `node scripts/gis-pack/tasks.mjs` to validate and list the [task manifests](tasks/). Each JSON file names a v3 business pack (manifest version 5), its profile, model skills, plugin and tool per step, and expected artifacts. The registry requires `kind: "task-manifest"` and `installablePack: false`. These files carry no packages. A matching profile installed from `gis-pack-workbench-all` also works.
 
-Build DSH before packing its release files. Pass an external output directory (`PACK_OUT`) to the pack commands.
+Build DSH first. Set `GIS_EXPERIMENTS_DIR` to an external build area and create an empty `PACK_OUT` directory under its `m4` subdirectory.
 
 The builder writes legacy v3 archives under `packs/` and v3 `gis-composition` archives under `balanced/`. The latter contain the reviewed composition and disjoint plugin tarballs. The foundation also ships shared runtime packages. Scenario, flagship and compatibility alias archives carry pack references. The QGIS archive also carries the QGIS Desktop connector and its workspace MCP dependencies. The GeoAI developer archive includes the Skills declared by its active extensions under `skills/`. Run `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` to check identities, ownership, payloads and the complete SHA-256 index.
 
-Sign that index with `node scripts/gis-pack/sign.mjs sign "$PACK_OUT/balanced" "$PRIVATE_KEY_FILE"`. Verify with `node scripts/gis-pack/sign.mjs verify "$PACK_OUT/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` using an independently trusted Ed25519 public key. The offline `test-sign` mode creates a disposable key pair and publishes only the test public key. This mode checks integrity without authenticating a publisher.
+Run these commands at the repository root on a trusted build host. Choose separate unused absolute paths for `GIS_LAUNCHER_TRUSTED_DIR` and `STAGE`. Use a new offline `PRIVATE_KEY_FILE` outside the distribution and runtime. Reserve `STORE` for the installing account. Run `release-build` once per publisher key and retain the resulting launcher and key for later releases. Distribute the read-only launcher separately and supply its printed digest to the desktop compiler as `GIS_LAUNCHER_BUILD_SHA256`.
 
 ```sh
 python3 -B scripts/gis-pack/business.py build "$PACK_OUT"
+node scripts/gis-pack/sign.mjs release-build "$GIS_LAUNCHER_TRUSTED_DIR" "$PRIVATE_KEY_FILE"
+tool="$GIS_LAUNCHER_TRUSTED_DIR/scripts/gis-pack/sign.mjs"
+node "$tool" stage "$PWD" "$PACK_OUT/balanced" "$STAGE"
+node "$tool" sign "$STAGE" "$PRIVATE_KEY_FILE"
+node "$tool" verify "$STAGE"
+node "$tool" install "$STAGE" "$STORE"
+```
+
+`stage` excludes the GeoAI developer pack and authoring plugin by default. Append `--include-dev` to the staging command to include them. Launch still requires a separate grant. On the installation host, run `verify` and `install` with the separately obtained launcher. Save the absolute path printed by the installer in [policy.directory](../../packages/gis/launcher-core/README.md#host-policy). For offline tests use a separate `test-build` directory with `stage`, `test-sign`, `test-verify` and `test-install`. The public fixture key is for testing only.
+
+Use the following commands to check business pack relocation and offline reinstallation.
+
+```sh
 python3 -B scripts/gis-pack/business.py round-trip "$PACK_OUT"
 python3 -B scripts/gis-pack/matrix.py deploy "$PACK_OUT/fork-host" "$PWD"
 python3 -B scripts/gis-pack/matrix.py fork "$PACK_OUT" "$PACK_OUT/fork-host" --browser-module "$PWD/apps/web/node_modules/playwright/index.mjs"

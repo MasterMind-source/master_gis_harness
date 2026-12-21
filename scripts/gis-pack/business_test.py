@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -10,8 +11,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from business import (COMPILER, PREFIX, ROOT, balanced_members, build_balanced, business_closure,
-                      dependencies, directory, inspect_package, tarball_path, validate)
+                      dependency_closure, directory, inspect_package, required_dependencies, tarball_path, validate)
 from probe import digest, document, write_archive
 
 
@@ -103,7 +106,7 @@ class BalancedArchive(unittest.TestCase):
                 metadata = json.loads(path.read_bytes())
                 name = metadata["name"]
                 if name in owned or name.startswith((PREFIX + "gis-", PREFIX + "skill-gis-")):
-                    inventory[name] = {"requires": dependencies(metadata)}
+                    inventory[name] = {"requires": required_dependencies(metadata)}
 
         def assert_closed(names):
             self.assertIn(asset_registry, names)
@@ -116,7 +119,19 @@ class BalancedArchive(unittest.TestCase):
             with self.subTest(pack=id):
                 grant = ["--authorize-geoai-dev"] if pack.get("requiresSeparateAuthorization") else []
                 choice = json.loads(subprocess.check_output(["node", COMPILER, "--compose", id, *grant]))
-                assert_closed(set().union(*(members[child] for child in choice["enabledPacks"])))
+                selected = set().union(*(members[child] for child in choice["enabledPacks"]))
+                runtime = dependency_closure(selected, inventory)
+                # Map production imports studio asset readers without activating the QGIS plugin.
+                studio = PREFIX + "gis-qgis-studio"
+                if PREFIX + "gis-map-production" in selected and studio not in selected:
+                    self.assertIn(studio, members["gis-pack-qgis"])
+                    self.assertNotIn("gis-qgis-studio", choice["plugins"])
+                    self.assertEqual(runtime - selected, {studio})
+                else:
+                    self.assertEqual(runtime, selected)
+                if not grant:
+                    self.assertNotIn(PREFIX + "gis-agent-plugin-creation", runtime)
+                assert_closed(runtime)
         for profile in json.loads(subprocess.check_output(["node", COMPILER, "--pack-profiles"])):
             with self.subTest(profile=profile["id"]):
                 assert_closed(business_closure(profile, inventory))
@@ -126,10 +141,12 @@ class BalancedArchive(unittest.TestCase):
         owners = [name for pack in packs.values() for name in balanced_members(pack)]
         self.assertEqual(len(owners), len(set(owners)))
         manifests = {}
+        locations = {}
         for group in ("gis", "mcp", "preset"):
             for path in (ROOT / "packages" / group).glob("*/package.json"):
                 metadata = json.loads(path.read_bytes())
                 manifests[metadata["name"]] = metadata
+                locations[metadata["name"]] = path.parent.relative_to(ROOT)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             output = root / "m4/release"
@@ -149,6 +166,12 @@ class BalancedArchive(unittest.TestCase):
                     for plugin, module in directory()["extensionModules"].items()
                     if directory()["extensionPackages"][plugin] == name
                 )
+                package = output / "runtime" / locations[name]
+                package.mkdir(parents=True)
+                (package / "package.json").write_bytes(document(metadata))
+                for entry in files:
+                    (package / entry).parent.mkdir(parents=True, exist_ok=True)
+                    (package / entry).write_bytes(b"fixture\n")
                 raw = tarball(name, metadata, files)
                 path.write_bytes(raw)
                 inventory[name] = {"path": path, "version": version, "sha256": digest(raw), "tarball": tarball_path(name, version)}
@@ -179,18 +202,66 @@ class BalancedArchive(unittest.TestCase):
             command = [sys.executable, "-B", str(Path(__file__).with_name("business.py")), "verify-balanced", str(output)]
             verified = subprocess.check_output(command, env={**os.environ, "GIS_EXPERIMENTS_DIR": str(root)})
             self.assertEqual(json.loads(verified).keys(), packs.keys())
+            runtime = output / "runtime"
+            for relative in ("packages/gis/sandbox-runner/hardware/release-spki.txt", "scripts/gis-pack/business.py", "scripts/gis-pack/probe.py",
+                             "packages/gis/bundle-manifest/compile.mjs", "packages/gis/bundle-manifest/packs.mjs",
+                             "packages/gis/bundle-manifest/profiles.json", "packages/gis/plugin-catalog/v8-extensions.json",
+                             "packages/gis/plugin-catalog/src/catalog.generated.ts"):
+                (runtime / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, runtime / relative)
+            shutil.copytree(COMPILER.parent / "packs", runtime / "packages/gis/bundle-manifest/packs")
+            yaml = (ROOT / "node_modules/js-yaml").resolve()
+            for package in (yaml, yaml.parent / "argparse", ROOT / "node_modules/zod"):
+                shutil.copytree(package, runtime / "node_modules" / package.name)
+            for relative in ("apps/cli/lib/bin.js", "packages/gis/launcher-core/lib/cli.js",
+                             "packages/gis/launcher-core/lib/bridge.js", "packages/core/agent-loop/lib/index.js",
+                             "packages/bundle/gis-core/cordis.patch.yml"):
+                (runtime / relative).parent.mkdir(parents=True, exist_ok=True)
+                (runtime / relative).write_bytes(b"fixture")
             signer = Path(__file__).with_name("sign.mjs")
-            subprocess.run(["node", signer, "test-sign", target], check=True)
-            subprocess.run(["node", signer, "verify", target, target / "sha256.json.test.pub"], check=True, capture_output=True)
+            subprocess.run(["node", signer, "test-sign", output], check=True)
+            installed = subprocess.check_output(["node", signer, "test-install", output, root / "store"], text=True).strip()
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { compose } from './packages/gis/launcher-core/src/packs.ts'
-const directory = process.argv[1]
-const release = { directory, checkout: process.cwd(), publicKey: join(directory, 'sha256.json.test.pub') }
-assert.deepEqual(compose(release, ['gis-pack-cartography'], false), compose(release, ['gis-pack-cartography-pro'], false))
-assert.match(compose(release, ['gis-pack-qgis'], false).patch, /qgis-studio[/]lib[/]layout-bridge[.]js/u)
-""", target], cwd=ROOT, check=True, capture_output=True)
+import { compose, packOptions } from './packages/gis/launcher-core/src/packs.ts'
+const release = { directory: process.argv[1] }
+const patch = id => compose(release, [id], false, 'dev-test')
+const options = packOptions(release, 'dev-test')
+assert.ok(options.some(row => row.id === 'gis-pack-vector-data' && row.kind === 'core'))
+assert.ok(!options.some(row => row.id === 'gis-pack-foundation'))
+assert.ok(options.some(row => row.id === 'gis-pack-geoai-dev' && row.requiresSeparateAuthorization))
+assert.deepEqual(options.filter(row => /^gis-pack-(?:cartography|qgis)/u.test(row.id)), [
+  { id: 'gis-pack-cartography-pro', kind: 'core', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-cartography', kind: 'alias', requiresSeparateAuthorization: false },
+  { id: 'gis-pack-qgis', kind: 'extension', requiresSeparateAuthorization: false },
+])
+assert.deepEqual(patch('gis-pack-cartography'), patch('gis-pack-cartography-pro'))
+assert.match(patch('gis-pack-qgis').patch, /qgis-studio[/]lib[/]layout-bridge[.]js/u)
+""", installed], cwd=ROOT, check=True)
+
+            def reject_resealed():
+                for path in output.glob("gis-release-manifest.v2.json*"):
+                    path.unlink()
+                subprocess.run(["node", signer, "test-sign", output], check=True)
+                rejected = subprocess.run(["node", signer, "test-install", output, root / "store"], capture_output=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(b"CHECK_SBOM_AND_COMPILER", rejected.stderr)
+                self.assertEqual(list((root / "store").iterdir()), [Path(installed)])
+
+            module = runtime / "packages/gis/qgis-studio/lib/index.js"
+            original = module.read_bytes()
+            module.write_bytes(b"mismatched runtime")
+            reject_resealed()
+            module.write_bytes(original)
+            archive = target / "gis-pack-qgis.dspack"
+            _, payload = validate(archive)
+            meta = json.loads(payload["manifest.json"])
+            meta["packages"][0]["sha256"] = "0" * 64
+            payload["manifest.json"] = document(meta)
+            write_archive(archive, payload)
+            index = target / "sha256.json"
+            index.write_bytes(document({**json.loads(index.read_bytes()), archive.stem: digest(archive.read_bytes())}))
+            reject_resealed()
 
     def test_flagship_cannot_grant_code_execution_even_with_recomputed_payload(self):
         definition = directory()["packs"]["gis-pack-workbench-all"]
@@ -207,19 +278,3 @@ assert.match(compose(release, ['gis-pack-qgis'], false).patch, /qgis-studio[/]li
                 write_archive(path, {"manifest.json": document(manifest)})
                 with self.assertRaisesRegex(ValueError, "Invalid GIS composition"):
                     validate(path)
-
-    def test_signature_rejects_changed_index_and_tampered_archive(self):
-        script = Path(__file__).with_name("sign.mjs")
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            index = root / "sha256.json"
-            archive = root / "example.dspack"
-            archive.write_bytes(b"example")
-            index.write_bytes(document({"example": digest(archive.read_bytes())}))
-            subprocess.run(["node", script, "test-sign", root], check=True)
-            command = ["node", script, "verify", root, root / "sha256.json.test.pub"]
-            subprocess.run(command, check=True, capture_output=True)
-            archive.write_bytes(b"modified")
-            self.assertIn(b"digest mismatch", subprocess.run(command, capture_output=True).stderr)
-            index.write_bytes(document({"example": digest(archive.read_bytes())}))
-            self.assertIn(b"Invalid pack signature", subprocess.run(command, capture_output=True).stderr)

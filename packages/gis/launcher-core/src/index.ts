@@ -6,9 +6,12 @@ import { credentials } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { instanceId, instances, modeOf } from './instances.ts'
 import { Ledger, type Rate } from './ledger.ts'
-import { compose, packOptions, type PackOption } from './packs.ts'
+import { compose, packOptions } from './packs.ts'
+import type { Domain } from './release.ts'
 import { listen } from './proxy.ts'
 import { supervise } from './supervisor.ts'
+
+export { installRelease, verifyRelease } from './release.ts'
 
 function location(value: unknown) {
   if (typeof value !== 'string' || !isAbsolute(value)) throw new Refusal('CHECK_RELEASE_PATHS')
@@ -30,8 +33,11 @@ function policy(root: string) {
     rates, concurrency: units(input.concurrency ?? 4, 1),
     cap: input.budgetCap == null ? null : units(input.budgetCap),
     minBytes: units(input.minBytes ?? 2 ** 30),
-    checkout: () => input.checkout === undefined ? undefined : location(input.checkout),
-    release: () => ({ checkout: location(input.checkout), directory: location(input.directory), publicKey: location(input.publicKey) }),
+    configured: ['directory', 'checkout', 'publicKey', 'trustDomain'].some(key => key in input),
+    release: () => {
+      if ('checkout' in input || 'publicKey' in input || 'trustDomain' in input) throw new Refusal('CHECK_RELEASE_PATHS')
+      return { directory: location(input.directory) }
+    },
   }
 }
 
@@ -40,7 +46,20 @@ function policy(root: string) {
  * @param memory - Headless Linux opt-in to the file named by `GIS_LAUNCHER_ENV_FILE`.
  * @returns Command handler, host-only Messages transport for running instances and shutdown method.
  */
-export async function launcher(root: string, memory = false): Promise<{
+export function launcher(root: string, memory = false) {
+  return serve(root, memory, 'release')
+}
+
+/** Test-only IPC entry. Never selected by policy, command payloads or environment.
+ * @param root - Private test instance storage.
+ * @param memory - Explicit Linux memory credential opt-in.
+ * @returns Launcher bound exclusively to the public fixture build.
+ */
+export function testLauncher(root: string, memory = false) {
+  return serve(root, memory, 'dev-test')
+}
+
+async function serve(root: string, memory: boolean, domain: Domain): Promise<{
   dispatch: (input: unknown) => Promise<unknown>
   messages: (id: string, requestId: string, body: string, signal: AbortSignal) => Promise<Response>
   exited: (id: string) => Promise<void> | undefined
@@ -58,7 +77,6 @@ export async function launcher(root: string, memory = false): Promise<{
   const running = new Map<string, ReturnType<typeof supervise> & { token: string }>()
   const failed = new Set<string>()
   const stopping = new Set<string>()
-  let options: PackOption[] | undefined
   async function stop(id: string) {
     const host = running.get(id)
     if (!host) throw new Refusal('NOT_RUNNING')
@@ -78,7 +96,7 @@ export async function launcher(root: string, memory = false): Promise<{
     switch (msg.action) {
       case 'gis-doctor': return doctor(modeOf(msg.mode), root, config.minBytes)
       case 'list': return { selected: store.selected(), instances: store.list(), running: [...running.keys()],
-        cleanupFailed: [...failed], usage: ledger.summary(), packOptions: options ??= packOptions(config.checkout()) }
+        cleanupFailed: [...failed], usage: ledger.summary(), packOptions: config.configured ? packOptions(config.release(), domain) : [] }
       case 'usage': return ledger.summary()
     }
     const id = instanceId(msg.id ?? store.selected())
@@ -95,15 +113,15 @@ export async function launcher(root: string, memory = false): Promise<{
       case 'start': {
         const settings = store.get(id)
         const release = config.release()
-        const overlay = compose(release, settings.packs, msg.authorizeGeoaiDev === true)
-        if (msg.action === 'verify') return overlay
+        const authorize = msg.authorizeGeoaiDev === true
+        if (msg.action === 'verify') return compose(release, settings.packs, authorize, domain)
         if (!Object.keys(config.rates).length) throw new Refusal('CONFIGURE_TARIFF')
         if (settings.mode === 'native' && process.platform !== 'linux') throw new Refusal('USE_OCI')
         const session = proxy.issue(id)
         try {
           const host = supervise({
-            dir: store.path(id), bin: join(release.checkout, 'apps/cli/lib/bin.js'), config: settings,
-            overlay, url: proxy.url, session, graceMs: 5000, readyMs: 60_000,
+            dir: store.path(id), release, authorize, domain, config: settings,
+            url: proxy.url, session, graceMs: 5000, readyMs: 60_000,
           })
           const live = { ...host, token: session.token }
           running.set(id, live)

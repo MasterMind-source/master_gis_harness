@@ -1,33 +1,37 @@
-# V9 hot-plug GIS extensions
+# GIS research extensions
 
 English | [中文](README.zh.md)
 
-Five examples provide observation analysis, conservative resampling, spatial modeling, and sensor QA decoding.
+Use the root `lib/` library to analyze observations, resample grids, model spatial data, or decode sensor QA. The five research candidates ship unsigned descriptors, Python payloads and synthetic inputs for offline use.
 
-Each example ships an unsigned descriptor, a Python payload, and synthetic inputs. All use `gis.extension.invoke.v1` offline.
+For signed PyQGIS algorithms and graphical models, see the [QGIS Processing examples](qgis-custom-processing/README.md).
 
-For signed PyQGIS algorithms and graphical models, follow the [QGIS Processing examples](qgis-custom-processing/README.md). They run in the offline CPU image through the Processing tool.
+## Run the research samples
 
-## Run the examples
-
-From the repository root, use the installed Node dependencies and the local `gis-oci-sci:v9` image.
+Use an installed checkout and the local `gis-oci-sci:v9` image. The workbench acceptance test reads the templates directly and supplies fixture approvals.
 
 ```sh
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD/examples/v9-extensions:/examples/v9-extensions:rw" \
-  -v "$PWD/packages/gis/io-convert/src:/io-convert:ro" \
-  -e PYTHONPATH=/io-convert -w /examples/v9-extensions gis-oci-sci:v9 \
-  python3 -B -m unittest discover -s tests -p test_numerics.py
-node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/lifecycle.test.mjs
+node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/v9-phase1-extensions.test.mjs
 ```
 
-1. Load the unsigned candidate with `loadExample(id)`. Pass params and named sample bytes to `trialExample`.
-2. Review the AST audit, offline trial, and artifact readback. Pass the original receipt and authenticated approval to `confirmExample`.
-3. Configure the workbench with the signed store and public key. The acceptance test supplies a fixture reviewer decision.
-4. Discover operators by capability and call `gis_extension_run_operator` with the tag, `snapshot_id`, and `expected_manifest_sha256`.
-5. Map input aliases to workspace-relative paths. Set a new workspace-relative `output_dir` for published files.
+### Activate from a Host action
 
-The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confirmation and verifies the signed snapshot.
+Wire one **Activate** action to the following sequence. Use a trusted checkout, stage the selected `demo.json` sample, and keep the store, public PEM and private keystore outside the writable workspace.
+
+1. Read the candidate's `descriptor.json` and choose a sample from `demo.json`. Call `runExtensionTrial({ source, descriptor, params, inputs })` with the sibling `payload/` as `source` and a byte map from `input_alias` to the contents of `input_file`.
+2. Present the passing trial's audit and artifact readback to the authenticated reviewer. Keep the original in-process receipt and pass it with their approval to `confirmAndMountExtension({ storeRoot, keyDirectory, source, descriptor, trial, approval })`. The API signs and enables the reviewed snapshot.
+3. Save the returned public PEM to the Host-controlled `publicKeyPath`. Set `extensions.storeRoot`, `extensions.trustDomain: local-authoring`, `extensions.publicKeyPath` and `extensions.revocationPublicKeyPath` in the workbench. For a default local store, both PEM paths point to the same file. Keep the sibling revocation log, checkpoint and floor with the Host trust state.
+4. Resolve the active snapshot with `ExtensionSnapshotStore.resolveActive`. Use its ID and the signed manifest SHA-256 as `snapshot_id` and `expected_manifest_sha256`. Call `gis_extension_run_operator` with the extension ID and workspace-relative input paths keyed by alias, or call `gis_format_decode` with the template's `decode` fields and `codec_extension_id`. Choose a new workspace-relative `output_dir`.
+
+## Research templates
+
+Each linked template supplies sample parameters and input aliases. See the operator and codec sections below for input formats.
+
+- [`long-term-time-series`](../../lib/operators/long-term-time-series/demo.json)
+- [`spatiotemporal-validation`](../../lib/operators/spatiotemporal-validation/demo.json)
+- [`conservative-grid-resampling`](../../lib/operators/conservative-grid-resampling/demo.json)
+- [`spatial-ml-attribution`](../../lib/operators/spatial-ml-attribution/demo.json)
+- [`cf-qa-scientific-codec`](../../lib/codecs/cf-qa-scientific-codec/demo.json)
 
 ## Long-term time series
 
@@ -57,7 +61,7 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 `conservative-grid-resampling` provides `raster.grid` and `resampling.conservative`.
 
-- Stage [grid.json](conservative-grid-resampling/grid.json) with `epsg`, `bounds`, north-first row-major `values`, and `nodata`.
+- Stage [grid.json](../../lib/operators/conservative-grid-resampling/grid.json) with `epsg`, `bounds`, north-first row-major `values`, and `nodata`.
 - For GeoTIFF, use `source.tif` with one numeric band up to 32 bits, north-up PixelIsArea tags, embedded EPSG, and optional NoData.
 - Set `target_epsg`, `target_bounds` in west/south/east/north order, and one of `target_shape` or `target_resolution`.
 - Shape is [rows, columns]. Resolution is [dx, dy] and must tile the bounds. Each grid is limited to 10,000 cells.
@@ -71,10 +75,10 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 `spatial-ml-attribution` provides `stat.interpolation`, `geoai.tabular_ml`, and `geoai.attribution`.
 
-- Map [kriging.json](spatial-ml-attribution/kriging.json) to `observations.json` and set `mode: "kriging"`.
+- Map [kriging.json](../../lib/operators/spatial-ml-attribution/kriging.json) to `observations.json` and set `mode: "kriging"`.
 - Use planar `coordinates` and `targets` in the same units. Samples must have unique coordinates and aligned `values`.
 - `variogram` is `spherical` by default or `exponential`. The zero-nugget fit returns empirical bins, predictions, and variances.
-- Map [attribution.json](spatial-ml-attribution/attribution.json) to `observations.json` and set `mode: "attribution"`.
+- Map [attribution.json](../../lib/operators/spatial-ml-attribution/attribution.json) to `observations.json` and set `mode: "attribution"`.
 - Supply planar `coordinates`, aligned `values`, and a map of named `covariates` columns. Coordinates become features `x` and `y`.
 - Fixed-seed histogram gradient boosting reports fit and spatially blocked CV R2 and RMSE.
 - Ranked `feature_importances` contains `feature`, mean held-out permutation `importance` in RMSE units, and `std`.
@@ -84,7 +88,7 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 `cf-qa-scientific-codec` registers `netcdf` and `hdf5` and dispatches through `gis_format_decode`.
 
-- Stage [sensor.nc](cf-qa-scientific-codec/sensor.nc) or [sensor.h5](cf-qa-scientific-codec/sensor.h5) under the trial alias `source`.
+- Stage [sensor.nc](../../lib/codecs/cf-qa-scientific-codec/sensor.nc) or [sensor.h5](../../lib/codecs/cf-qa-scientific-codec/sensor.h5) under the trial alias `source`.
 - For the creation trial, put `format`, `variable`, zero-based `time_slice`, and `crs` in `params.trial_selection`.
 - In the workbench use explicit `codec_extension_id`, a snapshot pin, and top-level decode selectors as shown below.
 - Data and QA use aligned [time, y, x] arrays with regular axes. NetCDF uses dimension coordinate variables and CF CRS metadata.
@@ -109,8 +113,6 @@ The [lifecycle helper](lifecycle.mjs) holds the receipt in process through confi
 
 Add `snapshot_id` and `expected_manifest_sha256` from the approved release to pin the call.
 
-## Add an example
+## Add a research sample
 
-Add a sibling directory with a descriptor, self-contained payload, and sample input. Keep tests and samples outside the signed payload.
-
-Reuse the lifecycle helper and add a numerical case to the [workbench test](tests/lifecycle.test.mjs).
+Keep sample inputs and `demo.json` next to the descriptor. Put only signed worker files under `payload/`.

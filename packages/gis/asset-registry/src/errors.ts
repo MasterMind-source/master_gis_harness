@@ -4,6 +4,8 @@ import type { AssetRegistryErrorCode } from './types.ts'
 /** A failure with a stable code and an optional affected relative path. */
 export class AssetRegistryError extends Error {
   override readonly name = 'AssetRegistryError'
+  readonly code: AssetRegistryErrorCode
+  readonly path?: string
 
   /**
    * @param code - Stable diagnostic code.
@@ -12,11 +14,13 @@ export class AssetRegistryError extends Error {
    * @param options - Underlying error, when available.
    */
   constructor(
-    readonly code: AssetRegistryErrorCode,
+    code: AssetRegistryErrorCode,
     message: string,
-    readonly path?: string,
+    path?: string,
     options?: ErrorOptions,
   ) {
     super(message, options)
+    this.code = code
+    if (path !== undefined) this.path = path
   }
 }

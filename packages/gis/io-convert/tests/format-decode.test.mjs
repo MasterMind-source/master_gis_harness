@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { boot } from '@deepseek-ai/dsh-app-boot'
+import { extensionRevocationPath, RevocationStore } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
+import { CodecSnapshotStore } from '../src/codec-snapshot.ts'
 import { FormatDecoder } from '../src/format-decode.ts'
 import { resolveDecodeRequest } from '../src/format-decode-request.ts'
 
@@ -40,6 +42,7 @@ async function workbench(t, useEnvironment = false) {
     GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: undefined,
     GIS_EXTENSION_STORE_ROOT: useEnvironment ? storeRoot : undefined,
     GIS_EXTENSION_PUBLIC_KEY_PATH: useEnvironment ? publicKeyPath : undefined,
+    GIS_EXTENSION_TRUST_DOMAIN: undefined, GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH: undefined,
   }
   const savedEnv = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]))
   function setEnv(values) {
@@ -60,6 +63,9 @@ async function workbench(t, useEnvironment = false) {
   await writeFile(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }))
   await mkdir(cwd)
   await mkdir(join(storeRoot, 'snapshots'), { recursive: true })
+  const log = extensionRevocationPath(storeRoot)
+  RevocationStore.initialize(log, publicKey)
+  const revoke = target => RevocationStore.open(log, publicKey).revoke(target, privateKey)
   await writeFile(join(cwd, baseRequest.input_path), '2,3,5')
   const configPath = join(root, 'cordis.yml')
   const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url))
@@ -76,7 +82,7 @@ async function workbench(t, useEnvironment = false) {
 
   async function snapshot({
     extension_id = 'geoarray', version = '1', kind = 'codec', image_profile = 'cpu', capability_tags = ['geoarray', 'fixture.geoarray'],
-    signer = privateKey, fingerprintKey = publicKey, outputFault,
+    signer = privateKey, fingerprintKey = publicKey, outputFault, trustDomain = 'local-authoring',
   } = {}) {
     const body = image_profile === 'sci'
       ? '    import numpy\n    samples = (numpy.array(samples, dtype=numpy.int32) + increment).tolist()'
@@ -103,7 +109,7 @@ ${extra}${second}    return {"value": {"samples": samples, "version": "${version
     const files = [{ path, size_bytes: Buffer.byteLength(source), sha256: sha(source) }]
     const payload_sha256 = sha(canonical(files))
     const descriptor = {
-      extension_id, version, kind, image_profile, capability_tags, created_at: now, schema,
+      extension_id, version, kind, image_profile, capability_tags, created_at: now, schema, trustDomain,
       entrypoint: { runtime: 'python', module: 'codec', callable: 'run' },
       contract: { output_schema: {
         type: 'object', required: ['samples'], properties: { samples: { type: 'array', items: { type: 'integer' } } },
@@ -152,7 +158,7 @@ ${extra}${second}    return {"value": {"samples": samples, "version": "${version
     assert.equal(batch.results[0].result.isError, false, JSON.stringify(batch.results[0].result))
     return batch.results[0].result.value
   }
-  return { ctx, cwd, storeRoot, snapshot, activate, run, call, signal }
+  return { revoke, store: new CodecSnapshotStore(storeRoot, publicKeyPath), ctx, cwd, storeRoot, snapshot, activate, run, call, signal }
 }
 
 test('native selectors can be resolved from the dataset and multidimensional codecs still require explicit selectors', () => {
@@ -231,10 +237,10 @@ test('CPU codec decodes staged bytes, publishes verified outputs and follows ato
   await assert.rejects(f.run({ output_path: 'copied.txt' }), { code: 'OUTPUT_EXISTS' })
   assert.equal(await readFile(join(f.cwd, 'copied.txt'), 'utf8'), '7,8,10')
   const pin = { codec_extension_id: v1.extension_id, snapshot_id: v1.snapshot_id, expected_manifest_sha256: v1.manifest_sha256 }
-  assert.equal((await f.run(pin)).value.version, '1')
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_NOT_ACTIVE' })
   await rm(join(f.storeRoot, 'active.json'))
   await assert.rejects(f.run({ codec_extension_id: v1.extension_id }), { code: 'EXTENSION_NOT_ACTIVE' })
-  assert.equal((await f.run(pin)).value.version, '1')
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_NOT_ACTIVE' })
   assert.deepEqual((await readdir(f.cwd)).sort(), ['copied.txt', 'decoded', 'samples.geoarray'])
   const tools = f.ctx.tools
   await f.ctx.fiber.dispose()
@@ -291,12 +297,44 @@ test('unverified selections, ambiguous matches and invalid output sets cannot pu
     await assert.rejects(f.run({ ...pin, snapshot_id: item.snapshot_id }), { code: 'EXTENSION_SIGNATURE_INVALID' })
   }
   const tampered = await f.snapshot({ version: '4' })
+  await f.activate([[tampered]])
   await writeFile(tampered.payload, (await readFile(tampered.payload, 'utf8')).replace('"version": "4"', '"version": "5"'))
   await assert.rejects(f.run({ ...pin, snapshot_id: tampered.snapshot_id }), { code: 'EXTENSION_SNAPSHOT_INVALID' })
   const unlisted = await f.snapshot({ version: '5', outputFault: 'undeclared' })
+  await f.activate([[unlisted]])
   await assert.rejects(f.run({ ...pin, snapshot_id: unlisted.snapshot_id }), { code: 'OUTPUT_QC_FAILED' })
   const multiple = await f.snapshot({ version: '6', outputFault: 'two-files' })
+  await f.activate([[multiple]])
   await assert.rejects(f.run({ snapshot_id: multiple.snapshot_id, output_path: 'refused.txt' }), { code: 'INVALID_CODEC_OUTPUT' })
   await assert.rejects(f.run({ snapshot_id: multiple.snapshot_id, max_decompressed_bytes: 600 }), { code: 'BUDGET_EXCEEDED' })
   assert.deepEqual(await readdir(f.cwd), ['samples.geoarray'])
+})
+
+test('codec denies inactive, cross-domain and revoked execution and exposes frozen inspection evidence', async t => {
+  const f = await workbench(t)
+  const item = await f.snapshot()
+  const foreign = await f.snapshot({ version: 'other-domain', trustDomain: 'dev-test' })
+  const pin = { codec_extension_id: item.extension_id, snapshot_id: item.snapshot_id }
+  const resume = { mode: 'approval-resume', expectedManifestSha256: item.manifest_sha256 }
+  await f.activate([[item, false]])
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_NOT_ACTIVE' })
+  assert.equal((await f.store.inspectSnapshot(item.snapshot_id, resume, f.signal)).executable, false)
+  await assert.rejects(f.store.inspectSnapshot(item.snapshot_id,
+    { ...resume, expectedManifestSha256: '0'.repeat(64) }, f.signal), { code: 'EXTENSION_MANIFEST_MISMATCH' })
+  await f.activate([[foreign]])
+  await assert.rejects(f.run({ ...pin, snapshot_id: foreign.snapshot_id }), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  await f.activate([[item]])
+  const selected = await f.store.select({ extension_id: item.extension_id, snapshot_id: item.snapshot_id }, f.signal)
+  assert.equal(selected.mount.trust.trustDomain, 'local-authoring')
+  assert.equal(selected.mount.trust.revocationCheckpoint.sequence, 0)
+  f.revoke({ by: 'snapshotId', value: item.snapshot_id, trustDomain: 'local-authoring' })
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_REVOKED' })
+  await assert.rejects(f.store.inspectSnapshot(item.snapshot_id, resume, f.signal), { code: 'EXTENSION_REVOKED' })
+  await rm(dirname(item.payload), { recursive: true })
+  const audit = await f.store.inspectSnapshot(item.snapshot_id, { mode: 'historical-audit' }, f.signal)
+  assert.deepEqual(Object.keys(audit).sort(), ['checkpoint', 'executable', 'extensionId', 'keyFingerprint',
+    'manifestSha256', 'mode', 'pluginDigest', 'reviewDigest', 'revoked', 'snapshotId', 'trustDomain', 'version'])
+  assert.equal(audit.revoked, true)
+  assert.equal(audit.executable, false)
+  assert.ok(Object.isFrozen(audit) && Object.isFrozen(audit.checkpoint))
 })

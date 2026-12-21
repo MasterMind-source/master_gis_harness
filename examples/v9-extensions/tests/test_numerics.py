@@ -1,4 +1,4 @@
-"""Numerical edge cases exercised against the example payload entrypoints."""
+"""Numerical edge cases exercised against the library payload entrypoints."""
 import csv
 import importlib.util
 import json
@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-EXAMPLES = Path(__file__).resolve().parents[1]
+LIBRARY = Path(__file__).resolve().parents[3] / "lib"
+OPERATORS = LIBRARY / "operators"
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, EXAMPLES / name / "payload" / "worker.py")
+    spec = importlib.util.spec_from_file_location(name, OPERATORS / name / "payload" / "worker.py")
     worker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker)
     return worker
@@ -24,7 +25,7 @@ MATCH_PARAMS = {"time_tolerance_seconds": 10, "radius_m": 2000, "weighting": "ne
 
 
 def invoke(worker, data, params):
-    with TemporaryDirectory(dir=EXAMPLES, prefix=".unit-") as directory:
+    with TemporaryDirectory(prefix=".unit-") as directory:
         path = Path(directory)
         input_file = path / "observations.json"
         input_file.write_text(json.dumps(data), encoding="utf-8")
@@ -134,7 +135,7 @@ class ConservativeGridTests(unittest.TestCase):
     def test_full_integral_matches_independent_equal_area_oracle_in_two_crs(self):
         from pyproj import Transformer
 
-        source, values, nodata = self.worker.source_grid({"grid.json": EXAMPLES / "conservative-grid-resampling/grid.json"})
+        source, values, nodata = self.worker.source_grid({"grid.json": OPERATORS / "conservative-grid-resampling/grid.json"})
         xs, ys, crs = source
         oracle = Transformer.from_crs(crs, 6933, always_xy=True)
         mx, _ = oracle.transform(xs, [ys[0]] * len(xs))
@@ -172,7 +173,7 @@ class ConservativeGridTests(unittest.TestCase):
         from scientific_grid import configure, create_grid, write_band
 
         configure()
-        with TemporaryDirectory(dir=EXAMPLES, prefix=".unit-") as directory:
+        with TemporaryDirectory(prefix=".unit-") as directory:
             filename = Path(directory) / "source.tif"
             samples = np.array([[40, -9999], [80, 100]], dtype=np.int16)
             transform = Affine(100, 0, 500000, 0, -100, 4000000)
@@ -194,7 +195,7 @@ class SpatialMLTests(unittest.TestCase):
         cls.worker = load("spatial-ml-attribution")
 
     def test_exact_observations_and_positive_unsampled_variance(self):
-        fixture = EXAMPLES / "spatial-ml-attribution/kriging.json"
+        fixture = OPERATORS / "spatial-ml-attribution/kriging.json"
         data = json.loads(fixture.read_text())
         for model in ("exponential", "spherical"):
             with self.subTest(model=model):
@@ -209,7 +210,7 @@ class SpatialMLTests(unittest.TestCase):
         self.assertTrue(all(p["prediction"] == 11 and p["variance"] == 0 for p in value["predictions"]))
 
     def test_blocked_cv_permutation_rank_and_monotone_pdp(self):
-        fixture = EXAMPLES / "spatial-ml-attribution/attribution.json"
+        fixture = OPERATORS / "spatial-ml-attribution/attribution.json"
         data = json.loads(fixture.read_text())
         value, _ = invoke(self.worker, data, {"mode": "attribution"})
         self.assertEqual(value, self.worker.attribution(data))
@@ -236,8 +237,8 @@ class ScientificCodecTests(unittest.TestCase):
         expected = np.array([[261.5, 260.5, np.nan, 258.5], [257.5, np.nan, np.nan, np.nan], [np.nan, np.nan, 251.5, 250.5]])
         configure()
         for name, fmt in [("sensor.nc", "netcdf"), ("sensor.h5", "hdf5")]:
-            with self.subTest(format=fmt), TemporaryDirectory(dir=EXAMPLES, prefix=".unit-") as directory:
-                source = EXAMPLES / "cf-qa-scientific-codec" / name
+            with self.subTest(format=fmt), TemporaryDirectory(prefix=".unit-") as directory:
+                source = LIBRARY / "codecs" / "cf-qa-scientific-codec" / name
                 request = {
                     "protocol": "gis.extension.invoke.v1", "kind": "codec", "inputs": {"source": str(source)},
                     "output_dir": directory, "params": {"qa_variable": "quality", "bit_offset": 2, "bit_width": 2,

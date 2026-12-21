@@ -1,0 +1,309 @@
+{
+  "schemaVersion": 1,
+  "assets": [
+    {
+      "id": "a4-landscape",
+      "kind": "template",
+      "version": "1",
+      "packKind": "template",
+      "files": [
+        {
+          "path": "assets/a4-landscape.qpt",
+          "sha256": "b033b20b23ee08bfab9209544c57c807817c87c2fff40d6cf39cb29573c8365c",
+          "size": 9543
+        }
+      ]
+    },
+    {
+      "id": "blue-points",
+      "kind": "template",
+      "version": "1",
+      "packKind": "template",
+      "files": [
+        {
+          "path": "assets/blue-points.qml",
+          "sha256": "c0d4f047faa47277b69f63f3c367f9191098c5be0f10d3bce8398c1d2417f5ec",
+          "size": 856
+        }
+      ]
+    },
+    {
+      "id": "cf-qa-scientific-codec",
+      "kind": "extension",
+      "version": "1",
+      "files": [
+        {
+          "path": "codecs/cf-qa-scientific-codec/demo.json",
+          "sha256": "581369d82af6dfcca1845338c0768f817b8fd8d9b1d8c9f1e72801e8a8dd1f72",
+          "size": 1564
+        },
+        {
+          "path": "codecs/cf-qa-scientific-codec/descriptor.json",
+          "sha256": "4769816c97bae7e0781033ddeaaffe5155859fc286a62e4d120b21314e3abfa5",
+          "size": 3503
+        },
+        {
+          "path": "codecs/cf-qa-scientific-codec/payload/worker.py",
+          "sha256": "10158700fc8edcc4e05d1ba14b3d270b3f1bd914a5f59c8565c66bf56e0acf0a",
+          "size": 11381
+        },
+        {
+          "path": "codecs/cf-qa-scientific-codec/sensor.h5",
+          "sha256": "7eeb578aa7560b5e4a3a1ea66ef2b19428dbf55681414ae4445b0c091da3a6de",
+          "size": 10728
+        },
+        {
+          "path": "codecs/cf-qa-scientific-codec/sensor.nc",
+          "sha256": "cb3bd13494e08446b1d7d15ed01c7aba0be279c52b4a37d5710813e545d643ea",
+          "size": 15981
+        }
+      ]
+    },
+    {
+      "id": "conservative-grid-resampling",
+      "kind": "extension",
+      "version": "1",
+      "files": [
+        {
+          "path": "operators/conservative-grid-resampling/demo.json",
+          "sha256": "4638f19cf847676c37329b982b85e42c4abb807f1eaf41b98ce86b62421daa24",
+          "size": 373
+        },
+        {
+          "path": "operators/conservative-grid-resampling/descriptor.json",
+          "sha256": "780554af6bed7ea8278d87449190bcf0c4006b679c0f4b8aaf64ec62e9c7cd47",
+          "size": 1560
+        },
+        {
+          "path": "operators/conservative-grid-resampling/grid.json",
+          "sha256": "d1469e68edab5229c998ee14764c2c7b4117367a0591824a30ae20ad4aa135a6",
+          "size": 170
+        },
+        {
+          "path": "operators/conservative-grid-resampling/payload/worker.py",
+          "sha256": "4b171b5cc21df7e9883b119d2920f1eb6faf2a93e4645602ce26d6658366ebe2",
+          "size": 8911
+        }
+      ]
+    },
+    {
+      "id": "long-term-time-series",
+      "kind": "extension",
+      "version": "1",
+      "files": [
+        {
+          "path": "operators/long-term-time-series/demo.json",
+          "sha256": "0bf8a67fe16e48f350cca9a6b6b6983d48d9d5f3ee25b5b1c78630f8af08aefd",
+          "size": 192
+        },
+        {
+          "path": "operators/long-term-time-series/descriptor.json",
+          "sha256": "7fb3ae1803037e7ee088a50ebe95a4c9bc836b4db1866c1fb82df19b349def8b",
+          "size": 4317
+        },
+        {
+          "path": "operators/long-term-time-series/observations.json",
+          "sha256": "f892e682a2e9935cda606bf2aa15f21e5d83ac74e34ca3e92bd33a1240f086cb",
+          "size": 615
+        },
+        {
+          "path": "operators/long-term-time-series/payload/worker.py",
+          "sha256": "a53db2c58bcf87411315429c07f821f0fb388ba78d28475c7e3f0db463863a03",
+          "size": 6342
+        }
+      ]
+    },
+    {
+      "id": "map-publication",
+      "kind": "template",
+      "version": "1",
+      "packKind": "rule-pack",
+      "files": [
+        {
+          "path": "assets/map-publication.json",
+          "sha256": "ff5f8083dcbffb0671e5b7440419c32aa042174c7807cc217b3c01cb04a8c8f6",
+          "size": 514
+        }
+      ]
+    },
+    {
+      "id": "parcel-model",
+      "kind": "extension",
+      "version": "1.0.0",
+      "files": [
+        {
+          "path": "qgis/parcel-model/demo.json",
+          "sha256": "4bafbf32d65767c787b98c895d5af9ba861d69382a85aae785fa1b63639124ce",
+          "size": 146
+        },
+        {
+          "path": "qgis/parcel-model/descriptor.json",
+          "sha256": "2a1807cd2fe5c98adad72a8815dfb2d20211f13fdb799185c7258ad87d56086c",
+          "size": 424
+        },
+        {
+          "path": "qgis/parcel-model/payload/adapter.py",
+          "sha256": "6d2e4f7355d6067de1c5c0f2a7fb56109023625d67babfe9b1506ded5a104990",
+          "size": 76
+        },
+        {
+          "path": "qgis/parcel-model/payload/centroids.model3",
+          "sha256": "3c022c813e7d56e7107008c4ce42a8859b510ad3e675c75c8c94bd53e240e97e",
+          "size": 8580
+        }
+      ]
+    },
+    {
+      "id": "parcel-script",
+      "kind": "extension",
+      "version": "1.0.0",
+      "files": [
+        {
+          "path": "qgis/parcel-script/demo.json",
+          "sha256": "b94f010cd7c4c396e8f901f52695a790e1739e19a7ab9665883a4587bd5e41b9",
+          "size": 186
+        },
+        {
+          "path": "qgis/parcel-script/descriptor.json",
+          "sha256": "d66e2f270bf224d3e065c4e4d617ca65fdaafcaa3fd3126cfc2bb4527590e6fa",
+          "size": 497
+        },
+        {
+          "path": "qgis/parcel-script/payload/adapter.py",
+          "sha256": "6d2e4f7355d6067de1c5c0f2a7fb56109023625d67babfe9b1506ded5a104990",
+          "size": 76
+        },
+        {
+          "path": "qgis/parcel-script/payload/zones.py",
+          "sha256": "43b536b4a284bfc60da3dc74b275d0576562e077b44aa2d7d15ff2e1cf3aa728",
+          "size": 1711
+        }
+      ]
+    },
+    {
+      "id": "qgis-processing-recipes",
+      "kind": "qgis-recipes",
+      "recipeCount": 36,
+      "signingKey": {
+        "algorithm": "Ed25519",
+        "publicKeySpkiBase64": "MCowBQYDK2VwAyEACscY9Q4oa0xQW5MzkfKEFYS8PgKDxJC4Fp90mzRM2TU=",
+        "fingerprintSha256": "8bf371bb82eda24d669199bb678a8ed07585751e12224d5f7e85da1554edf94a"
+      },
+      "files": [
+        {
+          "path": "qgis/recipes/processing-recipes.json",
+          "sha256": "213f0a5ebc97e72e3b51f25e8f8888b5aebd248a16750212239d2949491fb3a2",
+          "size": 18811
+        },
+        {
+          "path": "qgis/recipes/processing-recipes.signature.json",
+          "sha256": "c7ecd98f1d02ec43aa23a38c38fbb72c157fa15625c6459d717c95736886f421",
+          "size": 176
+        }
+      ]
+    },
+    {
+      "id": "scientific",
+      "kind": "codec",
+      "files": [
+        {
+          "path": "codecs/scientific/scientific-decode.py",
+          "sha256": "b314c9ddb0226716157391dfd749ecec458c5d406d1d9e72bc495b117f7906d6",
+          "size": 36022
+        },
+        {
+          "path": "codecs/scientific/scientific_cog.py",
+          "sha256": "28b36b01cdb2c0d9ddc468c410ecfc0c72bfc6787f79de534a05823fbfecca11",
+          "size": 17318
+        },
+        {
+          "path": "codecs/scientific/scientific_geoparquet.py",
+          "sha256": "a9c06014e5b0f90354e68a1ebfefee88b454a0f80aa8d1ff5c3bbe59198ac86d",
+          "size": 12042
+        },
+        {
+          "path": "codecs/scientific/scientific_grid.py",
+          "sha256": "14638c5dc28e1550e9a66de1c0f94126934d529528433a34db5e460efa370e61",
+          "size": 7202
+        },
+        {
+          "path": "codecs/scientific/scientific_source.py",
+          "sha256": "3f5978a09278c0c169f40b844c06362c4b3cbeac39f22a0227cff0b8775e6f60",
+          "size": 20387
+        }
+      ]
+    },
+    {
+      "id": "spatial-ml-attribution",
+      "kind": "extension",
+      "version": "1",
+      "files": [
+        {
+          "path": "operators/spatial-ml-attribution/attribution.json",
+          "sha256": "f3c8702d2002d939f80f708a0dde6fcef50e163790e82c080bcebc4bc08c7870",
+          "size": 5772
+        },
+        {
+          "path": "operators/spatial-ml-attribution/demo.json",
+          "sha256": "cbbc5ad1c5f368b82bf34fbc97abe81789ad015149c589be79c0b1ffa2869146",
+          "size": 352
+        },
+        {
+          "path": "operators/spatial-ml-attribution/descriptor.json",
+          "sha256": "c0ee739c70b038de54ed873f96befc6743b7cf814ed49e6e4b6e730ebd111b60",
+          "size": 3884
+        },
+        {
+          "path": "operators/spatial-ml-attribution/kriging.json",
+          "sha256": "78557b6e0c7c98a0333f2e035b31854f98bbb81d748eaf01ce27dd2c230b43df",
+          "size": 405
+        },
+        {
+          "path": "operators/spatial-ml-attribution/payload/worker.py",
+          "sha256": "a6b81805adc10a0b243b9dd2eb8480706445c4d6bf11220544436a95224afba2",
+          "size": 7808
+        }
+      ]
+    },
+    {
+      "id": "spatiotemporal-validation",
+      "kind": "extension",
+      "version": "1",
+      "files": [
+        {
+          "path": "operators/spatiotemporal-validation/demo.json",
+          "sha256": "85f5aeddd87371395abfb40bdc59cd609a94d5ea0c4536ea24c3a63e5cc9f760",
+          "size": 359
+        },
+        {
+          "path": "operators/spatiotemporal-validation/descriptor.json",
+          "sha256": "494ee3f1a658ae4ae34f600b3de0b012cbc08ccb3540f4e3b435f098d2691558",
+          "size": 4597
+        },
+        {
+          "path": "operators/spatiotemporal-validation/observations.json",
+          "sha256": "439169cd4429eaefa2f029316e52211bd52d6588fb6b07cd4958bb7f5d1c608d",
+          "size": 3037
+        },
+        {
+          "path": "operators/spatiotemporal-validation/payload/worker.py",
+          "sha256": "f3e791793a4e47b16b7964969899769ed86810f05dfaa72a4d32986e470dcc21",
+          "size": 8667
+        }
+      ]
+    },
+    {
+      "id": "survey-point",
+      "kind": "template",
+      "version": "1",
+      "packKind": "symbol-pack",
+      "files": [
+        {
+          "path": "assets/survey-point.svg",
+          "sha256": "756a06102408cba8b1334fca268535808b9508e734296d1d9e36c48c1dba94fd",
+          "size": 200
+        }
+      ]
+    }
+  ]
+}

@@ -8,14 +8,17 @@ import unittest
 import sys
 import zlib
 
-from scientific_fixtures import DATA, generate
+if __package__:
+    from .scientific_fixtures import DATA, generate
+else:
+    from scientific_fixtures import DATA, generate
 
 import h5py
 import numpy as np
 import pyarrow.parquet as pq
 from pyproj import CRS, Transformer
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def load(name, path):
@@ -26,8 +29,8 @@ def load(name, path):
     return module
 
 
-load('runtime', ROOT / 'raster-runtime/runtime.py')
-worker = load('scientific_decode', ROOT / 'io-convert/src/scientific-decode.py')
+load('runtime', ROOT / 'packages/gis/raster-runtime/runtime.py')
+worker = load('scientific_decode', ROOT / 'lib/codecs/scientific/scientific-decode.py')
 import scientific_grid as grid
 from scientific_source import Variable
 

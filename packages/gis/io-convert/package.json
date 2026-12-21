@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-gis-agent-plugin-creation": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
@@ -37,11 +38,7 @@
     "lib/backend.py",
     "lib/runtime.py",
     "lib/format-decode.py",
-    "lib/scientific-decode.py",
-    "lib/scientific_source.py",
-    "lib/scientific_grid.py",
-    "lib/scientific_cog.py",
-    "lib/scientific_geoparquet.py",
+    "lib/codecs/scientific/*.py",
     "lib/raster_mask_runtime.py",
     "lib/types/**/*.d.ts",
     "README.md",

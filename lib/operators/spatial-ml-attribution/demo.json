@@ -1,0 +1,19 @@
+{
+  "samples": [
+    {
+      "input_file": "kriging.json",
+      "input_alias": "observations.json",
+      "params": {
+        "mode": "kriging",
+        "variogram": "exponential"
+      }
+    },
+    {
+      "input_file": "attribution.json",
+      "input_alias": "observations.json",
+      "params": {
+        "mode": "attribution"
+      }
+    }
+  ]
+}

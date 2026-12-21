@@ -5,10 +5,19 @@ import { SandboxError, usesOci, withSandbox, type SandboxSpec } from '@deepseek-
 import { z } from 'zod'
 import { containsPrivateKey, portablePath } from './codec-snapshot.ts'
 import { FormatDecodeError } from './format-decode-error.ts'
-import type { ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+import { nativeScientificFormats, type ResolvedFormatDecodeRequest } from './format-decode-request.ts'
+
+/** Official codec identity and entry point for NetCDF, HDF5, Zarr directories, COG and GeoParquet. */
+export const officialScientificCodec = Object.freeze({
+  id: 'scientific',
+  formats: Object.freeze(nativeScientificFormats),
+  decode: decodeScientific,
+})
 
 const mib = 2 ** 20
-const worker = join(import.meta.dirname, 'scientific-decode.py')
+const fromSource = basename(import.meta.dirname) === 'src'
+const codecDirectory = join(import.meta.dirname, fromSource ? '../../../../lib' : '.', 'codecs', officialScientificCodec.id)
+const worker = join(codecDirectory, 'scientific-decode.py')
 const manifest = 'result.json'
 const boundedAxes = z.array(z.string()).max(8)
 const coordinate = z.strictObject({ index: z.int().nonnegative(), value: z.union([z.string(), z.number(), z.null()]) })
@@ -140,12 +149,12 @@ export async function decodeScientific(request: ResolvedFormatDecodeRequest & { 
     : format === 'geoparquet' ? vectorProducts[selectors.output_format ?? 'geoparquet'] : 'decoded'
   const target = output_path ?? output_dir
   const files = output_dir === undefined ? [product] : [product, manifest]
-  const resources = [join(import.meta.dirname, 'scientific_source.py'), join(import.meta.dirname, 'scientific_grid.py'),
+  const resources = [join(codecDirectory, 'scientific_source.py'), join(codecDirectory, 'scientific_grid.py'),
     // The bundle carries the same mask implementation as the raster-runtime source tree.
-    basename(import.meta.dirname) === 'src'
+    fromSource
       ? join(import.meta.dirname, '../../raster-runtime/runtime.py') : join(import.meta.dirname, 'raster_mask_runtime.py')]
   if (format === 'cog' || format === 'geoparquet') {
-    resources.push(join(import.meta.dirname, format === 'cog' ? 'scientific_cog.py' : 'scientific_geoparquet.py'))
+    resources.push(join(codecDirectory, format === 'cog' ? 'scientific_cog.py' : 'scientific_geoparquet.py'))
   }
   const started = performance.now()
   const result = await withSandbox({

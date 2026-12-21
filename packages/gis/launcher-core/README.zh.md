@@ -22,22 +22,22 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
-在本包目录使用 Node 24.9+，将 `root` 设为本机专用目录的绝对路径。Windows 可使用 `D:\GIS\Launcher` 等私有 NTFS 目录。实例 ID 由小写 ASCII 字母、数字、下划线和短横线组成，以字母或数字开头，避开设备名。 工作区构建完成后，将命令中的 `node src/cli.ts` 换成 `node lib/cli.js`，并保留同目录的 `lib/bridge.js`。
+使用 Node 24.9+ 和 Python 3.13+。将 `GIS_LAUNCHER_TRUSTED_DIR` 指向独立安装的只读启动器，将 `root` 设为私有数据目录的绝对路径。实例 ID 使用小写 ASCII 字母、数字、下划线和短横线，以字母或数字开头，避开设备名。
 
 ```sh
-node src/cli.ts "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
-node src/cli.ts "$root" select '{"id":"map"}'
-node src/cli.ts "$root" list
+node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
+node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" select '{"id":"map"}'
+node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" list
 ```
 
 向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查 GDAL Python 绑定。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。启动前置条件由 `checks` 和 `ready` 表示。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
 
-通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。 首次调用 `list` 还会从配置仓库的编译器加载可选包 `packOptions`。省略 `checkout` 时，使用启动器所在的仓库。已有实例可以保留兼容选项 `gis-pack-cartography`，验证时会解析为 `gis-pack-cartography-pro`。
+通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。配置发行目录后，`list` 从已验签版本加载可选包 `packOptions`。
 
 <a id="host-policy"></a>
 ## 宿主策略
 
-启动前在根目录放置 `policy.json`。指定三个绝对路径，`checkout` 指向配备打包工具和 Python 3.13+ 的可信已构建 GIS 仓库，`directory` 指向均衡包目录，`publicKey` 指向独立固定的 Ed25519 PEM 公钥。[校验器](../../../scripts/gis-pack/business.py)核对 v3/v5 清单、内层包和载荷摘要。[编译器](../bundle-manifest/compile.mjs)从可信仓库加载已安装模块。每次选择开发包须传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`。旗舰包排除开发包。
+按[发行步骤](../../../scripts/gis-pack/README.zh.md)完成 `release-build`、`stage`、`sign`、`verify` 和 `install`。在 `root/policy.json` 中将 `directory`（即 `policy.directory`）设为 `install` 返回的绝对版本路径。启动器在列出、验证和启动实例前复核固定发行公钥、清单签名、运行文件和包摘要。开发包须单独安装，每次使用都要传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`，且不能与旗舰包组合。
 
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 
@@ -48,7 +48,7 @@ libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepsee
 <a id="dev-note"></a>
 ## 开发备注
 
-在本包目录运行 `node --test --test-concurrency=1 tests/*.test.mjs`。运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_CHECKOUT` 指向已构建的仓库，将 `GIS_TEST_PACKS` 指向签名的均衡包测试目录。在 Windows 交互式桌面运行 `node --test tests/windows-credential.mjs`，核验临时普通凭据的读取和删除。
+运行[离线集成测试](tests/w2.integration.mjs)时，将 `GIS_TEST_PACKS` 指向新构建的 `balanced` 目录。测试在私有目录内生成测试启动器、签名并安装。
 
 <a id="model-experience"></a>
 ## 模型体验

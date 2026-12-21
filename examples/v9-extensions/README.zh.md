@@ -1,33 +1,37 @@
-# V9 GIS 热插拔扩展
+# GIS 科研扩展
 
 [English](README.md) | 中文
 
-五个示例涵盖观测分析、守恒重采样、空间建模和传感器 QA 解码。
+根目录 `lib/` 库可用于观测分析、网格重采样、空间建模和传感器 QA 解码。五个科研候选扩展提供未签名的描述文件、Python 载荷和合成输入，可离线运行。
 
-每个示例提供未签名的描述文件、Python 载荷和合成输入，均离线使用 `gis.extension.invoke.v1`。
+已签名的 PyQGIS 算法和图形模型见 [QGIS Processing 示例](qgis-custom-processing/README.zh.md)。
 
-已签名的 PyQGIS 算法和图形模型见 [QGIS Processing 示例](qgis-custom-processing/README.zh.md)。它们通过 Processing 工具在离线 CPU 镜像内运行。
+## 运行科研样例
 
-## 运行示例
-
-从仓库根目录执行。需要已安装的 Node 依赖和本地 `gis-oci-sci:v9` 镜像。
+需要已安装依赖的仓库和本地 `gis-oci-sci:v9` 镜像。工作台验收测试直接读取模板并提供测试审批。
 
 ```sh
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD/examples/v9-extensions:/examples/v9-extensions:rw" \
-  -v "$PWD/packages/gis/io-convert/src:/io-convert:ro" \
-  -e PYTHONPATH=/io-convert -w /examples/v9-extensions gis-oci-sci:v9 \
-  python3 -B -m unittest discover -s tests -p test_numerics.py
-node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/lifecycle.test.mjs
+node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/v9-phase1-extensions.test.mjs
 ```
 
-1. 用 `loadExample(id)` 加载未签名候选扩展，将参数和命名样本字节传给 `trialExample`。
-2. 审阅 AST 审计、离线试跑和产物回读，将原始试跑回执与已认证的审核决定传给 `confirmExample`。
-3. 为工作台配置签名存储与公钥。验收使用测试审核决定。
-4. 按能力发现算子，向 `gis_extension_run_operator` 传入标签、`snapshot_id` 和 `expected_manifest_sha256`。
-5. 将输入别名映射到工作区相对路径，以新的工作区相对 `output_dir` 发布产物。
+### 从宿主操作启用
 
-[生命周期辅助模块](lifecycle.mjs)在确认前将回执保留在进程内，并核验签名快照。
+将以下流程接入宿主的**启用**操作。使用可信仓库和所选的 `demo.json` 样例，并将快照库、公钥 PEM 和私钥目录置于可写工作区之外。
+
+1. 读取候选扩展的 `descriptor.json`，从 `demo.json` 选取样例。调用 `runExtensionTrial({ source, descriptor, params, inputs })`，用同级 `payload/` 作为 `source`，按 `input_alias` 传入 `input_file` 的字节。
+2. 将通过的试跑审计与产物回读提交给已认证的审核人。在进程内保留原始回执，将它和批准决定传给 `confirmAndMountExtension({ storeRoot, keyDirectory, source, descriptor, trial, approval })`。接口为审核过的快照签名并启用。
+3. 将返回的公钥 PEM 保存到宿主控制的 `publicKeyPath`。在工作台配置 `extensions.storeRoot`、`extensions.trustDomain: local-authoring`、`extensions.publicKeyPath` 和 `extensions.revocationPublicKeyPath`。默认本地快照库的两项 PEM 路径均指向同一文件。同级撤销日志、检查点和防回滚下限由宿主保管。
+4. 用 `ExtensionSnapshotStore.resolveActive` 解析当前启用的快照。将其 ID 和签名清单 SHA-256 填入 `snapshot_id` 和 `expected_manifest_sha256`。调用 `gis_extension_run_operator` 时按别名提供工作区相对输入路径和扩展 ID。调用 `gis_format_decode` 时使用模板的 `decode` 字段和 `codec_extension_id`。选择新的工作区相对 `output_dir`。
+
+## 科研模板
+
+每份模板提供样例参数和输入别名。输入格式见下方算子和编解码器说明。
+
+- [`long-term-time-series`](../../lib/operators/long-term-time-series/demo.json)
+- [`spatiotemporal-validation`](../../lib/operators/spatiotemporal-validation/demo.json)
+- [`conservative-grid-resampling`](../../lib/operators/conservative-grid-resampling/demo.json)
+- [`spatial-ml-attribution`](../../lib/operators/spatial-ml-attribution/demo.json)
+- [`cf-qa-scientific-codec`](../../lib/codecs/cf-qa-scientific-codec/demo.json)
 
 ## 长时序分析
 
@@ -57,7 +61,7 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 `conservative-grid-resampling` 提供 `raster.grid` 和 `resampling.conservative`。
 
-- 输入 [grid.json](conservative-grid-resampling/grid.json) 包含 `epsg`、`bounds`、从北向南逐行排列的 `values` 和 `nodata`。
+- 输入 [grid.json](../../lib/operators/conservative-grid-resampling/grid.json) 包含 `epsg`、`bounds`、从北向南逐行排列的 `values` 和 `nodata`。
 - GeoTIFF 使用 `source.tif`，须为北向上的单波段 PixelIsArea 栅格，位深不超过 32，内嵌 EPSG，可设 NoData。
 - 指定 `target_epsg`、西南东北顺序的 `target_bounds`，并在 `target_shape`、`target_resolution` 中选择一项。
 - 形状为 [行数, 列数]。分辨率为 [dx, dy]，须整除边界跨度。每个网格最多 10,000 格。
@@ -71,10 +75,10 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 `spatial-ml-attribution` 提供 `stat.interpolation`、`geoai.tabular_ml` 和 `geoai.attribution`。
 
-- 将 [kriging.json](spatial-ml-attribution/kriging.json) 映射到 `observations.json`，设置 `mode: "kriging"`。
+- 将 [kriging.json](../../lib/operators/spatial-ml-attribution/kriging.json) 映射到 `observations.json`，设置 `mode: "kriging"`。
 - `coordinates` 与 `targets` 使用单位一致的平面坐标。样本坐标须唯一并与 `values` 对齐。
 - `variogram` 默认为 `spherical`，也可用 `exponential`。零块金拟合返回经验分箱、预测值和方差。
-- 将 [attribution.json](spatial-ml-attribution/attribution.json) 映射到 `observations.json`，设置 `mode: "attribution"`。
+- 将 [attribution.json](../../lib/operators/spatial-ml-attribution/attribution.json) 映射到 `observations.json`，设置 `mode: "attribution"`。
 - 提供平面 `coordinates`、对齐的 `values` 和命名的 `covariates` 列。坐标作为特征 `x` 和 `y`。
 - 固定种子的直方图梯度提升报告拟合及空间分块交叉验证的 R2 和 RMSE。
 - 排序后的 `feature_importances` 含 `feature`、以 RMSE 为单位的留出折平均置换重要性 `importance` 和标准差 `std`。
@@ -84,7 +88,7 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 `cf-qa-scientific-codec` 注册 `netcdf` 与 `hdf5`，由 `gis_format_decode` 调用。
 
-- 将 [sensor.nc](cf-qa-scientific-codec/sensor.nc) 或 [sensor.h5](cf-qa-scientific-codec/sensor.h5) 以 `source` 别名提交试跑。
+- 将 [sensor.nc](../../lib/codecs/cf-qa-scientific-codec/sensor.nc) 或 [sensor.h5](../../lib/codecs/cf-qa-scientific-codec/sensor.h5) 以 `source` 别名提交试跑。
 - 创建试跑时，将 `format`、`variable`、从零开始的 `time_slice` 和 `crs` 放入 `params.trial_selection`。
 - 工作台调用使用显式 `codec_extension_id`、快照标识及下方的顶层解码选择器。
 - 数据和 QA 采用对齐的 [时间, y, x] 数组及规则坐标轴。NetCDF 使用维度坐标变量及 CF CRS 元数据。
@@ -109,8 +113,6 @@ node --import tsx/esm --test --test-concurrency=1 examples/v9-extensions/tests/l
 
 从已批准版本取得 `snapshot_id` 和 `expected_manifest_sha256`，用于锁定调用的版本。
 
-## 添加示例
+## 添加科研样例
 
-新增同级目录并提供描述文件、独立载荷和样本输入。测试和样本放在签名载荷之外。
-
-复用生命周期辅助模块，并在[工作台测试](tests/lifecycle.test.mjs)中添加数值用例。
+将样例输入与 `demo.json` 放在描述文件旁。只将需要签名的工作进程文件放在 `payload/` 下。

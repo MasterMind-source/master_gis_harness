@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import {
   ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
 } from '../src/lifecycle.ts'
+import { extensionRevocationPath, RevocationStore } from '../src/index.ts'
 import { canonical } from '../src/integrity.ts'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -65,7 +66,7 @@ test('content-addressed publication is immutable, idempotent, and independent of
   const third = await publish({ version: '2', kind: 'codec', image_profile: 'sci' })
   assert.notEqual(snapshotId(third), snapshotId(first))
   assert.equal((await lstat(first.snapshotDirectory)).ino, inode)
-  assert.deepEqual(await store.verifySnapshot(snapshotId(first)), first)
+  await assert.rejects(store.verifySnapshot(snapshotId(first)), { code: 'ACTIVE_NOT_FOUND' })
   assert.deepEqual((await readdir(join(root, 'snapshots'))).sort(), [snapshotId(first), snapshotId(third)].sort())
   assert.deepEqual((await store.readActive()).extensions, {})
   await writeFile(join(source, 'gis/worker.py'), 'def run(): return 2\n')
@@ -253,4 +254,136 @@ test('private keys stay in their dedicated directory and payload secret files ar
   const snapshot = await publish()
   assert.deepEqual((await readdir(snapshot.snapshotDirectory)).sort(), ['manifest.json', 'payload', 'signature.json'])
   assert(!JSON.stringify(snapshot).includes('PRIVATE KEY'))
+})
+
+test('only active snapshots execute, resume checks the approved manifest, and audit exposes no paths', async t => {
+  const { root, keys, trust, publish, store } = await fixture(t)
+  const first = await publish()
+  const id = snapshotId(first)
+  const next = snapshotId(await publish({ version: '2' }))
+  const expectedManifestSha256 = sha(canonical(first.manifest))
+  const resume = { mode: 'approval-resume', expectedManifestSha256 }
+  const audit = { mode: 'historical-audit' }
+  const decision = async (reader, active, revoked) => {
+    if (active && !revoked) assert.deepEqual(await reader.verifySnapshot(id), first)
+    else await assert.rejects(reader.verifySnapshot(id), { code: revoked ? 'REVOKED' : 'ACTIVE_NOT_FOUND' })
+    if (revoked) await assert.rejects(reader.inspectSnapshot(id, resume), { code: 'REVOKED' })
+    else {
+      const approved = await reader.inspectSnapshot(id, resume)
+      assert.equal(approved.executable, false)
+      assert.equal(approved.manifestSha256, expectedManifestSha256)
+      assert(!('snapshotDirectory' in approved))
+      for (const digest of [undefined, id, first.manifest.payload_sha256])
+        await assert.rejects(reader.inspectSnapshot(id, { ...resume, expectedManifestSha256: digest }), { code: 'APPROVAL_REQUIRED' })
+    }
+    const evidence = await reader.inspectSnapshot(id, audit)
+    assert.equal(evidence.revoked, revoked)
+    assert.equal(evidence.executable, false)
+    assert.equal(evidence.trustDomain, 'local-authoring')
+    assert(Object.isFrozen(evidence) && Object.isFrozen(evidence.checkpoint))
+    for (const field of ['payloadDirectory', 'snapshotDirectory', 'manifest', 'files']) assert(!(field in evidence))
+    await assert.rejects(reader.inspectSnapshot(id, { mode: 'execution', activeSnapshotId: id }), { code: 'APPROVAL_REQUIRED' })
+  }
+  await decision(store, false, false)
+  await store.activate('layer-qc', id)
+  await decision(store, true, false)
+  await store.setEnabled('layer-qc', false)
+  await decision(store, false, false)
+  await store.setEnabled('layer-qc', true)
+  const log = RevocationStore.open(extensionRevocationPath(root), createPublicKey(trust.pem))
+  const key = createPrivateKey(await readFile(join(keys, 'ed25519-private.pem')))
+  log.revoke({ by: 'snapshotId', value: id, trustDomain: 'local-authoring' }, key)
+  await assert.rejects(store.verifySnapshot(id), { code: 'REVOCATION_INVALID' })
+  const other = root + '.other'
+  const authority = createPublicKey(trust.pem)
+  const replacement = new RevocationStore(other, authority, RevocationStore.initialize(other, authority))
+  assert.throws(() => new ExtensionSnapshotStore(root, trust.pem,
+    { trustDomain: 'local-authoring', revocations: replacement }), { code: 'REVOCATION_INVALID' })
+  const reader = new ExtensionSnapshotStore(root, trust.pem, { trustDomain: 'local-authoring', revocations: log })
+  await decision(reader, true, true)
+  await assert.rejects(reader.resolveActive('layer-qc'), { code: 'REVOKED' })
+  await reader.setEnabled('layer-qc', false)
+  await decision(reader, false, true)
+  await assert.rejects(reader.setEnabled('layer-qc', true), { code: 'REVOKED' })
+  await assert.rejects(reader.activate('layer-qc', id), { code: 'REVOKED' })
+  await reader.activate('layer-qc', next)
+  await assert.rejects(reader.rollback('layer-qc'), { code: 'REVOKED' })
+  assert.equal(snapshotId(await reader.resolveActive('layer-qc')), next)
+  log.revoke({ by: 'trustDomain', value: 'local-authoring' }, key)
+  await assert.rejects(new ExtensionSnapshotStore(root, trust.pem).verifySnapshot(next), { code: 'REVOKED' })
+  await rm(extensionRevocationPath(root))
+  await assert.rejects(new ExtensionSnapshotStore(root, trust.pem).verifySnapshot(id), { code: 'REVOCATION_IO' })
+})
+
+test('domain is signed and hashed and a local key cannot re-sign as a publisher or test key', async t => {
+  const { publish, root, keys, trust } = await fixture(t)
+  const snapshot = await publish()
+  assert.equal(trust.trustDomain, 'local-authoring')
+  const { snapshot_id, ...descriptor } = snapshot.manifest.descriptor
+  const { payload_sha256 } = snapshot.manifest
+  assert.equal(snapshot_id, sha(canonical({ descriptor, payload_sha256 })))
+  const privateKey = createPrivateKey(await readFile(join(keys, 'ed25519-private.pem')))
+  const path = snapshot.snapshotDirectory
+  const manifestPath = join(path, 'manifest.json')
+  const signaturePath = join(path, 'signature.json')
+  await chmod(manifestPath, 0o600)
+  await chmod(signaturePath, 0o600)
+  for (const domain of ['release', 'dev-test', undefined, 'unknown']) {
+    const replacement = { ...descriptor, trustDomain: domain }
+    const changedId = sha(canonical({ descriptor: replacement, payload_sha256 }))
+    assert.notEqual(changedId, snapshot_id)
+    const bytes = Buffer.from(canonical({ ...snapshot.manifest, descriptor: { ...replacement, snapshot_id: changedId } }))
+    await writeFile(manifestPath, bytes)
+    await writeFile(signaturePath, canonical({
+      algorithm: 'Ed25519', key_fingerprint: trust.fingerprint, manifest_sha256: sha(bytes),
+      signature: sign(null, bytes, privateKey).toString('hex'),
+    }))
+    await assert.rejects(verifyExtensionSnapshot(path, trust.pem),
+      { code: ['release', 'dev-test'].includes(domain) ? 'SIGNATURE_INVALID' : 'INVALID_MANIFEST' })
+    if (domain) {
+      await assert.rejects(verifyExtensionSnapshot(path, trust.pem, domain), { code: 'KEY_INVALID' })
+      assert.throws(() => new ExtensionSnapshotStore(root, trust.pem, { trustDomain: domain }), { code: 'KEY_INVALID' })
+    }
+  }
+})
+
+test('Python verifies the exact v2 log, checkpoint, scoped ban and signed snapshot domain', async t => {
+  const { root, keys, trust, publish } = await fixture(t)
+  const snapshot = await publish()
+  const path = extensionRevocationPath(root)
+  const log = RevocationStore.open(path, createPublicKey(trust.pem))
+  const key = createPrivateKey(await readFile(join(keys, 'ed25519-private.pem')))
+  log.revoke({ by: 'trustDomain', value: 'dev-test' }, key)
+  log.revoke({ by: 'snapshotId', value: snapshotId(snapshot), trustDomain: 'local-authoring' }, key)
+  execFileSync('/usr/bin/python3', ['-B', '-c', `
+import hashlib, json, sys
+from pathlib import Path
+from cryptography.hazmat.primitives import serialization as ser
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+key = ser.load_pem_public_key(sys.stdin.buffer.read())
+pin = json.loads(Path(sys.argv[1]+'.checkpoint').read_bytes())
+raw = Path(sys.argv[1]).read_bytes()
+floor = Path(sys.argv[1]+'.floor').read_bytes()
+assert len(floor) == 65*(pin['sequence']+1) and floor[-65:-1].decode() == sha(canonical(pin))
+header, *rows = raw.splitlines(keepends=True)
+assert pin['schema'] == 'gis.plugin.checkpoint.v2' and sha(raw) == pin['logSha256']
+assert pin['authority'] == sha(key.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo))
+assert pin['sequence'] == len(rows) == 2
+assert json.loads(header) == dict(schema='gis.plugin.revocations.v2', authority=pin['authority'], logId=pin['logId'])
+previous = sha(header)
+for index, row in enumerate(rows, 1):
+    record = json.loads(row)
+    signature = bytes.fromhex(record.pop('signature'))
+    assert record['schema'] == 'gis.plugin.revocation.v2' and record['previous'] == previous and record['sequence'] == index
+    key.verify(signature, canonical(record))
+    previous = sha(row)
+root = Path(sys.argv[2])
+manifest = (root/'manifest.json').read_bytes()
+key.verify(bytes.fromhex(json.loads((root/'signature.json').read_bytes())['signature']), manifest)
+descriptor = json.loads(manifest)['descriptor']
+assert record['target'] == dict(by='snapshotId', value=descriptor['snapshot_id'], trustDomain=descriptor['trustDomain'])
+`, path, snapshot.snapshotDirectory], { input: trust.pem })
 })

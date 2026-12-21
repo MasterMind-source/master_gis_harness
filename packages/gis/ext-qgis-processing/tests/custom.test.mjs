@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload,
+  ExtensionSnapshotStore, RevocationStore, extensionRevocationPath, initializeExtensionSigningKey, inspectExtensionPayload,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
 import { apply } from '../src/index.ts'
 
-const examples = join(import.meta.dirname, '../../../../examples/v9-extensions/qgis-custom-processing')
+const library = join(import.meta.dirname, '../../../../lib/qgis')
 const sha = data => createHash('sha256').update(data).digest('hex')
 const python = '/usr/bin/python3'
 const executable = '/usr/bin/qgis_process'
@@ -20,10 +20,16 @@ async function fixture(t) {
   const keys = join(root, 'keys')
   const extensionStoreRoot = join(root, 'store')
   const extensionPublicKeyPath = join(root, 'public.pem')
+  const extensionRevocationPublicKeyPath = join(root, 'revocation.pem')
   const workspaceRoot = join(root, 'workspace')
-  const { pem } = await initializeExtensionSigningKey(keys, extensionStoreRoot)
+  const { pem, trustDomain } = await initializeExtensionSigningKey(keys, extensionStoreRoot)
   await writeFile(extensionPublicKeyPath, pem)
-  const store = new ExtensionSnapshotStore(extensionStoreRoot, pem)
+  const authority = generateKeyPairSync('ed25519')
+  await writeFile(extensionRevocationPublicKeyPath, authority.publicKey.export({ type: 'spki', format: 'pem' }))
+  const revocationPath = extensionRevocationPath(extensionStoreRoot)
+  RevocationStore.initialize(revocationPath, authority.publicKey)
+  const revocations = RevocationStore.open(revocationPath, authority.publicKey)
+  const store = new ExtensionSnapshotStore(extensionStoreRoot, pem, { trustDomain, revocations })
   await mkdir(workspaceRoot)
   const old = { GIS_SANDBOX_MODE: process.env.GIS_SANDBOX_MODE, GIS_RESOURCE_BROKER_DB: process.env.GIS_RESOURCE_BROKER_DB }
   process.env.GIS_RESOURCE_BROKER_DB = join(root, 'broker.sqlite')
@@ -47,21 +53,23 @@ async function fixture(t) {
     sandboxPolicy: { resolve: () => ({ workspaceRoot, mode: 'workspace-write' }) },
     get: () => undefined,
   }, { workspaceRoot, python, executable, executableSha256: sha(await readFile(executable)), backendVersion: '3.44.12-Solothurn',
-    extensionStoreRoot, extensionPublicKeyPath })
+    extensionStoreRoot, extensionPublicKeyPath, extensionTrustDomain: trustDomain, extensionRevocationPublicKeyPath })
   const session = { id: 'processing', header: { cwd: workspaceRoot } }
   const invoke = args => tool.execute(args, { agent: { id: session.id, session }, callId: 'processing', signal: t.signal })
 
   async function publish(kind, mutate = text => text) {
     const source = join(root, 'source-' + snapshots.length)
-    const descriptor = JSON.parse(await readFile(join(examples, kind, 'descriptor.json'), 'utf8'))
+    const example = join(library, 'parcel-' + kind)
+    const descriptor = JSON.parse(await readFile(join(example, 'descriptor.json'), 'utf8'))
     const { extension_id, contract } = descriptor
-    await cp(join(examples, kind, 'payload'), source, { recursive: true })
+    await cp(join(example, 'payload'), source, { recursive: true })
     const path = join(source, contract.artifact)
     const text = mutate(await readFile(path, 'utf8'))
     await writeFile(path, text)
     const { payload_sha256 } = await inspectExtensionPayload(source)
     const approval = { approved_by: 'fixture', approved_at: descriptor.created_at, review_digest: sha(text), payload_sha256 }
     const snapshot = await store.publishSnapshot({ ...descriptor, approval }, source, keys)
+    assert.equal(snapshot.manifest.descriptor.trustDomain, trustDomain)
     snapshots.push(snapshot)
     const { snapshot_id } = snapshot.manifest.descriptor
     await store.activate(extension_id, snapshot_id)
@@ -69,7 +77,8 @@ async function fixture(t) {
       output: kind + '.gpkg', ...(kind === 'script' ? { parameters: { DISTANCE: 10 } } : {}) }
     return { ...snapshot, args, path: join(snapshot.payloadDirectory, contract.artifact), digest: sha(text) }
   }
-  return { workspaceRoot, store, publish, invoke }
+  const revoke = snapshotId => revocations.revoke({ by: 'snapshotId', value: snapshotId, trustDomain }, authority.privateKey)
+  return { workspaceRoot, store, publish, invoke, revoke }
 }
 
 for (const kind of ['script', 'model']) {
@@ -143,8 +152,25 @@ test('inactive, unsigned, swapped, changed and linked snapshots fail before sand
   await denied('EXTENSION_SNAPSHOT_INVALID')
   await chmod(payloadDirectory, 0o700)
   await unlink(path)
-  await symlink(join(examples, 'script/payload/zones.py'), path)
+  await symlink(join(library, 'parcel-script/payload/zones.py'), path)
   await denied('EXTENSION_SNAPSHOT_INVALID')
+  assert.deepEqual(await readdir(workspaceRoot), [])
+})
+
+test('a live revocation blocks a signed snapshot while its selection is still active', async t => {
+  const { workspaceRoot, store, publish, revoke, invoke } = await fixture(t)
+  const { args, snapshotDirectory } = await publish('script')
+  assert.equal(revoke(args.snapshot_id).checkpoint.sequence, 1)
+  const selected = (await store.readActive()).extensions[args.extension_id]
+  assert.equal(selected.snapshot_id, args.snapshot_id)
+  assert.equal(selected.enabled, true)
+  const evidence = await store.inspectSnapshot(args.snapshot_id, { mode: 'historical-audit' })
+  assert.equal(evidence.revoked, true)
+  assert.equal(evidence.executable, false)
+  const expectedManifestSha256 = sha(await readFile(join(snapshotDirectory, 'manifest.json')))
+  await assert.rejects(store.inspectSnapshot(args.snapshot_id, { mode: 'approval-resume', expectedManifestSha256 }),
+    { code: 'REVOKED' })
+  await assert.rejects(invoke(args), { code: 'EXTENSION_REVOKED' })
   assert.deepEqual(await readdir(workspaceRoot), [])
 })
 

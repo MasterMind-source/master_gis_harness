@@ -1,0 +1,19 @@
+{
+  "samples": [
+    {
+      "input_file": "observations.json",
+      "input_alias": "observations.json",
+      "params": {
+        "time_tolerance_seconds": 60,
+        "radius_m": 1500,
+        "weighting": "weights",
+        "weights": {
+          "a": 1,
+          "b": 3,
+          "outside": 20
+        },
+        "artifact": "json"
+      }
+    }
+  ]
+}

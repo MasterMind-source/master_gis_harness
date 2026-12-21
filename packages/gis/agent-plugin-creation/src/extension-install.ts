@@ -47,7 +47,11 @@ export interface InstalledExtension {
   readonly publicKey: ExtensionPublicKey
 }
 
-type PublishedExtension = Omit<InstalledExtension, 'selection'> & { store: ExtensionSnapshotStore }
+type SourceReview = { identity: ExtensionBundleIdentity; recheck: () => void }
+type PublishedExtension = Omit<InstalledExtension, 'selection'> & {
+  store: ExtensionSnapshotStore
+  review: SourceReview | undefined
+}
 
 /** Publish and select the precise candidate reviewed by a human after a passing offline trial.
  * @param request - Host decision, original trial receipt, candidate and local install paths.
@@ -59,12 +63,12 @@ export async function confirmAndMountExtension(request: ConfirmExtensionRequest)
 }
 
 /** @param request - Host-authorized release of a candidate.
- * @param bundleIdentity - Verified immediate bundle identity for an external import.
+ * @param review - Original signed identity and live source verification for an import.
  * @returns The local signed snapshot and the store that published it.
  */
 export async function publishReviewedExtension(
   request: Omit<ConfirmExtensionRequest, 'trial'> & { readonly trial?: TrialReceipt },
-  bundleIdentity?: ExtensionBundleIdentity,
+  review?: SourceReview,
 ): Promise<PublishedExtension> {
   const { trial } = request
   const approval = confirmationSchema.safeParse(request.approval)
@@ -85,22 +89,22 @@ export async function publishReviewedExtension(
       review_digest: trial.trial_digest,
       payload_sha256,
       ...(approval.data.approvalNote ? { approval_note: approval.data.approvalNote } : {}),
-      ...(bundleIdentity === undefined ? {} : { external_bundle: bundleIdentity }),
+      ...(review === undefined ? {} : { external_bundle: review.identity }),
     },
   })
   const publicKey = await initializeExtensionSigningKey(keyDirectory, storeRoot)
   const store = new ExtensionSnapshotStore(storeRoot, publicKey.pem)
-  const snapshot = await store.publishSnapshot(input, source, keyDirectory)
-  return { store, snapshot, publicKey }
+  const snapshot = await store.publishSnapshot(input, source, keyDirectory, review?.recheck)
+  return { store, snapshot, publicKey, review }
 }
 
 /** @param published - Local snapshot signed after a passing trial and human approval.
  * @param enabled - Whether the snapshot should resolve immediately.
  * @returns The published snapshot and its committed selection.
  */
-export async function mountPublishedExtension({ store, snapshot, publicKey }: PublishedExtension,
+export async function mountPublishedExtension({ store, snapshot, publicKey, review }: PublishedExtension,
   enabled?: boolean): Promise<InstalledExtension> {
   const { extension_id, snapshot_id } = snapshot.manifest.descriptor
-  const selection = await store.activate(extension_id, snapshot_id, enabled)
+  const selection = await store.activate(extension_id, snapshot_id, enabled, review?.recheck)
   return { snapshot, selection, publicKey }
 }

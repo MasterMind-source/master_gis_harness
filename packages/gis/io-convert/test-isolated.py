@@ -107,6 +107,8 @@ def main():
     shared_runtime = Path('packages/gis/raster-runtime/runtime.py')
     (host / shared_runtime).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(root / shared_runtime, host / shared_runtime)
+    codec = Path('lib/codecs/scientific')
+    shutil.copytree(root / codec, host / codec, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__'))
     entries = {}
     for name, (path, data) in selected.items():
         relative = str(path.parent.relative_to(root))
@@ -152,9 +154,12 @@ def production_pack(root, host, output, tooling, run):
     assert manifest['exports']['.']['types'] == './' + manifest['types']
     assert entry.is_file(), 'Production config did not emit the declared entry'
     assert (package / manifest['types']).is_file(), 'Production bundle removed declarations'
-    modules = {name: root / relative / 'src' / name for name in [
-        'backend.py', 'runtime.py', 'format-decode.py', 'scientific-decode.py', 'scientific_source.py', 'scientific_grid.py',
-    ]}
+    modules = {name: root / relative / 'src' / name for name in ['backend.py', 'runtime.py', 'format-decode.py']}
+    codec = Path('codecs/scientific')
+    for name in ('scientific-decode.py', 'scientific_source.py', 'scientific_grid.py',
+                 'scientific_cog.py', 'scientific_geoparquet.py'):
+        path = (codec / name).as_posix()
+        modules[path] = root / 'lib' / path
     modules['raster_mask_runtime.py'] = root / 'packages/gis/raster-runtime/runtime.py'
     for module, source in modules.items():
         assert (package / 'lib' / module).read_bytes() == source.read_bytes()

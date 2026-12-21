@@ -10,9 +10,9 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Catalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import Manifest from '@deepseek-ai/dsh-gis-bundle-manifest'
 import {compileProfiles} from '../../packages/gis/bundle-manifest/compile.mjs'
-import {launcher} from '../../packages/gis/launcher-core/lib/index.js'
 import catalogDirectory from '../../packages/gis/plugin-catalog/src/catalog.generated.ts'
 import {nativeHost} from '../gis-data-contracts/native-host.mjs'
+import {prepareTestRelease} from './live-host.mjs'
 import {clean} from './verify.mjs'
 
 export const sha = data => createHash('sha256').update(data).digest('hex')
@@ -61,15 +61,17 @@ export async function repeatFacts(send,facts,messages=[]) {
 
 async function switchPacks(root,directory) {
   mkdirSync(root,{mode:0o700})
-  save(join(root,'policy.json'),{directory,publicKey:join(directory,'sha256.json.test.pub'),checkout:process.cwd(),
-    concurrency:1,rates:{'deepseek-flash':{context:1048576,input:1,output:2}}})
-  const app = await launcher(root,true)
+  const release = await prepareTestRelease(resolve(import.meta.dirname,'../..'), directory)
+  let app
   const id = 'switch'
   const after = []
   const stages = []
-  const inherited = new Set(['gis-data-preview', ...compileProfiles()['gis-core'].patch
-    .flatMap(row=>row.insert ?? []).map(row=>row.id)])
   try {
+    save(join(root,'policy.json'),{directory:release.directory,
+      concurrency:1,rates:{'deepseek-flash':{context:1048576,input:1,output:2}}})
+    app = await release.testLauncher(root,true)
+    const inherited = new Set(['gis-data-preview', ...compileProfiles()['gis-core'].patch
+      .flatMap(row=>row.insert ?? []).map(row=>row.id)])
     const ctx = await nativeHost({after:fn=>after.push(fn)},root)
     ctx.baseUrl = pathToFileURL(process.cwd()+'/').href
     await ctx.plugin(Loader)
@@ -135,8 +137,12 @@ async function switchPacks(root,directory) {
     assert.ok(stages[3].selected.plugins.includes('gis-ext-qgis-processing'))
     assert.equal(stages[1].selected.plugins.includes('gis-ext-qgis-processing'), false)
   } finally {
-    for (const fn of after.reverse()) await fn()
-    await app.close()
+    try {
+      for (const fn of after.reverse()) await fn()
+    } finally {
+      await app?.close()
+      release.cleanup()
+    }
   }
   const facts = {catalog:catalogDirectory.entries.length,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
   await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)))

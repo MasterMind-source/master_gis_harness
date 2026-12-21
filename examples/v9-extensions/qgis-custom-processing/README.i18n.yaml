@@ -3,11 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/v9-extensions/qgis-custom-processing/README.md
 /custom-qgis-processing-algorithms:
-  en: 49ba8c89899e3f40
-  zh: eef77681e0ceb384
-/custom-qgis-processing-algorithms/run-the-examples:
-  en: 8099f38d9fd99e02
-  zh: 5117b652ce8a4bef
+  en: 94377cc8e1450472
+  zh: c77909001cf78050
 /custom-qgis-processing-algorithms/use-an-approved-snapshot:
-  en: d332e213147bd363
-  zh: 74d4148c217b4a7e
+  en: 90890aa06535f224
+  zh: fb04d1b472a2b6a9

@@ -1,0 +1,72 @@
+{
+  "samples": [
+    {
+      "input_file": "sensor.nc",
+      "input_alias": "source",
+      "params": {
+        "qa_variable": "quality",
+        "bit_offset": 2,
+        "bit_width": 2,
+        "keep_codes": [
+          1
+        ],
+        "trial_selection": {
+          "format": "netcdf",
+          "variable": "temperature",
+          "time_slice": 1,
+          "crs": "EPSG:4326"
+        }
+      },
+      "decode": {
+        "format": "netcdf",
+        "variable": "temperature",
+        "time_slice": 1,
+        "crs": "EPSG:4326",
+        "target_grid": "native",
+        "level": "none",
+        "codec_params": {
+          "qa_variable": "quality",
+          "bit_offset": 2,
+          "bit_width": 2,
+          "keep_codes": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "input_file": "sensor.h5",
+      "input_alias": "source",
+      "params": {
+        "qa_variable": "quality",
+        "bit_offset": 2,
+        "bit_width": 2,
+        "keep_codes": [
+          1
+        ],
+        "trial_selection": {
+          "format": "hdf5",
+          "variable": "temperature",
+          "time_slice": 1,
+          "crs": "EPSG:4326"
+        }
+      },
+      "decode": {
+        "format": "hdf5",
+        "variable": "temperature",
+        "time_slice": 1,
+        "crs": "EPSG:4326",
+        "target_grid": "native",
+        "level": "none",
+        "codec_params": {
+          "qa_variable": "quality",
+          "bit_offset": 2,
+          "bit_width": 2,
+          "keep_codes": [
+            1
+          ]
+        }
+      }
+    }
+  ]
+}

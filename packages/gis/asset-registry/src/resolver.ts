@@ -2,7 +2,7 @@
 import { isAbsolute, join, resolve } from 'node:path'
 import { AssetRegistryError } from './errors.ts'
 import { indexAssets, parseAsset, type DatasetProfile, type ManifestKind, type Recipe } from './manifests.ts'
-import { fileLimit, isDigest, isPackId, sha256 } from './schema.ts'
+import { fileLimit, isDigest, isPackId, sha256 } from './validation.ts'
 import { readBytes, readSnapshot, requireDirectory } from './storage.ts'
 
 /** Trusted file entry in the deployment's builtin asset manifest. */

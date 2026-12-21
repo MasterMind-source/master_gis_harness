@@ -1,8 +1,10 @@
-/** Phase 3 acceptance through the native tools, SQLite ledger and real ZIP worker. */
+/** Batch delivery through native tools, the SQLite ledger and the ZIP worker. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -13,6 +15,7 @@ import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import Planning, { compileGisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning'
+import { confirmAndMountExtension, ExtensionSnapshotStore, runExtensionTrial } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
 import { exportEngineeringDelivery, exportResearchRoCrate, verifyDagRunDelivery } from '@deepseek-ai/dsh-gis-delivery-export'
 import * as Convert from '@deepseek-ai/dsh-gis-io-convert'
 import * as MapStatistics from '@deepseek-ai/dsh-gis-map-statistics'
@@ -24,7 +27,6 @@ import * as VectorGeometry from '@deepseek-ai/dsh-gis-vector-geometry'
 import * as WorkbenchPolicy from '@deepseek-ai/dsh-gis-workbench-policy'
 import Llm from '@deepseek-ai/dsh-llm'
 import PluginManager from '@deepseek-ai/dsh-plugin-manager'
-import { confirmExample, exampleWorkspace, loadExample, sha256, trialExample } from '../../examples/v9-extensions/lifecycle.mjs'
 import { workflowBatchSummaryCsv, workflowBatchSummaryJson } from '../../packages/schedule/schedule/src/workflow-batch-summary.ts'
 import GisWorkflowDagHost from '../../packages/schedule/schedule/src/workflow-dag-host.ts'
 import { verifyStepReceipt } from '../../packages/schedule/schedule/src/workflow-receipts.ts'
@@ -41,6 +43,7 @@ const image = 'gis-oci-sci:v9'
 const imageDigest = 'sha256:00c655ee33eeac46d7e244388c80e5fee235b00d99c585e4e11d214f8c325f1e'
 const approval = { confirmed: true, approvedBy: 'phase3-reviewer', approvalNote: 'Reviewed the offline trial and outputs' }
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const fingerprint = bytes => ({ sha256: sha256(bytes), sizeBytes: bytes.length })
 const id = entity => entity['@id']
 const properties = entity => Object.fromEntries(entity.additionalProperty.map(({ name, value }) => [name, value]))
@@ -50,13 +53,39 @@ const edge = (fromNodeId, fromPort, toNodeId, toPort) => ({
 })
 
 async function isolated(run) {
-  let dispose
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'gis-batch-delivery-'))
+  const workspace = join(root, 'work')
+  const scratch = join(root, 'scratch')
+  const target = { storeRoot: join(root, 'store'), keyDirectory: join(root, 'keys') }
+  const cleanups = []
+  const env = {
+    TMPDIR: scratch, NARB_NATIVE_CACHE_DIR: join(root, 'native-cache'),
+    GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: 'L1_OCI',
+  }
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
   try {
-    const scope = await exampleWorkspace({ after(fn) { dispose = fn } })
-    await mkdir(join(scope.workspace, 'runs'))
-    await run(scope)
+    await mkdir(scratch, { mode: 0o700 })
+    await mkdir(join(workspace, 'runs'), { recursive: true, mode: 0o700 })
+    Object.assign(process.env, env)
+    await run({ root, workspace, target, cleanups })
   } finally {
-    await dispose?.()
+    const errors = []
+    try {
+      for (const dispose of cleanups.reverse()) {
+        try { await dispose() } catch (error) { errors.push(error) }
+      }
+      assert.deepEqual(await readdir(scratch), [])
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+        if (entry.isDirectory()) await chmod(join(entry.parentPath, entry.name), 0o700)
+      }
+      await rm(root, { recursive: true })
+    }
+    if (errors.length) throw new AggregateError(errors, 'Could not dispose the batch workbench')
   }
 }
 
@@ -91,7 +120,8 @@ async function workbench({ root, workspace, target, cleanups }, publicKey) {
   if (publicKey) {
     const publicKeyPath = join(root, 'public.pem')
     await writeFile(publicKeyPath, publicKey.pem, { mode: 0o600, flag: 'wx' })
-    extensions = { storeRoot: target.storeRoot, publicKeyPath }
+    extensions = { storeRoot: target.storeRoot, publicKeyPath, trustDomain: publicKey.trustDomain,
+      revocationPublicKeyPath: publicKeyPath }
   }
   await ctx.plugin(Activation, {
     schemaVersion: 1, revision: 'phase3', ...(extensions && { extensions }),
@@ -309,6 +339,11 @@ const qaParams = { qa_variable: 'quality', bit_offset: 0, bit_width: 1, keep_cod
 const trendParams = { period: 2, min_segment_length: 2, artifact: 'json' }
 const validationParams = { time_tolerance_seconds: 0, radius_m: 0, weighting: 'nearest', artifact: 'csv' }
 
+async function loadCandidate(path) {
+  const directory = fileURLToPath(new URL('../../lib/' + path + '/', import.meta.url))
+  return { directory, descriptor: await json(join(directory, 'descriptor.json')), source: join(directory, 'payload') }
+}
+
 async function activate(scope) {
   const source = join(scope.root, 'bridge')
   await mkdir(source)
@@ -320,13 +355,13 @@ async function activate(scope) {
       schema: { type: 'object', properties: schema, required: Object.keys(schema), additionalProperties: false }, contract: {},
     },
   })
-  const raster = await loadExample('cf-qa-scientific-codec')
-  const trend = await loadExample('long-term-time-series')
-  const validation = await loadExample('spatiotemporal-validation')
+  const raster = await loadCandidate('codecs/cf-qa-scientific-codec')
+  const trend = await loadCandidate('operators/long-term-time-series')
+  const validation = await loadCandidate('operators/spatiotemporal-validation')
   const input = await readFile(join(scope.workspace, 'temperature-2024-north.nc'))
   const pairs = [{ timestamp: '2024-01-01T00:00:00Z', value: 280, climatology_mean: 279 }]
   const releases = {}
-  for (const [example, sample] of [
+  for (const [{ source: payload, descriptor }, sample] of [
     [bridge('codec', 'decode', { variable: { type: 'string' } }), { params: { variable: 'temperature' }, inputs: { source: input } }],
     [raster, { params: { ...qaParams, trial_selection: {
       format: 'netcdf', variable: 'temperature', time_slice: 0, crs: 'EPSG:4326',
@@ -337,7 +372,7 @@ async function activate(scope) {
       'observations.json': await readFile(join(validation.directory, 'observations.json')),
     } }],
   ]) {
-    const trial = await trialExample(example, sample)
+    const trial = await runExtensionTrial({ ...sample, source: payload, descriptor })
     assert.equal(trial.passed, true, JSON.stringify(trial))
     assert.deepEqual(trial.audit, { passed: true, findings: [] })
     assert.equal(trial.executed, true)
@@ -345,12 +380,18 @@ async function activate(scope) {
     assert.equal(trial.sandbox.image, image)
     assert.equal(trial.sandbox.network, 'none')
     assert(trial.readback.verified)
-    const release = await confirmExample(example, trial, scope.target, approval)
-    const signature = await json(join(release.snapshot.snapshotDirectory, 'signature.json'))
+    const release = await confirmAndMountExtension({ ...scope.target, source: payload, descriptor, trial, approval })
+    const { snapshot_id, trustDomain } = release.snapshot.manifest.descriptor
+    assert.equal(trustDomain, 'local-authoring')
+    const store = new ExtensionSnapshotStore(scope.target.storeRoot, release.publicKey.pem)
+    const active = await store.resolveActive(descriptor.extension_id)
+    assert.deepEqual(active, release.snapshot)
+    const manifest_sha256 = sha256(await readFile(join(active.snapshotDirectory, 'manifest.json')))
+    const signature = await json(join(active.snapshotDirectory, 'signature.json'))
     assert.equal(signature.algorithm, 'Ed25519')
-    assert.equal(signature.manifest_sha256, release.manifest_sha256)
+    assert.equal(signature.manifest_sha256, manifest_sha256)
     assert.equal(release.selection.enabled, true)
-    releases[example.descriptor.extension_id] = release
+    releases[descriptor.extension_id] = { ...release, snapshot_id, manifest_sha256 }
   }
   return releases
 }

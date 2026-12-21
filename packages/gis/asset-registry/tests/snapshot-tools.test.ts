@@ -16,7 +16,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
 import Tools from '@deepseek-ai/dsh-tools'
 import { AssetRegistry, AssetSnapshotResolver, validateRecipeParameters, type AssetPackKind, type BuiltinAssets } from '../src/index.ts'
-import { encode, packIndex, sha256, snapshotIndex } from '../src/schema.ts'
+import { encode, packIndex, sha256, snapshotIndex } from '../src/validation.ts'
 
 const run = promisify(execFile)
 const worker = fileURLToPath(new URL('../host/', import.meta.url))

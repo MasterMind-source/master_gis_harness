@@ -1,7 +1,7 @@
 /** Phase 4 acceptance with native Processing, signed assets and an offscreen Studio. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { existsSync } from 'node:fs'
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
@@ -18,7 +18,7 @@ import WorkspaceFiles from '@deepseek-ai/dsh-api-workspace-files'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import {
-  ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload,
+  ExtensionSnapshotStore, RevocationStore, extensionRevocationPath, initializeExtensionSigningKey, inspectExtensionPayload,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
 import { AssetRegistry } from '@deepseek-ai/dsh-gis-asset-registry'
 import GisDataPreview from '@deepseek-ai/dsh-gis-data-preview'
@@ -40,7 +40,7 @@ const projectB = 'project-b.qgz'
 const fixtures = fileURLToPath(new URL('./v9-phase4-fixtures.py', import.meta.url))
 const hydroFixture = fileURLToPath(new URL(
   '../../packages/gis/ext-qgis-processing/tests/hydrology-fixture.py', import.meta.url))
-const examples = fileURLToPath(new URL('../../examples/v9-extensions/qgis-custom-processing/', import.meta.url))
+const library = fileURLToPath(new URL('../../lib/qgis/', import.meta.url))
 const phases = channel('dsh.gis.coldstart')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -160,7 +160,7 @@ test('native Processing publishes vector, raster and cartography recipes plus a 
   runPython(scope, hydroFixture, 'create', join(workspace, dem))
   const demBefore = await readFile(join(workspace, dem))
   const invoke = await processing(scope)
-  const run = (args, refusal) => invoke({ assetSnapshotDigest: Processing.builtinAssetSnapshotDigest, ...args }, refusal)
+  const run = (args, refusal) => invoke({ assetSnapshotDigest: Processing.extendedAssetSnapshotDigest, ...args }, refusal)
   const parcels = { input: 'parcels.gpkg', layer: 'parcels' }
   const recipes = [
     { ...parcels, algorithmId: 'native:extractbyexpression', output: 'extracted.gpkg', parameters: { EXPRESSION: '"score" = 1' } },
@@ -253,16 +253,23 @@ test('signed Processing Python and model snapshots run in offline OCI and refuse
   const storeRoot = join(root, 'extensions')
   const keys = join(root, 'keys')
   const publicKeyPath = join(root, 'public.pem')
-  const { pem } = await initializeExtensionSigningKey(keys, storeRoot)
+  const revocationPublicKeyPath = join(root, 'revocation.pem')
+  const { pem, trustDomain } = await initializeExtensionSigningKey(keys, storeRoot)
   const publicKey = createPublicKey(pem)
   assert.equal(publicKey.asymmetricKeyType, 'ed25519')
   await writeFile(publicKeyPath, pem, { mode: 0o600, flag: 'wx' })
-  const store = new ExtensionSnapshotStore(storeRoot, pem)
-  const invoke = await processing(scope, { extensionStoreRoot: storeRoot, extensionPublicKeyPath: publicKeyPath })
+  const authority = generateKeyPairSync('ed25519')
+  await writeFile(revocationPublicKeyPath, authority.publicKey.export({ type: 'spki', format: 'pem' }))
+  const revocationPath = extensionRevocationPath(storeRoot)
+  RevocationStore.initialize(revocationPath, authority.publicKey)
+  const revocations = RevocationStore.open(revocationPath, authority.publicKey)
+  const store = new ExtensionSnapshotStore(storeRoot, pem, { trustDomain, revocations })
+  const invoke = await processing(scope, { extensionStoreRoot: storeRoot, extensionPublicKeyPath: publicKeyPath,
+    extensionTrustDomain: trustDomain, extensionRevocationPublicKeyPath: revocationPublicKeyPath })
 
   async function publish(kind, name = kind, prefix = '') {
     const source = join(root, name)
-    const example = join(examples, kind)
+    const example = join(library, 'parcel-' + kind)
     const descriptor = await json(join(example, 'descriptor.json'))
     await cp(join(example, 'payload'), source, { recursive: true })
     const path = join(source, descriptor.contract.artifact)
@@ -272,6 +279,7 @@ test('signed Processing Python and model snapshots run in offline OCI and refuse
     const approval = { approved_by: 'qgis-test', approved_at: descriptor.created_at, review_digest: sha256(bytes), payload_sha256 }
     const snapshot = await store.publishSnapshot({ ...descriptor, approval }, source, keys)
     const { snapshot_id, extension_id } = snapshot.manifest.descriptor
+    assert.equal(snapshot.manifest.descriptor.trustDomain, trustDomain)
     const manifest = await readFile(join(snapshot.snapshotDirectory, 'manifest.json'))
     const signature = await json(join(snapshot.snapshotDirectory, 'signature.json'))
     assert.equal(signature.algorithm, 'Ed25519')
@@ -333,8 +341,10 @@ test('signed Processing Python and model snapshots run in offline OCI and refuse
   await chmod(zones, 0o600)
   await writeFile(zones, forbidden + await readFile(zones, 'utf8'))
   await refused(script.args, /EXTENSION_SNAPSHOT_INVALID/u)
+  revocations.revoke({ by: 'snapshotId', value: model.args.snapshot_id, trustDomain }, authority.privateKey)
+  await refused(model.args, /EXTENSION_REVOKED/u)
   assert.deepEqual((await readdir(workspace)).sort(), ['model.gpkg', 'parcels.gpkg', 'script.gpkg'])
-  t.diagnostic('Two Ed25519 snapshots completed OCI compute and independent readback. Three refusals preceded sandbox admission.')
+  t.diagnostic('Two Ed25519 snapshots completed OCI compute and independent readback. Four refusals preceded sandbox admission.')
 })
 
 test('the live Studio and production tools bind QML and QPT across activation and rollback', {

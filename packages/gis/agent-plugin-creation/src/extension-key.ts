@@ -3,8 +3,11 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject 
 import { lstat, readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type { ExtensionPublicKey } from './extension-manifest.ts'
+import { assertExtensionKeyDomain } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { fingerprint, ReleaseError } from './integrity.ts'
 import { checkedDirectory, errno, overlaps, publishEntry, readMetadata, snapshotIO, syncDirectory, withStage, writeNew } from './snapshot-fs.ts'
+
+export { assertExtensionKeyDomain }
 
 const privateFile = 'ed25519-private.pem'
 
@@ -18,7 +21,7 @@ export async function readExtensionSigningKey(directory: string): Promise<KeyObj
     const entries = await readdir(root)
     if (entries.length !== 1 || entries[0] !== privateFile) throw new ReleaseError('KEY_INVALID')
     const key = createPrivateKey(await readMetadata(join(root, privateFile), { mode: 0o600 }))
-    fingerprint(key, 'private')
+    assertExtensionKeyDomain(fingerprint(key, 'private'), 'local-authoring')
     return key
   } catch (error) {
     if (error instanceof ReleaseError && error.code === 'KEY_INVALID') throw error
@@ -28,7 +31,7 @@ export async function readExtensionSigningKey(directory: string): Promise<KeyObj
 
 function publicIdentity(privateKey: KeyObject): ExtensionPublicKey {
   const key = createPublicKey(privateKey)
-  return { pem: key.export({ format: 'pem', type: 'spki' }).toString(), fingerprint: fingerprint(key, 'public') }
+  return { trustDomain: 'local-authoring', pem: key.export({ format: 'pem', type: 'spki' }).toString(), fingerprint: fingerprint(key, 'public') }
 }
 
 /** Provision or reopen one keypair. Keep the directory outside the store, sources, and sandbox mounts.

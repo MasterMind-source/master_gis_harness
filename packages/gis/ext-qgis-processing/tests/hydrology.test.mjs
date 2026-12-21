@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
-import { builtinAssetSnapshotDigest, resolveProcessingRecipe } from '../src/recipes.ts'
+import { builtinAssetSnapshotDigest, extendedAssetSnapshotDigest, resolveProcessingRecipe } from '../src/recipes.ts'
 
 const python = '/usr/bin/python3'
 const executable = '/usr/bin/qgis_process'
@@ -17,7 +17,7 @@ const engine = fileURLToPath(new URL('../src/hydrology.py', import.meta.url))
 const fixture = fileURLToPath(new URL('./hydrology-fixture.py', import.meta.url))
 const maxBytes = 16 * 2 ** 20
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const base = { input: 'dem.tif', assetSnapshotDigest: builtinAssetSnapshotDigest }
+const base = { input: 'dem.tif', assetSnapshotDigest: extendedAssetSnapshotDigest }
 
 function runPython(args, cwd) {
   const result = spawnSync(python, ['-I', '-B', ...args], { cwd, encoding: 'utf8', timeout: 30_000 })

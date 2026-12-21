@@ -59,7 +59,9 @@ Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态�
 
 在宿主配置中设置 `extensions.storeRoot` 和 `extensions.publicKeyPath`，或设置 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。使用绝对路径，并将受信任的 Ed25519 公钥 PEM 放在扩展存储目录之外。完成配置后，服务注册 `gis_extension_run_operator`。可选配置 `extensions.maxInputBytes`、`extensions.maxOutputBytes` 和 `extensions.timeoutMs` 默认分别为 512 MiB、16 MiB 和 120 秒。
 
-传入 `extension_id` 或唯一的算子 `capability_tag`。动态调用每次从磁盘读取当前已启用的选择。审批任务时，调用 `ctx.gisPluginActivation.listApprovedExtensions({ kind: 'operator', capability })` 获取签名描述符，其中包含参数模式、镜像配置、快照 ID 和清单摘要。发现已启用但无效的快照时，查询会失败。传入返回的 `extension_id`、`snapshot_id` 和可选的 `expected_manifest_sha256`，即可固定执行版本，后续切换选择或从启用列表移除该扩展时仍可调用。
+通过 `extensions.trustDomain` 或 `GIS_EXTENSION_TRUST_DOMAIN` 指定预期签名域，默认值为 `local-authoring`。使用 `release` 或 `dev-test` 时，还需通过 `extensions.revocationPublicKeyPath` 或 `GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH` 指定存储目录之外独立固定的撤销签名公钥 PEM。本地存储默认使用配置的签名公钥核验撤销记录。在 `<storeRoot>.revocations.jsonl` 配置 v2 签名日志，保护同目录下的 `.checkpoint` 和 `.floor`。迁移旧日志时保留既有撤销记录，启用旧快照前先按预期域重新签发。
+
+传入 `extension_id` 或唯一的算子 `capability_tag`。调用 `ctx.gisPluginActivation.listApprovedExtensions({ kind: 'operator', capability })` 获取签名描述符和清单摘要。传入返回的 `snapshot_id` 和可选的 `expected_manifest_sha256` 可固定已启用版本。每次执行都会重新核对启用状态、签名域、签名和撤销状态。启用版本变更后，旧 pin 需要重新审批选择。恢复审批会校验签名清单的精确摘要及撤销状态。历史审计返回冻结证据，并记录快照是否已被撤销。
 
 `params` 是按描述符模式校验的 JSON 对象。`inputs` 将沙箱文件名映射到会话相对文件路径。选中的快照按其签名指定的 CPU 或科学计算镜像离线运行。传入 `output_dir` 可将已验证的产物与 `result.json` 原子发布到新的会话相对目录，其父目录必须已存在。省略发布目录时，返回值和已验证的文件元数据，沙箱清理会删除临时文件。
 

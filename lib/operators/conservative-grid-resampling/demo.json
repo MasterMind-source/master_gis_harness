@@ -1,0 +1,21 @@
+{
+  "samples": [
+    {
+      "input_file": "grid.json",
+      "input_alias": "grid.json",
+      "params": {
+        "target_epsg": 3857,
+        "target_bounds": [
+          1113194.9079327357,
+          5012341.663847517,
+          1224514.3987260093,
+          5160979.444049781
+        ],
+        "target_shape": [
+          5,
+          7
+        ]
+      }
+    }
+  ]
+}

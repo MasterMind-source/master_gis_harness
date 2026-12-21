@@ -37,7 +37,12 @@ class Extensions(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.base = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.key = Ed25519PrivateKey.generate()
-        self.root = self.base / ('1' * 64)
+        self.authority = Ed25519PrivateKey.generate()
+        self.store = self.base / 'store'
+        self.log = self.base / 'store.revocations.jsonl'
+        self.checkpoint = self.log.with_suffix('.jsonl.checkpoint')
+        self.floor = self.log.with_suffix('.jsonl.floor')
+        self.root = self.store / 'snapshots' / ('1' * 64)
         self.payload = self.root / 'payload'
         self.payload.mkdir(parents=True)
         self.source = self.payload / 'main.py'
@@ -45,24 +50,82 @@ class Extensions(unittest.TestCase):
         self.task = self.base / 'task'
         self.task.mkdir()
         self.spec = dict(snapshotDirectory=str(self.root), snapshot_id=self.root.name,
-                         publicKeyPem=public(self.key).decode())
+                         publicKeyPem=public(self.key).decode(), trust=dict(
+                             trustDomain='local-authoring', keyFingerprint=sha(public(self.key, serialization.Encoding.DER)),
+                             revocationPublicKeyPem=public(self.authority).decode(), revocationCheckpoint={},
+                         ))
         self.cfg = dict(mode='L1_OCI', image='sci', engine='docker', python='/usr/bin/python3',
                         memoryBytes=2**30, extensionSnapshot=self.spec)
         self.sign()
+        self.activate()
+        self.revocations()
+
+    def activate(self, enabled=True, snapshot_id=None):
+        row = dict(snapshot_id=snapshot_id or self.root.name, enabled=enabled, previous_snapshot_ids=[])
+        (self.store / 'active.json').write_bytes(encode(dict(format='gis.extension.active.v1', extensions={'sample': row})))
+
+    def revocations(self, *targets, signer=None, schema='gis.plugin.revocations.v2'):
+        authority = sha(public(self.authority, serialization.Encoding.DER))
+        log_id = '7' * 64
+        raw = encode(dict(schema=schema, authority=authority, logId=log_id)) + b'\n'
+        floor = b''
+        pin = {}
+        previous = sha(raw)
+        for sequence in range(len(targets) + 1):
+            if sequence:
+                record = dict(schema='gis.plugin.revocation.v2', previous=previous, sequence=sequence,
+                              target=targets[sequence - 1])
+                row = encode(record | dict(signature=(signer or self.authority).sign(encode(record)).hex())) + b'\n'
+                raw += row
+                previous = sha(row)
+            pin = dict(schema='gis.plugin.checkpoint.v2', authority=authority, logId=log_id,
+                       sequence=sequence, logSha256=sha(raw))
+            floor += sha(encode(pin)).encode() + b'\n'
+        journal = self.log.parent / '.gis-revocation-pins' / sha(self.log.name.encode())
+        journal.parent.mkdir(mode=0o700, exist_ok=True)
+        for path, data in ((self.log, raw), (self.checkpoint, encode(pin)), (self.floor, floor), (journal, floor)):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        self.spec['trust'] = self.spec['trust'] | dict(revocationCheckpoint=pin)
 
     def sign(self, name='main.py', data=b'pass', **changes):
         files = [dict(path=name, size_bytes=len(data), sha256=sha(data))]
         payload_sha256 = sha(encode(files))
-        descriptor = dict(snapshot_id=self.root.name, image_profile='sci', approval=dict(payload_sha256=payload_sha256))
+        descriptor = dict(snapshot_id=self.root.name, image_profile='sci', extension_id='sample',
+                          trustDomain='local-authoring', approval=dict(payload_sha256=payload_sha256))
         descriptor.update(changes)
+        if descriptor['trustDomain'] is None:
+            del descriptor['trustDomain']
         raw = encode(dict(format='gis.extension.snapshot.v1', descriptor=descriptor, files=files, payload_sha256=payload_sha256))
         (self.root / 'manifest.json').write_bytes(raw)
+        self.spec['manifest_sha256'] = sha(raw)
         signature = dict(algorithm='Ed25519', key_fingerprint=sha(public(self.key, serialization.Encoding.DER)),
                          signature=self.key.sign(raw).hex(), manifest_sha256=sha(raw))
         (self.root / 'signature.json').write_bytes(encode(signature))
 
     def stage(self):
         return stage_extension(self.cfg, self.task / 'extension', 1, lambda: None)
+
+    def sign_trial(self, reviewer='trial-only'):
+        created = '2026-12-20T01:00:00Z'
+        digest = json.loads((self.root / 'manifest.json').read_bytes())['payload_sha256']
+        self.sign(created_at=created, approval=dict(approved_by=reviewer, approved_at=created,
+                                                   review_digest='4' * 64, payload_sha256=digest))
+        grant = dict(schema='gis.extension.trial.v1', root=str(self.root.parent),
+                     manifest_sha256=self.spec['manifest_sha256'], checkpoint=self.spec['trust']['revocationCheckpoint'])
+        self.spec['trialAuthorization'] = self.key.sign(encode(grant)).hex()
+
+    def prepare_trial(self, *targets):
+        stage = self.base / '.stage-test'
+        stage.mkdir(mode=0o700)
+        self.root = self.root.rename(stage / self.root.name)
+        self.spec['snapshotDirectory'] = str(self.root)
+        self.cfg.update(root=str(stage), inputs=[])
+        self.log = self.root.with_suffix('.revocations.jsonl')
+        self.checkpoint = self.log.with_suffix('.jsonl.checkpoint')
+        self.floor = self.log.with_suffix('.jsonl.floor')
+        self.revocations(*targets)
+        self.sign_trial()
 
     def argv(self, **changes):
         return command(self.cfg | changes, self.task, 'task', False, [], 'digest')
@@ -149,6 +212,7 @@ class Extensions(unittest.TestCase):
     def test_raw_manifest_tamper_with_updated_unsigned_digest_and_wrong_anchor(self):
         raw = (self.root / 'manifest.json').read_bytes() + b'\n'
         (self.root / 'manifest.json').write_bytes(raw)
+        self.spec['manifest_sha256'] = sha(raw)
         path = self.root / 'signature.json'
         path.write_bytes(encode(json.loads(path.read_bytes()) | dict(manifest_sha256=sha(raw))))
         with self.assertRaisesRegex(Refusal, 'SIGNATURE_INVALID'):
@@ -182,8 +246,10 @@ class Extensions(unittest.TestCase):
         original = self.base / 'original'
         original.write_bytes(b'pass')
         sock = self.stack.enter_context(socket.socket(socket.AF_UNIX))
+        directory = os.open(self.payload, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, directory)
         for create in (lambda: self.source.symlink_to(original), lambda: os.mkfifo(self.source),
-                       lambda: sock.bind(str(self.source)), lambda: os.link(original, self.source),
+                       lambda: sock.bind(f'/proc/self/fd/{directory}/{self.source.name}'), lambda: os.link(original, self.source),
                        lambda: self.source.write_bytes(b'longer'), lambda: self.source.write_bytes(b'fail')):
             create()
             with self.assertRaises(Refusal):
@@ -192,8 +258,8 @@ class Extensions(unittest.TestCase):
 
     def test_linked_ancestor_and_payload(self):
         alias = self.base / 'alias'
-        alias.symlink_to(self.base)
-        self.spec['snapshotDirectory'] = str(alias / self.root.name)
+        alias.symlink_to(self.store)
+        self.spec['snapshotDirectory'] = str(alias / 'snapshots' / self.root.name)
         with self.assertRaises(Refusal):
             self.stage()
         self.spec['snapshotDirectory'] = str(self.root)
@@ -215,6 +281,122 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, 'SECRET_DENIED'):
             Snapshot(self.stack, self.payload, self.task, [dict(name='data', path='main.py', maxBytes=64)],
                      64, 1, lambda: None)
+
+    def test_rejects_inactive_and_changed_selections_before_launch(self):
+        for enabled, snapshot_id in ((False, None), (True, '2' * 64)):
+            self.activate(enabled, snapshot_id)
+            with self.assertRaisesRegex(Refusal, 'EXTENSION_NOT_ACTIVE'):
+                self.stage()
+            self.assertEqual(list(self.task.iterdir()), [])
+        self.activate()
+        payload, _ = self.stage()
+        self.activate(False)
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_NOT_ACTIVE'):
+            check_payload(self.task / 'extension', payload, lambda: None)
+
+    def test_published_snapshot_cannot_select_trial_even_with_a_signed_grant(self):
+        self.cfg.update(root=str(self.root.parent), inputs=[])
+        self.activate(False)
+        self.sign_trial()
+        with self.assertRaisesRegex(Refusal, 'CONFIG'):
+            self.stage()
+        del self.spec['trialAuthorization']
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_NOT_ACTIVE'):
+            self.stage()
+        self.activate()
+        self.revocations(dict(by='snapshotId', value=self.root.name))
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOKED'):
+            self.stage()
+        self.assertEqual(list(self.task.iterdir()), [])
+
+    def test_trial_requires_a_separate_grant_bound_to_the_private_stage_and_checkpoint(self):
+        self.prepare_trial()
+        grant = self.spec.pop('trialAuthorization')
+        with self.assertRaisesRegex(Refusal, 'CONFIG'):
+            self.stage()
+        self.spec['trialAuthorization'] = json.loads((self.root / 'signature.json').read_bytes())['signature']
+        with self.assertRaisesRegex(Refusal, 'SIGNATURE_INVALID'):
+            self.stage()
+        self.spec['trialAuthorization'] = grant
+        self.revocations(dict(by='snapshotId', value='2' * 64))
+        with self.assertRaisesRegex(Refusal, 'SIGNATURE_INVALID'):
+            self.stage()
+        self.sign_trial()
+        stage = self.root.parent.rename(self.base / '.stage-other')
+        self.cfg['root'] = str(stage)
+        self.spec['snapshotDirectory'] = str(stage / self.root.name)
+        with self.assertRaisesRegex(Refusal, 'SIGNATURE_INVALID'):
+            self.stage()
+        self.assertEqual(list(self.task.iterdir()), [])
+
+    def test_trial_refuses_other_domains_published_approval_and_non_trial_contexts(self):
+        self.prepare_trial()
+        for domain in ('release', 'dev-test'):
+            with (self.subTest(domain=domain), patch.dict(self.spec['trust'], trustDomain=domain),
+                  self.assertRaisesRegex(Refusal, 'CONFIG')):
+                self.stage()
+        for changes in (dict(root=str(self.base)), dict(mode='host'), dict(destination={'path': 'result'}),
+                        dict(inputs=[{'name': 'file'}]), dict(postgis={'port': 5432})):
+            with self.subTest(changes=changes), patch.dict(self.cfg, changes), self.assertRaisesRegex(Refusal, 'CONFIG'):
+                self.stage()
+        self.sign_trial('reviewer')
+        with self.assertRaisesRegex(Refusal, 'INVALID_MANIFEST'):
+            self.stage()
+        self.assertEqual(list(self.task.iterdir()), [])
+
+    def test_trial_checks_revocations_on_admission_and_before_each_invocation(self):
+        self.prepare_trial(dict(by='trustDomain', value='local-authoring'))
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOKED'):
+            self.stage()
+        self.revocations()
+        self.sign_trial()
+        payload, _ = self.stage()
+        self.checkpoint.unlink()
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOCATION_INVALID'):
+            check_payload(self.task / 'extension', payload, lambda: None)
+
+    def test_rejects_revoked_snapshot_and_detects_checkpoint_rollback(self):
+        old_floor = self.floor.read_bytes()
+        old_log, old_checkpoint = self.log.read_bytes(), self.checkpoint.read_bytes()
+        old_pin = self.spec['trust']['revocationCheckpoint']
+        self.revocations(dict(by='snapshotId', value=self.root.name, trustDomain='release'))
+        payload, _ = self.stage()
+        self.revocations(dict(by='snapshotId', value=self.root.name, trustDomain='local-authoring'))
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOCATION_INVALID'):
+            check_payload(self.task / 'extension', payload, lambda: None)
+        (self.task / 'extension' / 'main.py').unlink()
+        (self.task / 'extension').rmdir()
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOKED'):
+            self.stage()
+        self.floor.write_bytes(old_floor)
+        self.log.write_bytes(old_log)
+        self.checkpoint.write_bytes(old_checkpoint)
+        self.spec['trust']['revocationCheckpoint'] = old_pin
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOCATION_INVALID'):
+            self.stage()
+        self.assertEqual(list(self.task.iterdir()), [])
+
+    def test_rejects_legacy_or_unsigned_trust_material(self):
+        self.revocations(schema='gis.plugin.revocations.v1')
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOCATION_INVALID'):
+            self.stage()
+        self.revocations(dict(by='trustDomain', value='release'), signer=self.key)
+        with self.assertRaisesRegex(Refusal, 'EXTENSION_REVOCATION_INVALID'):
+            self.stage()
+        self.revocations()
+        for domain in (None, 'dev-test', 'release'):
+            self.sign(trustDomain=domain)
+            with self.subTest(domain=domain), self.assertRaisesRegex(Refusal, 'INVALID_MANIFEST'):
+                self.stage()
+        self.sign(trustDomain='release')
+        self.spec['trust']['trustDomain'] = 'release'
+        with self.assertRaisesRegex(Refusal, 'SIGNATURE_INVALID'):
+            self.stage()
+        self.spec['trust']['trustDomain'] = 'local-authoring'
+        (self.root / 'signature.json').unlink()
+        with self.assertRaisesRegex(Refusal, 'INVALID_MANIFEST'):
+            self.stage()
+        self.assertEqual(list(self.task.iterdir()), [])
 
     def test_secret_mounts_and_python_environment(self):
         key = self.base / 'ed25519-private.pem'

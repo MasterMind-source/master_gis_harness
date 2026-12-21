@@ -1,8 +1,10 @@
 //! One private launcher-core process per desktop. The owner serializes calls and joins it on exit.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
-    env,
+    collections::BTreeMap,
+    env, fs,
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
@@ -15,6 +17,8 @@ const DEV: &str = "gis-pack-geoai-dev";
 const ALL: &str = "gis-pack-workbench-all";
 const IPC: &str = "IPC_UNAVAILABLE";
 const CLEANUP: &str = "CHECK_CLEANUP_LOG";
+const PATHS: &str = "CHECK_LAUNCHER_PATHS";
+const ENTRY_DIR: &str = "packages/gis/launcher-core/src";
 
 /// The renderer cannot select a CLI, a root, a URL or the shutdown action.
 #[derive(Serialize, Deserialize)]
@@ -79,12 +83,130 @@ pub struct Core {
     closed: Option<Result<(), String>>,
 }
 
-impl Core {
-    /// Start the trusted Node entry with anonymous pipes and no ambient credentials or preload flags.
-    pub fn spawn(cli: &Path, root: &Path) -> Result<Self, String> {
-        if !root.is_absolute() || !cli.is_absolute() || !cli.is_file() {
-            return Err("CHECK_LAUNCHER_PATHS".into());
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Build {
+    format: String,
+    domain: String,
+    files: BTreeMap<String, String>,
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn frozen(path: &Path) -> Result<fs::Metadata, String> {
+    let info = fs::symlink_metadata(path).map_err(|_| PATHS)?;
+    if !(info.is_file() || info.is_dir()) || !info.permissions().readonly() {
+        return Err(PATHS.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let expected = if info.is_dir() { 0o500 } else { 0o400 };
+        if info.mode() & 0o7777 != expected || (info.is_file() && info.nlink() != 1) {
+            return Err(PATHS.into());
         }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if info.file_attributes() & 0x400 != 0 {
+            return Err(PATHS.into());
+        }
+    }
+    Ok(info)
+}
+
+fn verify_tree(
+    dir: &Path,
+    prefix: &str,
+    files: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    for item in fs::read_dir(dir).map_err(|_| PATHS)? {
+        let item = item.map_err(|_| PATHS)?;
+        let name = item.file_name().into_string().map_err(|_| PATHS)?;
+        let key = format!("{prefix}{name}");
+        let path = item.path();
+        if frozen(&path)?.is_dir() {
+            let child = format!("{key}/");
+            if !files.keys().any(|entry| entry.starts_with(&child)) {
+                return Err(PATHS.into());
+            }
+            verify_tree(&path, &child, files)?;
+        } else if key != "launcher.json" {
+            let expected = files.remove(&key).ok_or(PATHS)?;
+            let data = fs::read(path).map_err(|_| PATHS)?;
+            if sha256(&data) != expected {
+                return Err(PATHS.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_build(trusted: &Path, digest: Option<&str>) -> Result<(), String> {
+    if !frozen(trusted)?.is_dir() {
+        return Err(PATHS.into());
+    }
+    let seal = trusted.join("launcher.json");
+    if frozen(&seal)?.len() > 65536 {
+        return Err(PATHS.into());
+    }
+    let data = fs::read(seal).map_err(|_| PATHS)?;
+    if digest.is_some_and(|pin| pin != sha256(&data)) {
+        return Err(PATHS.into());
+    }
+    let mut build: Build = serde_json::from_slice(&data).map_err(|_| PATHS)?;
+    let test = digest.is_none();
+    if build.format != "gis-launcher.v1"
+        || build.domain != (if test { "dev-test" } else { "release" })
+        || build
+            .files
+            .contains_key(&format!("{ENTRY_DIR}/test-launcher.ts"))
+            != test
+        || !build.files.contains_key(&format!("{ENTRY_DIR}/cli.ts"))
+        || !build.files.contains_key(&format!("{ENTRY_DIR}/index.ts"))
+        || !build
+            .files
+            .contains_key("node_modules/@deepseek-ai/dsh-gis-sandbox-runner/hardware.mjs")
+        || !build
+            .files
+            .contains_key("packages/gis/sandbox-runner/hardware/release-spki.txt")
+    {
+        return Err(PATHS.into());
+    }
+    verify_tree(trusted, "", &mut build.files)?;
+    if !build.files.is_empty() {
+        return Err(PATHS.into());
+    }
+    Ok(())
+}
+
+impl Core {
+    /// Launch only the release whose descriptor digest was pinned by the desktop builder.
+    pub fn spawn(trusted: &Path, root: &Path, digest: &str) -> Result<Self, String> {
+        Self::spawn_installed(trusted, root, Some(digest))
+    }
+
+    /// Start the explicit dev-test build for IPC tests.
+    pub fn spawn_test(trusted: &Path, root: &Path) -> Result<Self, String> {
+        Self::spawn_installed(trusted, root, None)
+    }
+
+    fn spawn_installed(trusted: &Path, root: &Path, digest: Option<&str>) -> Result<Self, String> {
+        if !root.is_absolute() || !trusted.is_absolute() {
+            return Err(PATHS.into());
+        }
+        if !frozen(trusted)?.is_dir() {
+            return Err(PATHS.into());
+        }
+        let trusted = trusted.canonicalize().map_err(|_| PATHS)?;
+        verify_build(&trusted, digest)?;
+        let cli = trusted.join(ENTRY_DIR).join("cli.ts");
         let mut command = Command::new("node");
         command.env_clear();
         for name in [
@@ -113,6 +235,8 @@ impl Core {
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let mut child = command
+            .current_dir(&trusted)
+            .arg("--no-global-search-paths")
             .arg(cli)
             .arg(root)
             .arg("serve")
@@ -120,7 +244,7 @@ impl Core {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "CHECK_LAUNCHER_PATHS")?;
+            .map_err(|_| PATHS)?;
         let input = child.stdin.take();
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let (send, replies) = mpsc::sync_channel(1);

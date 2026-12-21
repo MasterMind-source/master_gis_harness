@@ -3,18 +3,22 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, privateDir, Refusal } from './common.ts'
 import { reap } from './containers.ts'
+import { prepare, type Release } from './packs.ts'
+import type { Domain } from './release.ts'
 import type { settings } from './instances.ts'
 
 type Launch = {
   dir: string
-  bin: string
+  release: Release
+  domain: Domain
+  authorize: boolean
   config: ReturnType<typeof settings>
-  overlay: { patch: string; digest: string }
   url: string
   session: { token: string; revoke(): Promise<void> }
   graceMs: number
@@ -58,7 +62,8 @@ export function supervise(launch: Launch): {
   exit: Promise<void>
   stop: () => Promise<void>
 } {
-  const { dir, config, overlay, session } = launch
+  const { dir, config, session } = launch
+  const { overlay, verified } = prepare(launch.release, config.packs, launch.authorize, launch.domain)
   const home = join(dir, 'home')
   const logs = join(dir, 'logs')
   for (const path of [home, logs, join(dir, 'workspace')]) privateDir(path)
@@ -75,8 +80,9 @@ export function supervise(launch: Launch): {
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
     ...(process.platform === 'darwin' ? { GIS_HOST_PYTHON: 'python3' } : {}),
   }
-  const bridge = new URL(import.meta.url.endsWith('.ts') ? './bridge.ts' : './bridge.js', import.meta.url).href
-  const args = ['--import', bridge, launch.bin, '--profile', 'gis-core', '--patch', patch,
+  const bridge = pathToFileURL(join(verified.runtime, 'packages/gis/launcher-core/lib/bridge.js')).href
+  const bin = join(verified.runtime, 'apps/cli/lib/bin.js')
+  const args = ['--no-global-search-paths', '--import', bridge, bin, '--profile', 'gis-core', '--patch', patch,
     '--host', '127.0.0.1', '--port', '0', '--no-open']
   const child = (() => {
     try {

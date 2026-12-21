@@ -7,9 +7,12 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AssetRegistry } from '../../asset-registry/src/index.ts'
-import { builtinAssetSnapshotDigest, processingAlgorithms, resolveProcessingRecipe } from '../src/recipes.ts'
+import {
+  builtinAssetSnapshotDigest, extendedAssetSnapshotDigest, processingAlgorithms, resolveProcessingRecipe,
+} from '../src/recipes.ts'
 
 const backend = fileURLToPath(new URL('../src/backend.py', import.meta.url))
+const extendedCatalog = fileURLToPath(new URL('../../../../lib/qgis/recipes/processing-recipes.json', import.meta.url))
 const python = '/usr/bin/python3'
 const executable = '/usr/bin/qgis_process'
 const core = { input: 'data/source.gpkg', output: 'results/out.gpkg', layer: 'parcels' }
@@ -38,14 +41,24 @@ worker = importlib.util.module_from_spec(module)
 module.loader.exec_module(worker)
 `
 
-function workerCheck(job, staged = '', deployment = dirname(backend)) {
+function workerCheck(job, staged = '', deployment = '') {
   return pythonCheck(load + `
+import shutil
+deployment = Path(sys.argv[3])
+if not sys.argv[3]:
+    shutil.copyfile(Path(sys.argv[1]).with_name('recipes.json'), deployment / 'recipes.json')
+    shutil.copyfile(sys.argv[4], deployment / 'processing-recipes.json')
 try:
-    spec, parameters = worker.validate_recipe(json.load(sys.stdin), Path(sys.argv[2]), Path(sys.argv[3]))
+    spec, parameters = worker.validate_recipe(json.load(sys.stdin), Path(sys.argv[2]), deployment)
     print(json.dumps({"parameters": parameters, "output": spec.get("output", spec.get("output_mode"))}))
 except worker.Refusal as error:
     print(json.dumps({"code": error.code}))
-`, job, staged, deployment)
+`, job, staged, deployment, extendedCatalog)
+}
+
+async function catalogs() {
+  const read = async file => JSON.parse(await readFile(file, 'utf8'))
+  return { core: await read(join(dirname(backend), 'recipes.json')), extended: await read(extendedCatalog) }
 }
 
 function workerJob(args, request) {
@@ -74,7 +87,15 @@ test('the legacy signature and original nine recipes still resolve identically i
 })
 
 test('catalog families retain algorithm lookup and mixed-format recipes retain the tool arguments', async () => {
-  const definitions = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
+  const { core, extended } = await catalogs()
+  assert.deepEqual(Object.keys(core).sort(), [
+    'gdal:cliprasterbymasklayer', 'gdal:slope', 'native:buffer', 'native:centroids', 'native:clip',
+    'native:dissolve', 'native:fixgeometries', 'native:intersection', 'native:reprojectlayer',
+  ])
+  assert.equal(Object.keys(extended).length, 36)
+  assert.equal(Object.values(extended).filter(spec => spec.engine === 'hydrology').length, 4)
+  const definitions = { ...core, ...extended }
+  assert.equal(Object.keys(definitions).length, 45)
   const categories = new Set()
   for (const [id, spec] of Object.entries(definitions)) {
     assert.match(id, /^(native|gdal|qgis|hydro):[a-z0-9_]+$/)
@@ -86,7 +107,7 @@ test('catalog families retain algorithm lookup and mixed-format recipes retain t
     const parameters = Object.fromEntries(Object.entries(spec.parameters).filter(([, rule]) => rule.required)
       .map(([key]) => [key, requiredValues[key]]))
     const args = { algorithmId: id, input: 'source.' + spec.input, output: spec.output ? 'result.' + spec.output : 'result',
-      assetSnapshotDigest: builtinAssetSnapshotDigest, parameters,
+      assetSnapshotDigest: Object.hasOwn(core, id) ? builtinAssetSnapshotDigest : extendedAssetSnapshotDigest, parameters,
       ...(spec.input === 'gpkg' ? { layer: 'features' } : {}),
       ...(spec.overlay ? { overlay: 'other.gpkg', overlayLayer: 'other' } : {}) }
     const request = await resolveProcessingRecipe(args)
@@ -103,16 +124,63 @@ test('catalog families retain algorithm lookup and mixed-format recipes retain t
   assert.deepEqual(processingAlgorithms, Object.keys(definitions))
 })
 
-test('the previous builtin snapshot still verifies its single-file recipes', async () => {
-  const snapshot = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
-  const args = { ...buffer, assetSnapshotDigest: snapshot }
+test('both previous catalog digests require reapproval for core, distributed and registry execution', async () => {
+  const hydro = { algorithmId: 'hydro:watershed_bundle', input: 'dem.tif', output: 'basin' }
+  for (const snapshot of [
+    '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf',
+    'cb926b64a2cf7f89c4214ff3c160960e17d33f27fc808bf31f330849c294e97e',
+  ]) {
+    for (const recipe of [buffer, hydro, { ...hydro, recipeId: 'watershed' }]) {
+      const args = { ...recipe, assetSnapshotDigest: snapshot }
+      await assert.rejects(resolveProcessingRecipe(args), { code: 'APPROVAL_REQUIRED' })
+      assert.deepEqual(workerCheck({ args, builtinDigest: builtinAssetSnapshotDigest, assetSnapshotDigest: snapshot,
+        recipeSha256: snapshot }), { code: 'APPROVAL_REQUIRED' })
+    }
+  }
+})
+
+test('current catalog digests bind their own algorithms and the worker refuses altered catalog bytes', async t => {
+  const args = { algorithmId: 'hydro:watershed_bundle', input: 'dem.tif', output: 'basin',
+    assetSnapshotDigest: extendedAssetSnapshotDigest }
+  for (const crossed of [
+    { ...buffer, assetSnapshotDigest: extendedAssetSnapshotDigest },
+    { ...args, assetSnapshotDigest: builtinAssetSnapshotDigest },
+  ]) {
+    await assert.rejects(resolveProcessingRecipe(crossed), { code: 'ASSET_SNAPSHOT_DRIFT' })
+    assert.deepEqual(workerCheck({ args: crossed, builtinDigest: builtinAssetSnapshotDigest,
+      assetSnapshotDigest: crossed.assetSnapshotDigest, recipeSha256: crossed.assetSnapshotDigest }),
+    { code: 'ASSET_SNAPSHOT_DRIFT' })
+  }
+  const deployment = await mkdtemp(join(tmpdir(), 'qgis-catalog-'))
+  t.after(() => rm(deployment, { recursive: true, force: true }))
+  await copyFile(join(dirname(backend), 'recipes.json'), join(deployment, 'recipes.json'))
+  const catalog = await readFile(extendedCatalog, 'utf8')
+  await writeFile(join(deployment, 'processing-recipes.json'), catalog + '\n')
   const request = await resolveProcessingRecipe(args)
-  assert.equal(request.recipeSha256, snapshot)
-  assert.deepEqual(workerCheck(workerJob(args, request)), { parameters: request.parameters, output: 'gpkg' })
-  const hydro = { algorithmId: 'hydro:watershed_bundle', input: 'dem.tif', output: 'basin', assetSnapshotDigest: snapshot }
-  await assert.rejects(resolveProcessingRecipe(hydro), { code: 'ASSET_SNAPSHOT_DRIFT' })
-  assert.deepEqual(workerCheck({ args: hydro, builtinDigest: builtinAssetSnapshotDigest, assetSnapshotDigest: snapshot,
-    recipeSha256: snapshot }), { code: 'ASSET_SNAPSHOT_DRIFT' })
+  assert.deepEqual(workerCheck(workerJob(args, request), '', deployment), { code: 'ASSET_SNAPSHOT_DRIFT' })
+})
+
+test('the installed catalog layout loads verified bytes and refuses a substituted signature', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'qgis-installed-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, 'qgis', 'recipes')
+  await mkdir(directory, { recursive: true })
+  const signature = join(directory, 'processing-recipes.signature.json')
+  await Promise.all([
+    copyFile(join(dirname(backend), 'recipes.ts'), join(root, 'index.mts')),
+    copyFile(join(dirname(backend), 'recipes.json'), join(root, 'recipes.json')),
+    copyFile(extendedCatalog, join(directory, 'processing-recipes.json')),
+    copyFile(join(dirname(extendedCatalog), 'processing-recipes.signature.json'), signature),
+  ])
+  const loadDigest = () => spawnSync(process.execPath, ['--input-type=module', '-e',
+    "console.log((await import('./index.mts')).extendedAssetSnapshotDigest)"], { cwd: root, encoding: 'utf8' })
+  const installed = loadDigest()
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.equal(installed.stdout.trim(), extendedAssetSnapshotDigest)
+  await writeFile(signature, JSON.stringify({ algorithm: 'Ed25519', signature: '0'.repeat(128) }))
+  const refused = loadDigest()
+  assert.notEqual(refused.status, 0)
+  assert.match(refused.stderr, /ASSET_SNAPSHOT_DRIFT: The distributed QGIS recipe catalog signature is invalid/u)
 })
 
 test('the worker refuses unsafe expression and extent syntax before dispatch', async () => {
@@ -122,7 +190,7 @@ test('the worker refuses unsafe expression and extent syntax before dispatch', a
     ['gdal:cliprasterbyextent', 'source.tif', 'PROJWIN', '0,10,0,10',
       ['0,10,0,10 [EPSG:4326]', '0,inf,0,10', '0,10,0,10,1']],
   ]) {
-    const args = { algorithmId, input, output: 'out.' + input.split('.').at(-1), assetSnapshotDigest: builtinAssetSnapshotDigest,
+    const args = { algorithmId, input, output: 'out.' + input.split('.').at(-1), assetSnapshotDigest: extendedAssetSnapshotDigest,
       ...(input.endsWith('gpkg') ? { layer: 'features' } : {}), parameters: { [key]: good } }
     const job = workerJob(args, await resolveProcessingRecipe(args))
     for (const value of invalid) {
@@ -212,12 +280,30 @@ test('hot-plug packs keep old snapshots pinned and the worker detects tampered i
 
   const unsafe = await activate('3', { DISTANCE: { type: 'number', min: 1, max: 1e6, default: 999_999 } })
   await assert.rejects(resolveProcessingRecipe({ ...args, assetSnapshotDigest: unsafe }, root), { code: 'INVALID_PARAMETERS' })
+
+  const hydro = { algorithmId: 'hydro:watershed_bundle', input: 'dem.tif', output: 'basin', recipeId,
+    assetSnapshotDigest: await activate('4', { STREAM_THRESHOLD: { type: 'integer', min: 2, max: 20, default: 5 } },
+      'hydro:watershed_bundle') }
+  const selected = await resolveProcessingRecipe(hydro, root)
+  assert.equal(selected.parameters.STREAM_THRESHOLD, 5)
+  assert.equal(selected.directoryFiles.length, 6)
+  await Promise.all([
+    copyFile(extendedCatalog, join(deployment, 'processing-recipes.json')),
+    writeFile(join(stage, 'snapshot.json'), selected.pack.index),
+    writeFile(join(stage, 'recipe.json'), selected.pack.recipe),
+  ])
+  assert.deepEqual(workerCheck(workerJob(hydro, selected), stage, deployment),
+    { parameters: selected.parameters, output: 'directory' })
+  const outOfBounds = { ...hydro, parameters: { STREAM_THRESHOLD: 21 } }
+  await assert.rejects(resolveProcessingRecipe(outOfBounds, root), { code: 'INVALID_PARAMETERS' })
+  assert.deepEqual(workerCheck(workerJob(outOfBounds, selected), stage, deployment), { code: 'INVALID_PARAMETERS' })
 })
 
 test('the installed QGIS runtime declares the recipe parameter types, defaults and output types', {
   skip: !existsSync(python) || !existsSync(executable),
 }, async () => {
-  const all = JSON.parse(await readFile(join(dirname(backend), 'recipes.json'), 'utf8'))
+  const { core, extended } = await catalogs()
+  const all = { ...core, ...extended }
   const definitions = Object.fromEntries(Object.entries(all).filter(([, spec]) => !spec.engine))
   const result = pythonCheck(load + `
 definitions = json.load(sys.stdin)
@@ -241,7 +327,7 @@ test('headless QGIS writes artifacts with verified geometry, CRS and raster grid
   const cwd = mkdtempSync(join(tmpdir(), 'qgis-worker-smoke-'))
   try {
     const smoke = fileURLToPath(new URL('./worker-smoke.py', import.meta.url))
-    const result = spawnSync(python, ['-I', '-B', smoke, backend, executable], {
+    const result = spawnSync(python, ['-I', '-B', smoke, backend, executable, extendedCatalog], {
       cwd, env: { ...process.env, QT_QPA_PLATFORM: 'offscreen' }, encoding: 'utf8', timeout: 120_000,
     })
     assert.equal(result.status, 0, result.error?.message ?? result.stderr)

@@ -8,7 +8,7 @@ import { z } from 'zod'
 import {
   candidateSchema, extensionManifest, inspectExtensionPayload, type ExtensionCandidate, type ExtensionManifest,
 } from './extension-manifest.ts'
-import { extensionSchemas } from './extension-worker.ts'
+import { extensionSchemas } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { canonical, digest, ReleaseError } from './integrity.ts'
 import { checkedDirectory, containsPrivateKey, scanPayload, withStage, writeNew, type ExtensionPayloadFile } from './snapshot-fs.ts'
 

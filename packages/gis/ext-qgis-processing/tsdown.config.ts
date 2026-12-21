@@ -8,5 +8,11 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   clean: false,
-  copy: ['backend.py', 'custom.py', 'audit.py', 'hydrology.py', 'recipes.json'].map(name => ({ from: 'src/' + name, to: 'lib' })),
+  copy: [
+    ...['backend.py', 'custom.py', 'audit.py', 'hydrology.py', 'recipes.json'].map(name => ({ from: 'src/' + name, to: 'lib' })),
+    {
+      from: ['processing-recipes.json', 'processing-recipes.signature.json'].map(name => '../../../lib/qgis/recipes/' + name),
+      to: 'lib/qgis/recipes',
+    },
+  ],
 })

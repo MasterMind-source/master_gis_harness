@@ -1,0 +1,12 @@
+{
+  "samples": [
+    {
+      "input_file": "observations.json",
+      "input_alias": "observations.json",
+      "params": {
+        "period": 2,
+        "artifact": "json"
+      }
+    }
+  ]
+}

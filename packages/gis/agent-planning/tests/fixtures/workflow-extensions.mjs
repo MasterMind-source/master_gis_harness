@@ -2,6 +2,7 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { extensionRevocationPath, RevocationStore } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
 
 const canonical = value => JSON.stringify(value, (_key, item) =>
   item && typeof item === 'object' && !Array.isArray(item)
@@ -15,10 +16,13 @@ export function extensionFixture(root) {
   const key_fingerprint = hash(publicKey.export({ type: 'spki', format: 'der' }))
   mkdirSync(join(extensions.storeRoot, 'snapshots'), { recursive: true })
   writeFileSync(extensions.publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }))
+  const log = extensionRevocationPath(extensions.storeRoot)
+  RevocationStore.initialize(log, publicKey)
+  const revoke = target => RevocationStore.open(log, publicKey).revoke(target, privateKey)
 
   function install({
     extension_id = 'sample-extension', kind = 'operator', version = '1', image_profile = 'cpu',
-    capability_tags = kind === 'operator' ? ['measure'] : ['netcdf'], signed = true,
+    capability_tags = kind === 'operator' ? ['measure'] : ['netcdf'], signed = true, trustDomain = 'local-authoring',
     schema = { type: 'object', properties: { scale: { type: 'integer', enum: [1, 2] } }, required: ['scale'], additionalProperties: false },
   } = {}) {
     const body = Buffer.from('# fixture version ' + version + '\n')
@@ -26,7 +30,7 @@ export function extensionFixture(root) {
     const payload_sha256 = hash(canonical(files))
     const timestamp = '2026-12-14T00:00:00Z'
     const descriptor = {
-      extension_id, kind, version, image_profile, capability_tags, schema, contract: {}, created_at: timestamp,
+      extension_id, kind, version, image_profile, capability_tags, schema, trustDomain, contract: {}, created_at: timestamp,
       entrypoint: { runtime: 'python', module: 'run', callable: 'main' },
       approval: { approved_by: 'reviewer', approved_at: timestamp, review_digest: 'a'.repeat(64), payload_sha256 },
     }
@@ -53,7 +57,7 @@ export function extensionFixture(root) {
     renameSync(staged, join(extensions.storeRoot, 'active.json'))
   }
 
-  return { extensions, install, activate }
+  return { extensions, install, activate, revoke }
 }
 
 export const extensionWorkflow = (toolName, params, nodeId = 'extension') => ({

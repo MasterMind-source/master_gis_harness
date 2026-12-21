@@ -109,6 +109,7 @@ export default class GisPluginActivation extends Service {
     })).required(),
     extensions: schema.object({
       storeRoot: schema.string(), publicKeyPath: schema.string(),
+      trustDomain: schema.union(['release', 'dev-test', 'local-authoring']), revocationPublicKeyPath: schema.string(),
       maxInputBytes: schema.number(), maxOutputBytes: schema.number(), timeoutMs: schema.number(),
     }),
   })

@@ -3,7 +3,8 @@ import { runExtensionTrial, type ExtensionTrialRequest, type TrialReceipt } from
 import type { KeyObject } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { authentic, canonical, digest, fingerprint, receipt, ReleaseError, seal, sha } from './integrity.ts'
-import { releaseId, type RevocationStore } from './revocation.ts'
+import { assertExtensionKeyDomain } from './extension-key.ts'
+import { checkSnapshotAccess, releaseId, type RevocationCheckpoint, type RevocationStore, type SnapshotAccess, type TrustDomain } from './revocation.ts'
 
 export { auditExtension, validateExtensionCandidate, type StaticAuditResult } from './extension-audit.ts'
 export { type ExtensionCandidate } from './extension-manifest.ts'
@@ -19,7 +20,7 @@ export { initializeExtensionSigningKey } from './extension-key.ts'
 export { inspectExtensionPayload, verifyExtensionSnapshot, type ExtensionDescriptor, type ExtensionManifest,
   type ExtensionPublicKey, type ExtensionSignature, type ExtensionSnapshotInput } from './extension-manifest.ts'
 export { type ExtensionPayloadFile } from './snapshot-fs.ts'
-export { ExtensionSnapshotStore, type ExtensionActiveState, type ExtensionSelection,
+export { ExtensionSnapshotStore, extensionRevocationPath, type ExtensionTrust, type ExtensionActiveState, type ExtensionSelection,
   type VerifiedExtensionSnapshot } from './snapshot-store.ts'
 
 /** The Host service can publish a revocation. It has no model-callable tool registration. */
@@ -209,20 +210,21 @@ export function auditPlugin(tree: PluginTree): {
   return { ...report, auditDigest, receipt: receipt('audit', { pluginDigest: trial.pluginDigest, auditDigest }, report.passed) }
 }
 
-function approved(tree: PluginTree, audit: ReturnType<typeof auditPlugin>, id: string, keyFingerprint: string) {
+function approved(tree: PluginTree, audit: ReturnType<typeof auditPlugin>, id: string, keyFingerprint: string, trustDomain: TrustDomain) {
   if (!releaseId(id)) throw new ReleaseError('RELEASE_INVALID')
   const { files, pluginDigest } = snapshot(tree)
   const checked = auditPlugin(files)
   if (!checked.passed || !isDeepStrictEqual(checked, audit)) throw new ReleaseError('AUDIT_REQUIRED')
-  const payload = {
-    schema: 'gis.plugin.release.v1', algorithm: 'Ed25519', releaseId: id,
+  assertExtensionKeyDomain(keyFingerprint, trustDomain)
+  const fields = {
+    schema: 'gis.plugin.release.v2', algorithm: 'Ed25519', releaseId: id, trustDomain,
     pluginDigest, auditDigest: checked.auditDigest, keyFingerprint,
   }
-  return { files, audit: checked, payload }
+  return { files, audit: checked, payload: { ...fields, snapshotId: digest(fields) } }
 }
 
 type SignedRelease = ReturnType<typeof approved> & { signature: string }
-type ReleaseReceipt = ReturnType<typeof receipt<SignedRelease['payload'] & { checkpoint: string; signature: string }>>
+type ReleaseReceipt = ReturnType<typeof receipt<SignedRelease['payload'] & { checkpoint: RevocationCheckpoint; signature: string }>>
 
 /** Issue a detached signature only after re-auditing the exact file set.
  * @param tree - Complete package.
@@ -230,32 +232,56 @@ type ReleaseReceipt = ReturnType<typeof receipt<SignedRelease['payload'] & { che
  * @param id - Operator release ID.
  * @param key - Caller-owned private Ed25519 key.
  * @param store - Pinned revocation log.
+ * @param domain - Expected signer domain. Local authoring is the only implicit domain.
  * @returns Signed package with no private key material and a separate signing receipt.
  */
 export function signPlugin(tree: PluginTree, audit: ReturnType<typeof auditPlugin>, id: string,
-  key: KeyObject, store: RevocationStore): { release: SignedRelease; receipt: ReleaseReceipt } {
-  const checked = approved(tree, audit, id, fingerprint(key, 'private'))
+  key: KeyObject, store: RevocationStore, domain: TrustDomain = 'local-authoring'): { release: SignedRelease; receipt: ReleaseReceipt } {
+  const checked = approved(tree, audit, id, fingerprint(key, 'private'), domain)
   const checkpoint = store.assertNotRevoked(checked.payload)
   const signature = seal(checked.payload, key)
   return { release: { ...checked, signature }, receipt: receipt('sign', { ...checked.payload, checkpoint, signature }) }
 }
 
-/** Recompute the tree, audit, signature and current revocation decision for each activation.
- * @param release - Untrusted JSON release.
+type PluginEvidence = ReturnType<typeof checkSnapshotAccess>
+type ExecutablePlugin = { files: PluginTree; receipt: ReleaseReceipt }
+
+/** @param release - Untrusted JSON release.
  * @param key - Independently pinned public Ed25519 key.
  * @param store - Live revocation log.
- * @returns A frozen copy of the verified files for immediate sandbox use and a verification receipt.
+ * @param access - Active snapshot ID from the trusted Host selection.
+ * @param domain - Host-selected trust domain.
+ * @returns Frozen files for immediate sandbox use and a verification receipt.
  */
-export function verifyPlugin(release: ReturnType<typeof signPlugin>['release'], key: KeyObject, store: RevocationStore): {
-  files: PluginTree
-  receipt: ReleaseReceipt
-} {
+export function verifyPlugin(release: SignedRelease, key: KeyObject, store: RevocationStore,
+  access: Extract<SnapshotAccess, { mode: 'execution' }>, domain?: TrustDomain): ExecutablePlugin
+/** @param release - Untrusted JSON release.
+ * @param key - Independently pinned public Ed25519 key.
+ * @param store - Live revocation log.
+ * @param access - Approval digest or historical inspection.
+ * @param domain - Host-selected trust domain.
+ * @returns Read-only evidence without files.
+ */
+export function verifyPlugin(release: SignedRelease, key: KeyObject, store: RevocationStore,
+  access: Exclude<SnapshotAccess, { mode: 'execution' }>, domain?: TrustDomain): PluginEvidence
+/** @param release - Signed plugin.
+ * @param key - Pinned signer.
+ * @param store - Pinned log.
+ * @param access - Host decision inputs.
+ * @param domain - Expected signer domain.
+ * @returns Evidence or the active plugin's verified files.
+ */
+export function verifyPlugin(release: SignedRelease, key: KeyObject, store: RevocationStore,
+  access: SnapshotAccess | undefined, domain: TrustDomain = 'local-authoring'): ExecutablePlugin | PluginEvidence {
   const candidate = release as Partial<typeof release> | null | undefined
   if (!candidate || !candidate.payload || !isDeepStrictEqual(Object.keys(candidate).sort(), ['audit', 'files', 'payload', 'signature']))
     throw new ReleaseError('RELEASE_INVALID')
-  const { files, payload } = approved(release.files, release.audit, release.payload.releaseId, fingerprint(key, 'public'))
+  const { files, payload } = approved(release.files, release.audit, release.payload.releaseId, fingerprint(key, 'public'), domain)
   if (!isDeepStrictEqual(release.payload, payload) || !authentic(payload, release.signature, key))
     throw new ReleaseError('SIGNATURE_INVALID')
-  const checkpoint = store.assertNotRevoked(payload)
-  return { files, receipt: receipt('verify', { ...payload, checkpoint, signature: release.signature }) }
+  if (!access) throw new ReleaseError('ACTIVE_NOT_FOUND')
+  const current = access.mode === 'approval-resume' ? store.refresh() : store
+  const evidence = checkSnapshotAccess({ ...payload, manifestSha256: digest(payload) }, access, current)
+  if (!evidence.executable) return evidence
+  return { files, receipt: receipt('verify', { ...payload, checkpoint: evidence.checkpoint, signature: release.signature }) }
 }

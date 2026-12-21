@@ -4,14 +4,27 @@
 
 运行 `node scripts/gis-pack/tasks.mjs` 校验并列出[任务清单](tasks/)。每份 JSON 指定 v3 业务包（清单版本 5）、配置、模型技能、各步插件与工具和预期产物。注册表要求 `kind: "task-manifest"` 和 `installablePack: false`。清单不携带软件包，也可使用从 `gis-pack-workbench-all` 安装的匹配配置。
 
-先构建 DSH，再打包发布文件。打包命令使用外部输出目录（`PACK_OUT`）。
+先构建 DSH。用 `GIS_EXPERIMENTS_DIR` 指定外部构建区，在其 `m4` 子目录下创建空目录 `PACK_OUT`。
 
 构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景、旗舰和兼容别名归档携带包引用。QGIS 归档另含 QGIS Desktop 连接器及其工作区 MCP 依赖。GeoAI 开发归档的 `skills/` 包含已激活扩展声明的技能。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
 
-使用 `node scripts/gis-pack/sign.mjs sign "$PACK_OUT/balanced" "$PRIVATE_KEY_FILE"` 签署索引。使用独立可信的 Ed25519 公钥运行 `node scripts/gis-pack/sign.mjs verify "$PACK_OUT/balanced" "$TRUSTED_PUBLIC_KEY_FILE"` 验签。离线 `test-sign` 模式生成一次性密钥对，仅输出测试公钥，用于验证完整性，无法证明发布者身份。
+在可信构建机的仓库根目录执行以下命令。`GIS_LAUNCHER_TRUSTED_DIR` 和 `STAGE` 使用尚不存在的独立绝对路径。`PRIVATE_KEY_FILE` 指向发行目录和运行时以外的新离线密钥文件。`STORE` 是操作员专用的安装目录。`release-build` 生成一次发行密钥并输出启动器摘要，后续发行复用该启动器和密钥。请独立分发只读启动器，将摘要作为 `GIS_LAUNCHER_BUILD_SHA256` 传给桌面端编译环境。
 
 ```sh
 python3 -B scripts/gis-pack/business.py build "$PACK_OUT"
+node scripts/gis-pack/sign.mjs release-build "$GIS_LAUNCHER_TRUSTED_DIR" "$PRIVATE_KEY_FILE"
+tool="$GIS_LAUNCHER_TRUSTED_DIR/scripts/gis-pack/sign.mjs"
+node "$tool" stage "$PWD" "$PACK_OUT/balanced" "$STAGE"
+node "$tool" sign "$STAGE" "$PRIVATE_KEY_FILE"
+node "$tool" verify "$STAGE"
+node "$tool" install "$STAGE" "$STORE"
+```
+
+`stage` 默认排除 GeoAI 开发包及创作插件。需要时在命令末尾加 `--include-dev`，启动时仍须单独授权。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。公开测试密钥仅供测试。
+
+以下命令检查业务包迁移和离线重装。
+
+```sh
 python3 -B scripts/gis-pack/business.py round-trip "$PACK_OUT"
 python3 -B scripts/gis-pack/matrix.py deploy "$PACK_OUT/fork-host" "$PWD"
 python3 -B scripts/gis-pack/matrix.py fork "$PACK_OUT" "$PACK_OUT/fork-host" --browser-module "$PWD/apps/web/node_modules/playwright/index.mjs"

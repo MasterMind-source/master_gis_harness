@@ -88,6 +88,7 @@ const multidimensional = new Set(['netcdf', 'hdf5', 'zarr'])
 type ToolNode = Extract<WorkflowNodeV2, { kind: 'tool' }>
 type Decode = z.infer<typeof codecRequest>
 type Select = Parameters<typeof selectWorkflowExtension>[1]
+type AccessMode = Parameters<typeof selectWorkflowExtension>[2]
 
 function refuse(node: ToolNode, code: WorkflowExtensionError['code'], path?: string, cause?: unknown): never {
   throw new WorkflowValidationError({ code, nodeId: node.nodeId, toolName: node.toolName, ...(path && { path }) }, { cause })
@@ -99,12 +100,12 @@ function parseRequest<T>(node: ToolNode, schema: z.ZodType<T>): T {
   return parsed.data
 }
 
-function resolveSelection(node: ToolNode, selector: Select, config: WorkflowExtensionConfig | undefined) {
+function resolveSelection(node: ToolNode, selector: Select, config: WorkflowExtensionConfig | undefined, mode: AccessMode) {
   if (selector.snapshotId !== undefined && selector.manifestDigest === undefined) {
     refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.expected_manifest_sha256')
   }
   try {
-    return selectWorkflowExtension(config, selector)
+    return selectWorkflowExtension(config, selector, mode)
   } catch (error) {
     if (error instanceof WorkflowExtensionError) refuse(node, error.code, 'extensionBinding', error)
     throw error
@@ -134,18 +135,18 @@ function validateDescriptor(node: ToolNode, selected: ReturnType<typeof selectWo
   if (validateJsonSchemaValue(input, params ?? {}).length) refuse(node, 'INVALID_EXTENSION_REQUEST', 'params.params')
 }
 
-function bindOperator(node: ToolNode, config: WorkflowExtensionConfig | undefined) {
+function bindOperator(node: ToolNode, config: WorkflowExtensionConfig | undefined, mode: AccessMode) {
   const {
     capability_tag, extension_id, snapshot_id, expected_manifest_sha256, ...args
   } = parseRequest(node, operatorRequest)
   const selected = resolveSelection(node, {
     kind: 'operator', extensionId: extension_id, capability: capability_tag,
     snapshotId: snapshot_id, manifestDigest: expected_manifest_sha256,
-  }, config)
+  }, config, mode)
   return { selected, args: { ...args, extension_id: selected.extension_id } }
 }
 
-function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, boundInput: boolean) {
+function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, boundInput: boolean, mode: AccessMode) {
   const { extension_id, codec_extension_id, snapshot_id, expected_manifest_sha256, codec_params, ...args } =
     parseRequest(node, codecRequest)
   if (boundInput && args.input_path !== undefined) {
@@ -162,7 +163,7 @@ function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, 
   const selected = resolveSelection(node, {
     kind: 'codec', extensionId: id, capability: args.capability_tag ?? format,
     snapshotId: snapshot_id, manifestDigest: expected_manifest_sha256,
-  }, config)
+  }, config, mode)
   const decodedFormat = format ?? args.capability_tag ??
     (selected.capability_tags.length === 1 ? selected.capability_tags[0] : undefined)
   if (!decodedFormat) refuse(node, 'AMBIGUOUS_FORMAT_REQUEST', 'params.format')
@@ -174,9 +175,10 @@ function bindCodec(node: ToolNode, config: WorkflowExtensionConfig | undefined, 
 /** @param node - Authored tool node or previously frozen invocation. @param config - Trusted store paths.
  * @param requireFrozen - Require exact saved metadata and arguments before reading a snapshot.
  * @param boundInput - Codec path supplied by an incoming edge. Its format must be explicit at approval.
+ * @param mode - Require the live execution selection at dispatch.
  */
 export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensionConfig | undefined,
-  requireFrozen: boolean, boundInput = false): void {
+  requireFrozen: boolean, boundInput = false, mode?: AccessMode): void {
   const tool = workflowExtensionTool(node.toolName)
   const binding = node.extensionBinding
   if (!tool) {
@@ -188,7 +190,7 @@ export function freezeWorkflowExtension(node: ToolNode, config: WorkflowExtensio
       || node.params[tool.kind === 'operator' ? 'extension_id' : 'codec_extension_id'] !== binding.extension_id))) {
     refuse(node, 'EXTENSION_MANIFEST_MISMATCH', 'extensionBinding')
   }
-  const { selected, args } = tool.kind === 'operator' ? bindOperator(node, config) : bindCodec(node, config, boundInput)
+  const { selected, args } = tool.kind === 'operator' ? bindOperator(node, config, mode) : bindCodec(node, config, boundInput, mode)
   validateDescriptor(node, selected, args.params)
   const { extension_id, kind, snapshot_id, manifest_sha256, image_profile } = selected
   const verified = { extension_id, kind, snapshot_id, manifest_sha256, image_profile }

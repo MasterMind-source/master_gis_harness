@@ -1,27 +1,239 @@
-/** Detached Ed25519 signatures for the canonical archive digest index. */
-import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+/** Offline release builder. Run the installer and verifier from the independently trusted distribution. */
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { publisher } from '../../packages/gis/launcher-core/src/release-pin.ts'
+import { installRelease, signingPayload, verifyRelease } from '../../packages/gis/launcher-core/src/release.ts'
 
-const [action, directory, key] = process.argv.slice(2)
-const index = join(directory, 'sha256.json')
-const bytes = readFileSync(index)
-const sums = JSON.parse(bytes)
-const files = readdirSync(directory).filter(name => name.endsWith('.dspack')).sort()
-if (!files.length || files.length !== Object.keys(sums).length || files.some(name =>
-  createHash('sha256').update(readFileSync(join(directory, name))).digest('hex') !== sums[name.slice(0, -7)])) {
-  throw new Error('Archive digest mismatch')
+const anchor = 'packages/gis/sandbox-runner/hardware/release-spki.txt'
+const developer = 'gis-pack-geoai-dev'
+const hash = data => createHash('sha256').update(data).digest('hex')
+
+// Public, reproducible test material. Test builds never accept a caller-supplied signing key.
+function testKey() {
+  const seed = createHash('sha256').update('gis-release-manifest.v2 public dev-test fixture').digest()
+  return createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
+    format: 'der', type: 'pkcs8' })
 }
-if (action === 'sign' || action === 'test-sign') {
-  const privateKey = action === 'test-sign' ? generateKeyPairSync('ed25519').privateKey : readFileSync(key)
-  const publicKey = createPublicKey(privateKey)
-  if (publicKey.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 signing key')
-  writeFileSync(index + '.sig', sign(null, bytes, privateKey), { flag: 'wx' })
-  if (action === 'test-sign') writeFileSync(index + '.test.pub', publicKey.export({ type: 'spki', format: 'pem' }), { flag: 'wx' })
-} else if (action === 'verify') {
-  const publicKey = createPublicKey(readFileSync(key))
-  if (publicKey.asymmetricKeyType !== 'ed25519' || !verify(null, bytes, publicKey, readFileSync(index + '.sig'))) {
-    throw new Error('Invalid pack signature')
+
+function seal(root, key, domain) {
+  const der = createPublicKey(key).export({ type: 'spki', format: 'der' })
+  const data = signingPayload(root, domain)
+  if (key.asymmetricKeyType !== 'ed25519' || createHash('sha256').update(der).digest('hex') !== JSON.parse(data).keyId) {
+    throw new Error('SIGNATURE_INVALID')
   }
-  console.log('Ed25519 verified', files.length, 'archives', createHash('sha256').update(bytes).digest('hex'))
-} else throw new Error('Expected sign, test-sign or verify')
+  const file = join(root, 'gis-release-manifest.v2.json')
+  writeFileSync(file, data, { flag: 'wx' })
+  writeFileSync(file + '.sig', sign(null, data, key), { flag: 'wx' })
+}
+
+// Resolve package metadata without importing the checkout. Recreate only production dependency links.
+function stage(checkout, balanced, destination, includeDeveloper) {
+  const root = realpathSync(checkout)
+  const runtime = join(destination, 'runtime')
+  mkdirSync(destination, { mode: 0o700 })
+  mkdirSync(join(destination, 'balanced'))
+  for (const name of readdirSync(balanced)) {
+    if (name !== 'sha256.json' && !/^gis-pack-[a-z0-9-]+\.dspack$/u.test(name)) throw new Error('UNSAFE_RELEASE')
+    if (!lstatSync(join(balanced, name)).isFile()) throw new Error('UNSAFE_RELEASE')
+    if (!includeDeveloper && name === developer + '.dspack') continue
+    copyFileSync(join(balanced, name), join(destination, 'balanced', name))
+  }
+  const index = join(destination, 'balanced/sha256.json')
+  const packs = JSON.parse(readFileSync(index))
+  if (!includeDeveloper && Object.hasOwn(packs, developer)) {
+    delete packs[developer]
+    writeFileSync(index, JSON.stringify(packs, Object.keys(packs).sort()) + '\n')
+  }
+  const developerSelected = includeDeveloper && Object.hasOwn(packs, developer)
+  const selected = new Set()
+  for (const file of globSync('packages/gis/bundle-manifest/packs/*.pack.json', { cwd: root })) {
+    const pack = JSON.parse(readFileSync(join(root, file)))
+    if (!Object.hasOwn(packs, pack.id)) continue
+    for (const id of [...pack.plugins ?? [], ...pack.deferred ?? [], ...pack.supportPackages ?? [], ...pack.mcpConnectors ?? []])
+      selected.add(id)
+  }
+  const developerPackages = new Set(['gis-agent-plugin-creation', 'gis-geoai-lab'])
+  function allowed(name) {
+    const id = name?.replace(/^@deepseek-ai\/dsh-/u, '')
+    return !developerPackages.has(id) || (developerSelected && selected.has(id))
+  }
+  function local(path) {
+    if (!path.startsWith(root + sep)) throw new Error('Dependency outside the build tree')
+    return join(runtime, relative(root, path))
+  }
+  function include(path) {
+    if (!developerSelected && path.startsWith(join(root, 'skills', 'skill-geoai-'))) return
+    const stat = lstatSync(path)
+    if (stat.isDirectory()) {
+      for (const child of readdirSync(path)) {
+        if (!['node_modules', '__pycache__', '.git'].includes(child) && !child.endsWith('.tsbuildinfo')) include(join(path, child))
+      }
+    } else {
+      if (!stat.isFile() || realpathSync(path) !== path) throw new Error('UNSAFE_RELEASE')
+      const file = local(path)
+      mkdirSync(dirname(file), { recursive: true })
+      copyFileSync(path, file)
+    }
+  }
+  const seen = new Set()
+  const virtualStore = join(root, 'node_modules/.pnpm')
+  const links = new Map()
+  function dependency(pkg, name, optional) {
+    if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(name)) throw new Error('Invalid package name')
+    for (let dir = pkg; ; dir = dirname(dir)) {
+      const candidate = join(dir, 'node_modules', name)
+      if (existsSync(join(candidate, 'package.json'))) {
+        const target = realpathSync(candidate)
+        const actual = local(target)
+        const link = candidate.startsWith(virtualStore + sep) ? candidate : join(pkg, 'node_modules', name)
+        links.set(local(link), actual)
+        // Shared loaders resolve the caller's optional packages through pnpm's private hoist.
+        // Preserve only the version pnpm exposed there and only if it belongs to this closure.
+        const hoisted = join(virtualStore, 'node_modules', name)
+        if (existsSync(hoisted) && realpathSync(hoisted) === target) links.set(local(hoisted), actual)
+        collect(target)
+        return
+      }
+      if (dir === root) break
+    }
+    if (!optional) throw new Error('Missing runtime dependency ' + name + ' in ' + relative(root, pkg))
+  }
+  function collect(pkg) {
+    if (seen.has(pkg)) return
+    seen.add(pkg)
+    const metadata = JSON.parse(readFileSync(join(pkg, 'package.json')))
+    if (relative(root, pkg).startsWith('node_modules' + sep)) include(pkg)
+    else {
+      include(join(pkg, 'package.json'))
+      const declared = pkg.startsWith(join(root, 'packages/gis') + sep) && metadata.files?.some(p => p.startsWith('lib/'))
+      if (!declared && existsSync(join(pkg, 'lib'))) include(join(pkg, 'lib'))
+      for (const pattern of metadata.files ?? []) {
+        if (pattern.startsWith('!') || (!declared && /^\.?\/?lib(?:\/|$)/u.test(pattern))) continue
+        for (const path of globSync(pattern, { cwd: pkg })) include(join(pkg, path))
+      }
+    }
+    const deps = { ...metadata.peerDependencies, ...metadata.dependencies, ...metadata.optionalDependencies }
+    // The general CLI lists every profile. This installed launcher only runs gis-core.
+    if (pkg === join(root, 'apps/cli')) delete deps['@deepseek-ai/dsh-gis-dev-authoring']
+    if (pkg === join(root, 'packages/gis/bundle-manifest')) deps['js-yaml'] = '*'
+    for (const name of Object.keys(deps)) {
+      const optional = metadata.optionalDependencies?.[name] || metadata.peerDependenciesMeta?.[name]?.optional
+      if (optional && !metadata.dependencies?.[name] && name.startsWith('@deepseek-ai/dsh-gis-')
+        && !selected.has(name.slice('@deepseek-ai/dsh-'.length))) continue
+      if (!allowed(name)) throw new Error('Unselected developer dependency ' + name)
+      dependency(pkg, name, optional)
+    }
+  }
+  for (const path of ['package.json', 'scripts/gis-pack/business.py', 'scripts/gis-pack/probe.py',
+    'packages/gis/bundle-manifest/compile.mjs', 'packages/gis/bundle-manifest/packs.mjs',
+    'packages/gis/bundle-manifest/profiles.json', 'packages/gis/bundle-manifest/packs',
+    'packages/gis/plugin-catalog/src/catalog.generated.ts', 'packages/gis/plugin-catalog/v8-extensions.json',
+    'skills']) include(join(root, path))
+  if (existsSync(join(root, 'lib'))) include(join(root, 'lib'))
+  for (const path of ['apps/cli', 'packages/core/agent-loop', 'packages/bundle/gis-core', 'packages/gis/launcher-core',
+    'packages/gis/bundle-manifest']) collect(join(root, path))
+  for (const file of globSync(['packages/gis/*/package.json', 'packages/mcp/*/package.json'], { cwd: root })) {
+    const metadata = JSON.parse(readFileSync(join(root, file)))
+    const ids = [metadata.name?.replace(/^@deepseek-ai\/dsh-/u, ''), metadata.dshGis?.id,
+      ...Object.keys(metadata.dshGisExtensions ?? {})]
+    if (allowed(metadata.name) && ids.some(id => selected.has(id))) collect(join(root, dirname(file)))
+  }
+  mkdirSync(dirname(join(runtime, anchor)), { recursive: true })
+  writeFileSync(join(runtime, anchor), publisher + '\n')
+  for (const [link, actual] of links) {
+    if (link === actual) continue
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(relative(dirname(link), actual), link, 'dir')
+  }
+}
+
+// Build the trusted launcher from this tool's own sources. A new publisher key is created offline,
+// never imported from the payload, caller policy or the local extension store.
+function populate(destination, privateFile) {
+  const src = new URL('../../packages/gis/launcher-core/src/', import.meta.url)
+  const hardware = new URL('../../packages/gis/sandbox-runner/hardware/index.mjs', import.meta.url)
+  let spki = publisher
+  const target = join(destination, 'packages/gis/launcher-core/src')
+  const signer = join(destination, 'scripts/gis-pack')
+  mkdirSync(signer, { recursive: true })
+  mkdirSync(target, { recursive: true })
+  const pkg = join(destination, 'node_modules/@deepseek-ai/dsh-gis-sandbox-runner')
+  mkdirSync(pkg, { recursive: true })
+  copyFileSync(hardware, join(pkg, 'hardware.mjs'))
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ type: 'module', exports: { './hardware': './hardware.mjs' } }))
+  writeFileSync(join(destination, 'package.json'), '{"type":"module"}\n')
+  for (const name of readdirSync(src).filter(name => name.endsWith('.ts'))) {
+    const file = !privateFile && name === 'index.ts' ? 'test-launcher.ts' : name
+    copyFileSync(new URL(name, src), join(target, file))
+  }
+  if (privateFile) {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+    const der = publicKey.export({ type: 'spki', format: 'der' })
+    const parent = realpathSync(dirname(privateFile))
+    const trusted = realpathSync(destination)
+    if (parent === trusted || parent.startsWith(trusted + sep)) throw new Error('Separate key storage required')
+    writeFileSync(privateFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 })
+    spki = der.toString('base64')
+  } else {
+    writeFileSync(join(target, 'index.ts'), "export { testLauncher as launcher } from './test-launcher.ts'\n")
+  }
+  mkdirSync(dirname(join(destination, anchor)), { recursive: true })
+  writeFileSync(join(destination, anchor), spki + '\n')
+  copyFileSync(new URL(import.meta.url), join(signer, 'sign.mjs'))
+}
+
+// Publish the key and all trusted entry files as one frozen generation. Pin the printed digest in the desktop build.
+function build(destination, privateFile) {
+  const output = resolve(destination)
+  if (existsSync(output)) throw new Error('Trusted build already exists')
+  const stage = mkdtempSync(join(dirname(output), '.launcher-'))
+  const directories = []
+  try {
+    populate(stage, privateFile)
+    const files = {}
+    function inventory(dir) {
+      directories.push(dir)
+      for (const name of readdirSync(dir).sort()) {
+        const path = join(dir, name)
+        if (lstatSync(path).isDirectory()) inventory(path)
+        else {
+          files[relative(stage, path).split(sep).join('/')] = hash(readFileSync(path))
+          chmodSync(path, 0o400)
+        }
+      }
+    }
+    inventory(stage)
+    const descriptor = JSON.stringify({ format: 'gis-launcher.v1', domain: privateFile ? 'release' : 'dev-test', files }) + '\n'
+    const seal = join(stage, 'launcher.json')
+    writeFileSync(seal, descriptor, { flag: 'wx' })
+    chmodSync(seal, 0o400)
+    for (const dir of directories.reverse()) chmodSync(dir, 0o500)
+    renameSync(stage, output)
+    console.log(hash(descriptor))
+  } catch (error) {
+    if (existsSync(stage)) {
+      for (const dir of directories) chmodSync(dir, 0o700)
+      rmSync(stage, { recursive: true })
+    }
+    throw error
+  }
+}
+
+const [action, directory, arg, out, ...extra] = process.argv.slice(2)
+const includeDeveloper = action === 'stage' && extra.length === 1 && extra[0] === '--include-dev'
+if (!directory || (extra.length && !includeDeveloper)) throw new Error('Expected a release directory and action-specific arguments')
+if (action === 'stage' && arg && out) stage(directory, arg, resolve(out), includeDeveloper)
+else if (action === 'test-build' && !arg) build(directory)
+else if (action === 'release-build' && arg && !out) build(directory, arg)
+else if (action === 'sign' && arg && !out) {
+  const key = realpathSync(arg)
+  if (key.startsWith(realpathSync(directory) + sep)) throw new Error('UNSAFE_RELEASE')
+  seal(directory, createPrivateKey(readFileSync(key)), 'release')
+} else if (action === 'test-sign' && !arg) seal(directory, testKey(), 'dev-test')
+else if ((action === 'verify' || action === 'test-verify') && !arg) {
+  console.log(verifyRelease(directory, action === 'verify' ? 'release' : 'dev-test'))
+} else if ((action === 'install' || action === 'test-install') && arg && !out) {
+  console.log(installRelease(directory, arg, action === 'install' ? 'release' : 'dev-test'))
+} else throw new Error('Invalid action or arguments. Trust roots cannot be supplied on the command line.')

@@ -1,0 +1,77 @@
+/** A small built workspace with a transitive dependency and inert archive validator for signature tests. */
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { installRelease } from '../src/release.ts'
+
+export const signer = resolve(import.meta.dirname, '../../../../scripts/gis-pack/sign.mjs')
+
+export function run(...args) {
+  return execFileSync(process.execPath, args, { encoding: 'utf8', stdio: 'pipe' }).trim()
+}
+
+export function fixture(t, bin = '') {
+  const root = mkdtempSync(join(tmpdir(), 'gis-signed-'))
+  const checkout = join(root, 'checkout')
+  const source = join(root, 'source')
+  const store = join(root, 'store')
+  const archives = join(root, 'archives')
+  const marker = join(root, 'executed')
+  function unlock(path) {
+    if (!lstatSync(path).isDirectory()) return
+    chmodSync(path, 0o700)
+    for (const child of readdirSync(path)) unlock(join(path, child))
+  }
+  t.after(() => {
+    unlock(root)
+    rmSync(root, { recursive: true })
+  })
+  function put(path, text) {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  const id = 'gis-pack-vector-data'
+  put(join(archives, id + '.dspack'), 'archive')
+  put(join(archives, 'sha256.json'), JSON.stringify({ [id]: createHash('sha256').update('archive').digest('hex') }))
+  for (const [path, text] of Object.entries({
+    'package.json': '{"type":"module"}',
+    'apps/cli/package.json': '{"dependencies":{"engine":"1"}}',
+    'apps/cli/lib/bin.js': bin,
+    'node_modules/engine/package.json': '{"dependencies":{"helper":"1"}}',
+    'node_modules/helper/package.json': '{"main":"index.js"}',
+    'node_modules/helper/index.js': 'module.exports = 1',
+    'node_modules/js-yaml/package.json': '{}',
+    'packages/core/agent-loop/package.json': '{}',
+    'packages/core/agent-loop/lib/index.js': '',
+    'packages/gis/launcher-core/package.json': '{}',
+    'packages/gis/launcher-core/lib/cli.js': '',
+    'packages/gis/launcher-core/lib/bridge.js': readFileSync(new URL('../src/bridge.ts', import.meta.url)),
+    'packages/gis/bundle-manifest/package.json': '{}',
+    'packages/gis/bundle-manifest/compile.mjs': `
+      if (process.argv[2] === '--pack-options') console.log(JSON.stringify([
+        { id: '${id}', kind: 'core', requiresSeparateAuthorization: false }
+      ]))
+      else console.log('[]')`,
+    'packages/gis/bundle-manifest/packs.mjs': '',
+    'packages/gis/bundle-manifest/packs/fixture.json': '{}',
+    'packages/gis/bundle-manifest/profiles.json': '{}',
+    'packages/gis/plugin-catalog/src/catalog.generated.ts': '',
+    'packages/gis/plugin-catalog/v8-extensions.json': '{}',
+    'packages/bundle/gis-core/cordis.patch.yml': '[]',
+    'packages/bundle/gis-core/package.json': '{"files":["cordis.patch.yml"]}',
+    'scripts/gis-pack/business.py': 'def verify_balanced(path, *, runtime):\n    assert runtime and (path / "sha256.json").is_file()\n',
+    'scripts/gis-pack/probe.py': '',
+    'skills/fixture/SKILL.md': 'fixture',
+    'lib/recipes/example.json': '{}',
+  })) put(join(checkout, path), text)
+  run(signer, 'stage', checkout, archives, source)
+  return { root, checkout, source, store, marker }
+}
+
+export function installed(t, bin) {
+  const { source, store } = fixture(t, bin)
+  run(signer, 'test-sign', source)
+  return { release: { directory: installRelease(source, store, 'dev-test') }, domain: 'dev-test', authorize: false }
+}

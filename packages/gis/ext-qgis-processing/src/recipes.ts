@@ -1,5 +1,5 @@
 /** Resolve a QGIS recipe and pin its checked data before starting a sandbox. */
-import { createHash } from 'node:crypto'
+import { createHash, createPublicKey, verify } from 'node:crypto'
 import { constants, readFileSync } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
@@ -25,19 +25,40 @@ type Algorithm = AlgorithmParameters & (
 
 const file = fileURLToPath(new URL('./recipes.json', import.meta.url))
 const definition = readFileSync(file)
-const catalog = definition.toString('utf8')
-const algorithms = new Map(Object.entries(JSON.parse(catalog) as Record<string, Algorithm>))
-// The previous builtin snapshot is the exact prefix before the appended hydrology recipes.
-const priorCatalogEnd = catalog.indexOf(',\n  "hydro:watershed_bundle":')
-const priorBuiltinDigest = '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf'
-const priorDefinition = catalog.slice(0, priorCatalogEnd) + '\n}\n'
-const priorAlgorithms = priorCatalogEnd > 0 && sha256(priorDefinition) === priorBuiltinDigest
-  ? new Set(Object.keys(JSON.parse(priorDefinition) as Record<string, Algorithm>)) : new Set<string>()
+const core = new Map(Object.entries(JSON.parse(definition.toString('utf8')) as Record<string, Algorithm>))
+const catalogDirectory = new URL(import.meta.url.endsWith('/recipes.ts')
+  ? '../../../../lib/qgis/recipes/' : './qgis/recipes/', import.meta.url)
+const catalogFile = fileURLToPath(new URL('processing-recipes.json', catalogDirectory))
+const catalog = readFileSync(catalogFile)
+const signature: unknown = JSON.parse(readFileSync(new URL('processing-recipes.signature.json', catalogDirectory), 'utf8'))
+/** The provider trusts this Ed25519 SPKI only for the shipped Processing catalog. */
+export const recipePublisher = 'MCowBQYDK2VwAyEACscY9Q4oa0xQW5MzkfKEFYS8PgKDxJC4Fp90mzRM2TU='
+const catalogKey = createPublicKey({
+  key: Buffer.from(recipePublisher, 'base64'),
+  type: 'spki', format: 'der',
+})
+if (!record(signature) || signature.algorithm !== 'Ed25519' || typeof signature.signature !== 'string'
+  || !/^[a-f0-9]{128}$/u.test(signature.signature)
+  || !verify(null, catalog, catalogKey, Buffer.from(signature.signature, 'hex'))) {
+  throw failure('ASSET_SNAPSHOT_DRIFT', 'The distributed QGIS recipe catalog signature is invalid')
+}
+const extended = Object.entries(JSON.parse(catalog.toString('utf8')) as Record<string, Algorithm>)
+if (extended.some(([id]) => core.has(id))) {
+  throw failure('ASSET_SNAPSHOT_DRIFT', 'The distributed QGIS recipe catalog overlaps the core algorithms')
+}
+const algorithms = new Map([...core, ...extended])
+const historicalDigests = new Set([
+  '16d6f615a9c3502b2b30676ba6ccaee2260a5a8d287018a23629862dd63e88cf',
+  'cb926b64a2cf7f89c4214ff3c160960e17d33f27fc808bf31f330849c294e97e',
+])
 
 /** Fixed algorithm identifiers available to the builtin and registry recipes. */
 export const processingAlgorithms = Object.freeze([...algorithms.keys()])
 
-/** Parameter names available to the model for the builtin recipes. */
+/** Core algorithm identifiers that use the builtin catalog digest. */
+export const coreProcessingAlgorithms = Object.freeze([...core.keys()])
+
+/** Parameter names available to the model for core and distributed recipes. */
 export const processingParameters = [...algorithms].flatMap(([id, spec]) => {
   const names = Object.keys(spec.parameters).filter(name => name !== 'ALL_PARTS')
   return names.length ? [id + ' (' + names.join(', ') + ')'] : []
@@ -45,6 +66,9 @@ export const processingParameters = [...algorithms].flatMap(([id, spec]) => {
 
 /** Digest of the packaged builtin recipe family, verified independently by the worker. */
 export const builtinAssetSnapshotDigest = sha256(definition)
+
+/** Digest of the signed distributed recipe family, verified independently by the worker. */
+export const extendedAssetSnapshotDigest = sha256(catalog)
 
 const digest = /^[a-f0-9]{64}$/u
 const assetId = /^[a-z0-9][a-z0-9_-]{0,63}$/u
@@ -206,6 +230,9 @@ export async function resolveProcessingRecipe(args: unknown, registryRoot?: stri
   if (!record(args) || Object.keys(args).some(key => !keys.has(key))) {
     throw failure('INVALID_ARGUMENT', 'Supply only declared QGIS Processing fields')
   }
+  if (typeof args.assetSnapshotDigest === 'string' && historicalDigests.has(args.assetSnapshotDigest)) {
+    throw failure('APPROVAL_REQUIRED', 'Reapprove the Processing recipe with its current snapshot digest')
+  }
   const { algorithmId } = args
   const algorithm = typeof algorithmId === 'string' ? algorithms.get(algorithmId) : undefined
   if (typeof algorithmId !== 'string' || !algorithm) throw failure('CAPABILITY_NOT_APPROVED', 'Undeclared QGIS algorithm')
@@ -219,13 +246,11 @@ export async function resolveProcessingRecipe(args: unknown, registryRoot?: stri
   if (recipeId !== undefined && (typeof recipeId !== 'string' || !assetId.test(recipeId))) {
     throw failure('INVALID_ARGUMENT', 'Use a valid recipe ID')
   }
-  const builtin = snapshot === builtinAssetSnapshotDigest ||
-    (snapshot === priorBuiltinDigest && priorAlgorithms.has(algorithmId))
-  if ((recipeId === undefined) !== builtin) {
+  const coreRecipe = core.has(algorithmId)
+  const catalogDigest = coreRecipe ? builtinAssetSnapshotDigest : extendedAssetSnapshotDigest
+  const distributed = snapshot === builtinAssetSnapshotDigest || snapshot === extendedAssetSnapshotDigest
+  if (recipeId === undefined ? snapshot !== catalogDigest : distributed) {
     throw failure('ASSET_SNAPSHOT_DRIFT', 'Snapshot digest and recipe origin disagree')
-  }
-  if (recipeId !== undefined && algorithm.engine === 'hydrology') {
-    throw failure('CAPABILITY_NOT_APPROVED', 'Hydrology recipes use the builtin snapshot')
   }
   if (Object.hasOwn(args, 'allParts') && (!legacy && (algorithmId !== 'native:centroids' || args.allParts !== false))) {
     throw failure('INVALID_PARAMETERS', 'allParts is only supported as false for centroids')
@@ -261,7 +286,7 @@ export async function resolveProcessingRecipe(args: unknown, registryRoot?: stri
   const parameters = applySafetyCeilings(algorithmId, algorithm, pack?.parameters ?? supplied)
   const base = { algorithmId, input, inputLayer, output, overlay, parameters, pack, recipeId, assetSnapshotDigest: snapshot,
     sourceName: 'source.' + algorithm.input, recipeSha256: pack?.recipeSha256 ?? snapshot,
-    resources: [file, ...(pack ? [pack.python] : []),
+    resources: [file, ...(!coreRecipe ? [catalogFile] : []), ...(pack ? [pack.python] : []),
       ...(algorithm.engine === 'hydrology' ? [fileURLToPath(new URL('./hydrology.py', import.meta.url))] : [])] }
   if (algorithm.output_mode === 'directory') {
     const directoryFiles = Object.entries(algorithm.outputs)

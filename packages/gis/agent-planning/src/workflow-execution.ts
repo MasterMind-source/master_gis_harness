@@ -180,7 +180,7 @@ function extensionArguments(node: Extract<CompiledWorkflowNode['node'], { kind: 
     node.params = { ...node.params, inputs: paths }
   }
   try {
-    freezeWorkflowExtension(node, extensions, true)
+    freezeWorkflowExtension(node, extensions, true, false, 'execution')
   } catch (cause) {
     if (cause instanceof WorkflowValidationError) {
       throw new WorkflowExecutionError(cause.diagnostic.path === 'extensionBinding' ? 'APPROVAL_DIGEST_MISMATCH' : 'INVALID_BINDINGS',

@@ -26,6 +26,7 @@
     "lib/audit.py",
     "lib/hydrology.py",
     "lib/recipes.json",
+    "lib/qgis/recipes/*.json",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -37,10 +38,10 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*",
-    "@deepseek-ai/dsh-gis-agent-plugin-creation": "workspace:*",
     "@deepseek-ai/dsh-gis-asset-registry": "workspace:*"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-gis-agent-plugin-creation": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-sandbox-policy": "workspace:*"
@@ -75,9 +76,6 @@
     "permissions": {}
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-gis-agent-plugin-creation": {
-      "optional": true
-    },
     "@deepseek-ai/dsh-gis-asset-registry": {
       "optional": true
     }

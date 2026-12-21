@@ -1,11 +1,13 @@
-/** Audit production sources, including job-file workers. Run from the repository root with Node 24. */
+/** Audit GIS packages and root library payloads, including job-file workers. Run with Node 24. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import ts from 'typescript'
+import { verifyGisLibrary } from './verify-gis-library.ts'
 
 const root = join(import.meta.dirname, '../packages/gis')
+const library = join(import.meta.dirname, '../lib')
 const runner = '@deepseek-ai/dsh-gis-sandbox-runner'
 const read = (path: string) => readFileSync(join(root, path), 'utf8')
 interface Issue { file: string; line: number; kind: string }
@@ -17,8 +19,23 @@ const extensionAuditFile = 'agent-plugin-creation/src/extension-audit.ts'
 const extensionAuditCall = "promisify(execFile)('/usr/bin/python3', [ '-I', '-S', '-B', "
   + "join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name, ], "
   + "{ env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })"
+// The installed release verifier and compiler use verified paths and a controlled environment.
+const launcherReleaseCalls = new Map([
+  ['launcher-core/src/packs.ts', [
+    "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), '--pack-options'], "
+      + '{ ...opts, cwd: runtime, env: hostEnv() })',
+    "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), "
+      + "'--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], { ...opts, cwd: runtime, env: hostEnv() })",
+  ]],
+  ['launcher-core/src/release.ts', [
+    "execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3', "
+      + "['-I', '-B', '-S', '-c', inspect, join(runtime, 'scripts/gis-pack'), join(root, 'balanced')], "
+      + "{ cwd: runtime, env: { ...hostEnv(), GIS_PACK_NODE: process.execPath }, stdio: 'pipe', timeout: 60_000, windowsHide: true })",
+  ]],
+])
 // Reviewed host commands manage fixed services. Each site may occur only once.
 const hostCalls = new Map([
+  ...launcherReleaseCalls,
   [extensionAuditFile, [extensionAuditCall]],
   ['asset-registry/src/sanitize.ts', ["execFile(hostPython(), ['-IB', xmlHelper, extension],"]],
   ['asset-registry/src/storage.ts', ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],"]],
@@ -30,9 +47,6 @@ const hostCalls = new Map([
   ['launcher-core/src/containers.ts', ['execFileSync(engine, args,']],
   ['launcher-core/src/credentials.ts', ['promisify(execFile)']],
   ['launcher-core/src/doctor.ts', ['spawnSync(command, args,']],
-  ['launcher-core/src/packs.ts', ["execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',",
-    "execFileSync(process.execPath, [join(checkout, compiler), '--pack-options'],",
-    "execFileSync(process.execPath, [join(checkout, compiler), '--patch',"]],
   ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
   ['qgis-studio/src/assets.ts', ["execFile(process.env.GIS_HOST_PYTHON ?? '/usr/bin/python3', "
     + "['-IB', helper, root, join(registry, '../host')], "
@@ -135,7 +149,8 @@ function scan(file: string, source: string, violations: Issue[]) {
       if (imports.has(callee) || enclosing?.parameters.some(({ name, initializer }) =>
         ts.isIdentifier(name) && name.text === callee && initializer && ts.isIdentifier(initializer) && imports.has(initializer.text),
       )) adopted = true
-      const site = remaining.size ? [...remaining].find(prefix => node.getText().replace(/\s+/g, ' ').startsWith(prefix)) : undefined
+      const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
+      const site = [...remaining].find(site => launcherReleaseCalls.has(file) ? call === site : call.startsWith(site))
       if (site) {
         remaining.delete(site)
         reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind: site })
@@ -202,6 +217,17 @@ for (const source of [extensionAuditCall.replace('env: {}', 'env: process.env'),
   scan(extensionAuditFile, auditImport + source, findings)
   assert.ok(findings.some(issue => issue.kind === 'process'))
 }
+for (const [file, calls] of launcherReleaseCalls) {
+  const imports = "import { execFileSync } from 'node:child_process'\n"
+  for (const call of calls) {
+    const changed: Issue[] = []
+    scan(file, imports + calls.join('\n') + '\n' + call.replace('cwd: runtime', 'cwd: checkout'), changed)
+    assert.deepEqual(changed.map(issue => issue.kind), ['process'])
+    const duplicated: Issue[] = []
+    scan(file, imports + calls.join('\n') + '\n' + call, duplicated)
+    assert.deepEqual(duplicated.map(issue => issue.kind), ['process'])
+  }
+}
 for (const [file, command, replacement] of [
   ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],
   ['qgis-studio/src/assets.ts', "['-IB', helper,", "['-IB', otherHelper,"],
@@ -235,18 +261,23 @@ assert.ok(reviewXmlCheck(xmlCheck.join('\n').replace('check=True', 'shell=True')
 assert.ok(reviewXmlCheck([...xmlCheck, ...xmlCheck].join('\n'), [xmlFinding, { ...xmlFinding, line: 3 }]).includes(xmlFinding))
 reviewedHostCalls.length = 0
 
-function sources(dir: string): string[] {
+function sources(dir: string, packageSources = true): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) return ['lib', 'node_modules', 'tests', 'test', 'scripts', '__pycache__', 'dist', 'coverage'].includes(entry.name) ? [] : sources(path)
-    if (['tsdown.config.ts', 'test-isolated.py'].includes(entry.name) || !/\.(?:[cm]?[jt]sx?|py)$/.test(entry.name)) return []
-    return [relative(root, path).split(sep).join('/')]
+    if (entry.isDirectory()) {
+      if (packageSources && ['node_modules', '__pycache__', 'lib', 'tests', 'test', 'scripts', 'dist', 'coverage']
+        .includes(entry.name)) return []
+      return sources(path, packageSources)
+    }
+    if ((packageSources && ['tsdown.config.ts', 'test-isolated.py'].includes(entry.name)) || !/\.(?:[cm]?[jt]sx?|py)$/.test(entry.name)) return []
+    return [path]
   })
 }
+const portable = (base: string, file: string) => relative(base, file).split(sep).join('/')
 for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
   const name = entry.name
   if (!entry.isDirectory() || !existsSync(join(root, name, 'package.json'))) continue
-  const files = sources(join(root, name)).sort()
+  const files = sources(join(root, name)).map(file => portable(root, file)).sort()
   if (name === 'sandbox-runner') {
     for (const file of files) {
       if (file === 'sandbox-runner/src/index.ts') trusted.push(file)
@@ -282,14 +313,28 @@ for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.
   }
   packages.push({ name, domain: manifest.dshGis?.domain ?? 'infrastructure', adopted })
 }
+// Library payloads have no package-owned Host command or secondary process allowances.
+await verifyGisLibrary(library)
+const libraryWorkers = new Map<string, string>()
+for (const path of sources(library, false).sort()) {
+  const file = 'lib/' + portable(library, path)
+  audited.push(file)
+  if (file.endsWith('.py')) {
+    const worker = portable(root, path)
+    libraryWorkers.set(worker, file)
+    workers.push([worker, false])
+  } else scan(file, readFileSync(path, 'utf8'), issues)
+}
+assert(libraryWorkers.size > 0, 'Missing Python payloads in root lib/')
 for (const dir of ['asset-registry/host/', 'sandbox-runner/host/']) {
   assert(workers.some(([file]) => file.startsWith(dir)), `Missing GIS Python sources in ${dir}`)
 }
 const python = JSON.parse(execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'verify-gis-workers.py')],
   { cwd: root, input: JSON.stringify(workers), encoding: 'utf8' })) as { issues: Issue[]; secondary: object[] }
 issues.push(...reviewXmlCheck(read(xmlResolver), python.issues))
+for (const issue of issues) issue.file = libraryWorkers.get(issue.file) ?? issue.file
 console.log(JSON.stringify({
-  ok: !issues.length, root: 'packages/gis', packageCount: packages.length,
+  ok: !issues.length, root: 'packages/gis', libraryRoot: 'lib', packageCount: packages.length,
   runnerConsumers: packages.filter(pkg => pkg.adopted).length,
   files: audited.length, pythonFiles: workers.length, trustedRunnerFiles: trusted,
   excluded: ['tests', 'scripts', 'generated outputs', 'build configuration'],

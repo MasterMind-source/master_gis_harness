@@ -1,0 +1,7 @@
+{
+  "algorithmId": "qgis_model",
+  "extension_id": "parcel-model",
+  "input": "input.gpkg",
+  "layer": "polygons",
+  "output": "centroids.gpkg"
+}

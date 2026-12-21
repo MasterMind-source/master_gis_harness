@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "ruleSetId": "map-publication",
+  "ruleSetVersion": "1",
+  "rules": [
+    {
+      "id": "title",
+      "category": "technical",
+      "type": "metadata_required",
+      "field": "title",
+      "severity": "fail"
+    },
+    {
+      "id": "attribution",
+      "category": "technical",
+      "type": "metadata_required",
+      "field": "attribution",
+      "severity": "warn"
+    },
+    {
+      "id": "publication-review",
+      "category": "legal",
+      "type": "human_review"
+    }
+  ]
+}

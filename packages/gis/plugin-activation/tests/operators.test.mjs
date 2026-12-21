@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot } from '@deepseek-ai/dsh-app-boot'
+import { extensionRevocationPath, RevocationStore } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
+
+import { ApprovedExtensionStore } from '../src/approved-extensions.ts'
 
 const name = 'gis_extension_run_operator'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -28,6 +31,7 @@ async function fixture(t, useEnvironment = false) {
     GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: undefined,
     GIS_EXTENSION_STORE_ROOT: useEnvironment ? storeRoot : undefined,
     GIS_EXTENSION_PUBLIC_KEY_PATH: useEnvironment ? publicKeyPath : undefined,
+    GIS_EXTENSION_TRUST_DOMAIN: undefined, GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH: undefined,
   }
   for (const [key, value] of Object.entries(environment)) {
     const previous = process.env[key]
@@ -42,6 +46,9 @@ async function fixture(t, useEnvironment = false) {
   await writeFile(publicKeyPath, publicKey.export({ type: 'spki', format: 'pem' }))
   await mkdir(cwd)
   await mkdir(join(storeRoot, 'snapshots'), { recursive: true })
+  const log = extensionRevocationPath(storeRoot)
+  RevocationStore.initialize(log, publicKey)
+  const revoke = target => RevocationStore.open(log, publicKey).revoke(target, privateKey)
   const configPath = join(root, 'cordis.yml')
   const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url))
   const modules = ['plugin-manager', 'session', 'system-prompt', 'tools']
@@ -61,7 +68,7 @@ async function fixture(t, useEnvironment = false) {
 
   async function snapshot({
     extension_id = 'fixture', version = '1', kind = 'operator', image_profile = 'cpu', capability_tags = tags,
-    signingKey = privateKey, signatureKey = publicKey,
+    signingKey = privateKey, signatureKey = publicKey, trustDomain = 'local-authoring',
   } = {}) {
     const science = image_profile === 'sci' ? '    import numpy\n    result["total"] = int(numpy.array([1, 2, 3]).sum())\n' : ''
     const source = `from pathlib import Path
@@ -84,7 +91,7 @@ ${science}    return {"value": result, "files": files}
     const files = [{ path, size_bytes: Buffer.byteLength(source), sha256: sha(source) }]
     const payload_sha256 = sha(canonical(files))
     const descriptor = {
-      extension_id, version, kind, image_profile, capability_tags, created_at, schema,
+      extension_id, version, kind, image_profile, capability_tags, created_at, schema, trustDomain,
       entrypoint: { runtime: 'python', module: 'fixture_operator', callable: 'run' },
       contract: { output_schema: { type: 'object', required: ['version'], properties: { version: { type: 'string' } } } },
       approval: { approved_by: 'fixture', approved_at: created_at, review_digest: sha('review'), payload_sha256 },
@@ -108,7 +115,7 @@ ${science}    return {"value": result, "files": files}
   }
 
   async function activate(rows) {
-    const extensions = Object.fromEntries(rows.map(([item, enabled, previous = []]) => [
+    const extensions = Object.fromEntries(rows.map(([item, enabled = true, previous = []]) => [
       item.extension_id, { snapshot_id: item.snapshot_id, enabled, previous_snapshot_ids: previous },
     ]))
     const replacement = join(storeRoot, '.next-active.json')
@@ -123,10 +130,11 @@ ${science}    return {"value": result, "files": files}
   assert.equal(set.schemas().find(schema => schema.name === name).parameters.properties.snapshot_id.type, 'string')
   const agent = { session: ctx.sessions.create('operator-fixture', { meta: { cwd } }) }
   const run = (args, exec = { agent, signal }) => tool.execute({ params: { label: 'test' }, ...args }, exec)
-  return { root, cwd, ctx, run, snapshot, activate, signal, set }
+  return { root, cwd, ctx, run, snapshot, activate, signal, set, revoke,
+    store: new ApprovedExtensionStore(storeRoot, publicKeyPath) }
 }
 
-test('the composed CPU operator follows active.json and runs frozen snapshots with verified file publication', async t => {
+test('the composed CPU operator follows active.json and requires active pins for verified file publication', async t => {
   const f = await fixture(t)
   const service = f.ctx.gisPluginActivation
   assert.deepEqual(await service.listApprovedExtensions(), [])
@@ -161,7 +169,8 @@ test('the composed CPU operator follows active.json and runs frozen snapshots wi
   await f.activate([[v2, true, [v1.snapshot_id]], [codec, true]])
   assert.equal((await f.run({ extension_id: 'fixture' })).value.version, '2')
   const pin = { extension_id: approved.extension_id, snapshot_id: approved.snapshot_id, expected_manifest_sha256: approved.manifest_sha256 }
-  assert.equal((await service.runOperator({ ...pin, params: { label: 'test' } }, f.cwd, f.signal)).value.version, '1')
+  await assert.rejects(service.runOperator({ ...pin, params: { label: 'test' } }, f.cwd, f.signal),
+    { code: 'EXTENSION_NOT_ACTIVE' })
   await f.activate([[v2, false], [codec, true]])
   await assert.rejects(f.run({ extension_id: 'fixture' }), { code: 'EXTENSION_NOT_ACTIVE' })
   assert.deepEqual(await service.listApprovedExtensions({ kind: 'operator' }), [])
@@ -169,7 +178,7 @@ test('the composed CPU operator follows active.json and runs frozen snapshots wi
   assert.equal((await f.run({ extension_id: 'fixture' })).value.version, '1')
   await f.activate([])
   await assert.rejects(f.run({ extension_id: 'fixture' }), { code: 'EXTENSION_NOT_ACTIVE' })
-  assert.equal((await f.run(pin)).value.version, '1')
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_NOT_ACTIVE' })
   assert.deepEqual((await readdir(f.cwd)).sort(), ['published', 'source.txt'])
   await f.ctx.fiber.dispose()
   assert.equal(f.set.get(name), undefined)
@@ -220,4 +229,33 @@ test('discovery and execution refuse ambiguous, unsigned, tampered, disabled and
   await writeFile(tampered.payload, (await readFile(tampered.payload, 'utf8')).replace('version": "5', 'version": "6'))
   await assert.rejects(f.run({ ...pin, snapshot_id: tampered.snapshot_id }), { code: 'EXTENSION_SNAPSHOT_INVALID' })
   assert.deepEqual(await readdir(f.cwd), [])
+})
+
+test('operator denies inactive, cross-domain and revoked execution and exposes frozen inspection evidence', async t => {
+  const f = await fixture(t)
+  const item = await f.snapshot()
+  const foreign = await f.snapshot({ version: 'other-domain', trustDomain: 'dev-test' })
+  const pin = { extension_id: item.extension_id, snapshot_id: item.snapshot_id }
+  const resume = { mode: 'approval-resume', expectedManifestSha256: item.manifest_sha256 }
+  await f.activate([[item, false]])
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_NOT_ACTIVE' })
+  assert.equal((await f.store.inspectSnapshot(item.snapshot_id, resume, f.signal)).executable, false)
+  await assert.rejects(f.store.inspectSnapshot(item.snapshot_id,
+    { ...resume, expectedManifestSha256: '0'.repeat(64) }, f.signal), { code: 'EXTENSION_MANIFEST_MISMATCH' })
+  await f.activate([[foreign]])
+  await assert.rejects(f.run({ ...pin, snapshot_id: foreign.snapshot_id }), { code: 'EXTENSION_SIGNATURE_INVALID' })
+  await f.activate([[item]])
+  const selected = await f.store.operator(pin, f.signal)
+  assert.equal(selected.mount.trust.trustDomain, 'local-authoring')
+  assert.equal(selected.mount.trust.revocationCheckpoint.sequence, 0)
+  f.revoke({ by: 'snapshotId', value: item.snapshot_id, trustDomain: 'local-authoring' })
+  await assert.rejects(f.run(pin), { code: 'EXTENSION_REVOKED' })
+  await assert.rejects(f.store.inspectSnapshot(item.snapshot_id, resume, f.signal), { code: 'EXTENSION_REVOKED' })
+  await rm(dirname(item.payload), { recursive: true })
+  const audit = await f.store.inspectSnapshot(item.snapshot_id, { mode: 'historical-audit' }, f.signal)
+  assert.deepEqual(Object.keys(audit).sort(), ['checkpoint', 'executable', 'extensionId', 'keyFingerprint',
+    'manifestSha256', 'mode', 'pluginDigest', 'reviewDigest', 'revoked', 'snapshotId', 'trustDomain', 'version'])
+  assert.equal(audit.revoked, true)
+  assert.equal(audit.executable, false)
+  assert.ok(Object.isFrozen(audit) && Object.isFrozen(audit.checkpoint))
 })

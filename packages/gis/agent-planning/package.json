@@ -48,6 +48,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-gis-agent-plugin-creation": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "engines": {

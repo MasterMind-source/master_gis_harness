@@ -5,7 +5,8 @@ import { SandboxError, usesOci, withSandbox } from '@deepseek-ai/dsh-gis-sandbox
 import { validateExtensionCandidate, withCandidate, type StaticAuditResult } from './extension-audit.ts'
 import { signExtensionManifest, type ExtensionCandidate } from './extension-manifest.ts'
 import { extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation, type ExtensionReadback } from './extension-worker.ts'
-import { canonical, digest, ReleaseError, sha } from './integrity.ts'
+import { canonical, digest, ReleaseError, seal, sha } from './integrity.ts'
+import { RevocationStore } from './revocation.ts'
 import { writeNew } from './snapshot-fs.ts'
 
 /** Only Host-supplied sample bytes enter /input. No candidate paths are resolved on the Host. */
@@ -81,7 +82,8 @@ export function verifyTrialReceipt(trial: TrialReceipt, descriptor: ExtensionCan
     && digest(evidence) === trial_digest
 }
 
-/** Run a single bounded offline sample. Any failure blocks approval, including uncertain cleanup.
+/** Run a single bounded offline sample. The Host signs a separate grant for this private stage and
+ * its temporary revocation checkpoint after audit. Any failure blocks approval, including uncertain cleanup.
  * @param request - Host-selected payload, descriptor and sample inputs.
  * @returns An in-process receipt binding candidate, invocation, audit, sandbox outcome and readback.
  */
@@ -117,7 +119,20 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
       phase = 'staging'
       signal.throwIfAborted()
       const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-      await writeNew(join(snapshotDirectory, 'signature.json'), canonical(signExtensionManifest(bytes, privateKey)))
+      const signature = signExtensionManifest(bytes, privateKey)
+      await writeNew(join(snapshotDirectory, 'signature.json'), canonical(signature))
+      const { publicKey: authority } = generateKeyPairSync('ed25519')
+      const checkpoint = RevocationStore.initialize(snapshotDirectory + '.revocations.jsonl', authority)
+      const extensionSnapshot = {
+        snapshotDirectory, snapshot_id: manifest.descriptor.snapshot_id, manifest_sha256,
+        publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+        trust: {
+          trustDomain: 'local-authoring', keyFingerprint: signature.key_fingerprint,
+          revocationPublicKeyPem: authority.export({ type: 'spki', format: 'pem' }).toString(),
+          revocationCheckpoint: checkpoint,
+        },
+        trialAuthorization: seal({ schema: 'gis.extension.trial.v1', root, manifest_sha256, checkpoint }, privateKey),
+      }
       const image = descriptor.image_profile === 'sci' ? 'sci' : 'gis-oci-cpu'
       const oci = usesOci(image)
       const sandbox: TrialSandbox = {
@@ -131,10 +146,7 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
       const readback = await withSandbox({
         root, worker: extensionWorker, image, inputs: [], inputBytes,
         outputBytes: 16 * 2 ** 20, stdoutBytes: 8192, governance: { cpuThreads: 1, gdalCacheMiB: 16 },
-        extensionSnapshot: {
-          snapshotDirectory, snapshot_id: manifest.descriptor.snapshot_id, manifest_sha256,
-          publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-        },
+        extensionSnapshot,
       }, signal, async (job) => {
         for (const { name, data } of inputs) await job.prepare(name, data)
         const { outputs } = await job.run(invocation)

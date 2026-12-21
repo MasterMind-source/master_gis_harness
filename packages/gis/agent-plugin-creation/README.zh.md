@@ -45,16 +45,16 @@ kind: package-bundle
 
 用 `exportExtensionBundle` 将已核验的快照导出到新目录。目录包含 `manifest.json`、`signature.json`、`payload/` 和 `public_key.pem`。签名记录导出者公钥指纹。导出仅使用公开数据。
 
-向 `importExternalExtensionBundle` 提供样本参数和输入，在 `requestApproval` 中将 `trial` 和 `bundleIdentity` 提交人工审核。宿主先核验文件清单及随附签名，再在私有暂存区完成契约校验、Python AST 审计和真实离线试跑。只有试跑通过且获得明确确认，宿主才用本地密钥重签并选中快照。省略签名和公钥表示无签名导入，两者必须同时提供或同时省略。新审批记录会保存来源快照 ID、清单摘要及公钥指纹，供审核人判断来源。
+向 `importExternalExtensionBundle` 提供样本参数和输入，在 `requestApproval` 中将 `trial` 和 `bundleIdentity` 提交人工审核。宿主先核验文件清单及随附签名，再在私有暂存区完成契约校验、Python AST 审计和真实离线试跑。只有试跑通过且获得明确确认，宿主才用本地密钥重签并选中快照。省略签名和公钥表示无签名导入，两者必须同时提供或同时省略。新审批记录会保存来源快照 ID、清单摘要及公钥指纹，供审核人判断来源。导入发行包或测试包时须通过 `sourceTrust` 指定信任域和独立撤销日志。宿主在恢复审批、签发、发布和选中前复核原始签名和最新来源撤销状态。
 
 <a id="dev-note"></a>
 ## 开发备注
 
 宿主独立授权后，调用 `ctx.gisAgentPluginCreation.scaffold(agent, toolSet, brief, review, authorizedRevision, signal)` 复核当前准入和获批版本。宿主也可直接向 `scaffoldPlugin` 提供已批准的 `canonicalId` 和 `reviewDigest`。私有 `gis-candidate-*` 包含清单和固定的指纹计算程序。`trialPlugin(files)` 只核对沙箱输入输出声明，不加载候选程序。`auditPlugin(files)` 将试运行和策略检查结果绑定到完整 UTF-8 文件树。各步骤返回宿主专用的 `gis.receipt.v2`。
 
-在私有目录用 `RevocationStore.initialize(path, authorityPublicKey)` 创建单写者日志，独立保存返回的检查点。用 `new RevocationStore(path, authorityPublicKey, checkpoint)` 打开日志，使用调用方持有的 Ed25519 密钥对象。`signPlugin(files, audit, releaseId, privateKey, store)` 复核审计通过的文件。每次使用前调用 `verifyPlugin(release, pinnedPublicKey, store)`，仅将返回的不可变文件交给沙箱。
+在私有目录用 `RevocationStore.initialize(path, authorityPublicKey)` 创建单写者日志，独立保存返回的检查点。用 `new RevocationStore(path, authorityPublicKey, checkpoint)` 打开日志，使用调用方持有的 Ed25519 密钥对象。`signPlugin(files, audit, releaseId, privateKey, store)` 复核审计通过的文件。每次使用前，将宿主当前启用的快照 ID 传给 `verifyPlugin(release, pinnedPublicKey, store, { mode: 'execution', activeSnapshotId })`，仅将返回的不可变文件交给沙箱。
 
-用 `store.revoke({ by, value }, authorityPrivateKey)` 按 `pluginDigest`、`keyFingerprint` 或 `releaseId` 撤销并另存新检查点。读取旧检查点、丢失记录、签名无效或命中撤销记录时均拒绝验证。遇到读写失败须停止使用，核对日志和可信检查点后再打开。
+用 `store.revoke({ by, value }, authorityPrivateKey)` 按 `trustDomain`、`snapshotId`、`pluginDigest`、`keyFingerprint` 或 `releaseId` 撤销并另存新检查点。读取旧检查点、丢失记录、签名无效或命中撤销记录时均拒绝验证。遇到读写失败须停止使用，核对日志和可信检查点后再打开。将日志父目录下的 `.gis-revocation-pins` 置于独立保护的存储中，恢复日志备份时保留最新记录。
 
 <a id="offline-extension-trials"></a>
 ### 离线扩展试跑

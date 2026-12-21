@@ -19,16 +19,16 @@ Choose an instance, select packs and start the workbench in a private window. St
 <a id="host-setup"></a>
 ## Host setup
 
-Use a trusted checkout with Node 24.9+, installed workspace TypeScript, the built DSH CLI and a built launcher-core. Set `GIS_LAUNCHER_ROOT` to a dedicated absolute directory or use the `core` subdirectory of the OS application data directory. Configure [policy.json and the OS keyring](../../packages/gis/launcher-core/README.md#host-policy) before launch. The default entry is the build checkout's `packages/gis/launcher-core/lib/cli.js`. On another host set `GIS_LAUNCHER_CORE` to the absolute path of that host's trusted entry, with its sibling files intact. Keep Node on PATH.
+Set `GIS_LAUNCHER_TRUSTED_DIR` to the absolute read-only directory produced by [release-build](../../scripts/gis-pack/README.md). Before starting Node, the desktop checks the built-in digest of `launcher.json`, the entry files, dependencies and permissions. Provide Node 24.9+ and Python 3.13+ on a trusted PATH. Use a separate private data directory for `GIS_LAUNCHER_ROOT`, which defaults to `core` under the OS application data directory. Set `policy.directory` to the version path returned by `install` and configure the system keyring as described in [Host policy](../../packages/gis/launcher-core/README.md#host-policy).
 
-The renderer lists the composable packs and presets reported by the core. Verify saves the composition and displays the signed index digest returned by the core. Start saves and verifies again. Flagship excludes development. Selecting GeoAI development requires confirmation, and each verify or start requires a fresh grant. Run the host check again after fixing prerequisites. Use OCI on Windows and macOS.
+The renderer lists the composable packs and presets reported by the core. Verify saves the composition and displays the signed release manifest digest returned by the core. Start saves and verifies again. Flagship excludes development. Selecting GeoAI development requires confirmation, and each verify or start requires a fresh grant. Run the host check again after fixing prerequisites. Use OCI on Windows and macOS.
 
 The shell displays requests, prompt tokens, completion tokens and total tokens across all instances. Pending reservations count toward committed amounts. Only host policy sets a cap. Missing token totals display as unavailable. The shell reads only core replies. A failed cleanup requires inspection of instance logs and remaining processes or containers before relaunch.
 
 <a id="build"></a>
 ## Build
 
-Run from this directory. The commands assume preinstalled target toolchains, SDKs and cached crates. Compile the renderer before Cargo embeds it. The output is a host-dependent executable. It requires the checkout and a separately configured private root.
+Run from this directory and build the renderer before Cargo embeds it. Export `GIS_LAUNCHER_BUILD_SHA256` in the desktop build environment using the digest the publisher supplied independently from `release-build`. A missing pin or changed files cause `CHECK_LAUNCHER_PATHS` at launch. Reinstall the matching trusted directory and desktop executable.
 
 ```sh
 node build.mjs
@@ -36,7 +36,7 @@ node --test tests/model.test.mjs
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
 ```
 
-Linux needs WebKitGTK 4.1 and GTK 3 development libraries. Use two jobs on a 16 GiB host. For local launch tests, export `GIS_TEST_PACKS` pointing to the signed balanced pack directory with its test public key. The last command runs the local launch test without a model call.
+Linux needs WebKitGTK 4.1 and GTK 3 development libraries. For the final local launch test, point `GIS_TEST_INSTALLED` at the version directory returned by `test-install`.
 
 ```sh
 cargo check --offline -j 2 --manifest-path src-tauri/Cargo.toml
@@ -50,7 +50,7 @@ Windows requires Edge WebView2, Rust with the x64 MSVC target, Visual Studio C++
 
 ```powershell
 $env:GIS_LAUNCHER_ROOT = Join-Path $env:LOCALAPPDATA 'GISLauncher\core'
-$env:GIS_LAUNCHER_CORE = (Resolve-Path '..\..\packages\gis\launcher-core\lib\cli.js').Path
+$env:GIS_LAUNCHER_TRUSTED_DIR = 'D:\GIS\Trusted'
 cargo check --offline --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 cargo test --offline --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
@@ -77,4 +77,4 @@ cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x8
 <a id="dev-note"></a>
 ## Dev Note
 
-The frontend uses the checkout compiler without a workspace package. Run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local playwright-core index.mjs and `GIS_CHROMIUM` set to the local Chromium binary. The test intercepts all page requests locally. Native builds require a populated Tauri v2 Cargo cache. The IPC tests run separately. A cross-compiled library does not establish native window behavior.
+The frontend uses the workspace compiler without a workspace package. Run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local playwright-core index.mjs and `GIS_CHROMIUM` set to the local Chromium binary. The test intercepts all page requests locally. Native builds require a populated Tauri v2 Cargo cache. The IPC tests run separately. A cross-compiled library does not establish native window behavior.

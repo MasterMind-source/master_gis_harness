@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,6 +118,7 @@ test('rejects invalid metadata, mismatched samples, unsafe files and absent or a
   for (const change of [
     { kind: 'tool' }, { entrypoint: undefined }, { schema: {} }, { schema: { type: 'invalid' } },
     { contract: { output_schema: [] } }, { approval: {} }, { image_profile: 'gpu' },
+    { trustDomain: 'local-authoring' }, { trialAuthorization: '0'.repeat(128) }, { snapshot_id: '1'.repeat(64) },
     { entrypoint: { ...descriptor.entrypoint, module: '../other' } },
     { entrypoint: { ...descriptor.entrypoint, module: 'missing' } },
   ]) await denied({ ...request, descriptor: { ...descriptor, ...change } }, 'INVALID_MANIFEST')
@@ -167,34 +168,53 @@ test('live offline cpu operator returns independently verified JSON, file digest
   assert.equal(verifyTrialReceipt(trial, request.descriptor, payload_sha256), false)
 })
 
-test('each live trial has its own private stage and signing identity, including repeated trials', async t => {
-  const { request, temp } = await fixture(t)
+function beforeLaunch(t, temp, inspect) {
   const phases = channel('dsh.gis.coldstart')
-  const stages = []
   function observe(event) {
     if (event.phase !== 'input_snapshot') return
     // The task has admitted this signed copy and has yet to launch the worker.
     const root = join(temp, readdirSync(temp).find(name => name.startsWith('.stage-')))
     const snapshot = join(root, readdirSync(root).find(name => /^[a-f0-9]{64}$/.test(name)))
-    stages.push({
-      mode: statSync(root).mode & 0o777,
-      entries: readdirSync(snapshot).sort(),
-      signature: JSON.parse(readFileSync(join(snapshot, 'signature.json'), 'utf8')),
-      manifest: JSON.parse(readFileSync(join(snapshot, 'manifest.json'), 'utf8')),
-    })
+    inspect(root, snapshot)
   }
   phases.subscribe(observe)
   t.after(() => phases.unsubscribe(observe))
+}
+
+test('each live trial has its own private stage, signing identity and revocation log', async t => {
+  const { request, temp } = await fixture(t)
+  const stages = []
+  beforeLaunch(t, temp, (root, snapshot) => {
+    stages.push({
+      mode: statSync(root).mode & 0o777,
+      entries: readdirSync(snapshot).sort(),
+      checkpoint: JSON.parse(readFileSync(snapshot + '.revocations.jsonl.checkpoint', 'utf8')),
+      signature: JSON.parse(readFileSync(join(snapshot, 'signature.json'), 'utf8')),
+      manifest: JSON.parse(readFileSync(join(snapshot, 'manifest.json'), 'utf8')),
+    })
+  })
   for (let i = 0; i < 2; i++) {
     const trial = await runExtensionTrial(request)
     assert.equal(trial.passed, true, JSON.stringify(trial))
     assert.deepEqual(await readdir(temp), [])
     assert.equal(stages[i].mode, 0o700)
     assert.deepEqual(stages[i].entries, ['manifest.json', 'payload', 'signature.json'])
+    assert.equal(stages[i].checkpoint.schema, 'gis.plugin.checkpoint.v2')
+    assert.equal(stages[i].manifest.descriptor.trustDomain, 'local-authoring')
     assert.equal(stages[i].manifest.descriptor.approval.approved_by, 'trial-only')
     assert.equal(stages[i].signature.manifest_sha256, trial.manifest_sha256)
   }
   assert.notEqual(stages[0].signature.key_fingerprint, stages[1].signature.key_fingerprint)
+  assert.notEqual(stages[0].checkpoint.logId, stages[1].checkpoint.logId)
+})
+
+test('losing the trial revocation floor after staging prevents worker execution', async t => {
+  const { request, temp } = await fixture(t)
+  beforeLaunch(t, temp, (_, snapshot) => unlinkSync(snapshot + '.revocations.jsonl.floor'))
+  const trial = await runExtensionTrial(request)
+  assert.equal(trial.executed, false)
+  assert.equal(trial.passed, false)
+  assert.deepEqual(trial.error, { phase: 'sandbox', code: 'EXTENSION_REVOCATION_INVALID' })
 })
 
 test('live sci v9 codec reads a sample through the same protocol in offline OCI', async t => {

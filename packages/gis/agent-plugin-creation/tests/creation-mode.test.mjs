@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createPublicKey, verify } from 'node:crypto'
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   confirmAndMountExtension, exportExtensionBundle, ExtensionSnapshotStore, importExternalExtensionBundle,
-  initializeExtensionSigningKey, inspectExtensionPayload, runExtensionTrial,
+  extensionRevocationPath, initializeExtensionSigningKey, inspectExtensionPayload, RevocationStore, runExtensionTrial,
 } from '../src/index.ts'
 import { canonical, sha } from '../src/integrity.ts'
 
@@ -82,6 +82,7 @@ async function foreignBundle({ root, source, descriptor }, destination = join(ro
   const store = new ExtensionSnapshotStore(foreignRoot, publicKey.pem)
   const snapshot = await publishFixture(store, foreignKeys, source, descriptor)
   const snapshotId = idOf(snapshot)
+  await store.activate(descriptor.extension_id, snapshotId)
   const bundleDirectory = await exportExtensionBundle({
     storeRoot: foreignRoot, pinnedPublicKeyPem: publicKey.pem, snapshotId, destination,
   })
@@ -171,7 +172,8 @@ test('toggle, verified rollback and uninstall preserve independent snapshots and
   assert.equal(await store.uninstall(id), true)
   assert.equal(await store.uninstall(id), false)
   assert.deepEqual(await reader.resolveActive('other'), other)
-  assert.deepEqual(await reader.verifySnapshot(idOf(first)), first)
+  await assert.rejects(reader.verifySnapshot(idOf(first)), { code: 'ACTIVE_NOT_FOUND' })
+  assert.equal((await reader.inspectSnapshot(idOf(first), { mode: 'historical-audit' })).snapshotId, idOf(first))
   assert.deepEqual(await initializeExtensionSigningKey(target.keyDirectory, target.storeRoot), publicKey)
 })
 
@@ -181,6 +183,8 @@ test('export verifies before copying and produces deterministic public-only file
   const store = new ExtensionSnapshotStore(target.storeRoot, publicKey.pem)
   const snapshot = await publishFixture(store, target.keyDirectory, source, descriptor)
   const request = { ...target, pinnedPublicKeyPem: publicKey.pem, snapshotId: idOf(snapshot), destination: join(root, 'export') }
+  await assert.rejects(exportExtensionBundle(request), { code: 'ACTIVE_NOT_FOUND' })
+  await store.activate(descriptor.extension_id, idOf(snapshot))
   const first = await exportExtensionBundle(request)
   const second = await exportExtensionBundle({ ...request, destination: join(root, 'second-export') })
   const names = ['manifest.json', 'payload', 'public_key.pem', 'signature.json']
@@ -214,7 +218,7 @@ test('foreign signed import runs offline before review and installs only a new l
   const localKey = await initializeExtensionSigningKey(target.keyDirectory, target.storeRoot)
   assert.notEqual(localKey.fingerprint, foreignKey.fingerprint)
   const expectedIdentity = {
-    snapshot_id: snapshotId, key_fingerprint: foreignKey.fingerprint,
+    trustDomain: 'local-authoring', snapshot_id: snapshotId, key_fingerprint: foreignKey.fingerprint,
     manifest_sha256: sha(await readFile(join(bundleDirectory, 'manifest.json'))),
   }
   let observedTrial
@@ -242,7 +246,7 @@ test('foreign signed import runs offline before review and installs only a new l
   assert.equal(installed.snapshot.manifest.descriptor.approval.approved_by, approval.approvedBy)
   assert.equal(await readFile(join(installed.snapshot.payloadDirectory, 'worker.py'), 'utf8'), code)
   const store = new ExtensionSnapshotStore(target.storeRoot, localKey.pem)
-  assert.deepEqual(await store.verifySnapshot(idOf(installed.snapshot)), installed.snapshot)
+  await assert.rejects(store.verifySnapshot(idOf(installed.snapshot)), { code: 'ACTIVE_NOT_FOUND' })
   const otherVerifier = new ExtensionSnapshotStore(target.storeRoot, foreignKey.pem)
   await assert.rejects(otherVerifier.verifySnapshot(idOf(installed.snapshot)), { code: 'SIGNATURE_INVALID' })
   assert.deepEqual(await readdir(join(target.storeRoot, 'snapshots')), [idOf(installed.snapshot)])
@@ -335,4 +339,55 @@ test('an unsigned bundle still requires verified files, a fresh trial and explic
   assert.equal(installed.snapshot.manifest.descriptor.approval.external_bundle.key_fingerprint, null)
   const store = new ExtensionSnapshotStore(target.storeRoot, installed.publicKey.pem)
   assert.deepEqual(await store.resolveActive(descriptor.extension_id), installed.snapshot)
+})
+
+test('a separate authority revoking the staged identity during approval prevents publication', async t => {
+  const data = await fixture(t)
+  const { bundleDirectory, snapshotId, publicKey } = await foreignBundle(data)
+  const path = extensionRevocationPath(join(data.root, 'foreign-store'))
+  const key = createPublicKey(publicKey.pem)
+  const sourceTrust = { trustDomain: publicKey.trustDomain, revocations: RevocationStore.open(path, key) }
+  const authority = createPrivateKey(await readFile(join(data.root, 'foreign-keys/ed25519-private.pem')))
+  await assert.rejects(importExternalExtensionBundle({
+    ...data.target, bundleDirectory, trial: data.sample, sourceTrust,
+    async requestApproval(review) {
+      assert.equal(review.bundleIdentity.snapshot_id, snapshotId)
+      RevocationStore.open(path, key).revoke({ by: 'snapshotId', value: snapshotId }, authority)
+      return approval
+    },
+  }), { code: 'REVOKED' })
+  await assertNotPublished(data.target)
+})
+
+test('a self-signed bundle cannot supply a release root or downgrade a release to unsigned', async t => {
+  const data = await fixture(t)
+  const { bundleDirectory, publicKey } = await foreignBundle(data)
+  const log = extensionRevocationPath(join(data.root, 'foreign-store'))
+  const revocations = RevocationStore.open(log, createPublicKey(publicKey.pem))
+  const request = {
+    ...data.target, bundleDirectory, trial: data.sample, requestApproval: async () => assert.fail('unexpected review'),
+  }
+  await assert.rejects(importExternalExtensionBundle({ ...request, sourceTrust: { trustDomain: publicKey.trustDomain } }),
+    { code: 'REVOCATION_INVALID' })
+  const sourceTrust = { trustDomain: 'release', revocations }
+  await assert.rejects(importExternalExtensionBundle({ ...request, sourceTrust }), { code: 'INVALID_BUNDLE' })
+  const manifest = join(bundleDirectory, 'manifest.json')
+  const signature = join(bundleDirectory, 'signature.json')
+  const forged = JSON.parse(await readFile(manifest, 'utf8'))
+  const { snapshot_id: _id, ...descriptor } = forged.descriptor
+  descriptor.trustDomain = 'release'
+  forged.descriptor = { ...descriptor, snapshot_id: sha(canonical({ descriptor, payload_sha256: forged.payload_sha256 })) }
+  const bytes = Buffer.from(canonical(forged))
+  const key = createPrivateKey(await readFile(join(data.root, 'foreign-keys', 'ed25519-private.pem')))
+  await chmod(manifest, 0o600)
+  await chmod(signature, 0o600)
+  await writeFile(manifest, bytes)
+  await writeFile(signature, canonical({ algorithm: 'Ed25519', key_fingerprint: publicKey.fingerprint,
+    manifest_sha256: sha(bytes), signature: sign(null, bytes, key).toString('hex') }))
+  await assert.rejects(importExternalExtensionBundle(request), { code: 'INVALID_BUNDLE' })
+  await assert.rejects(importExternalExtensionBundle({ ...request, sourceTrust }), { code: 'KEY_INVALID' })
+  await rm(signature)
+  await rm(join(bundleDirectory, 'public_key.pem'))
+  await assert.rejects(importExternalExtensionBundle({ ...request, sourceTrust }), { code: 'INVALID_BUNDLE' })
+  await assertNotPublished(data.target)
 })

@@ -1,6 +1,6 @@
 /** Data schemas for immutable dataset profiles and processing recipes. */
 import { AssetRegistryError } from './errors.ts'
-import { fields, isDigest, isPackId } from './schema.ts'
+import { fields, isDigest, isPackId } from './validation.ts'
 import type { AssetFile, AssetPack, AssetPackKind } from './types.ts'
 
 /** JSON processing values with no runtime callbacks or references. */

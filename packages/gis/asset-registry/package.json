@@ -65,6 +65,8 @@
   },
   "files": [
     "lib/index.js",
+    "lib/official-library/index.json",
+    "lib/official-library/assets/*",
     "lib/types/**/*.d.ts",
     "host/*.py",
     "README.md",

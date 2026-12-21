@@ -12,6 +12,7 @@ import { doctor } from '../src/doctor.ts'
 import { instances, instanceId, settings } from '../src/instances.ts'
 import { launcher } from '../src/index.ts'
 import { supervise } from '../src/supervisor.ts'
+import { installed } from './release-fixture.mjs'
 
 function temp(t) {
   const path = mkdtempSync(join(tmpdir(), 'gis launcher 空间-'))
@@ -37,14 +38,7 @@ test('portable IDs, independent homes, selected config replacement and deletion'
     assert.equal(state.instances[1].authorizeGeoaiDev, undefined)
     assert.deepEqual(state.usage, await app.dispatch({ action: 'usage' }))
     assert.equal(state.usage.totalTokens, 0)
-    assert.ok(state.packOptions.some(row => row.id === config.packs[0] && row.kind === 'core'))
-    assert.ok(!state.packOptions.some(row => row.id === 'gis-pack-foundation'))
-    assert.ok(state.packOptions.some(row => row.id === 'gis-pack-geoai-dev' && row.requiresSeparateAuthorization))
-    assert.deepEqual(state.packOptions.filter(row => /^gis-pack-(?:cartography|qgis)/u.test(row.id)), [
-      { id: 'gis-pack-cartography-pro', kind: 'core', requiresSeparateAuthorization: false },
-      { id: 'gis-pack-cartography', kind: 'alias', requiresSeparateAuthorization: false },
-      { id: 'gis-pack-qgis', kind: 'extension', requiresSeparateAuthorization: false },
-    ])
+    assert.deepEqual(state.packOptions, [])
     await assert.rejects(app.messages('one', 'r', '{}', AbortSignal.timeout(1000)), /NOT_RUNNING/)
     assert.equal(state.selected, 'two')
     await assert.rejects(app.dispatch({ action: 'delete' }))
@@ -246,8 +240,7 @@ test('supervisor filters environment, converts DSH auth, archives safe events an
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const bin = join(dir, 'fixture.mjs')
-  writeFileSync(bin, `
+  const release = installed(t, `
     import assert from 'node:assert/strict'
     import { createServer } from 'node:http'
     assert.deepEqual(process.argv.slice(2,5), ['--profile','gis-core','--patch'])
@@ -267,7 +260,7 @@ test('supervisor filters environment, converts DSH auth, archives safe events an
   let revoked = 0
   let host, ready
   try {
-    host = supervise({ dir, bin, config, overlay: { patch: '', digest: 'digest' },
+    host = supervise({ dir, ...release, config,
       session: { token, revoke: async () => { revoked++ } }, url: 'http://127.0.0.1:' + server.address().port,
       graceMs: 75, readyMs: 3000 })
     ready = await host.ready
@@ -289,9 +282,9 @@ test('supervisor filters environment, converts DSH auth, archives safe events an
   assert.ok(!readdirSync(dir).some(name => name.endsWith('.yml')))
 })
 
-test('missing DSH entry never reports ready and discards the overlay', async t => {
+test('DSH exit before readiness never reports ready and discards the overlay', async t => {
   const dir = temp(t)
-  const child = supervise({ dir, bin: join(dir, 'absent.mjs'), config, overlay: { patch: '', digest: '' },
+  const child = supervise({ dir, ...installed(t, 'process.exit(1)'), config,
     session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 100, readyMs: 3000 })
   try { await assert.rejects(child.ready, /DSH_EXITED/) }
   finally { await child.stop() }

@@ -46,7 +46,9 @@ export const Config: z<Config> = z.object({
   maxFileBytes: z.number().required(), maxBatchBytes: z.number().required(),
   maxFeatures: z.number().required(), maxCells: z.number().required(),
   maxOutputBytes: z.number().required(), timeoutMs: z.number().required(),
-  extensions: z.object({ storeRoot: z.string(), publicKeyPath: z.string() }),
+  extensions: z.object({ storeRoot: z.string(), publicKeyPath: z.string(),
+    trustDomain: z.union(['release', 'dev-test', 'local-authoring']),
+    revocationPublicKeyPath: z.string() }),
 })
 
 /** @param ctx - Native DSH services required by the adapter. @param config - explicit runtime, workspace and budgets. */

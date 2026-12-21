@@ -1,5 +1,7 @@
 """Host verification of a signed v1 extension and its task-local payload."""
+from base64 import b64decode
 from contextlib import ExitStack
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
@@ -13,6 +15,17 @@ from files import Directory, Refusal, parts, public_bytes, public_path, require,
 
 METADATA_NAMES = ('manifest.json', 'signature.json')
 METADATA_LIMIT = 16 * 1024 * 1024
+REVOCATION_LIMIT = 1024 * 1024
+PUBLISHER = b64decode((Path(__file__).resolve().parents[1] / 'hardware/release-spki.txt').read_bytes().strip(), validate=True)
+require(len(PUBLISHER) == 44 and PUBLISHER[:12].hex() == '302a300506032b6570032100', 'SIGNATURE_INVALID')
+RELEASE_FINGERPRINT = sha256(PUBLISHER).hexdigest()
+DEV_TEST_FINGERPRINT = sha256(b64decode('MCowBQYDK2VwAyEAj//dWlRcPzxt2z5xEUS4ZtO+8SxqL9PXHfjKUuWtjJ8=')).hexdigest()
+require(RELEASE_FINGERPRINT != DEV_TEST_FINGERPRINT, 'SIGNATURE_INVALID')
+DOMAINS = {'release', 'dev-test', 'local-authoring'}
+HASH = re.compile('[0-9a-f]{64}')
+SIGNATURE = re.compile('[0-9a-f]{128}')
+EXTENSION_ID = re.compile('[a-z][a-z0-9_-]{0,95}')
+REVOCATION_INVALID = 'EXTENSION_REVOCATION_INVALID'
 
 
 def payload_parts(path):
@@ -75,10 +88,11 @@ def unique_object(pairs):
     return result
 
 
-def metadata(directory, name):
+def metadata(directory, name, limit=METADATA_LIMIT, private=False):
     file, before = directory.open(name)
     with file:
-        require(before.st_size <= METADATA_LIMIT, 'BUDGET_EXCEEDED')
+        require(before.st_size <= limit, 'BUDGET_EXCEEDED')
+        require(not private or before.st_mode & 0o077 == 0, REVOCATION_INVALID)
         raw = file.read(before.st_size + 1)
         require(len(raw) == before.st_size, 'INPUT_CHANGED')
         check_file_version(directory, name, file, before)
@@ -86,31 +100,146 @@ def metadata(directory, name):
         return raw
 
 
-def authenticate(raw, signature, spec):
+def load_key(pem, code):
     try:
-        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as error:
         raise Refusal('VERIFIER_UNAVAILABLE') from error
 
+    require(isinstance(pem, str) and re.fullmatch(
+        r'-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?', pem), code)
+    try:
+        key = serialization.load_pem_public_key(pem.encode('ascii'))
+        require(isinstance(key, Ed25519PublicKey), code)
+        der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        return key, sha256(der).hexdigest()
+    except (ValueError, UnsupportedAlgorithm) as error:
+        raise Refusal(code) from error
+
+
+def verify_signature(key, signature, message, code):
+    from cryptography.exceptions import InvalidSignature
+
+    require(isinstance(signature, str) and SIGNATURE.fullmatch(signature), code)
+    try:
+        key.verify(bytes.fromhex(signature), message)
+    except InvalidSignature as error:
+        raise Refusal(code) from error
+
+
+def authenticate(raw, signature, spec):
     digest = sha256(raw).hexdigest()
+    key, fingerprint = load_key(spec['publicKeyPem'], 'SIGNATURE_INVALID')
+    domain = {RELEASE_FINGERPRINT: 'release', DEV_TEST_FINGERPRINT: 'dev-test'}.get(fingerprint, 'local-authoring')
+    trust = spec['trust']
+    require(fingerprint == trust['keyFingerprint'] and domain == trust['trustDomain'], 'SIGNATURE_INVALID')
     require(isinstance(signature, dict) and set(signature) == {
         'algorithm', 'key_fingerprint', 'signature', 'manifest_sha256'
     } and signature['algorithm'] == 'Ed25519' and signature['manifest_sha256'] == digest
-        and spec.get('manifest_sha256', digest) == digest
-        and re.fullmatch('[0-9a-f]{128}', signature['signature']), 'SIGNATURE_INVALID')
-    pem = spec['publicKeyPem']
-    require(re.fullmatch(r'-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?', pem),
-            'SIGNATURE_INVALID')
+        and spec['manifest_sha256'] == digest and signature['key_fingerprint'] == fingerprint, 'SIGNATURE_INVALID')
+    verify_signature(key, signature['signature'], raw, 'SIGNATURE_INVALID')
+    if 'trialAuthorization' in spec:
+        grant = dict(schema='gis.extension.trial.v1', root=str(Path(spec['snapshotDirectory']).parent),
+                     manifest_sha256=digest, checkpoint=trust['revocationCheckpoint'])
+        verify_signature(key, spec['trialAuthorization'], encode(grant), 'SIGNATURE_INVALID')
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def decode_record(raw):
+    value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+    require(isinstance(value, dict) and raw == encode(value), REVOCATION_INVALID)
+    return value
+
+
+def match_target(target, identity):
+    require(isinstance(target, dict) and {'by', 'value'} <= target.keys(), REVOCATION_INVALID)
+    by, value = target['by'], target['value']
+    require(isinstance(value, str), REVOCATION_INVALID)
+    if by == 'snapshotId':
+        require(set(target) <= {'by', 'value', 'trustDomain'} and HASH.fullmatch(value)
+                and ('trustDomain' not in target or target['trustDomain'] in DOMAINS), REVOCATION_INVALID)
+        return value == identity[by] and target.get('trustDomain', identity['trustDomain']) == identity['trustDomain']
+    require(set(target) == {'by', 'value'}, REVOCATION_INVALID)
+    if by == 'trustDomain':
+        require(value in DOMAINS, REVOCATION_INVALID)
+    elif by in ('pluginDigest', 'keyFingerprint'):
+        require(HASH.fullmatch(value), REVOCATION_INVALID)
+    else:
+        require(by == 'releaseId' and re.fullmatch('[a-z0-9][a-z0-9._-]{0,95}', value)
+                and '..' not in value, REVOCATION_INVALID)
+    return identity.get(by) == value
+
+
+def check_revocations(store, trust, identity, check):
+    key, authority = load_key(trust['revocationPublicKeyPem'], REVOCATION_INVALID)
+    pin = trust['revocationCheckpoint']
+    log = store.name + '.revocations.jsonl'
     try:
-        key = serialization.load_pem_public_key(pem.encode('ascii'))
-        require(isinstance(key, Ed25519PublicKey), 'SIGNATURE_INVALID')
-        der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-        require(sha256(der).hexdigest() == signature['key_fingerprint'], 'SIGNATURE_INVALID')
-        key.verify(bytes.fromhex(signature['signature']), raw)
-    except (ValueError, InvalidSignature, UnsupportedAlgorithm) as error:
-        raise Refusal('SIGNATURE_INVALID') from error
+        require(isinstance(pin, dict) and set(pin) == {'schema', 'authority', 'logId', 'sequence', 'logSha256'}
+                and pin['schema'] == 'gis.plugin.checkpoint.v2' and pin['authority'] == authority
+                and type(pin['sequence']) is int and 0 <= pin['sequence'] < REVOCATION_LIMIT // 65
+                and HASH.fullmatch(pin['logId']) and HASH.fullmatch(pin['logSha256']), REVOCATION_INVALID)
+        encoded = encode(pin)
+        with ExitStack() as stack:
+            directory = Directory(stack, store.parent)
+            raw = metadata(directory, log, REVOCATION_LIMIT, private=True)
+            checkpoint = metadata(directory, log + '.checkpoint', 4096, private=True)
+            floor = metadata(directory, log + '.floor', REVOCATION_LIMIT, private=True)
+            pins = Directory(stack, store.parent / '.gis-revocation-pins')
+            if os.name == 'posix':
+                require(pins.identity.st_mode & 0o077 == 0 and pins.identity.st_uid == os.getuid(), REVOCATION_INVALID)
+            require(metadata(pins, sha256(log.encode()).hexdigest(), REVOCATION_LIMIT, private=True)
+                    == floor, REVOCATION_INVALID)
+            pins.check()
+            directory.check()
+        slot = sha256(encoded).hexdigest().encode() + b'\n'
+        require(checkpoint == encoded and sha256(raw).hexdigest() == pin['logSha256']
+                and len(floor) == (pin['sequence'] + 1) * len(slot) and floor.endswith(slot), REVOCATION_INVALID)
+        first, *rows, tail = raw.split(b'\n')
+        require(not tail and len(rows) == pin['sequence'] and first == encode({
+            'schema': 'gis.plugin.revocations.v2', 'authority': authority, 'logId': pin['logId'],
+        }), REVOCATION_INVALID)
+        previous = sha256(first + b'\n').hexdigest()
+        revoked = False
+        for sequence, row in enumerate(rows, 1):
+            check()
+            record = decode_record(row)
+            signature = record.pop('signature')
+            require(set(record) == {'schema', 'previous', 'sequence', 'target'}
+                    and record['schema'] == 'gis.plugin.revocation.v2' and record['previous'] == previous
+                    and type(record['sequence']) is int and record['sequence'] == sequence, REVOCATION_INVALID)
+            verify_signature(key, signature, encode(record), REVOCATION_INVALID)
+            revoked |= match_target(record['target'], identity)
+            previous = sha256(row + b'\n').hexdigest()
+    except Refusal as error:
+        if str(error) in ('CANCELLED', REVOCATION_INVALID):
+            raise
+        raise Refusal(REVOCATION_INVALID) from error
+    except (OSError, KeyError, TypeError, ValueError, RecursionError) as error:
+        raise Refusal(REVOCATION_INVALID) from error
+    require(not revoked, 'EXTENSION_REVOKED')
+
+
+def check_active(store, extension_id, snapshot_id):
+    try:
+        with ExitStack() as stack:
+            directory = Directory(stack, store)
+            raw = metadata(directory, 'active.json')
+        active = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+        require(set(active) == {'format', 'extensions'} and active['format'] == 'gis.extension.active.v1'
+                and isinstance(active['extensions'], dict), 'INVALID_ACTIVE')
+        row = active['extensions'][extension_id]
+        require(isinstance(row, dict) and set(row) == {'snapshot_id', 'enabled', 'previous_snapshot_ids'}
+                and row['enabled'] is True and row['snapshot_id'] == snapshot_id
+                and isinstance(row['previous_snapshot_ids'], list)
+                and all(HASH.fullmatch(item) for item in row['previous_snapshot_ids']), 'EXTENSION_NOT_ACTIVE')
+    except (Refusal, OSError, KeyError, TypeError, ValueError, RecursionError) as error:
+        raise Refusal('EXTENSION_NOT_ACTIVE') from error
 
 
 def inventory(raw, spec, image):
@@ -119,7 +248,14 @@ def inventory(raw, spec, image):
             and manifest['format'] == 'gis.extension.snapshot.v1', 'INVALID_MANIFEST')
     descriptor = manifest['descriptor']
     require(descriptor['snapshot_id'] == spec['snapshot_id']
+            and descriptor.get('trustDomain') == spec['trust']['trustDomain']
+            and EXTENSION_ID.fullmatch(descriptor['extension_id'])
             and descriptor['image_profile'] == {'gis-oci-cpu': 'cpu', 'sci': 'sci'}[image], 'INVALID_MANIFEST')
+    if 'trialAuthorization' in spec:
+        approval = descriptor['approval']
+        require(set(approval) == {'approved_by', 'approved_at', 'review_digest', 'payload_sha256'}
+                and approval['approved_by'] == 'trial-only' and approval['approved_at'] == descriptor['created_at']
+                and HASH.fullmatch(approval['review_digest']), 'INVALID_MANIFEST')
     files = manifest['files']
     require(isinstance(files, list) and files, 'INVALID_MANIFEST')
     encoded = json.dumps(files, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
@@ -137,18 +273,40 @@ def inventory(raw, spec, image):
             require(isinstance(node, dict), 'INVALID_MANIFEST')
         require(name not in node, 'INVALID_MANIFEST')
         node[name] = (entry['size_bytes'], entry['sha256'])
-    return tree, {entry['path']: entry['sha256'] for entry in files}
+    return tree, {entry['path']: entry['sha256'] for entry in files}, descriptor
 
 
-def check_payload(root, tree, check):
-    """Verify the complete private payload against the signed inventory."""
+@dataclass(frozen=True)
+class StagedPayload:
+    """Private file inventory and the Host trust state required for each invocation."""
+
+    files: dict
+    store: Path
+    extension_id: str
+    identity: dict
+    trust: dict
+    trial: bool
+
+    def authorize(self, check):
+        if not self.trial:
+            check_active(self.store, self.extension_id, self.identity['snapshotId'])
+        check_revocations(self.store, self.trust, self.identity, check)
+
+
+def check_payload(root, payload, check):
+    """Verify the private payload and live execution authorization."""
+    check_files(root, payload.files, check)
+    payload.authorize(check)
+
+
+def check_files(root, tree, check):
     with ExitStack() as stack:
         directory = Directory(stack, root)
         require(set(os.listdir(directory.held)) == tree.keys(), 'INVALID_PAYLOAD')
         for name, expected in tree.items():
             check()
             if isinstance(expected, dict):
-                check_payload(root / name, expected, check)
+                check_files(root / name, expected, check)
                 continue
             size, digest = expected
             file, before = directory.open(name)
@@ -161,15 +319,34 @@ def check_payload(root, tree, check):
 
 
 def stage_extension(config, target, reserve, check):
-    """Expose only the payload from a fully copied and authenticated task snapshot."""
+    """Require a live published selection or a signed grant confined to a private offline trial."""
     spec = config['extensionSnapshot']
     try:
-        require(isinstance(spec, dict) and set(spec) <= {
-            'snapshotDirectory', 'snapshot_id', 'publicKeyPem', 'manifest_sha256'
-        } and re.fullmatch('[0-9a-f]{64}', spec['snapshot_id']), 'CONFIG')
+        fields = {'snapshotDirectory', 'snapshot_id', 'publicKeyPem', 'manifest_sha256', 'trust'}
+        require(isinstance(spec, dict) and set(spec) in (fields, fields | {'trialAuthorization'})
+                and HASH.fullmatch(spec['snapshot_id']) and HASH.fullmatch(spec['manifest_sha256']), 'CONFIG')
+        trust = spec['trust']
+        require(isinstance(trust, dict) and set(trust) == {
+            'trustDomain', 'keyFingerprint', 'revocationPublicKeyPem', 'revocationCheckpoint',
+        } and trust['trustDomain'] in DOMAINS and HASH.fullmatch(trust['keyFingerprint']), 'CONFIG')
         root = Path(spec['snapshotDirectory'])
-        require(root.name == spec['snapshot_id'] and not re.search(r'[\x00-\x1f\x7f-\x9f]', str(root)), 'CONFIG')
+        require(root.is_absolute() and root.name == spec['snapshot_id']
+                and not re.search(r'[\x00-\x1f\x7f-\x9f]', str(root)), 'CONFIG')
         public_path(root)
+        trial = 'trialAuthorization' in spec
+        if trial:
+            require(trust['trustDomain'] == 'local-authoring' and root.parent.name.startswith('.stage-')
+                    and config.get('root') == str(root.parent) and config.get('mode') in ('L1_BWRAP', 'L1_OCI')
+                    and config.get('inputs') == [] and not any(config.get(option) for option in (
+                        'sourceRoot', 'destination', 'workspace', 'deployment', 'postgis', 'artifactsOnly',
+                    )), 'CONFIG')
+            stage = root.parent.lstat()
+            require(stat.S_ISDIR(stage.st_mode) and stage.st_uid == os.getuid()
+                    and stage.st_mode & 0o077 == 0, 'CONFIG')
+            store = root
+        else:
+            require(root.parent.name == 'snapshots', 'CONFIG')
+            store = root.parent.parent
         with TemporaryDirectory(dir=target.parent) as temporary:
             staged = Path(temporary)
             copy_snapshot(root, staged, reserve, check)
@@ -177,12 +354,15 @@ def stage_extension(config, target, reserve, check):
             with ExitStack() as stack:
                 directory = Directory(stack, local)
                 raw = metadata(directory, 'manifest.json')
-                signature = json.loads(metadata(directory, 'signature.json').decode(), object_pairs_hook=unique_object)
+                signature = json.loads(metadata(directory, 'signature.json', 4096).decode(), object_pairs_hook=unique_object)
             authenticate(raw, signature, spec)
-            tree, hashes = inventory(raw, spec, config['image'])
-            check_payload(local / 'payload', tree, check)
+            files, hashes, descriptor = inventory(raw, spec, config['image'])
+            identity = dict(trustDomain=descriptor['trustDomain'], snapshotId=spec['snapshot_id'],
+                            keyFingerprint=signature['key_fingerprint'], pluginDigest=descriptor['approval']['payload_sha256'])
+            payload = StagedPayload(files, store, descriptor['extension_id'], identity, trust, trial)
+            check_payload(local / 'payload', payload, check)
             (staged / 'payload').rename(target)
-        return tree, hashes
+        return payload, hashes
     except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as error:
         raise Refusal('INVALID_MANIFEST') from error
     except OSError as error:

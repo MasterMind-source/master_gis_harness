@@ -27,12 +27,10 @@ impl Host {
 }
 
 fn connect(app: &AppHandle) -> Result<Core, String> {
-    let cli = env::var_os("GIS_LAUNCHER_CORE")
+    // Provision this directory with release-build, separately from the pack store and data root.
+    let trusted = env::var_os("GIS_LAUNCHER_TRUSTED_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../packages/gis/launcher-core/lib/cli.js")
-        });
+        .ok_or("CHECK_LAUNCHER_PATHS")?;
     let root = match env::var_os("GIS_LAUNCHER_ROOT") {
         Some(path) => PathBuf::from(path),
         None => app
@@ -41,7 +39,8 @@ fn connect(app: &AppHandle) -> Result<Core, String> {
             .map_err(|_| "CHECK_LAUNCHER_PATHS")?
             .join("core"),
     };
-    Core::spawn(&cli, &root)
+    let digest = option_env!("GIS_LAUNCHER_BUILD_SHA256").ok_or("CHECK_LAUNCHER_PATHS")?;
+    Core::spawn(&trusted, &root, digest)
 }
 
 fn open_workbench(app: &AppHandle, id: &str, url: String) -> Result<(), ()> {

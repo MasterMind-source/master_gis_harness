@@ -40,7 +40,8 @@ test('native scientific decode publishes verified files through pinned sci v9 OC
   }
   execFileSync(engine, ['run', '--pull', 'never', '--rm', '--network', 'none', '--security-opt', 'label=disable',
     '--entrypoint', 'python', '--user', process.getuid() + ':' + process.getgid(), '-v', cwd + ':/fixtures',
-    '-v', join(import.meta.dirname, '..') + ':/package:ro', '-e', 'PYTHONPATH=/package/src',
+    '-v', join(import.meta.dirname, '..') + ':/package:ro',
+    '-v', join(import.meta.dirname, '../../../../lib/codecs/scientific') + ':/codec:ro', '-e', 'PYTHONPATH=/codec',
     'gis-oci-sci:v9', '-B', '/package/tests/cog_geoparquet_fixtures.py', '/fixtures'], { stdio: 'pipe' })
   const agent = { session: { header: { cwd } } }
   const signal = new AbortController().signal

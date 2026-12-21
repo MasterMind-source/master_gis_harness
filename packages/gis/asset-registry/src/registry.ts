@@ -8,7 +8,7 @@ import { sanitizeAsset } from './sanitize.ts'
 import {
   encode, fields, fileLimit, isDigest, isPackId, isVersion, packIndex, packLimit, parseInput, parsePack,
   sha256, snapshotIndex,
-} from './schema.ts'
+} from './validation.ts'
 import {
   ensureDirectory, entry, publish, readBytes, readCanonical, readSnapshot, removeTree, requireDirectory, stageTree,
   syncDirectory, walkTree, withRegistryLock, writeAtomic, writeSealed,

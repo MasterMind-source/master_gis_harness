@@ -1,5 +1,10 @@
 /** Read the signed GIS extension v1 store during synchronous workflow compilation and SQLite checks. */
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash, createPublicKey } from 'node:crypto'
+import {
+  checkSnapshotAccess, extensionRevocationPath, extensionVerificationKey, isApprovalResume, parseExtensionManifest,
+  ReleaseError, RevocationReader, trustDomain, verifyExtensionManifestSignature,
+  type ExtensionManifest, type SnapshotAccess, type TrustDomain,
+} from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
@@ -10,19 +15,16 @@ import { workflowExtensionBindingSchema } from './workflow-schema.ts'
 export const workflowExtensionConfigSchema = z.strictObject({
   storeRoot: z.string().min(1).optional(),
   publicKeyPath: z.string().min(1).optional(),
+  trustDomain: trustDomain.optional(),
+  revocationPublicKeyPath: z.string().min(1).optional(),
 })
 
-/** The trusted extension store and independently pinned public key. */
-export interface WorkflowExtensionConfig {
-  /** Extension store root. Falls back to GIS_EXTENSION_STORE_ROOT. */
-  storeRoot?: string | undefined
-  /** Path to the trusted public key. Falls back to GIS_EXTENSION_PUBLIC_KEY_PATH. */
-  publicKeyPath?: string | undefined
-}
+/** Trusted signing domain, store and independently pinned public keys. */
+export type WorkflowExtensionConfig = z.infer<typeof workflowExtensionConfigSchema>
 
 type Failure = 'INVALID_EXTENSION_CONFIG' | 'INVALID_EXTENSION_REQUEST' | 'EXTENSION_NOT_ACTIVE'
   | 'AMBIGUOUS_EXTENSION_CAPABILITY' | 'AMBIGUOUS_FORMAT_REQUEST' | 'EXTENSION_WRONG_KIND'
-  | 'EXTENSION_SIGNATURE_INVALID' | 'EXTENSION_SNAPSHOT_INVALID' | 'EXTENSION_MANIFEST_MISMATCH'
+  | 'EXTENSION_REVOKED' | 'EXTENSION_REVOCATION_INVALID' | 'EXTENSION_SIGNATURE_INVALID' | 'EXTENSION_SNAPSHOT_INVALID' | 'EXTENSION_MANIFEST_MISMATCH'
 
 /** Snapshot or invocation refusal before a workflow can use extension data. */
 export class WorkflowExtensionError extends Error {
@@ -32,7 +34,7 @@ export class WorkflowExtensionError extends Error {
   }
 }
 
-const { extension_id: extensionId, snapshot_id: digest, kind, image_profile } = workflowExtensionBindingSchema.shape
+const { extension_id: extensionId, snapshot_id: digest, kind } = workflowExtensionBindingSchema.shape
 /** Unstructured JSON properties carried by a signed descriptor or an extension request. */
 export const extensionJsonObject = z.record(z.string(), z.json())
 /** Exact capability names from signed descriptors. */
@@ -47,39 +49,6 @@ export function portableExtensionPath(path: string): boolean {
     && !/\.(?:env|key|pem|der|p12|pfx|ppk|pkcs8|pkcs12|jks|keystore)$/iu.test(segment))
 }
 
-const identifier = '[A-Za-z_][A-Za-z0-9_]*'
-const descriptor = z.strictObject({
-  extension_id: extensionId, snapshot_id: digest, kind, image_profile,
-  version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$/u),
-  capability_tags: z.array(extensionTag).min(1).refine(tags => new Set(tags).size === tags.length),
-  created_at: z.iso.datetime(),
-  entrypoint: z.strictObject({
-    runtime: z.literal('python'),
-    module: z.string().regex(new RegExp(`^${identifier}(?:\\.${identifier})*$`, 'u')),
-    callable: z.string().regex(new RegExp(`^${identifier}$`, 'u')),
-  }),
-  schema: extensionJsonObject,
-  contract: extensionJsonObject,
-  approval: z.strictObject({
-    approved_by: extensionTag, approved_at: z.iso.datetime(), review_digest: digest, payload_sha256: digest,
-    approval_note: extensionTag.optional(),
-    external_bundle: z.strictObject({
-      snapshot_id: digest, manifest_sha256: digest, key_fingerprint: digest.nullable(),
-    }).optional(),
-  }),
-})
-const manifest = z.strictObject({
-  format: z.literal('gis.extension.snapshot.v1'),
-  descriptor,
-  files: z.array(z.strictObject({
-    path: z.string().refine(portableExtensionPath), size_bytes: z.int().nonnegative(), sha256: digest,
-  })).min(1),
-  payload_sha256: digest,
-})
-const signature = z.strictObject({
-  algorithm: z.literal('Ed25519'), key_fingerprint: digest, manifest_sha256: digest,
-  signature: z.string().regex(/^[a-f0-9]{128}$/u),
-})
 const active = z.strictObject({
   format: z.literal('gis.extension.active.v1'),
   extensions: z.record(extensionId, z.strictObject({
@@ -89,7 +58,6 @@ const active = z.strictObject({
 
 const metadataBytes = 16 * 2 ** 20
 const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const privateKeyMarker = new RegExp(
   String.raw`-----BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY-----|PuTTY-User-Key-File-|openssh-key-v1\x00`
   + String.raw`|\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20`, 'u',
@@ -143,7 +111,7 @@ function readMetadata(path: string, limit: number, replaceable = false): Buffer 
   }, replaceable)
 }
 
-function checkPayload(root: string, files: z.infer<typeof manifest>['files']): void {
+function checkPayload(root: string, files: ExtensionManifest['files']): void {
   const inventory = new Map(files.map(file => [file.path, file]))
   const directories = new Set<string>()
   for (const { path } of files) {
@@ -193,44 +161,51 @@ function checkPayload(root: string, files: z.infer<typeof manifest>['files']): v
 export function resolveWorkflowExtensionConfig(config?: WorkflowExtensionConfig) {
   const store = config?.storeRoot ?? process.env.GIS_EXTENSION_STORE_ROOT
   const key = config?.publicKeyPath ?? process.env.GIS_EXTENSION_PUBLIC_KEY_PATH
-  if (store === undefined && key === undefined) return
-  if (!store || !key || !isAbsolute(store) || !isAbsolute(key)) throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
+  const domain = config?.trustDomain ?? process.env.GIS_EXTENSION_TRUST_DOMAIN
+  const authority = config?.revocationPublicKeyPath ?? process.env.GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH
+  if (store === undefined && key === undefined && domain === undefined && authority === undefined) return
+  const parsed = trustDomain.safeParse(domain ?? 'local-authoring')
+  const revocationKey = authority ?? (parsed.data === 'local-authoring' ? key : undefined)
+  if (!parsed.success || !store || !key || !revocationKey
+    || ![store, key, revocationKey].every(isAbsolute)) throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
   const storeRoot = resolve(store)
   const publicKeyPath = resolve(key)
-  const fromStore = relative(storeRoot, publicKeyPath)
-  if (fromStore !== '..' && !fromStore.startsWith('..' + sep) && !isAbsolute(fromStore)) {
-    throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
+  const revocationPublicKeyPath = resolve(revocationKey)
+  for (const path of [publicKeyPath, revocationPublicKeyPath]) {
+    const fromStore = relative(storeRoot, path)
+    if (fromStore !== '..' && !fromStore.startsWith('..' + sep) && !isAbsolute(fromStore)) {
+      throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
+    }
   }
-  return { storeRoot, publicKeyPath }
+  return { storeRoot, publicKeyPath, revocationPublicKeyPath, trustDomain: parsed.data }
 }
 
-function loadPublicKey(path: string) {
+function readPublicPem(path: string): string {
+  checkDirectory(dirname(path))
+  const pem = readMetadata(path, 4096).toString('utf8')
+  if (!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/u.test(pem)) {
+    throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID')
+  }
+  return pem
+}
+
+function loadPublicKey(path: string, domain: TrustDomain) {
   try {
-    checkDirectory(dirname(path))
-    const pem = readMetadata(path, 4096).toString('utf8')
-    if (!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/u.test(pem)) {
-      throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID')
-    }
-    const key = createPublicKey(pem)
-    if (key.asymmetricKeyType !== 'ed25519') throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID')
-    return { key, fingerprint: sha256(key.export({ type: 'spki', format: 'der' })) }
+    return extensionVerificationKey(readPublicPem(path), domain)
   } catch (cause) {
     throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID', { cause })
   }
 }
 
-function verifySnapshot(storeRoot: string, snapshotId: string, trust: ReturnType<typeof loadPublicKey>) {
+function verifySnapshot(storeRoot: string, snapshotId: string, key: ReturnType<typeof loadPublicKey>,
+  domain: TrustDomain, metadataOnly = false) {
+  if (!digest.safeParse(snapshotId).success) invalidSnapshot()
   const path = join(storeRoot, 'snapshots', snapshotId)
   checkDirectory(path)
-  if (readdirSync(path).sort().join('/') !== 'manifest.json/payload/signature.json') invalidSnapshot()
+  if (!metadataOnly && readdirSync(path).sort().join('/') !== 'manifest.json/payload/signature.json') invalidSnapshot()
   const raw = readMetadata(join(path, 'manifest.json'), metadataBytes)
-  const manifest_sha256 = sha256(raw)
-  const signed = parseCanonical(readMetadata(join(path, 'signature.json'), 4096), signature)
-  if (signed.key_fingerprint !== trust.fingerprint || signed.manifest_sha256 !== manifest_sha256
-    || !verify(null, raw, trust.key, Buffer.from(signed.signature, 'hex'))) {
-    throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID')
-  }
-  const verified = parseCanonical(raw, manifest)
+  const verified = parseExtensionManifest(raw)
+  const signed = verifyExtensionManifestSignature(raw, readMetadata(join(path, 'signature.json'), 4096), key, domain)
   const { snapshot_id, ...identity } = verified.descriptor
   const { files, payload_sha256 } = verified
   const modulePath = identity.entrypoint.module.replaceAll('.', '/')
@@ -243,8 +218,8 @@ function verifySnapshot(storeRoot: string, snapshotId: string, trust: ReturnType
       return previous !== undefined && Buffer.compare(Buffer.from(previous), Buffer.from(file)) >= 0
     })
     || privateKeyMarker.test(raw.toString('latin1'))) invalidSnapshot()
-  checkPayload(join(path, 'payload'), files)
-  return { ...verified.descriptor, manifest_sha256 }
+  return { manifest: verified, path, identity: { snapshotId, trustDomain: identity.trustDomain,
+    manifestSha256: signed.manifest_sha256, keyFingerprint: signed.key_fingerprint, pluginDigest: payload_sha256 } }
 }
 
 type Selector = {
@@ -265,41 +240,100 @@ function readActive(storeRoot: string) {
   }
 }
 
-function selectActive(storeRoot: string, selector: Selector, trust: ReturnType<typeof loadPublicKey>) {
+function selectActive(storeRoot: string, selector: Selector, key: ReturnType<typeof loadPublicKey>, domain: TrustDomain) {
   let match: ReturnType<typeof verifySnapshot> | undefined
   for (const [id, row] of Object.entries(readActive(storeRoot))) {
     if (!row.enabled || (selector.extensionId !== undefined && id !== selector.extensionId)) continue
-    const item = verifySnapshot(storeRoot, row.snapshot_id, trust)
-    if (item.extension_id !== id) throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH')
+    const item = verifySnapshot(storeRoot, row.snapshot_id, key, domain)
+    const { extension_id, kind, capability_tags } = item.manifest.descriptor
+    if (extension_id !== id) throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH')
     if (selector.extensionId !== undefined) return item
-    if (item.kind !== selector.kind || selector.capability === undefined || !item.capability_tags.includes(selector.capability)) continue
+    if (kind !== selector.kind || selector.capability === undefined || !capability_tags.includes(selector.capability)) continue
     if (match) throw new WorkflowExtensionError('AMBIGUOUS_EXTENSION_CAPABILITY')
     match = item
   }
   return match
 }
 
-/** @param config - Trusted store settings. @param selector - Validated tool selection.
- * @returns Authenticated descriptor and manifest digest. Pinned lookups bypass the activation map.
+type Paths = NonNullable<ReturnType<typeof resolveWorkflowExtensionConfig>>
+
+function decide(paths: Paths, snapshot: ReturnType<typeof verifySnapshot>, access: SnapshotAccess) {
+  try {
+    const authority = createPublicKey(readPublicPem(paths.revocationPublicKeyPath))
+    return checkSnapshotAccess(snapshot.identity, access,
+      RevocationReader.open(extensionRevocationPath(paths.storeRoot), authority))
+  } catch (cause) {
+    if (cause instanceof ReleaseError) {
+      if (cause.code === 'REVOKED') throw new WorkflowExtensionError('EXTENSION_REVOKED', { cause })
+      if (cause.code === 'ACTIVE_NOT_FOUND') throw new WorkflowExtensionError('EXTENSION_NOT_ACTIVE', { cause })
+      if (cause.code === 'APPROVAL_REQUIRED') throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH', { cause })
+    }
+    throw new WorkflowExtensionError('EXTENSION_REVOCATION_INVALID', { cause })
+  }
+}
+
+function verificationFailure(cause: unknown): never {
+  if (cause instanceof WorkflowExtensionError) throw cause
+  if (cause instanceof ReleaseError && cause.code === 'SIGNATURE_INVALID') {
+    throw new WorkflowExtensionError('EXTENSION_SIGNATURE_INVALID', { cause })
+  }
+  throw new WorkflowExtensionError('EXTENSION_SNAPSHOT_INVALID', { cause })
+}
+
+/**
+ * @param config - Trusted store settings.
+ * @param selector - Validated kind, selector and optional approval pins.
+ * @param mode - Pinned compilation can resume approval. Dispatch always requires execution.
+ * @returns Authenticated descriptor and exact signed manifest digest.
  */
-export function selectWorkflowExtension(config: WorkflowExtensionConfig | undefined, selector: Selector) {
+export function selectWorkflowExtension(config: WorkflowExtensionConfig | undefined, selector: Selector,
+  mode: 'execution' | 'approval-resume' = selector.snapshotId === undefined ? 'execution' : 'approval-resume') {
   const paths = resolveWorkflowExtensionConfig(config)
   if (!paths) throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
-  const { storeRoot, publicKeyPath } = paths
+  const { storeRoot, publicKeyPath, trustDomain: domain } = paths
   try {
-    const trust = loadPublicKey(publicKeyPath)
+    const key = loadPublicKey(publicKeyPath, domain)
     const snapshot = selector.snapshotId === undefined
-      ? selectActive(storeRoot, selector, trust) : verifySnapshot(storeRoot, selector.snapshotId, trust)
+      ? selectActive(storeRoot, selector, key, domain) : verifySnapshot(storeRoot, selector.snapshotId, key, domain)
     if (!snapshot) throw new WorkflowExtensionError('EXTENSION_NOT_ACTIVE')
-    if (snapshot.kind !== selector.kind) throw new WorkflowExtensionError('EXTENSION_WRONG_KIND')
-    if ((selector.extensionId !== undefined && snapshot.extension_id !== selector.extensionId)
-      || (selector.capability !== undefined && !snapshot.capability_tags.includes(selector.capability))
-      || (selector.manifestDigest !== undefined && snapshot.manifest_sha256 !== selector.manifestDigest)) {
+    const item = snapshot.manifest.descriptor
+    if (item.kind !== selector.kind) throw new WorkflowExtensionError('EXTENSION_WRONG_KIND')
+    if ((selector.extensionId !== undefined && item.extension_id !== selector.extensionId)
+      || (selector.capability !== undefined && !item.capability_tags.includes(selector.capability))
+      || (selector.manifestDigest !== undefined && snapshot.identity.manifestSha256 !== selector.manifestDigest)) {
       throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH')
     }
-    return snapshot
+    checkPayload(join(snapshot.path, 'payload'), snapshot.manifest.files)
+    if (mode === 'execution') {
+      const active = readActive(storeRoot)
+      const row = Object.hasOwn(active, item.extension_id) ? active[item.extension_id] : undefined
+      decide(paths, snapshot, { mode, activeSnapshotId: row?.enabled ? row.snapshot_id : undefined })
+    } else if (isApprovalResume(mode) && selector.snapshotId !== undefined && selector.manifestDigest !== undefined) {
+      decide(paths, snapshot, { mode, expectedManifestSha256: selector.manifestDigest })
+    } else {
+      throw new WorkflowExtensionError('EXTENSION_MANIFEST_MISMATCH')
+    }
+    return { ...item, manifest_sha256: snapshot.identity.manifestSha256 }
   } catch (cause) {
-    if (cause instanceof WorkflowExtensionError) throw cause
-    throw new WorkflowExtensionError('EXTENSION_SNAPSHOT_INVALID', { cause })
+    verificationFailure(cause)
+  }
+}
+
+/**
+ * @param config - Trusted store settings.
+ * @param snapshotId - Exact signed snapshot identifier.
+ * @returns Frozen historical evidence. Payload files are outside the inspection.
+ */
+export function auditWorkflowExtension(config: WorkflowExtensionConfig | undefined, snapshotId: string) {
+  const paths = resolveWorkflowExtensionConfig(config)
+  if (!paths) throw new WorkflowExtensionError('INVALID_EXTENSION_CONFIG')
+  try {
+    const { storeRoot, publicKeyPath, trustDomain: domain } = paths
+    const snapshot = verifySnapshot(storeRoot, snapshotId, loadPublicKey(publicKeyPath, domain), domain, true)
+    const evidence = decide(paths, snapshot, { mode: 'historical-audit' })
+    const { extension_id, version, approval } = snapshot.manifest.descriptor
+    return Object.freeze({ ...evidence, extensionId: extension_id, version, reviewDigest: approval.review_digest })
+  } catch (cause) {
+    verificationFailure(cause)
   }
 }
