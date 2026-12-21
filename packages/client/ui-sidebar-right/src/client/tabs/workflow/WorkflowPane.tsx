@@ -8,6 +8,7 @@ import type {
 } from '../../workflow-types.ts'
 import { approvalKeys, canSubmit, type createWorkflowPanel, type WorkflowCommand } from './panel.ts'
 import { WorkflowCanvas } from './canvas/WorkflowCanvas.tsx'
+import { RunComparison } from './RunComparison.tsx'
 import css from './WorkflowPane.module.css'
 
 type Translate = TranslateNS<'sidebarRightWorkflow'>
@@ -60,6 +61,13 @@ function Hardware({ status, t }: {
   </section>
 }
 
+function Counters({ run, t }: { run: WorkflowRunSnapshotView; t: Translate }) {
+  return <>
+    <span>{t('revision', { revision: run.revision })}</span>
+    <span>{t('leaseGeneration', { generation: run.leaseGeneration })}</span>
+  </>
+}
+
 function Approval({ run, disabled, approve, t }: {
   run: WorkflowRunSnapshotView
   disabled: boolean
@@ -69,6 +77,8 @@ function Approval({ run, disabled, approve, t }: {
   const [copied, setCopied] = useState<boolean>()
   return <section className={`${css.card} ${css.approval}`} aria-label={t('approval')}>
     <h3>{t('approval')}</h3>
+    {run.displayReason && <p className={css.reason}>{t('approvalReason', run.displayReason)}</p>}
+    <div className={css.row}><Counters run={run} t={t} /></div>
     <dl className={css.digests}>
       {approvalKeys.map(key => <div key={key} className={css.digest}>
         <dt>{t(key)}</dt>
@@ -129,6 +139,35 @@ function NodeInspector({ node, artifacts, openArtifact, t }: {
   </section>
 }
 
+function Reduction({ node, run, t }: { node: WorkflowNodeView; run: WorkflowRunSnapshotView; t: Translate }) {
+  if (node.state === 'running') return <p>{t('aggregating')}</p>
+  if (node.state === 'skipped') return <p>{t('reduceDisabled')}</p>
+  if (node.state === 'cancelled') return <p>{t('reduceCancelled')}</p>
+  if (node.state === 'completed') {
+    const result = node.reduction
+    if (result?.completedCount === undefined || result.skippedCount === undefined) return <p>{t('reduceMissing')}</p>
+    if (!result.completedCount) return <p>{t('reduceEmpty', { count: result.skippedCount })}</p>
+    return <>
+      <p>{t('reduceCounts', result)}</p>
+      <div className={css.row}>
+        {(['min', 'mean', 'median', 'max'] as const).map(metric => result[metric] !== undefined &&
+          <span key={metric}>{t(metric, { value: result[metric] })}</span>)}
+      </div>
+      <p>{result.chartTruncated !== undefined && t(result.chartTruncated ? 'chartLimited' : 'chartReady')}
+        {result.sampled && <> · {t('sampled')}</>}{result.truncated && <> · {t('truncated')}</>}
+      </p>
+    </>
+  }
+  if (node.state === 'failed' || run.state === 'failed' || run.state === 'quarantined') {
+    const code = (['INVALID_REDUCE_INPUT', 'UNAPPROVED_REDUCE_SKIP', 'ALL_REDUCE_ITEMS_SKIPPED'] as const)
+      .find(key => key === node.diagnostic)
+    return <p className={css.warning}>{t(code ?? 'reduceStopped')} {node.diagnostic && <code>{node.diagnostic}</code>}</p>
+  }
+  const parent = run.workflow?.edges.find(edge => edge.toNodeId === node.nodeId)?.fromNodeId
+  const ready = run.nodes.some(entry => entry.nodeId === parent && entry.verified)
+  return <p>{t(ready ? 'reduceReady' : 'reduceWaiting')}</p>
+}
+
 function RunNodes({ run, disabled, execute, openArtifact, t }: {
   run: WorkflowRunSnapshotView
   disabled: boolean
@@ -160,6 +199,11 @@ function RunNodes({ run, disabled, execute, openArtifact, t }: {
               <span className={css.badge}>{t(node.verified ? 'verified' : 'unverified')}</span>
               {progress && <span className={css.muted}>{t('samples', { completed: progress.completed, total: progress.total })}</span>}
             </div>
+            {progress && <p>{t('sampleOutcomes', progress)}
+              {progress.aborted > 0 && <> · {t('sampleAborted', progress)}</>}
+              {(progress.running > 0 || progress.pending > 0) && <> · {t('sampleActive', progress)}</>}
+            </p>}
+            {node.kind === 'reduce' && <Reduction node={node} run={run} t={t} />}
             {node.dirty && node.invalidationReasons?.map(reason => <p key={reason} className={css.muted}>{reason}</p>)}
           </li>
         })}
@@ -176,9 +220,12 @@ function RunNodes({ run, disabled, execute, openArtifact, t }: {
  * @returns The Workflow tab body.
  */
 export function WorkflowPane({
-  useTabInfo, useWorkflow, refresh, selectRun, execute, openArtifact, openCanvas, validateDraft, saveDraft, t,
+  sessionId, useAccess, useTabInfo, useWorkflow, refresh, selectRun, execute, openArtifact, openCanvas,
+  compareRuns, exportRunComparison, validateDraft, saveDraft, t,
 }: WorkflowPaneProps) {
   const { tab: { actions, kind, navigation } } = useTabInfo()
+  const canCompare = useAccess('gisWorkflowDag/compareRuns')
+  const canExport = useAccess('gisWorkflowDag/exportRunComparison')
   const isCanvas = kind === 'workflow-canvas'
   const params = navigation.params
   const canvasRunId = isCanvas && params && 'workflowRunId' in params ? params.workflowRunId : undefined
@@ -239,8 +286,7 @@ export function WorkflowPane({
       </div>
       {run && <div className={css.row}>
         <span className={`${css.badge} ${run.state === 'quarantined' ? css.attention : ''}`}>{t(run.queued ? 'queued' : run.state)}</span>
-        <span>{t('revision', { revision: run.revision })}</span>
-        <span>{t('leaseGeneration', { generation: run.leaseGeneration })}</span>
+        {run.state !== 'awaiting_approval' && <Counters run={run} t={t} />}
       </div>}
       {run && (run.approvedBy || run.approvedAt) && <p className={css.muted}>
         {run.approvedBy && t('approvedBy', { name: run.approvedBy })}
@@ -252,6 +298,8 @@ export function WorkflowPane({
     {navigationFailed && <p className={css.alert} role="alert">{t('navigationFailed')}</p>}
     {busy && !runs && <p className={css.muted} role="status">{t('loading')}</p>}
     {runs?.length === 0 && <p className={css.muted}>{t('empty')}</p>}
+    {canCompare && compareRuns && runs && runs.length > 1 && <RunComparison key={sessionId} runs={runs} t={t}
+      compareRuns={compareRuns} exportRunComparison={canExport ? exportRunComparison : undefined} disabled={disabled} />}
     {hardware && <Hardware status={hardware} t={t} />}
     {run && <>
       {run.state === 'awaiting_approval' && <Approval key={run.runId} run={run} t={t}

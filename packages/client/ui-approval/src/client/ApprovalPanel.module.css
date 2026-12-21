@@ -39,6 +39,8 @@
 }
 
 .headline {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary);
   font-size: 15px;
   font-weight: 500;

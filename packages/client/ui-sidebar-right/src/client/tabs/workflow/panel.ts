@@ -1,5 +1,6 @@
 /** Session-scoped Workflow reads and operator actions for the Workflow slot. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type {
   WorkflowApprovalDigests, WorkflowFailure, WorkflowHardwareStatusView, WorkflowNodeId, WorkflowPanelController,
   WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunState, WorkflowRunSummary,
@@ -7,6 +8,24 @@ import type {
 
 /** Digests displayed and submitted together for approval. */
 export const approvalKeys = ['graphDigest', 'paramsDigest', 'assetSnapshotDigest', 'budgetDigest'] as const
+
+/**
+ * Identify the compared revisions in baseline-first order.
+ * @param runs - Inventory for the current Session.
+ * @param selection - Run IDs in comparison order.
+ * @returns Available IDs and a key that changes with either review counter.
+ */
+export function comparisonSelection(
+  runs: readonly WorkflowRunSummary[],
+  selection: readonly WorkflowRunId[],
+): { runIds: WorkflowRunId[]; key: string } {
+  const byId = new Map(runs.map(run => [run.runId, run]))
+  const selected = selection.flatMap(id => byId.get(id) ?? [])
+  return {
+    runIds: selected.map(run => run.runId),
+    key: JSON.stringify(selected.map(({ runId, revision, leaseGeneration }) => [runId, revision, leaseGeneration])),
+  }
+}
 
 /** An explicit operator action; node actions carry the selected node identity. */
 export type WorkflowCommand = { kind: 'approve' | 'run' | 'pause' | 'resume' | 'cancel' } |
@@ -32,6 +51,8 @@ interface WorkflowPanel {
   execute: (expected: WorkflowRunSnapshotView, command: WorkflowCommand) => Promise<void>
   openArtifact: WorkflowPanelController['onOpenArtifact']
   openCanvas: WorkflowPanelController['onOpenCanvas']
+  compareRuns: ((runIds: readonly WorkflowRunId[]) => Promise<WorkflowReply<WorkflowComparison>>) | undefined
+  exportRunComparison: ((runIds: readonly WorkflowRunId[]) => Promise<WorkflowReply<string>>) | undefined
   validateDraft: WorkflowPanelController['validateDraft']
   saveDraft: WorkflowPanelController['saveDraft']
 }
@@ -179,8 +200,33 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
   const saveDraft = remote.saveDraft?.bind(remote)
   const openArtifact = remote.onOpenArtifact?.bind(remote)
   const openCanvas = remote.onOpenCanvas?.bind(remote)
+  const compareRuns = remote.compareRuns?.bind(remote)
+  const exportRunComparison = remote.exportRunComparison?.bind(remote)
+
+  async function withSessionRuns<T>(
+    runIds: readonly WorkflowRunId[],
+    request: () => Promise<WorkflowRemoteReply<T>>,
+  ): Promise<WorkflowReply<T>> {
+    const selection = comparisonSelection(store.getSnapshot().runs ?? [], runIds)
+    if (runIds.length < 2 || new Set(runIds).size !== runIds.length || selection.runIds.length !== runIds.length) {
+      return { ok: false, code: 'RUN_NOT_FOUND' }
+    }
+    const reply = await invoke(request)
+    if (!reply.ok || subscribers === 0) return reply
+    // The Host reads fresh checkpoints for each request, including exports between inventory polls.
+    const inventory = await invoke(() => remote.listRuns())
+    if (!inventory.ok) return inventory
+    if (comparisonSelection(inventory.value, runIds).key !== selection.key) {
+      if (comparisonSelection(store.getSnapshot().runs ?? [], runIds).key === selection.key) refresh()
+      return { ok: false, code: 'STALE_REVISION_OR_LEASE' }
+    }
+    return reply
+  }
+
   return {
     hooks: { workflow: { subscribe, getSnapshot: () => store.getSnapshot() } },
     refresh, selectRun, execute, openArtifact, openCanvas, validateDraft, saveDraft,
+    compareRuns: compareRuns && (runIds => withSessionRuns(runIds, () => compareRuns(runIds))),
+    exportRunComparison: exportRunComparison && (runIds => withSessionRuns(runIds, () => exportRunComparison(runIds))),
   }
 }

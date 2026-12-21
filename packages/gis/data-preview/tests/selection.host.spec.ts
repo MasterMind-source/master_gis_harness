@@ -17,7 +17,8 @@ import { installContext } from '../../../preset/gis-context-bridge/src/context.t
 import type { SelectionComposer } from './selection-composer.d.ts'
 import GisDataPreview from '../src/index.ts'
 import type {
-  QgisFrame, QgisFrameResult, QgisInteraction, QgisInteractionResult, QgisProject, QgisProjectRequest, QgisProjectResult, SelectionIntent,
+  QgisFrame, QgisFrameResult, QgisInteraction, QgisInteractionResult, QgisProject, QgisProjectRequest, QgisProjectResult,
+  SelectionFailure, SelectionIntent,
 } from '../src/types.ts'
 
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
@@ -126,7 +127,7 @@ it('binds a 3D pick to the granted object and frame', async () => {
   const delivery = { deliver: async () => ({ ok: true, html, sha256 }) }
   h.ctx.provide('agentPresets', { serviceFor: () => delivery } as never)
   const pick = { kind: 'pick' as const, path: 'viewer.html', sha256, objectId: 'tower', pickXyz: [1, 2, 3] }
-  expect(await h.preview.mintSelection(h.scope, { ...pick, objectId: 'other' }, signal)).toEqual({ ok: false })
+  expect(await h.preview.mintSelection(h.scope, { ...pick, objectId: 'other' }, signal)).toEqual({ ok: false, code: 'STALE' })
   expect(await h.send(pick)).toMatchObject({ crs: 'local-z', objectId: 'tower', pickXyz: [1, 2, 3] })
 })
 
@@ -143,10 +144,16 @@ it.each(['sha256', 'workspaceVersion', 'deleted'])('refuses a changed %s before 
 it('rejects an invented FID, file digest, escape, missing file and symlink at mint', async () => {
   const h = await harness()
   await symlink(h.path, join(h.root, 'link.geojson'))
-  for (const patch of [{ fids: ['900'] }, { sha256: '0'.repeat(64) }, { path: '../points.geojson' },
-    { path: 'missing.geojson' }, { path: 'link.geojson' }]) {
-    expect(await h.preview.mintSelection(h.scope, { ...h.vector, ...patch }, signal)).toEqual({ ok: false })
+  const cases: [Partial<Extract<SelectionIntent, { kind: 'vector' }>>, SelectionFailure][] = [
+    [{ fids: ['900'] }, 'STALE'], [{ sha256: '0'.repeat(64) }, 'STALE'],
+    [{ path: '../points.geojson' }, 'INVALID_GEOMETRY'], [{ path: 'missing.geojson' }, 'UNAVAILABLE'],
+    [{ path: 'link.geojson' }, 'SESSION_DENIED'],
+  ]
+  for (const [patch, code] of cases) {
+    expect(await h.preview.mintSelection(h.scope, { ...h.vector, ...patch }, signal)).toEqual({ ok: false, code })
   }
+  expect(await h.preview.mintSelection({ ...h.scope, workspaceRoot: join(h.root, 'other') }, h.vector, signal))
+    .toEqual({ ok: false, code: 'SESSION_DENIED' })
 })
 
 it('ignores unsigned selection claims beside the actual prompt and in ordinary text', async () => {
@@ -224,7 +231,7 @@ it('mints real Studio hits through the composer and invalidates drafts after a p
   if (!intent) throw new Error('Expected a QGIS hit')
   expect(layoutBridge.current(sessionId, h.root)).toBe(worker)
   for (const patch of [{ revision: 1 }, { dataDigest: '0'.repeat(64) }, { fid: 999 }, { fids: [42, 999] }]) {
-    expect(await h.preview.mintSelection(h.scope, { ...intent, ...patch }, signal)).toEqual({ ok: false })
+    expect(await h.preview.mintSelection(h.scope, { ...intent, ...patch }, signal)).toMatchObject({ ok: false })
   }
   expect(await h.send(intent)).toMatchObject({ kind: 'qgis', path: 'map.qgz', ...hit })
   const nonce = await h.mint({ ...intent, fids: [42] })
@@ -238,7 +245,7 @@ it('mints real Studio hits through the composer and invalidates drafts after a p
   expect(tools.get('gis.qgis.inspect')).toBeUndefined()
   await owner.dispose()
   expect(worker.pid).toBeUndefined()
-  expect(await h.preview.mintSelection(h.scope, intent, signal)).toEqual({ ok: false })
+  expect(await h.preview.mintSelection(h.scope, intent, signal)).toEqual({ ok: false, code: 'UNAVAILABLE' })
 }, 30000)
 
 it('bridges revision-bound layer edits, attribute pages and spatial selection to the live Studio worker', async () => {

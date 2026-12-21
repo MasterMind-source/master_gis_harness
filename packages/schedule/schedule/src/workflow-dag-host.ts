@@ -20,13 +20,14 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
-import type { WorkflowBatchSummary } from './workflow-batch-summary.ts'
+import { workflowDisplayReason, workflowToolApproval } from './workflow-approval.ts'
+import { workflowFanOutProgress, type WorkflowBatchSummary } from './workflow-batch-summary.ts'
 import { workflowBusinessErrorCodes, type WorkflowBusinessErrorCode } from './workflow-batch-errors.ts'
 import { workflowComparisonCsv, workflowComparisonJson, type WorkflowComparison } from './workflow-compare.ts'
 import { WorkflowReceiptError, type WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
-import { MAX_AI_PROPOSALS, GisWorkflowStore, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
+import { MAX_AI_PROPOSALS, GisWorkflowStore, matchesWorkflowApproval, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
 
 import type {
   WorkflowCreateRequest, WorkflowDraftPreview, WorkflowDraftRequest, WorkflowFence, WorkflowHardwareStatus,
@@ -339,11 +340,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       return this.withContent(sessionId, workflow, (prepared) => {
         if (this.jobs.get(sessionId)?.runId === fence.runId) throw new WorkflowRunError('INVALID_STATE')
         const compiled = compileGisWorkflowV2(prepared, { extensions: this.ctx.gisAgentPlanning.extensions })
-        const current = summary(prior)
-        if (compiled.approvalDigests.graphDigest === current.graphDigest &&
-          compiled.approvalDigests.paramsDigest === current.paramsDigest &&
-          compiled.approvalDigests.assetSnapshotDigest === current.assetSnapshotDigest &&
-          compiled.approvalDigests.budgetDigest === current.budgetDigest) throw new WorkflowRunError('INVALID_STATE')
+        if (matchesWorkflowApproval(compiled.approvalDigests, prior.run)) throw new WorkflowRunError('INVALID_STATE')
         return this.store.updateWorkflowRevision(prior.run.runId, prepared, { ...fence, requireInactive: true })
       })
     })
@@ -475,12 +472,16 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     const { workflow, approvedAt, error } = run
     const { runId, workflowId, revision, leaseGeneration, state, graphDigest, paramsDigest, assetSnapshotDigest,
       budgetDigest, approvedBy } = run
+    const progress = workflowFanOutProgress(snapshot)
     return {
+      ...(state === 'awaiting_approval' && { displayReason: workflowDisplayReason(run, progress) }),
       run: { runId, workflowId, revision, leaseGeneration, state, graphDigest, paramsDigest, assetSnapshotDigest,
         budgetDigest, approvedBy, workflow, name: workflow.name, approvedAt, error, queued },
       fence, queued, ports: portViews(workflow),
-      nodes: snapshot.nodes.map(({ nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts }) =>
-        ({ nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts })),
+      nodes: snapshot.nodes.map(({ nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts }) => {
+        const fanOutProgress = progress.get(nodeId)
+        return { nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts, ...(fanOutProgress && { fanOutProgress }) }
+      }),
       samples: snapshot.samples.map(({ sampleId, nodeId, state, verifiedFacts }) => ({ sampleId, nodeId, state, verifiedFacts })),
       artifacts: snapshot.artifacts.map(({ artifactId, nodeId, sampleId, artifactPath, sha256, mimeType, publicationState, metadata }) =>
         ({ artifactId, nodeId, sampleId, artifactPath, sha256, mimeType, publicationState, metadata })),
@@ -636,13 +637,15 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
         const runId = this.store.importV1Run(input.workflow, declarations ? { ...options, declarations } : options, session)
         return summary(this.store.getRunSnapshot(runId))
       }),
-      approve: (input, { agent, callId, name, signal }) => this.tool(agent, async (session) => {
-        const snapshot = this.access(session, input.runId)
+      approve: (submitted, { agent, callId, name, signal }) => this.tool(agent, async (session) => {
+        const input = { ...submitted }
+        const snapshot = this.reviewedRun(session, input)
+        if (!matchesWorkflowApproval(input, snapshot.run)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+        if (snapshot.run.state !== 'awaiting_approval') throw new WorkflowRunError('INVALID_STATE')
         const approval = this.ctx.get('approval')
         if (!agent || !approval) throw new WorkflowExecutionError('POLICY_DENIED')
-        const { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = input
-        const reason = `Approve GIS workflow ${snapshot.run.workflowId} revision ${input.expectedRevision}? Graph ${graphDigest}. Parameters ${paramsDigest}. Assets ${assetSnapshotDigest}. Budget ${budgetDigest}.`
-        if (await approval.request({ agent, callId, toolName: name, reason, signal }) !== 'allowed-once') {
+        const { reason, displayReason } = workflowToolApproval(snapshot.run, workflowFanOutProgress(snapshot))
+        if (await approval.request({ agent, callId, toolName: name, reason, displayReason, signal }) !== 'allowed-once') {
           throw new WorkflowExecutionError('POLICY_DENIED')
         }
         signal.throwIfAborted()

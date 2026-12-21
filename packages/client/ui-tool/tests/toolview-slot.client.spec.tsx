@@ -3,7 +3,7 @@ import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-cli
 
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import type { ISession } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
@@ -79,7 +79,7 @@ const LAYOUT_CHILDREN = {
  * service boundaries only, the package apply on its own
  * fiber, and the test AppFrame occupying 'root'.
  */
-async function bench(nodes: ToolResultNode[]) {
+async function bench(nodes: ToolResultNode[], language?: string) {
   const runtime = await SlotTestRuntime.create()
   runtime.ctx.provide('fileDrag', { actions: { prepare: async () => ({ start: () => true, release: () => {} }), reportFailure: () => {} }, read: () => undefined } satisfies import('@deepseek-ai/cordis').Context['fileDrag'])
   const openWorkspacePath = vi.fn(async () => ({ ok: true, value: { opened: true } }))
@@ -99,6 +99,7 @@ async function bench(nodes: ToolResultNode[]) {
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
+  if (language !== undefined) locale.setLocale(language)
   runtime.ctx.provide('shortcuts', { catalog: createSnapshotStore([]) })
   await runtime.mount({ inject: [...injectMenus], apply: applyMenus })
   await runtime.sessions.add({
@@ -169,6 +170,146 @@ describe('keyed toolview hole through the real machinery', () => {
     // mystery: no registration under that key → render-site fallback.
     expect(view.getByText('Tool call')).toBeTruthy()
     await b.runtime.dispose()
+  })
+
+  it('summarizes a recorded GIS overlay before exposing its raw arguments and result', async () => {
+    const args = '{"input":"parcels.gpkg","overlay":"districts.gpkg","output":"deliveries/intersection.gpkg"}'
+    const result = JSON.stringify({
+      success: true, output: { path: 'deliveries/intersection.gpkg', layer: 'overlay', count: 32 },
+      qc: { featureCount: 32, readbackPassed: true },
+    })
+    const b = await bench([
+      toolResult(3, 'gis-overlay', 'vector.overlay.intersection', args, { content: [{ type: 'text', text: result }] }),
+    ], 'zh')
+    try {
+      const view = b.runtime.renderRoot()
+      const card = within(view.getByRole('region', { name: '矢量处理与空间关联' }))
+      expect(card.getByText('已返回结果')).toBeTruthy()
+      expect(card.getByText('输出要素').nextElementSibling?.textContent).toBe('32')
+      expect(card.getByText('deliveries/intersection.gpkg')).toBeTruthy()
+      expect(card.getByText('在地图中抽查输出图层，并核对要素数和空间关系。')).toBeTruthy()
+      const toggle = card.getByRole('button', { name: '原始参数与输出' })
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(card.queryByText(args)).toBeNull()
+      expect(card.queryByText(result)).toBeNull()
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(card.getByText(args)).toBeTruthy()
+      expect(card.getByText(result)).toBeTruthy()
+      fireEvent.click(toggle)
+      expect(card.queryByText(result)).toBeNull()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('reports recorded workflow progress from the workflow receipt', async () => {
+    const result = JSON.stringify({
+      success: true,
+      readback: { state: 'running', completedNodes: 2, totalNodes: 5, artifactCount: 1 },
+    })
+    const b = await bench([
+      toolResult(3, 'gis-workflow', 'gis.workflow.status', '{"runId":"run-1"}', { content: [{ type: 'text', text: result }] }),
+    ], 'zh')
+    try {
+      const view = b.runtime.renderRoot()
+      const card = within(view.getByRole('region', { name: 'GIS 工作流' }))
+      expect(card.getByText('工作流运行中')).toBeTruthy()
+      expect(card.getByText('已完成节点').nextElementSibling?.textContent).toBe('2')
+      expect(card.getByText('节点总数').nextElementSibling?.textContent).toBe('5')
+      expect(card.getByText(/批次状态和汇总结果/)).toBeTruthy()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('explains capability gaps, scenario presets, and recorded tool selection with only a disclosure action', async () => {
+    const discovery = JSON.stringify({
+      status: 'OK',
+      admittedTools: ['workspace.discover'],
+      candidateCapabilities: [{ id: 'gis-hydro-watershed', source: 'lib' }],
+      capabilityGaps: [{ capability: 'geoai.run_python', status: 'forbidden', reason: 'separate-authorization' }],
+    })
+    const activation = JSON.stringify({ status: 'STAGED', active: ['hydro.watershed'] })
+    const b = await bench([
+      toolResult(3, 'gis-discovery', 'gis_discover_capabilities', '{}', { content: [{ type: 'text', text: discovery }] }),
+      toolResult(4, 'gis-selection', 'gis_set_active_tools', '{"names":["hydro.watershed"]}', { content: [{ type: 'text', text: activation }] }),
+    ], 'zh')
+    try {
+      const view = b.runtime.renderRoot()
+      const [discoveryCard, activationCard] = view.getAllByRole('region', { name: 'GIS 能力引导' }).map(element => within(element))
+      expect(discoveryCard!.getByText('workspace.discover')).toBeTruthy()
+      expect(discoveryCard!.getByText('gis-hydro-watershed')).toBeTruthy()
+      expect(discoveryCard!.getByText('需要独立授权')).toBeTruthy()
+      expect(discoveryCard!.getByText(/可达性分析、航测重建、变化检测、地块制图、测量建模、流域制图/)).toBeTruthy()
+      expect(discoveryCard!.getByText(/Launcher 主窗口/)).toBeTruthy()
+      expect(discoveryCard!.getByText(/--include-dev.*dev-auth/)).toBeTruthy()
+      expect(activationCard!.getByText('选择已准备，下一步生效')).toBeTruthy()
+      expect(activationCard!.getByText('hydro.watershed')).toBeTruthy()
+      for (const card of [discoveryCard!, activationCard!]) {
+        expect(card.getAllByRole('button').map(button => button.textContent)).toEqual(['原始参数与输出'])
+        expect(card.queryAllByRole('link')).toHaveLength(0)
+        fireEvent.click(card.getByRole('button', { name: '原始参数与输出' }))
+        expect(card.getAllByRole('button')).toHaveLength(1)
+        expect(card.queryAllByRole('link')).toHaveLength(0)
+      }
+      expect(b.openWorkspacePath).not.toHaveBeenCalled()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it.each([
+    { attempts: 2, stopReason: 'no_improvement', caption: '末轮未改善，保留较早的最佳结果' },
+    { attempts: 1, stopReason: 'passed', caption: '所有指标达到质检阈值' },
+  ])('shows the published PNG and distinct QA round labels after $attempts attempts', async ({ attempts, stopReason, caption }) => {
+    const sha256 = 'a'.repeat(64)
+    const selectedArtifact = { file: 'layout.png', sha256, bytes: 512 }
+    const first = {
+      round: 1, pngSha256: sha256, adjustments: {},
+      metrics: { blankRatio: 0.85, edgeClipRatio: attempts === 1 ? 0 : 0.025,
+        clippedEdges: attempts === 1 ? [] : ['right'], contrastRatio: 3.2, labelOverlapRate: 0 },
+    }
+    const worse = {
+      round: 2, pngSha256: 'b'.repeat(64), adjustments: { canvasPaddingMm: 1 },
+      metrics: { blankRatio: 0.9, edgeClipRatio: 0.04, clippedEdges: ['top'], contrastRatio: 2.8, labelOverlapRate: 0.01 },
+    }
+    const result = JSON.stringify({
+      success: true,
+      output: { path: 'deliveries/production.json', sha256: 'c'.repeat(64), sizeBytes: 1024 },
+      manifest: {
+        layerCount: 3, pages: [], files: [selectedArtifact],
+        visualQa: { maxRounds: 3, rounds: attempts === 1 ? [first] : [first, worse], selectedRound: 1, selectedArtifact, stopReason },
+      },
+    })
+    const b = await bench([
+      toolResult(3, 'gis-map', 'map.produce_cartography', '{"output":"deliveries"}', { content: [{ type: 'text', text: result }] }),
+    ], 'zh')
+    try {
+      const view = b.runtime.renderRoot()
+      const card = within(view.getByRole('region', { name: '地图制作' }))
+      expect(card.getByText('最后尝试轮次').nextElementSibling?.textContent).toBe(String(attempts))
+      expect(card.getByText('选用轮次').nextElementSibling?.textContent).toBe('1')
+      expect(card.getByText(caption)).toBeTruthy()
+      const rows = within(card.getByRole('table', { name: '视觉质检' })).getAllByRole('row')
+      expect(rows).toHaveLength(attempts + 1)
+      expect(within(rows[1]!).getByText('已选用')).toBeTruthy()
+      expect(within(rows[1]!).getByText('85%')).toBeTruthy()
+      expect(within(rows[1]!).getByText('3.2')).toBeTruthy()
+      if (attempts === 2) {
+        expect(within(rows[2]!).queryByText('已选用')).toBeNull()
+        expect(within(rows[2]!).getByText('上')).toBeTruthy()
+        expect(within(rows[2]!).getByText('4%')).toBeTruthy()
+        expect(within(rows[2]!).getByText('1%')).toBeTruthy()
+      }
+      const png = card.getByRole('button', { name: '打开 deliveries/layout.png' })
+      expect(card.getAllByRole('button', { name: /\.png$/ })).toHaveLength(1)
+      await b.runtime.sessions.setProjection(SID, 'workingDirectory', '/w/other')
+      fireEvent.click(png)
+      expect(b.sidebarRight.openResource).toHaveBeenCalledWith('dsh-resource://file/session/s1/deliveries/layout.png')
+    } finally {
+      await b.runtime.dispose()
+    }
   })
 
   it('renders Auto denial copy through the real machinery', async () => {

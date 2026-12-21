@@ -16,6 +16,8 @@
     "src/client/QgisLayerControls.tsx",
     "src/client/QgisLayerEditor.tsx",
     "src/client/AttachSelection.tsx",
+    "src/client/attach-selection.ts",
+    "src/selection-errors.ts",
     "src/client/DatasetPane.tsx",
     "src/client/MapView.tsx",
     "src/client/Viewer3DPane.tsx",

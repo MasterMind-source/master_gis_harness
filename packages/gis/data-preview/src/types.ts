@@ -228,8 +228,18 @@ export type SelectionIntent =
   | { kind: 'raster'; left: RasterSelection; right?: RasterSelection; mode: 'single' | 'swipe' | 'side-by-side'; position: number }
   | { kind: 'pick'; path: string; sha256: string; objectId: string; pickXyz: number[] }
 
-/** Short-lived, opaque Session attachment. */
-export type SelectionResult = { ok: true; nonce: string; expiresAt: number } | { ok: false }
+/** Safe reasons a preview selection cannot be added to a Session draft. */
+export type SelectionFailure = 'EXPIRED' | 'STALE' | 'SESSION_DENIED' | 'INVALID_GEOMETRY' | 'UNAVAILABLE'
+
+/** Opaque Session receipt with a deadline in milliseconds since the Unix epoch. */
+export type SelectionResult =
+  | { ok: true; nonce: string; expiresAt: number }
+  | { ok: false; code: SelectionFailure }
+
+/** Client draft insertion result. Only the composer receives the nonce. */
+export type SelectionAttachResult =
+  | { ok: true; expiresAt: number }
+  | Extract<SelectionResult, { ok: false }>
 
 /** A click on the currently displayed Studio frame, in image pixels. */
 export interface QgisPixel {

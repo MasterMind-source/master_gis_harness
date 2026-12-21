@@ -296,9 +296,9 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
       </form>
     </details>}
     {spatialRejected && <div role="alert" className={css.alert}>{t('qgisSelectionFailed')}</div>}
-    {intent && !disabled && <div>{intent.layerId} / {intent.fid}
-      <SelectionButton {...{ sessionId, attach, signal, t, intent }} label={intent.layerId + ' / ' + String(intent.fid)} />
-    </div>}
+    {intent && !disabled && <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, attach, signal, t, intent }}
+      details={{ layer: layers?.find(item => item.layerId === intent.layerId)?.name }}
+      onReselect={() => { setIntent(null) }} label={intent.layerId + ' / ' + String(intent.fid)} />}
     {interact && viewer && layer && <QgisLayerControls key={projectIdentity.current + '/' + layer.layerId}
       {...{ layer, signal, apply, t, disabled }} frame={viewer.frame} queryAttributes={send} reload={retry} />}
     {manage && project && <QgisLayoutControls key={projectIdentity.current} {...{ project, disabled, signal, t }}

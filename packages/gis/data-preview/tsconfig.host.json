@@ -9,6 +9,7 @@
     "src/click-back.ts",
     "src/index.ts",
     "src/selection.ts",
+    "src/selection-errors.ts",
     "src/types.ts",
     "src/qgis-interaction.ts",
     "src/qgis-project.ts",

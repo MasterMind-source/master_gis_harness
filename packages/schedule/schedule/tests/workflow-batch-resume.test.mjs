@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { WorkflowExecutionError } from '@deepseek-ai/dsh-gis-agent-planning'
 import { verifyDagReceiptBundle } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { GisWorkflowRunner } from '../src/workflow-runner.ts'
-import { workflowBatchSummaryCsv, workflowBatchSummaryJson } from '../src/workflow-batch-summary.ts'
+import { workflowBatchSummaryCsv, workflowBatchSummaryJson, workflowFanOutProgress } from '../src/workflow-batch-summary.ts'
 import { verifyStepReceipt } from '../src/workflow-receipts.ts'
 
 const policy = { skipBusinessErrors: ['BUSINESS_NO_VALID_PIXELS'] }
@@ -423,4 +423,14 @@ for (const [label, failure, code, batchPolicy] of [
   assert.equal(report.rows[0].error.code, code)
   assert.equal(report.rows[0].steps.find(step => step.nodeId === 'work').receiptDigest, null)
   await assert.rejects(current.resumeRun(id, fence), { code: 'INVALID_STATE' })
+})
+
+test('live step progress uses terminal batch outcomes and separates pending reuse from confirmed reuse', () => {
+  const states = ['completed', 'completed', 'skipped_business_error', 'failed', 'pending_reuse', 'pending', 'running']
+  const samples = states.map((state, index) => ({ state, nodeId: 'work', params: { reused: index === 1 || index === 4 } }))
+  samples.push({ state: 'completed', nodeId: 'each', params: { reused: false } })
+  const counts = state => workflowFanOutProgress({ run: { state, workflow: workflow() }, samples, nodes: [] }).get('work')
+  const settled = { total: 7, completed: 2, succeeded: 1, reused: 1, skipped: 1, failed: 1 }
+  assert.deepEqual(counts('running'), { ...settled, pending: 2, running: 1, aborted: 0 })
+  assert.deepEqual(counts('failed'), { ...settled, pending: 0, running: 0, aborted: 3 })
 })

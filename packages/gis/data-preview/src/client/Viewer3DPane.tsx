@@ -197,7 +197,8 @@ export function Viewer3DPane({
         ) : (
           <>
             {viewer && pick && pick.load.proof === viewer.grant.proof && (
-              <SelectionButton key={JSON.stringify(pick.xyz)} {...{ sessionId, attach, signal, t }}
+              <SelectionButton key={JSON.stringify([pick.load.proof, pick.load.loadGeneration, pick.xyz])}
+                {...{ sessionId, attach, signal, t }} details={{ crs: viewer.frameId }} onReselect={() => { setPick(null) }}
                 label={pick.load.objectId + ' / ' + pick.xyz.join(', ')}
                 intent={{ kind: 'pick', path: artifactRef, objectId: pick.load.objectId, sha256: pick.load.sha256, pickXyz: pick.xyz }} />
             )}

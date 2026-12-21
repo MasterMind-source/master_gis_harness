@@ -88,13 +88,14 @@ export function verifiedPick(event: MessageEvent<unknown>, frame: Window | null,
  */
 export function prepareViewer(
   html: string, sessionId: string, artifactRef: string, sha256: string,
-): { grant: ViewerGrant; html: string } | null {
+): { grant: ViewerGrant; html: string; frameId?: string } | null {
   const raw = /<script id="viewer-data" type="application\/json">([^<]+)<\/script>/u.exec(html)?.[1]
   if (!raw || !html.includes("script-src 'sha256-") || !html.includes('</body>')) return null
   let data: unknown
   try { data = JSON.parse(raw) } catch { return null }
   if (!isRecord(data) || data.sessionId !== sessionId || typeof data.objectId !== 'string' || !data.objectId) return null
   const grant = { sessionId, artifactRef, sha256, objectId: data.objectId, proof: randomToken() }
+  const frameId = isRecord(data.frame) && typeof data.frame.id === 'string' ? data.frame.id : undefined
   const nonce = randomToken()
   // The offline viewer exposes the selected surface in local metres, to millimetre precision.
   const script = `<script nonce="${nonce}">(() => {
@@ -111,8 +112,9 @@ export function prepareViewer(
         objectId: model.objectId, pickXyz}, '*')
     }).observe(el('coordinates'), {childList:true, subtree:true, characterData:true})
   })()</script>`
-  return { grant, html: html.replace("script-src 'sha256-", "script-src 'nonce-" + nonce + "' 'sha256-")
-    .replace('</body>', () => script + '</body>') }
+  return { grant, ...(frameId ? { frameId } : {}),
+    html: html.replace("script-src 'sha256-", "script-src 'nonce-" + nonce + "' 'sha256-")
+      .replace('</body>', () => script + '</body>') }
 }
 
 /** Resolve only clicks from the document that displayed this frame.

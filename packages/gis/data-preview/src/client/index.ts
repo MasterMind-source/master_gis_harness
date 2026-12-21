@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import contribution from '@deepseek-ai/dsh-gis-data-preview/remote'
 import { createElement } from 'react'
-import type { AttachSelection } from './AttachSelection.tsx'
+import { selectionAttacher } from './attach-selection.ts'
 import { Pane } from './Pane.tsx'
 import { GIS_ID, gisDefinition } from './definition.ts'
 import { en, zh, type GisKey } from './locales.ts'
@@ -36,16 +36,12 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.inspect(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'READ_FAILED' }
     }
-    const attach: AttachSelection = async (sessionId, intent, label, signal) => {
+    const attach = selectionAttacher((...args) => ctx.remote.gisDataPreview.mintSelection(...args), () => {
       const conversation = ctx.get('conversation') as {
         attachSelection?(id: string, label: string, nonce: string): boolean
       } | undefined
-      const cancelled = () => signal.aborted
-      if (!conversation?.attachSelection || cancelled()) return false
-      const reply = await ctx.remote.gisDataPreview.mintSelection(sessionId, intent, signal)
-      return !cancelled() && reply.ok && reply.value.ok
-        && conversation.attachSelection(sessionId, label, reply.value.nonce)
-    }
+      return conversation?.attachSelection?.bind(conversation)
+    })
     const qgis = async (...args: Parameters<typeof ctx.remote.gisDataPreview.qgisFrame>) => {
       const reply = await ctx.remote.gisDataPreview.qgisFrame(...args)
       return reply.ok ? reply.value : { ok: false as const }

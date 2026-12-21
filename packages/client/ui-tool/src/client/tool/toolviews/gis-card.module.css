@@ -1,0 +1,102 @@
+.card {
+  padding: 10px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.heading,
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: baseline;
+}
+
+.card strong,
+.facts dd {
+  color: var(--dsw-alias-label-primary);
+}
+
+.card strong,
+.table th {
+  font-weight: 500;
+}
+
+.heading code,
+.facts dt {
+  color: var(--dsw-alias-label-caption);
+}
+
+.status[data-state='status.error'],
+.status[data-state='status.failed'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.card p,
+.facts {
+  margin: 6px 0 0;
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.facts dd code {
+  display: block;
+}
+
+.qa {
+  margin-block-start: 8px;
+  padding-block-start: 8px;
+  border-block-start: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.table {
+  margin-block: 6px;
+  overflow-x: auto;
+}
+
+.table table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(th, td) {
+  padding: 4px 8px;
+  text-align: start;
+  white-space: nowrap;
+  border-block-end: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.selection {
+  margin-inline-start: 6px;
+}
+
+.toggle {
+  margin-block-start: 6px;
+}
+
+.path {
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.card pre {
+  margin: 4px 0 8px;
+  padding: 8px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-markdown-code-block);
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}

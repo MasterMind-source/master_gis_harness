@@ -4,6 +4,7 @@ import { redactWorkflowDimensions, redactWorkflowItemKey } from '@deepseek-ai/ds
 import { z } from 'zod'
 import { isWorkflowBusinessError, workflowBatchErrorSummary } from './workflow-batch-errors.ts'
 import { receiptHash, WorkflowReceiptError, type WorkflowStepReceipt } from './workflow-receipts.ts'
+import type { WorkflowFanOutProgress } from './workflow-remote-types.ts'
 import type { WorkflowSnapshot } from './workflow-store.ts'
 
 /** Final outcome of a planned composite key or one of its steps. */
@@ -41,6 +42,65 @@ const dimensions = z.record(z.string(), z.union([z.string(), z.number(), z.boole
 type SummaryItem = { inputs: Map<string, string>; steps: Step[] }
 const order = ['failed', 'aborted', 'skipped_business_error', 'completed', 'reused'] as const
 
+function terminalStatus(state: string, reused: boolean | undefined): WorkflowBatchStatus {
+  if (state === 'completed') return reused ? 'reused' : 'completed'
+  return state === 'skipped_business_error' || state === 'failed' ? state : 'aborted'
+}
+
+function emptyProgress(): WorkflowFanOutProgress {
+  return { total: 0, completed: 0, succeeded: 0, reused: 0, skipped: 0, failed: 0, aborted: 0, running: 0, pending: 0 }
+}
+
+/** Count checkpoints per step, including downstream work and positional items not yet dispatched.
+ * @param snapshot - One read of the current revision.
+ * @returns Progress by node, without bindings, item keys or private diagnostics.
+ */
+export function workflowFanOutProgress(snapshot: WorkflowSnapshot): Map<string, WorkflowFanOutProgress> {
+  const { run, samples, nodes } = snapshot
+  const terminal = run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled'
+  const progress = new Map<string, WorkflowFanOutProgress>()
+  for (const { nodeId, state, params } of samples) {
+    const counts = progress.get(nodeId) ?? emptyProgress()
+    progress.set(nodeId, counts)
+    counts.total++
+    if (!terminal && (state === 'pending' || state === 'pending_reuse')) counts.pending++
+    else if (!terminal && state === 'running') counts.running++
+    else {
+      const reused = !!params && typeof params === 'object' && !Array.isArray(params) && params.reused === true
+      const status = terminalStatus(state, reused)
+      if (status === 'completed' || status === 'reused') counts.completed++
+      counts[status === 'completed' ? 'succeeded' : status === 'skipped_business_error' ? 'skipped' : status]++
+    }
+  }
+
+  // Keyed rows are seeded at creation. Positional rows appear only when claimed.
+  const authored = new Map(run.workflow.nodes.map(node => [node.nodeId, node]))
+  const outgoing = Map.groupBy(run.workflow.edges, edge => edge.fromNodeId)
+  const checkpoints = new Map(nodes.map(node => [node.nodeId, node]))
+  for (const { fromNodeId, fromPort, toNodeId, toPort } of run.workflow.edges) {
+    const fan = authored.get(toNodeId)
+    if (fan?.kind !== 'fan_out' || fan.enabled === false || toPort !== 'input') continue
+    const source = authored.get(fromNodeId)
+    if (source?.kind === 'input' && source.params.batch) continue
+    const parent = checkpoints.get(fromNodeId)
+    const items = parent?.verified ? parent.outputs[fromPort] :
+      source?.kind === 'input' ? source.params.value ?? source.params.items : undefined
+    if (!Array.isArray(items)) continue
+    const scope = new Set([toNodeId])
+    for (const id of scope) {
+      const counts = progress.get(id) ?? emptyProgress()
+      const remaining = Math.max(0, items.length - counts.total)
+      counts[terminal ? 'aborted' : 'pending'] += remaining
+      counts.total += remaining
+      progress.set(id, counts)
+      for (const edge of outgoing.get(id) ?? []) {
+        if (progress.has(edge.toNodeId) && authored.get(edge.toNodeId)?.kind !== 'fan_out') scope.add(edge.toNodeId)
+      }
+    }
+  }
+  return progress
+}
+
 function portableRow(row: WorkflowBatchSummaryRow): WorkflowBatchSummaryRow {
   return { ...row, itemKey: redactWorkflowItemKey(row.itemKey), dimensions: redactWorkflowDimensions(row.dimensions) }
 }
@@ -72,8 +132,7 @@ receiptFor: (nodeId: string, itemKey: string) => WorkflowStepReceipt | undefined
     if (sample.state === 'completed' && (!receipt || sample.inputDigest !== expected ||
       receipt.metadata.batchInputDigest !== sample.inputDigest || receipt.metadata.outputsDigest !== receiptHash(sample.outputs) ||
       receipt.metadata.verifiedFactsDigest !== receiptHash(sample.verifiedFacts))) throw new WorkflowReceiptError()
-    const status: WorkflowBatchStatus = sample.state === 'completed' ? (reused ? 'reused' : 'completed')
-      : sample.state === 'skipped_business_error' || sample.state === 'failed' ? sample.state : 'aborted'
+    const status = terminalStatus(sample.state, reused)
     const code = sample.error?.code ?? (status === 'aborted' ? run.error?.code ?? 'NOT_DISPATCHED' : undefined)
     if (status === 'skipped_business_error' && (code === undefined || !isWorkflowBusinessError(code))) {
       throw new WorkflowReceiptError()

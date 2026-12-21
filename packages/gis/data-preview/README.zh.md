@@ -9,9 +9,9 @@ kind: package-bundle
 
 ## 概述
 
-可通过原生 Gateway 在会话文件侧栏查看 PNG、JPEG、GeoPackage、GeoJSON、FlatGeobuf 和 GeoTIFF 文件，无需新增模型工具或执行引擎。对于已声明 CRS 的小型 GeoPackage，可平移、缩放、切换图层显隐、查看属性，并与工作区中另一个 CRS 相同的 GeoPackage 对比。
+两个 GIS 配置档均可通过原生网关在会话侧栏预览 PNG、JPEG、GeoPackage、GeoJSON、FlatGeobuf 和 GeoTIFF 文件，无需新增模型工具或执行引擎。对于已声明 CRS 的小型 GeoPackage，可平移、缩放、切换图层显隐、查看属性，并对比工作区中两个 CRS 相同的文件。
 
-可将要素、栅格视图及可选的对比参数或三维表面拾取点添加到当前对话。发送时宿主重新核对文件哈希与工作区版本。沙箱以米为单位回传局部坐标，保留三位小数。选择过期后需移除并重新添加。
+可在二维地图、三维查看器或 QGIS 中查看选区，并参考建议问题编写提示。点击“添加选择到对话”将选区加入输入框并查看剩余有效时间。
 
 ## 目录
 
@@ -28,6 +28,8 @@ kind: package-bundle
 在 Web 配置档的 Bundle 列表中加入 `@deepseek-ai/dsh-gis-data-preview`。其补丁会挂载 Typert 提供者和原生右侧边栏客户端。两个内置 GIS 配置档均包含此 Bundle。可用 `GIS_BACKEND_PYTHON` 指定在隔离模式（`-I`）下可导入 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径，可用 `GIS_WORKSPACE_ROOT` 指定允许 Session 使用的规范化绝对工作区根目录。默认使用 `/usr/bin/python3` 和启动目录。
 
 ## Implementation
+
+选区过期后，从输入框移除已过期的附件，再在预览中点击“清除并重选”。发送时宿主重新核对文件哈希与工作区版本。三维查看器以米为单位回传局部坐标，保留三位小数。
 
 读取三维预览文件前后，宿主都会核对会话当前的 Agent 和工作区。宿主先查询该 Agent 已激活的查看器，再查询其保留的预设。授权发生变化时拒绝交付。
 

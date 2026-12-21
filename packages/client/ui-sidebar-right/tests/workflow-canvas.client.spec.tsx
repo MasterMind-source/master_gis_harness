@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -9,11 +9,15 @@ import {
 import { Graph } from '../src/client/tabs/workflow/canvas/Graph.tsx'
 import { createCanvasStore } from '../src/client/tabs/workflow/canvas/store.ts'
 import { WorkflowCanvas } from '../src/client/tabs/workflow/canvas/WorkflowCanvas.tsx'
-import { en } from '../src/client/tabs/workflow/locales.ts'
+import { en, zh } from '../src/client/tabs/workflow/locales.ts'
 import type {} from '../src/client/tabs/workflow/register.ts'
 import type {
-  WorkflowCanvasPorts, WorkflowId, WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView,
+  WorkflowCanvasPorts, WorkflowFailure, WorkflowId, WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply,
+  WorkflowRunId, WorkflowRunSnapshotView,
 } from '../src/client/workflow-types.ts'
+
+// These graphs have no extensions. Keep the Node-only release key loader out of jsdom.
+vi.mock('../../../gis/sandbox-runner/src/index.ts', async () => ({ trustDomain: (await import('zod')).z.never() }))
 
 const workflow: GisWorkflowV2 = {
   schemaVersion: 'gis-workflow.v2', workflowId: 'survey', name: 'Survey', revision: 1, assetSnapshotDigest: 'none',
@@ -155,4 +159,121 @@ it('previews and deletes wires, shows Host CRS and unit failures, and saves a va
   expect(view.getByText('Parameter digest')).toBeTruthy()
   click('Save revision')
   await waitFor(() => { expect(save).toHaveBeenCalledWith(run, expect.objectContaining({ revision: 2 })) })
+})
+
+const csvParams = {
+  dataType: 'vector[]', batch: {
+    keyFields: ['site'],
+    sources: {
+      parcels: { columns: { site: 'string', file: 'path', note: 'string' }, inputs: { geometry: 'file' },
+        csv: '\uFEFFfile,site,note\r\none.gpkg,北区,"one, ""quoted""\r\nline"\r\ntwo.gpkg,北区,=2+2\r\n' },
+      projected: { columns: { key: 'string', file: 'path' }, inputs: { inspect: 'file' },
+        rows: [{ key: 'south', file: 'south.gpkg' }] },
+    },
+    content: [{ path: 'one.gpkg', kind: 'file', sizeBytes: 99, sha256: 'x'.repeat(64) }],
+  },
+}
+
+function csvGraph(): GisWorkflowV2 {
+  return { ...workflow, nodes: [{ nodeId: 'source', kind: 'input', params: csvParams }], edges: [] }
+}
+
+function csvFixture(graph: GisWorkflowV2) {
+  return { ...fixture(), workflow: graph }
+}
+
+it.each([
+  { translate: t, heading: 'CSV draft manifest', preview: /Unverified local preview/u, type: 'Type path',
+    slot: 'Input slot geometry', key: 'Sample key', formula: 'Formula-like text', source: 'Node source · Source parcels',
+    projected: 'Node source · Source projected' },
+  { translate: makeTranslate(zh), heading: 'CSV 草稿清单', preview: /未核验的本地预览/u, type: '类型 path',
+    slot: '输入槽位 geometry', key: '样本键', formula: '公式样式 · 仅显示文本', source: '节点 source · 来源 parcels',
+    projected: '节点 source · 来源 projected' },
+])('renders inline CSV and projected records with localized mapping and unverified labels ($heading)', (copy) => {
+  const graph = csvGraph()
+  const view = render(<WorkflowCanvas run={csvFixture(graph)} workflow={graph} t={copy.translate} disabled={false}
+    validateDraft={undefined} saveDraft={undefined} refresh={vi.fn()} execute={vi.fn()}
+    renderApproval={() => null} renderEvidence={() => null} />)
+  const preview = within(view.getByRole('region', { name: copy.heading }))
+  const table = within(preview.getByRole('table', { name: copy.source }))
+  expect(preview.getByText(copy.preview)).toBeTruthy()
+  expect(table.getByRole('columnheader', { name: new RegExp(`^file\\s*${copy.type}\\s*${copy.slot}$`, 'u') })).toBeTruthy()
+  expect(table.getByRole('columnheader', { name: new RegExp(`site.*${copy.key}`, 'u') })).toBeTruthy()
+  expect(table.getByRole('row', { name: /2 one.gpkg 北区 one, "quoted" line/u })).toBeTruthy()
+  const formula = table.getByRole('cell', { name: /^=2\+2/u })
+  expect(within(formula).getByText(copy.formula)).toBeTruthy()
+  expect(formula.getAttribute('data-formula')).toBe('true')
+  expect(formula.closest('tr')?.getAttribute('data-formula')).toBe('true')
+  expect(table.getByRole('columnheader', { name: new RegExp(`note.*${copy.formula}`, 'u') }).getAttribute('data-formula')).toBe('true')
+  expect(within(preview.getByRole('table', { name: copy.projected })).getByRole('cell', { name: 'south.gpkg' })).toBeTruthy()
+  expect(preview.queryByRole('status')).toBeNull()
+  expect(preview.queryByText(csvParams.batch.content[0]?.sha256 ?? '')).toBeNull()
+})
+
+it('marks both Host conflict rows, reported columns and key columns only in the named draft source', async () => {
+  const graph = csvGraph()
+  const run = csvFixture(graph)
+  const validate = vi.fn<NonNullable<WorkflowPanelController['validateDraft']>>()
+  const report = (code: string, diagnostic: NonNullable<WorkflowFailure['diagnostic']>) =>
+    ({ ok: true, value: { ok: false, code, diagnostic } } as const)
+  validate.mockResolvedValueOnce(report('DUPLICATE_BATCH_KEY', {
+    location: { nodeId: 'source', file: 'parcels', row: 4, key: 'keyFields' },
+    conflict: { nodeId: 'source', file: 'parcels', row: 2, key: 'keyFields' },
+  })).mockResolvedValueOnce(report('INVALID_BATCH_FIELD', {
+    location: { nodeId: 'source', file: 'parcels', row: 4, column: 1, field: 'file' },
+  })).mockResolvedValueOnce(report('OUTPUT_PATH_CONFLICT', {
+    location: { nodeId: 'source', file: 'projected', row: 1 },
+    conflict: { nodeId: 'source', file: 'parcels', row: 4 },
+  }))
+  const view = render(<WorkflowCanvas run={run} workflow={graph} t={t} disabled={false} validateDraft={validate}
+    saveDraft={vi.fn()} refresh={vi.fn()} execute={vi.fn()} renderApproval={() => null} renderEvidence={() => null} />)
+  const raw = within(view.getByRole('table', { name: 'Node source · Source parcels' }))
+  const projected = within(view.getByRole('table', { name: 'Node source · Source projected' }))
+  const clickValidate = () => fireEvent.click(view.getByRole('button', { name: 'Validate' }))
+  expect(raw.getByRole('row', { name: /^4 /u }).hasAttribute('data-host-issue')).toBe(false)
+  clickValidate()
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('DUPLICATE_BATCH_KEY') })
+  expect(raw.getAllByRole<HTMLTableRowElement>('row').filter(row => row.hasAttribute('data-host-issue')).map(row => row.cells[0]?.textContent))
+    .toEqual(['2Host validation issue', '4Host validation issue'])
+  expect(raw.getByRole('columnheader', { name: /^site/u }).getAttribute('data-host-issue')).toBe('true')
+  expect(projected.getByRole('row', { name: /^1 /u }).hasAttribute('data-host-issue')).toBe(false)
+  clickValidate()
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('Column 1') })
+  expect(raw.getByRole('columnheader', { name: /^file/u }).hasAttribute('data-host-issue')).toBe(true)
+  expect(raw.getByRole('cell', { name: 'two.gpkg' }).hasAttribute('data-host-issue')).toBe(true)
+  expect(raw.getByRole('cell', { name: 'one.gpkg' }).hasAttribute('data-host-issue')).toBe(false)
+  expect(raw.getByRole('columnheader', { name: /^site/u }).hasAttribute('data-host-issue')).toBe(false)
+  clickValidate()
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('OUTPUT_PATH_CONFLICT') })
+  expect(projected.getByRole('cell', { name: 'south.gpkg' }).closest('tr')?.hasAttribute('data-host-issue')).toBe(true)
+  expect(raw.getByRole('cell', { name: 'two.gpkg' }).closest('tr')?.hasAttribute('data-host-issue')).toBe(true)
+})
+
+it('requires Host draft validation and reports a fresh Host refusal on save', async () => {
+  const graph = csvGraph()
+  const run = csvFixture(graph)
+  const validate = vi.fn<NonNullable<WorkflowPanelController['validateDraft']>>(async () =>
+    ok({ ...computeApprovalDigests(workflow), revision: 2, paramsDigest: 'validated-metadata', dirtyNodes: [], ports: [] }))
+  const save = vi.fn<NonNullable<WorkflowPanelController['saveDraft']>>(async () => ({ ok: true, value: { ok: false,
+    code: 'INVALID_BATCH_FIELD', diagnostic: { location: { field: 'params.batch.content' } } } }))
+  const view = render(<WorkflowCanvas run={run} workflow={graph} t={makeTranslate(zh)} disabled={false}
+    validateDraft={validate} saveDraft={save} refresh={vi.fn()} execute={vi.fn()}
+    renderApproval={() => null} renderEvidence={() => null} />)
+  fireEvent.click(view.getByRole('button', { name: /source · input/u }))
+  const params = { ...csvParams, batch: { ...csvParams.batch, keyFields: ['site', 'note'] } }
+  fireEvent.change(view.getByRole('textbox', { name: '节点参数（JSON）' }), { target: { value: JSON.stringify(params) } })
+  fireEvent.click(view.getByRole('button', { name: '应用参数' }))
+  const button = view.getByRole('button', { name: '保存修订' })
+  if (!(button instanceof HTMLButtonElement)) throw new Error('Expected a save button')
+  expect(button.disabled).toBe(true)
+  await waitFor(() => { expect(button.disabled).toBe(false) })
+  const preview = within(view.getByRole('region', { name: 'CSV 草稿清单' }))
+  expect(preview.getByRole('status').textContent).toBe('宿主已校验草稿结构')
+  expect(preview.getByText(/未核验的本地预览/u)).toBeTruthy()
+  fireEvent.click(button)
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('宿主校验提示') })
+  expect(save).toHaveBeenCalledExactlyOnceWith(run, expect.objectContaining({ revision: 2 }))
+  expect(save.mock.calls[0]?.[1]).toEqual(validate.mock.calls[0]?.[1])
+  expect(button.disabled).toBe(true)
+  expect(preview.queryByRole('status')).toBeNull()
 })

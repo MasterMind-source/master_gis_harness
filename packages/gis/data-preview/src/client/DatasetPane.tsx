@@ -179,6 +179,7 @@ function DatasetWorkbench({
   const [raster, setRaster] = useState<RasterView | null>(null)
   const [rasterLoading, setRasterLoading] = useState(false)
   const [rasterError, setRasterError] = useState('')
+  const [rasterSelectionCleared, setRasterSelectionCleared] = useState(false)
 
   // Exact FID selection & zoom state
   const [selectedOverlay, setSelectedOverlay] = useState<OverlayLayerState | null>(null)
@@ -540,10 +541,30 @@ function DatasetWorkbench({
 
   return (
     <>
-      {intent && <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, intent, attach, signal, t }}
-        label={intent.kind === 'vector'
-          ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer))) + ' #' + intent.fids.join(', ')
-          : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />}
+      {intent && (intent.kind === 'raster' && rasterSelectionCleared
+        ? <button type="button" className={css.btn} onClick={() => { setRasterSelectionCleared(false) }}>
+          {t('selectionCurrentRaster')}
+        </button>
+        : <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, intent, attach, signal, t }}
+          details={intent.kind === 'vector'
+            ? { layer: selectedOverlay?.label ?? selectedLayer?.name,
+              crs: selectedOverlay?.crs ?? (selectedLayer?.crsKnown ? selectedLayer.crs : undefined) }
+            : { bounds: raster?.bounds, crs: raster?.crs }}
+          onReselect={() => {
+            if (intent.kind === 'raster') {
+              setRasterSelectionCleared(true)
+              return
+            }
+            fidAbortRef.current?.abort()
+            setSelectedOverlay(null)
+            setSelectedFid(null)
+            setHighlightedFeature(null)
+            setHighlightedBounds(null)
+            setFidNotice('')
+          }}
+          label={intent.kind === 'vector'
+            ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer))) + ' #' + intent.fids.join(', ')
+            : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />)}
       {/* Compact Professional Artifact Header */}
       <section className={css.card} data-testid="gis-artifact-header">
         <div className={css.headerBlock}>

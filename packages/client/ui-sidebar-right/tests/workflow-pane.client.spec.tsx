@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { WorkflowPane, type WorkflowPaneProps } from '../src/client/tabs/workflow/WorkflowPane.tsx'
 import { createWorkflowPanel } from '../src/client/tabs/workflow/panel.ts'
-import { en } from '../src/client/tabs/workflow/locales.ts'
+import { en, zh } from '../src/client/tabs/workflow/locales.ts'
 import type {
   WorkflowActionErrorCode, WorkflowArtifactId, WorkflowArtifactView, WorkflowHardwareStatusView, WorkflowId,
   WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunState,
@@ -15,8 +17,10 @@ import type {
 
 const runId = 'run-1' as WorkflowRunId
 const otherRunId = 'run-2' as WorkflowRunId
+const thirdRunId = 'run-3' as WorkflowRunId
 const observed = { revision: 7, leaseGeneration: 3 }
 const nodeId = 'terrain' as WorkflowNodeId
+const displayReason = { en: 'Read grid.tif · Write out/{tile}.tif', zh: '读取 grid.tif · 写入 out/{tile}.tif' }
 const digests = {
   graphDigest: 'a'.repeat(64),
   paramsDigest: 'b'.repeat(64),
@@ -45,11 +49,13 @@ function ok<T>(value: T): WorkflowRemoteReply<T> {
 function snapshot(state: WorkflowRunState): WorkflowRunSnapshotView {
   return {
     ...digests, runId, workflowId: 'workflow-1' as WorkflowId, name: 'Terrain survey',
-    revision: 7, leaseGeneration: 3, state,
+    revision: 7, leaseGeneration: 3, state, ...(state === 'awaiting_approval' && { displayReason }),
     samples: [], artifacts: [artifact],
     nodes: [
       { nodeId, label: 'Terrain tiles', toolName: 'terrain', kind: 'fan_out', state: 'completed', attempt: 2,
-        dirty: true, invalidationReasons: ['Input tile changed'], fanOutProgress: { completed: 2, total: 5 },
+        dirty: true, invalidationReasons: ['Input tile changed'], fanOutProgress: {
+          completed: 2, total: 5, succeeded: 1, reused: 1, skipped: 1, failed: 1, aborted: 1, running: 0, pending: 0,
+        },
         verified: true, verifiedFacts: { facts: [{ name: 'bands', value: 1 }], sources: ['content', 'value'], artifacts: [], receipts: [] } },
       { nodeId: 'merge' as WorkflowNodeId, label: 'Merge tiles', toolName: 'merge', kind: 'tool', state: 'pending',
         attempt: 0, dirty: false, verified: false },
@@ -57,13 +63,18 @@ function snapshot(state: WorkflowRunState): WorkflowRunSnapshotView {
   }
 }
 
-function mount(initialState: WorkflowRunState, secondRun = false) {
-  let current = snapshot(initialState)
+function mount(initialState: WorkflowRunState, secondRun = false, initial = snapshot(initialState), dictionary = en, {
+  thirdRun = false, useAccess = allowAllAccess.useAccess,
+}: { thirdRun?: boolean; useAccess?: WorkflowPaneProps['useAccess'] } = {}) {
+  let current = initial
   const other = { ...snapshot('completed'), runId: otherRunId, name: 'Earlier survey', nodes: [], artifacts: [] }
+  const third = { ...other, runId: thirdRunId, name: 'Latest survey' }
   const remote = {
-    listRuns: vi.fn(async () => ok(secondRun ? [current, other] : [current])),
-    getRunSnapshot: vi.fn(async (id: WorkflowRunId) => ok(id === otherRunId ? other : current)),
+    listRuns: vi.fn(async () => ok([current, ...(secondRun ? [other] : []), ...(thirdRun ? [third] : [])])),
+    getRunSnapshot: vi.fn(async (id: WorkflowRunId) => ok(id === otherRunId ? other : id === thirdRunId ? third : current)),
     getHardwareStatus: vi.fn(async () => ok(hardware)),
+    compareRuns: vi.fn<NonNullable<WorkflowPanelController['compareRuns']>>(async runIds => ok({ runIds: [...runIds], rows: [] })),
+    exportRunComparison: vi.fn<NonNullable<WorkflowPanelController['exportRunComparison']>>(async () => ok('')),
     approveRun: vi.fn<WorkflowPanelController['approveRun']>(async () => {
       current = { ...current, state: 'approved' }
       return ok(undefined)
@@ -94,6 +105,7 @@ function mount(initialState: WorkflowRunState, secondRun = false) {
   const props: WorkflowPaneProps = {
     ...callbacks,
     ...allowAllAccess,
+    useAccess,
     sessionId: 'session-1' as SessionId, useSession: unused, useProjection: unused, useConversation: unused,
     useInput: unused, useChat: unused, usePanelInfo: unused, useSessions: unused,
     useSessionStatus: unused, useSessionRetainInfo: unused,
@@ -109,17 +121,263 @@ function mount(initialState: WorkflowRunState, secondRun = false) {
         signal: new AbortController().signal,
         actions: { bindCommands, openResource: unused, openTab: unused, close: unused } },
     }),
-    t: makeTranslate(en),
+    t: makeTranslate(dictionary),
   }
   const view = render(<WorkflowPane {...props} />)
   const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement
-  return { view, button, remote, workflow, callbacks, setRun: (run: WorkflowRunSnapshotView) => { current = run } }
+  return { view, button, remote, workflow, callbacks, props, setRun: (run: WorkflowRunSnapshotView) => { current = run } }
 }
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+function comparison(runIds: readonly string[]): WorkflowComparison {
+  const observation = (value: number | boolean) => ({ value, itemKey: 'tile', nodeId, receiptDigest: 'a', sourceField: 'value', readbackHash: 'b' })
+  const row = { dataset: 'Terrain', split: 'Test', metric: 'Elevation', definition: 'Mean elevation', unit: 'm', formulaVersion: 'v1' }
+  return { runIds: [...runIds], rows: [{ ...row, group: 1, incompatible: false,
+    cells: runIds.map((id, index) => ({ runId: id, observations: [observation([10, 14, 10][index] ?? 10)],
+      delta: index === 0 ? null : index === 1 ? 4 : 0 })),
+  }, { ...row, group: 2, metric: 'Area', definition: 'Area in square metres', unit: 'm²', incompatible: true,
+    cells: runIds.map((id, index) => ({ runId: id, observations: index === 0 ? [observation(100)] : [], delta: null })),
+  }, { ...row, group: 3, metric: 'Area', definition: 'Area in hectares', unit: 'ha', formulaVersion: 'v2', incompatible: true,
+    cells: runIds.map((id, index) => ({ runId: id, observations: index === 1 ? [observation(0.01)] : [], delta: null })),
+  }] }
+}
+
+async function selectComparison(view: ReturnType<typeof mount>['view'], dictionary = en, third = false) {
+  fireEvent.click(await view.findByText(dictionary.comparisonTitle))
+  fireEvent.click(view.getByRole('checkbox', { name: 'Terrain survey' }))
+  fireEvent.click(view.getByRole('checkbox', { name: 'Earlier survey' }))
+  if (third) fireEvent.click(view.getByRole('checkbox', { name: 'Latest survey' }))
+}
+
+it('compares three selected runs and sends the switched baseline first on the next comparison', async () => {
+  const { view, button, remote, callbacks } = mount('completed', true, snapshot('completed'), en, { thirdRun: true })
+  remote.compareRuns.mockImplementation(async ids => ok(comparison(ids)))
+  fireEvent.click(await view.findByText(en.comparisonTitle))
+  expect(button(en.comparisonSubmit).disabled).toBe(true)
+  fireEvent.click(view.getByRole('checkbox', { name: 'Terrain survey' }))
+  expect(button(en.comparisonSubmit).disabled).toBe(true)
+  fireEvent.click(view.getByRole('checkbox', { name: 'Earlier survey' }))
+  fireEvent.click(view.getByRole('checkbox', { name: 'Latest survey' }))
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByRole('table', { name: en.comparisonResults })
+  expect(remote.compareRuns).toHaveBeenLastCalledWith([runId, otherRunId, thirdRunId])
+  const baseline = view.getByRole('combobox', { name: en.comparisonBaseline })
+  fireEvent.change(baseline, { target: { value: thirdRunId } })
+  expect(view.queryByRole('table')).toBeNull()
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+  fireEvent.click(button(en.comparisonSubmit))
+  const table = within(await view.findByRole('table', { name: en.comparisonResults }))
+  expect(table.getByRole('columnheader', { name: 'Latest survey Baseline' })).toBeDefined()
+  expect(remote.compareRuns).toHaveBeenLastCalledWith([thirdRunId, runId, otherRunId])
+  fireEvent.click(view.getByRole('checkbox', { name: 'Latest survey' }))
+  expect((baseline as HTMLSelectElement).value).toBe(runId)
+
+  const foreign = 'different-session-run' as WorkflowRunId
+  for (const runIds of [[runId, foreign], [runId, runId]]) {
+    await expect(callbacks.compareRuns?.(runIds)).resolves.toEqual({ ok: false, code: 'RUN_NOT_FOUND' })
+    await expect(callbacks.exportRunComparison?.(runIds)).resolves.toEqual({ ok: false, code: 'RUN_NOT_FOUND' })
+  }
+  expect(remote.compareRuns).toHaveBeenCalledTimes(2)
+  expect(remote.exportRunComparison).not.toHaveBeenCalled()
+})
+
+it.each([
+  { dictionary: en, difference: 'Same-name groups differ by unit · definition · formula version.', delta: 'Delta +4' },
+  { dictionary: zh, difference: '同名指标存在差异 · 单位 · 定义 · 公式版本', delta: '差值 +4' },
+])('renders verified deltas and incompatible group details in $dictionary.comparisonTitle', async ({ dictionary, difference, delta }) => {
+  const { view, button, remote } = mount('completed', true, snapshot('completed'), dictionary)
+  remote.compareRuns.mockImplementation(async ids => ok(comparison(ids)))
+  await selectComparison(view, dictionary)
+  fireEvent.click(button(dictionary.comparisonSubmit))
+  const table = within(await view.findByRole('table', { name: dictionary.comparisonResults }))
+  const [elevation, areaMetres, areaHectares] = table.getAllByRole('row').slice(1)
+  if (!elevation || !areaMetres || !areaHectares) throw new Error('Expected three metric groups')
+  expect(within(elevation).getByRole('cell', { name: '10' })).toBeDefined()
+  expect(within(elevation).getByText('14')).toBeDefined()
+  expect(within(elevation).getByText(delta)).toBeDefined()
+  expect(within(elevation).getByText(dictionary.comparisonUnitValue.replace('{unit}', 'm'))).toBeDefined()
+  expect(within(elevation).getByText(dictionary.comparisonDefinitionValue.replace('{definition}', 'Mean elevation'))).toBeDefined()
+  for (const metric of [areaMetres, areaHectares]) {
+    const row = within(metric)
+    expect(row.getByText(dictionary.comparisonIncompatible)).toBeDefined()
+    expect(row.getByText(dictionary.comparisonOtherGroup)).toBeDefined()
+    expect(row.getByText(difference)).toBeDefined()
+    expect(row.queryByText(delta)).toBeNull()
+  }
+})
+
+it('requires a new comparison after a revision change and discards a late CSV', async () => {
+  const initial = { ...snapshot('completed'), revision: 1 }
+  const { view, button, remote, setRun } = mount('completed', true, initial)
+  remote.compareRuns.mockImplementation(async ids => ok(comparison(ids)))
+  const pending = Promise.withResolvers<WorkflowRemoteReply<string>>()
+  remote.exportRunComparison.mockReturnValueOnce(pending.promise)
+  const create = vi.fn(() => 'blob:stale')
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = create })
+  await selectComparison(view)
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByRole('table', { name: en.comparisonResults })
+  expect(button(en.comparisonDownload).disabled).toBe(false)
+  fireEvent.click(button(en.comparisonDownload))
+  expect(remote.exportRunComparison).toHaveBeenCalledTimes(1)
+
+  setRun({ ...initial, revision: 2 })
+  fireEvent.click(button(en.refresh))
+  await view.findByText('Rev #2')
+  expect(view.queryByRole('table', { name: en.comparisonResults })).toBeNull()
+  expect(view.getByText(en.comparisonStale)).toBeDefined()
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+  await act(async () => { pending.resolve(ok('stale')) })
+  expect(create).not.toHaveBeenCalled()
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByRole('table', { name: en.comparisonResults })
+  expect(remote.compareRuns).toHaveBeenCalledTimes(2)
+  expect(button(en.comparisonDownload).disabled).toBe(false)
+  expect(view.queryByText(en.comparisonStale)).toBeNull()
+})
+
+it('rejects a CSV from a newer revision before the next inventory poll', async () => {
+  const initial = { ...snapshot('completed'), revision: 1 }
+  const { view, button, remote, setRun } = mount('completed', true, initial)
+  remote.compareRuns.mockImplementation(async ids => ok(comparison(ids)))
+  await selectComparison(view)
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByRole('table', { name: en.comparisonResults })
+  const create = vi.fn(() => 'blob:stale')
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = create })
+  setRun({ ...initial, revision: 2 })
+  fireEvent.click(button(en.comparisonDownload))
+  await view.findByText('Rev #2')
+  expect(create).not.toHaveBeenCalled()
+  expect(view.queryByRole('table', { name: en.comparisonResults })).toBeNull()
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+  expect(view.getByText(en.comparisonStale)).toBeDefined()
+})
+
+it('ignores an older comparison after a non-baseline run acquires a new lease', async () => {
+  const initial = snapshot('completed')
+  const { view, button, remote, setRun } = mount('completed', true, initial)
+  const pending = Promise.withResolvers<WorkflowRemoteReply<WorkflowComparison>>()
+  remote.compareRuns.mockReturnValueOnce(pending.promise)
+  await selectComparison(view)
+  fireEvent.change(view.getByRole('combobox', { name: en.comparisonBaseline }), { target: { value: otherRunId } })
+  fireEvent.click(button(en.comparisonSubmit))
+  expect(remote.compareRuns).toHaveBeenCalledWith([otherRunId, runId])
+  setRun({ ...initial, leaseGeneration: initial.leaseGeneration + 1 })
+  fireEvent.click(button(en.refresh))
+  await view.findByText(en.comparisonStale)
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByText(en.comparisonEmpty)
+  await act(async () => { pending.resolve(ok(comparison([otherRunId, runId]))) })
+  expect(view.queryByRole('table', { name: en.comparisonResults })).toBeNull()
+  expect(view.getByText(en.comparisonEmpty)).toBeDefined()
+  expect(button(en.comparisonDownload).disabled).toBe(false)
+})
+
+it('distinguishes empty verified metrics from groups without numeric deltas', async () => {
+  const { view, button, remote } = mount('completed', true)
+  await selectComparison(view)
+  fireEvent.click(button(en.comparisonSubmit))
+  expect(await view.findByText(en.comparisonEmpty)).toBeDefined()
+  expect(view.queryByRole('table')).toBeNull()
+  remote.compareRuns.mockImplementationOnce(async (ids) => {
+    const result = comparison(ids)
+    return ok({ ...result, rows: result.rows.filter(row => row.incompatible) })
+  })
+  fireEvent.click(button(en.comparisonSubmit))
+  expect(await view.findByText(en.comparisonNoDeltas)).toBeDefined()
+  expect(view.getByRole('table', { name: en.comparisonResults })).toBeDefined()
+  expect(view.queryByText(en.comparisonEmpty)).toBeNull()
+})
+
+it('downloads the Host CSV verbatim, with a fixed filename and a released blob URL', async () => {
+  const { view, button, remote } = mount('completed', true)
+  const csv = 'metric,source\r\n\'=C2,[redacted]\r\n'
+  remote.exportRunComparison.mockResolvedValue(ok(csv))
+  const create = vi.fn<typeof URL.createObjectURL>(() => 'blob:comparison')
+  const revoke = vi.fn()
+  vi.stubGlobal('Blob', NodeBlob)
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = create; static override revokeObjectURL = revoke })
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    expect(this.download).toBe('workflow-comparison.csv')
+    expect(this.href).toBe('blob:comparison')
+    expect(this.isConnected).toBe(true)
+    expect(revoke).not.toHaveBeenCalled()
+  })
+  await selectComparison(view)
+  fireEvent.change(view.getByRole('combobox', { name: en.comparisonBaseline }), { target: { value: otherRunId } })
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByText(en.comparisonEmpty)
+  fireEvent.click(button(en.comparisonDownload))
+  await waitFor(() => { expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:comparison') })
+  expect(remote.exportRunComparison).toHaveBeenCalledExactlyOnceWith([otherRunId, runId])
+  const blob = create.mock.calls[0]?.[0]
+  if (!(blob instanceof Blob)) throw new Error('Expected a CSV blob')
+  expect(blob.type).toBe('text/csv;charset=utf-8')
+  expect(await blob.text()).toBe(csv)
+  expect(clicked).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('a[download]')).toBeNull()
+})
+
+it('hides comparison and export controls from LiveShare viewers and handles a Host access refusal', async () => {
+  const { view, button, props, remote } = mount('completed', true, snapshot('completed'), en, { useAccess: () => false })
+  await view.findByRole('combobox', { name: en.selectRun })
+  expect(view.queryByText(en.comparisonTitle)).toBeNull()
+  expect(view.queryByRole('button', { name: en.comparisonDownload })).toBeNull()
+  expect(remote.compareRuns).not.toHaveBeenCalled()
+  expect(remote.exportRunComparison).not.toHaveBeenCalled()
+
+  view.rerender(<WorkflowPane {...props} {...allowAllAccess} />)
+  await selectComparison(view)
+  const denied = { ok: false, error: { code: 'remote-access/denied' } } as const
+  remote.compareRuns.mockResolvedValueOnce(denied)
+  fireEvent.click(button(en.comparisonSubmit))
+  expect((await view.findByText(en.comparisonDenied)).getAttribute('role')).toBe('alert')
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByText(en.comparisonEmpty)
+  remote.exportRunComparison.mockResolvedValueOnce(denied)
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  fireEvent.click(button(en.comparisonDownload))
+  expect((await view.findByText(en.comparisonDenied)).getAttribute('role')).toBe('alert')
+  expect(click).not.toHaveBeenCalled()
+})
+
+it('clears the comparison and discards a pending download when the sidebar switches Sessions', async () => {
+  const { view, button, remote, props } = mount('completed', true)
+  const pending = Promise.withResolvers<WorkflowRemoteReply<string>>()
+  remote.exportRunComparison.mockReturnValueOnce(pending.promise)
+  await selectComparison(view)
+  fireEvent.click(button(en.comparisonSubmit))
+  await view.findByText(en.comparisonEmpty)
+  fireEvent.click(button(en.comparisonDownload))
+  expect(remote.exportRunComparison).toHaveBeenCalledTimes(1)
+
+  const nextRun = { ...snapshot('completed'), name: 'New session survey' }
+  const nextRuns = [nextRun, { ...nextRun, runId: otherRunId, name: 'New session baseline' }]
+  const { hooks: { workflow }, ...next } = createWorkflowPanel({ ...remote,
+    listRuns: async () => ok(nextRuns), getRunSnapshot: async () => ok(nextRun),
+  }, 60_000)
+  view.rerender(<WorkflowPane {...props} {...next} useWorkflow={bindSnapshotSelector(workflow)} sessionId={'session-2' as SessionId} />)
+  fireEvent.click(await view.findByText(en.comparisonTitle))
+  expect(view.queryByText(en.comparisonEmpty)).toBeNull()
+  const checkbox = view.getByRole('checkbox', { name: nextRun.name }) as HTMLInputElement
+  expect(checkbox.checked).toBe(false)
+  expect(button(en.comparisonDownload).disabled).toBe(true)
+
+  const create = vi.fn(() => 'blob:stale')
+  vi.stubGlobal('URL', class extends URL { static override createObjectURL = create })
+  await act(async () => { pending.resolve(ok('stale')) })
+  expect(create).not.toHaveBeenCalled()
 })
 
 it('shows run status, hardware and quarantine, and copies and approves the four displayed digests', async () => {
@@ -134,6 +392,9 @@ it('shows run status, hardware and quarantine, and copies and approves the four 
   expect(telemetry.getByText(/Sandbox runnable · Exclusive device/)).toBeDefined()
   expect(telemetry.getByRole('alert').textContent).toContain('GPU-abc123')
   const approval = within(view.getByRole('region', { name: 'Digests awaiting approval' }))
+  expect(approval.getByText(displayReason.en)).toBeDefined()
+  expect(approval.getByText('Rev #7')).toBeDefined()
+  expect(approval.getByText('Lease gen #3')).toBeDefined()
   expect(approval.getAllByTitle(/^[a-d]{64}$/u)).toHaveLength(4)
   expect(approval.getByTitle(digests.graphDigest).textContent).toBe('aaaaaaaaaaaa…aaaa')
   expect(button('Run').disabled).toBe(true)
@@ -198,6 +459,7 @@ it('shows ordered nodes and their evidence, and jumps to the exact selected arti
   ])
   expect(region.getByText('Input tile changed')).toBeDefined()
   expect(region.getByText('2 / 5 samples')).toBeDefined()
+  expect(region.getByText('Succeeded 1 · Reused 1 · Skipped 1 · Failed 1 · Aborted 1')).toBeDefined()
   expect(region.getByText('Verified')).toBeDefined()
   expect(region.getByText('Unverified')).toBeDefined()
   fireEvent.click(button('Terrain tiles'))
@@ -240,4 +502,48 @@ it('refreshes the live run and hardware while mounted and releases the polling t
   view.unmount()
   await vi.advanceTimersByTimeAsync(60_000)
   expect(remote.listRuns).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the Chinese Host summary with all four identities and both counters when approving', async () => {
+  const { view, button, remote } = mount('awaiting_approval', false, snapshot('awaiting_approval'), zh)
+  const approval = within(await view.findByRole('region', { name: zh.approval }))
+  expect(approval.getByText(displayReason.zh)).toBeDefined()
+  for (const digest of Object.values(digests)) expect(approval.getByTitle(digest)).toBeDefined()
+  expect(approval.getByText('修订 #7')).toBeDefined()
+  expect(approval.getByText('租约代次 #3')).toBeDefined()
+  fireEvent.click(button('批准'))
+  await view.findByText('已批准')
+  expect(remote.approveRun).toHaveBeenCalledExactlyOnceWith(runId, digests, observed)
+})
+
+it('shows active sample counts and distinguishes waiting, running and verified aggregation results', async () => {
+  const run = snapshot('running')
+  const base = { kind: 'reduce', toolName: 'reduce', attempt: 1, dirty: false, verified: false }
+  const { view } = mount('running', false, { ...run, nodes: [
+    { ...base, nodeId, kind: 'fan_out', state: 'running', fanOutProgress: {
+      total: 5, completed: 2, succeeded: 1, reused: 1, skipped: 0, failed: 0, aborted: 0, pending: 2, running: 1,
+    } },
+    { ...base, nodeId: 'waiting' as WorkflowNodeId, state: 'pending' },
+    { ...base, nodeId: 'active' as WorkflowNodeId, state: 'running' },
+    { ...base, nodeId: 'summary' as WorkflowNodeId, state: 'completed', verified: true, reduction: {
+      completedCount: 4, skippedCount: 1, min: 0, mean: 3, median: 2, max: 8, chartTruncated: false,
+    } },
+  ] })
+  expect(await view.findByText(/Running 1 · Pending 2/u)).toBeDefined()
+  for (const text of [en.reduceWaiting, en.aggregating, 'Aggregation complete · Included 4 · Skipped 1',
+    'Minimum 0', 'Mean 3', 'Median 2', 'Maximum 8', en.chartReady]) expect(view.getByText(text)).toBeDefined()
+})
+
+it('distinguishes disabled reductions, allowed empty output, and refusals without inventing chart data', async () => {
+  const base = { kind: 'reduce', toolName: 'reduce', attempt: 1, dirty: false, verified: false }
+  const { view } = mount('failed', false, { ...snapshot('failed'), nodes: [
+    { ...base, nodeId, state: 'skipped' },
+    { ...base, nodeId: 'empty' as WorkflowNodeId, state: 'completed', verified: true,
+      reduction: { completedCount: 0, skippedCount: 3 } },
+    { ...base, nodeId: 'refused' as WorkflowNodeId, state: 'failed', diagnostic: 'UNAPPROVED_REDUCE_SKIP' },
+  ] })
+  expect(await view.findByText(en.reduceDisabled)).toBeDefined()
+  expect(view.getByText('All 3 samples skipped by policy. No statistics or chart data')).toBeDefined()
+  expect(view.getByText(en.UNAPPROVED_REDUCE_SKIP)).toBeDefined()
+  expect(view.queryByText(en.chartReady)).toBeNull()
 })

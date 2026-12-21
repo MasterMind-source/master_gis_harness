@@ -1,0 +1,68 @@
+.choices {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  max-block-size: 10rem;
+  margin: 0;
+  padding: 4px 8px 8px;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+}
+
+.baseline select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+}
+
+.scroll {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.table :is(th, td) {
+  min-width: 6rem;
+  max-width: 14rem;
+  padding: 6px 8px;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.table thead th {
+  background: var(--dsw-alias-bg-layer-2);
+  font-weight: 500;
+}
+
+.table tbody th { font-weight: normal; }
+.table tbody td { font-variant-numeric: tabular-nums; }
+.table tbody tr:last-child > * { border-bottom: 0; }
+
+.table small {
+  display: block;
+  font-size: inherit;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.badge {
+  display: inline-block;
+  margin-block: 4px;
+}
+
+@media (pointer: coarse) {
+  .baseline select { font-size: max(16px, 1em); }
+}

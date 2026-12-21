@@ -7,7 +7,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult, TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type {
-  WorkflowArtifactId, WorkflowId, WorkflowNodeId, WorkflowObservedRun, WorkflowPanelController, WorkflowPanelProvider,
+  WorkflowArtifactId, WorkflowId, WorkflowNodeId, WorkflowNodeView, WorkflowObservedRun, WorkflowPanelController, WorkflowPanelProvider,
   WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunSummary, WorkflowSampleId,
 } from '../../workflow-types.ts'
 
@@ -34,28 +34,44 @@ function summary(run: LiveSummary): WorkflowRunSummary {
   }
 }
 
-function snapshot(value: LiveSnapshot): WorkflowRunSnapshotView {
-  const { run, nodes, samples, artifacts, ports, queued } = value
+function reduceSummary(facts: LiveSnapshot['nodes'][number]['verifiedFacts']) {
+  const result: NonNullable<WorkflowNodeView['reduction']> = {}
+  for (const { name, value } of facts) {
+    switch (name) {
+      case 'completedCount': case 'skippedCount': case 'min': case 'mean': case 'median': case 'max':
+        if (typeof value === 'number') result[name] = value
+        break
+      case 'sampled': case 'truncated': case 'chartTruncated':
+        if (typeof value === 'boolean') result[name] = value
+        break
+    }
+  }
+  return result
+}
+
+function snapshot(value: LiveSnapshot & Pick<WorkflowRunSnapshotView, 'displayReason'>): WorkflowRunSnapshotView {
+  const { run, nodes, samples, artifacts, ports, queued, displayReason } = value
   const authored = new Map(run.workflow.nodes.map(node => [node.nodeId, node]))
-  const views = nodes.map((node) => {
+  const byNode = Map.groupBy(samples, sample => sample.nodeId)
+  const views = nodes.map((node: LiveSnapshot['nodes'][number] & Pick<WorkflowNodeView, 'fanOutProgress'>) => {
     const kind = authored.get(node.nodeId)?.kind ?? ''
-    const nodeSamples = kind === 'fan_out' ? samples.filter(sample => sample.nodeId === node.nodeId) : []
+    const nodeSamples = byNode.get(node.nodeId) ?? []
     const facts = [...node.verifiedFacts, ...nodeSamples.flatMap(sample => sample.verifiedFacts)]
-    const { state, attempt, dirty, verified, diagnostic } = node
+    const { state, attempt, dirty, verified, fanOutProgress } = node
+    const diagnostic = node.diagnostic ?? (kind === 'reduce' && run.error?.nodeId === node.nodeId ? run.error.code : undefined)
     return {
       nodeId: brandString<WorkflowNodeId>(node.nodeId), kind, toolName: node.toolName ?? kind,
       state, attempt, dirty, verified,
-      ...(diagnostic === null ? {} : { diagnostic }),
-      ...(nodeSamples.length === 0 ? {} : {
-        fanOutProgress: { completed: nodeSamples.filter(sample => sample.state === 'completed').length, total: nodeSamples.length },
-      }),
+      ...(diagnostic && { diagnostic }),
+      ...(fanOutProgress && { fanOutProgress }),
+      ...(kind === 'reduce' && verified && state === 'completed' && { reduction: reduceSummary(node.verifiedFacts) }),
       ...(facts.length === 0 ? {} : {
         verifiedFacts: { facts, sources: [...new Set(facts.flatMap(fact => fact.sources))], artifacts: [], receipts: [] },
       }),
     }
   })
   return {
-    ...summary(run), workflow: run.workflow, ports, queued, nodes: views,
+    ...summary(run), ...(displayReason && { displayReason }), workflow: run.workflow, ports, queued, nodes: views,
     samples: samples.map(({ sampleId, nodeId, state }) => ({
       sampleId: brandString<WorkflowSampleId>(sampleId), nodeId: brandString<WorkflowNodeId>(nodeId), state,
     })),
@@ -97,6 +113,8 @@ export function createLiveWorkflowController(remote: Remote, sessionId: SessionI
     listRuns: () => invoke(remote.listRuns(sessionId), runs => runs.map(summary)),
     getRunSnapshot: runId => invoke(remote.getRunSnapshot(sessionId, runId), snapshot),
     getHardwareStatus: () => invoke(remote.getHardwareStatus(sessionId), status => status),
+    compareRuns: runIds => invoke(remote.compareRuns(sessionId, [...runIds]), report => report),
+    exportRunComparison: runIds => invoke(remote.exportRunComparison(sessionId, [...runIds], 'csv'), csv => csv),
     approveRun: (runId, digests, observed) => invoke(remote.approveRun(sessionId, { ...fence(runId, observed), ...digests }), ack),
     runWorkflow: (runId, observed) => invoke(remote.startRun(sessionId, fence(runId, observed)), ack),
     pauseWorkflow: (runId, observed) => invoke(remote.controlRun(sessionId, { ...fence(runId, observed), action: 'pause' }), ack),

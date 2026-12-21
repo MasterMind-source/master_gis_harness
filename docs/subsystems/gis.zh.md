@@ -394,7 +394,7 @@ Session previews and owner-only Studio desktop requests. File reads require depl
  * @param workspaceFileScope - Authenticated Session and authorized root.
  * @param intent - Requested preview selection.
  * @param signal - Cancellation of the issuance request.
- * @returns A short-lived receipt or a refusal.
+ * @returns A short-lived receipt or a safe refusal category.
  */
 @Remote async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult>
 

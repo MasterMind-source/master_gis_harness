@@ -45,7 +45,12 @@ export type WorkflowApproval = WorkflowApprovalDigests & {
   approvedBy: string
 }
 
-function matches(a: WorkflowApprovalDigests, b: WorkflowApprovalDigests) {
+/** Compare all four approval identities before requesting or recording a decision.
+ * @param a - Submitted or persisted identities.
+ * @param b - Identities of the reviewed plan.
+ * @returns Whether every identity matches.
+ */
+export function matchesWorkflowApproval(a: WorkflowApprovalDigests, b: WorkflowApprovalDigests): boolean {
   return a.graphDigest === b.graphDigest && a.paramsDigest === b.paramsDigest
     && a.assetSnapshotDigest === b.assetSnapshotDigest && a.budgetDigest === b.budgetDigest
 }
@@ -150,7 +155,7 @@ export class GisWorkflowStore {
   }
 
   private checkDigests(run: Run, compiled: CompiledGisWorkflowV2) {
-    if (!matches(run, compiled.approvalDigests) || compiled.workflow.revision !== run.revision ||
+    if (!matchesWorkflowApproval(run, compiled.approvalDigests) || compiled.workflow.revision !== run.revision ||
       compiled.workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
   }
 
@@ -623,7 +628,7 @@ export class GisWorkflowStore {
       if (nodePlans.some(({ batch }) => batch && !batch.content && batchPaths(batch).length)) {
         throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       }
-      if (!matches(approval, approvalDigests)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      if (!matchesWorkflowApproval(approval, approvalDigests)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       if (run.state !== 'awaiting_approval' || !approval.approvedBy.trim()) throw new WorkflowRunError('INVALID_STATE')
       const id = randomUUID()
       this.db.prepare("UPDATE workflow_runs SET approval_id=?,approved_by=?,approved_at=?,state='ready',error_json=NULL WHERE run_id=?")
@@ -758,7 +763,7 @@ export class GisWorkflowStore {
           }
         }
       }
-      if (options.monitor && prior && run.approvalId && (!matches(run, prior.approvalDigests) ||
+      if (options.monitor && prior && run.approvalId && (!matchesWorkflowApproval(run, prior.approvalDigests) ||
         previous.revision !== run.revision || previous.workflowId !== run.workflowId)) {
         this.recordFailure(runId, 'APPROVAL_DIGEST_MISMATCH', true)
         return { fault: 'APPROVAL_DIGEST_MISMATCH' as const }
@@ -775,11 +780,11 @@ export class GisWorkflowStore {
       this.requirePrepared(nextWorkflowV2, next)
       const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
       const keep = Boolean(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' &&
-        run.approvalId && matches(run, prior.approvalDigests)
+        run.approvalId && matchesWorkflowApproval(run, prior.approvalDigests)
         && (!options.monitor || hasBudget) && safeRevision(prior, next))
       const gateReason = keep ? null : hasBudget ? 'REVIEW_REQUIRED' : 'BUDGET_EXCEEDED'
       if (options.monitor && prior) {
-        if (matches(prior.approvalDigests, next.approvalDigests)) throw new WorkflowRunError('MONITOR_NO_CHANGES')
+        if (matchesWorkflowApproval(prior.approvalDigests, next.approvalDigests)) throw new WorkflowRunError('MONITOR_NO_CHANGES')
         const priorParams = new Map(prior.workflow.nodes.map(node => [node.nodeId, node.params]))
         const nextParams = new Map(next.workflow.nodes.map(node => [node.nodeId, node.params]))
         const changedParams = [...new Set([...priorParams.keys(), ...nextParams.keys()])].flatMap((nodeId) => {

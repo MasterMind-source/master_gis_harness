@@ -218,7 +218,7 @@ test('receipt claims and direct summary renderers mask credential dimensions and
     sample: { slots: { band: { source: 'survey', field: 'api_key' } }, inputs: { band: marker, station: 'S1' } },
   }
   const claim = claimReceipt(runner.db, plan, {
-    ...run, bindings, itemKey, attempt: 1, skippedBatchItems: [{ itemKey, code: 'EMPTY_INPUT' }],
+    ...run, bindings, itemKey, attempt: 1, skippedBatchItems: [{ itemKey, code: 'BUSINESS_DATA_EMPTY' }],
   }, [])
   persistReceipt(runner.db, claim, [], { ports: {} })
   const stored = runner.db.prepare('SELECT item_key, metadata_json FROM workflow_step_receipts').get()
@@ -226,7 +226,7 @@ test('receipt claims and direct summary renderers mask credential dimensions and
   assert.equal(stored.metadata_json.includes(marker), false)
   const [step] = runner.listStepReceipts(id)
   assert.ok(verifyStepReceipt(step))
-  assert.deepEqual(step.metadata.skippedBatchItems, [{ itemKey: publicKey, code: 'EMPTY_INPUT' }])
+  assert.deepEqual(step.metadata.skippedBatchItems, [{ itemKey: publicKey, code: 'BUSINESS_DATA_EMPTY' }])
   assert.equal(step.metadata.inputBindings.data, '[redacted]')
   assert.deepEqual(step.metadata.inputBindings.sample.inputs, { band: '[redacted]', station: 'S1' })
 

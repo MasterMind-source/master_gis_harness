@@ -21,6 +21,6 @@ it('checks the Studio selection again after hashing the authorized project', asy
     viewer: async () => { throw new Error('unexpected viewer') },
   }, intent)
   expect(JSON.parse(await read())).toMatchObject({ ...intent, path, fileSha256: sha256 })
-  await expect(read()).rejects.toThrow('Selection unavailable')
+  await expect(read()).rejects.toMatchObject({ code: 'STALE' })
   expect(reads).toBe(4)
 })

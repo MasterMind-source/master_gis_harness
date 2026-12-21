@@ -1,12 +1,13 @@
 /** Session Workflow editor backed by Host compilation and a fenced revision save. */
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { z } from 'zod'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
 import type { WorkflowDraftNode } from '@deepseek-ai/dsh-schedule/workflow-types'
-import type { WorkflowNodeId, WorkflowPanelController, WorkflowRunSnapshotView } from '../../../workflow-types.ts'
+import type { WorkflowDiagnosticLocation, WorkflowNodeId, WorkflowPanelController, WorkflowRunSnapshotView } from '../../../workflow-types.ts'
+import { CsvDraftPreview, csvDiagnosticKey } from '../CsvDraftPreview.tsx'
 import { approvalKeys, canSubmit, invoke, type WorkflowCommand } from '../panel.ts'
 import { Graph } from './Graph.tsx'
 import { createCanvasStore, type PortAddress } from './store.ts'
@@ -14,6 +15,14 @@ import css from './WorkflowCanvas.module.css'
 
 const parameters = z.record(z.string(), z.json())
 type Translate = TranslateNS<'sidebarRightWorkflow'>
+
+function DiagnosticLocation({ location, t }: { location: WorkflowDiagnosticLocation; t: Translate }) {
+  const { nodeId, file, row, column, field } = location
+  const parts = [nodeId, file === undefined ? undefined : t('csvLocationSource', { source: file }),
+    row === undefined ? undefined : t('csvLocationRow', { row }),
+    column === undefined ? undefined : t('csvLocationColumn', { column }), field].filter(Boolean)
+  return parts.length > 0 && <span>{parts.join(' · ')}</span>
+}
 
 function Parameters({ node, disabled, t, apply }: {
   node: WorkflowDraftNode
@@ -64,6 +73,7 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
 }) {
   const [store] = useState(() => createCanvasStore(run, workflow))
   const [saving, setSaving] = useState(false)
+  const requestVersion = useRef(0)
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => { store.sync(run) }, [run, store])
   const { draftBase, savedRevision, preview, diagnostic, selectedNodeId, selectedEdgeId } = state
@@ -73,12 +83,16 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
     (draftBase.revision !== run.revision || draftBase.leaseGeneration !== run.leaseGeneration)
   const editable = !disabled && !saving && !stale && savedRevision === null && validateDraft !== undefined && saveDraft !== undefined &&
     !run.queued && run.state !== 'cancelled' && run.state !== 'quarantined' && run.state !== 'running'
+  const csvDiagnostic = diagnostic && csvDiagnosticKey(diagnostic)
 
   async function validate() {
     if (!validateDraft) return
+    const request = ++requestVersion.current
     const { workflow, run, draftBase, editVersion } = store.getSnapshot()
     const reply = await invoke(() => validateDraft(draftBase ?? run, workflow))
-    if (editVersion !== store.getSnapshot().editVersion) return
+    const current = store.getSnapshot()
+    if (request !== requestVersion.current || editVersion !== current.editVersion ||
+      run.revision !== current.run.revision || run.leaseGeneration !== current.run.leaseGeneration) return
     if (reply.ok) store.update({ preview: reply.value, ports: reply.value.ports, diagnostic: null })
     else store.update({ preview: null, diagnostic: reply })
   }
@@ -93,6 +107,7 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
 
   async function save() {
     if (!saveDraft || !draftBase || !preview || !editable) return
+    requestVersion.current++
     setSaving(true)
     const reply = await invoke(() => saveDraft(draftBase, store.getSnapshot().workflow))
     if (reply.ok) store.update({ savedRevision: reply.value, diagnostic: null })
@@ -119,10 +134,15 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
       <Button size="sm" variant="outline" disabled={locked || command === undefined || !canSubmit(run, command)}
         onClick={() => { if (command) execute(command) }}>{t('runSelected')}</Button>
     </div>
-    {diagnostic && <p role="alert"><code>{diagnostic.code}</code> {t('draftDiagnostic')}
-      {diagnostic.diagnostic?.port && <> <code>{diagnostic.diagnostic.port}</code></>}
-      {diagnostic.diagnostic?.path && <> <code>{diagnostic.diagnostic.path}</code></>}
-    </p>}
+    {!stale && diagnostic && <div role="alert" className={css.inspector}>
+      {csvDiagnostic && <span>{t('csvHostIssue')}</span>}
+      <span><code>{diagnostic.code}</code> {t(csvDiagnostic ?? 'draftDiagnostic')}
+        {diagnostic.diagnostic?.port && <> <code>{diagnostic.diagnostic.port}</code></>}
+        {!diagnostic.diagnostic?.location && diagnostic.diagnostic?.path && <> <code>{diagnostic.diagnostic.path}</code></>}
+      </span>
+      {diagnostic.diagnostic?.location && <DiagnosticLocation location={diagnostic.diagnostic.location} t={t} />}
+      {diagnostic.diagnostic?.conflict && <DiagnosticLocation location={diagnostic.diagnostic.conflict} t={t} />}
+    </div>}
     {draftBase ? <section aria-label={t('revisionGate')} className={css.inspector}>
       <p role="status">{t('revisionGate')} · {t('revision', { revision: state.workflow.revision })}</p>
       {stale && <p role="alert">{t('STALE_REVISION_OR_LEASE')}</p>}
@@ -139,6 +159,7 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
     <Graph store={store} t={t} editable={editable} onConnect={connect} />
     {selected && <Parameters key={`${selected.nodeId}:${state.workflow.revision}:${state.editVersion}`} node={selected}
       t={t} disabled={!editable} apply={(value) => { store.editNode(selected.nodeId, value); void validate() }} />}
+    <CsvDraftPreview nodes={state.workflow.nodes} t={t} failure={stale ? null : diagnostic} checked={!stale && preview !== null} />
     {nodeId && renderEvidence(nodeId)}
   </>
 }

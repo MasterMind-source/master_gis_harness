@@ -29,6 +29,7 @@ import Projections from '@deepseek-ai/dsh-session-projection'
 import Prompt from '@deepseek-ai/dsh-system-prompt'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
 import Tools from '@deepseek-ai/dsh-tools'
+import { workflowFanOutProgress } from '../src/workflow-batch-summary.ts'
 import GisWorkflowDagHost from '../src/workflow-dag-host.ts'
 import { GisWorkflowRunner, GisWorkflowStore, WorkflowRevMonitor, importFrozenWorkflowV1ToV2 } from '../src/index.ts'
 
@@ -159,6 +160,11 @@ test('fan-out checkpoints one item at a time and a reopened runner skips complet
   const { id, fence } = ready(runner, fan)
   const paused = await runner.runToCompletion(id, fence)
   assert.equal(paused.run.state, 'paused')
+  const progress = workflowFanOutProgress(paused)
+  for (const node of ['each', 'inspect']) {
+    assert.deepEqual(progress.get(node),
+      { total: 3, completed: 1, succeeded: 1, reused: 0, skipped: 0, failed: 0, aborted: 0, pending: 2, running: 0 })
+  }
   assert.deepEqual(paused.samples.map(s => [s.nodeId, s.state]), [['each', 'completed'], ['inspect', 'completed']])
   runner.close()
   const second = open(t, path, execute)
@@ -823,15 +829,15 @@ for (const [toolName, idempotent] of [['gis.asset.list', true], ['gis.asset.inst
       const host = ctx.gisWorkflowDag
       const resume = counters => host.controlRun('session', { runId: id, ...counters, action: 'resume' })
       const snapshot = () => host.getRunSnapshot('session', id)
-      assert.throws(() => resume(initial), /STALE_REVISION_OR_LEASE/)
+      assert.throws(() => resume(initial), remoteRefusal('STALE_REVISION_OR_LEASE'))
       assert.deepEqual(resume(fence), { queued: true })
       const { done } = host.jobs.get('session')
-      assert.throws(() => resume(fence), /INVALID_STATE/)
+      assert.throws(() => resume(fence), remoteRefusal('INVALID_STATE'))
       if (idempotent) {
         await Promise.race([entered.promise, done])
         const running = snapshot()
         assert.equal(running.run.state, 'running')
-        assert.throws(() => resume(running.fence), /INVALID_STATE/)
+        assert.throws(() => resume(running.fence), remoteRefusal('INVALID_STATE'))
         assert.throws(() => owner.acquireLease(id, 'peer', running.fence, { requireIdle: true }), { code: 'INVALID_STATE' })
         release.resolve()
       }

@@ -6,6 +6,7 @@ import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, resolve } from 'node:path'
 import { selectionReader } from './selection.ts'
+import { selectionFailure } from './selection-errors.ts'
 import type { QgisDesktopResult, QgisFrameResult, QgisPixel,
   SelectionIntent, SelectionResult } from './types.ts'
 import type {
@@ -295,7 +296,7 @@ export class GisDataPreview extends TypertRemoteService {
    * @param workspaceFileScope - Authenticated Session and authorized root.
    * @param intent - Requested preview selection.
    * @param signal - Cancellation of the issuance request.
-   * @returns A short-lived receipt or a refusal.
+   * @returns A short-lived receipt or a safe refusal category.
    */
   @Remote
   async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult> {
@@ -305,7 +306,8 @@ export class GisDataPreview extends TypertRemoteService {
     } | undefined
     const sessions = this.ctx.get('sessions') as { get(id: string): { header: { cwd?: string } } | undefined } | undefined
     const session = sessions?.get(sessionId)
-    if (!issuer || !session || session.header.cwd !== workspaceRoot) return { ok: false }
+    if (!session || session.header.cwd !== workspaceRoot) return { ok: false, code: 'SESSION_DENIED' }
+    if (!issuer) return { ok: false, code: 'UNAVAILABLE' }
     try {
       const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
       const read = await selectionReader({
@@ -320,7 +322,10 @@ export class GisDataPreview extends TypertRemoteService {
       }, intent)
       signal.throwIfAborted()
       return { ok: true, ...await issuer.issueSelection(sessionId, read) }
-    } catch { return { ok: false } }
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined
+      return { ok: false, code: selectionFailure(code) }
+    }
   }
 
   /**

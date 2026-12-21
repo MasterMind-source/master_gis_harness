@@ -1,0 +1,74 @@
+.preview,
+.source {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.preview h3,
+.preview p {
+  margin: 0;
+}
+
+.scroll {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.table caption,
+.table th,
+.table td {
+  padding: 4px 8px;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table caption,
+.table thead {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.table caption,
+.table th {
+  font-weight: 500;
+}
+
+.table th,
+.table td {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.table td {
+  min-width: 5rem;
+  white-space: pre-wrap;
+}
+
+.table small {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.table [data-formula] {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.table :is(th, td)[data-formula] {
+  box-shadow: inset 0 -2px var(--dsw-alias-label-secondary);
+}
+
+.table [data-host-issue] {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, var(--dsw-alias-bg-layer-1));
+}
+
+.table :is(th, td)[data-host-issue] {
+  box-shadow: inset 0 -2px var(--dsw-alias-state-error-primary);
+}

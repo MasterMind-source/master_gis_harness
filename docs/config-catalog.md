@@ -1787,9 +1787,9 @@ export interface Config extends ContextConfig {
   modelSkillAllowlist: readonly string[]
   /** MCP tools eligible for admission. */
   mcpToolAllowlist?: readonly string[]
-  /** Recorded runtime readiness check. */
+  /** Absolute path to a private doctor report. Missing or invalid reports give unknown readiness. */
   doctorSnapshot?: string
-  /** Lifetime of the environment check in milliseconds. */
+  /** Lifetime in milliseconds, defaulting to one minute and capped at fifteen minutes. */
   doctorTtlMs?: number
   /** Host module configuration and authorization for deferred GIS tools. */
   thematicActivation?: ThematicActivationConfig
@@ -1878,7 +1878,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-data-preview`
 
 - `inject`: `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:42`](../packages/gis/data-preview/src/index.ts)
+- `source`: [`packages/gis/data-preview/src/index.ts:43`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */

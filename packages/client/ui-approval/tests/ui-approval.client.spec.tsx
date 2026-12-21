@@ -5,6 +5,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { workflowApprovalPrompt } from '../../../schedule/schedule/src/workflow-approval-prompt.ts'
 import { ApprovalCard } from '../src/client/ApprovalCard.tsx'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { ApprovalPanel } from '../src/client/ApprovalPanel.tsx'
@@ -393,6 +394,33 @@ describe('ApprovalPanel', () => {
     view.rerender(<ApprovalPanel {...props} resolveReason={reason => reason['zh']!} />)
     expect(screen.getByText('中文说明')).toBeTruthy()
     expect(pending.reason).toBe('audit reason')
+  })
+
+  it('shows the Host summary and all review values in both languages without correlated detail', async () => {
+    const summary = {
+      en: 'Approve running workflow “Repair”?\nRead input.gpkg · Write fixed.gpkg',
+      zh: '批准运行工作流「地块修复」？\n读取 input.gpkg · 写入 fixed.gpkg',
+    }
+    const evidence = {
+      graphDigest: 'a'.repeat(64), paramsDigest: 'b'.repeat(64),
+      assetSnapshotDigest: 'c'.repeat(64), budgetDigest: 'd'.repeat(64),
+      revision: 7, leaseGeneration: 3,
+    }
+    const pending = new PendingApproval(id('s1'), {
+      toolName: 'gis.workflow.approve', callId: 'review' as ToolCallId,
+      ...workflowApprovalPrompt({ workflowId: 'repair', ...evidence }, summary),
+    })
+    const props = panelProps(pending)
+    const view = render(<ApprovalPanel {...props} />)
+    for (const locale of ['en', 'zh'] as const) {
+      view.rerender(<ApprovalPanel {...props} resolveReason={reason => reason[locale]!} />)
+      const text = screen.getByRole('group', { name: 'Approval details' }).textContent
+      expect(text).toContain(summary[locale])
+      for (const [key, value] of Object.entries(evidence)) expect(text).toContain(`${key} ${value}`)
+    }
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    await expect(pending.result).resolves.toBe('allowed-once')
   })
 
   it.each([['Enter', 'allowed-once'], ['Escape', 'rejected']] as const)(

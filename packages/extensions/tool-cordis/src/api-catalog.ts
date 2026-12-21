@@ -1782,7 +1782,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async mintSelection(workspaceFileScope: WorkspaceFileScope, intent: SelectionIntent, signal: AbortSignal): Promise<SelectionResult>',
         description: 'Issue an attachment against the authenticated Session and the current disk revision.',
         parameters: [{ name: 'workspaceFileScope', description: 'Authenticated Session and authorized root.' }, { name: 'intent', description: 'Requested preview selection.' }, { name: 'signal', description: 'Cancellation of the issuance request.' }],
-        returns: 'A short-lived receipt or a refusal.',
+        returns: 'A short-lived receipt or a safe refusal category.',
       },
       {
         signature: '@Remote async viewer3d(workspaceFileScope: WorkspaceFileScope, artifactRef: string, expectedSha256: string, signal: AbortSignal): Promise<ViewerDeliveryResult>',
@@ -9245,12 +9245,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
   {
+    name: 'SelectionFailure',
+    declaration: 'export type SelectionFailure = \'EXPIRED\' | \'STALE\' | \'SESSION_DENIED\' | \'INVALID_GEOMETRY\' | \'UNAVAILABLE\';',
+  },
+  {
     name: 'SelectionIntent',
     declaration: 'export type SelectionIntent = ({\n    kind: \'qgis\';\n} & QgisSelectionIdentity) | {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
   },
   {
     name: 'SelectionResult',
-    declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n} | {\n    ok: false;\n};',
+    declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n} | {\n    ok: false;\n    code: SelectionFailure;\n};',
   },
   {
     name: 'SendTeamMessageRequest',
@@ -11261,6 +11265,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowExtensionBinding = z.infer<typeof workflowExtensionBindingSchema>;',
   },
   {
+    name: 'WorkflowFanOutProgress',
+    declaration: 'export interface WorkflowFanOutProgress {\n    total: number;\n    completed: number;\n    succeeded: number;\n    reused: number;\n    skipped: number;\n    failed: number;\n    aborted: number;\n    running: number;\n    pending: number;\n}',
+  },
+  {
     name: 'WorkflowFence',
     declaration: 'export interface WorkflowFence {\n    readonly expectedRevision: number;\n    readonly expectedLeaseGeneration: number;\n}',
   },
@@ -11314,11 +11322,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowRemoteNode',
-    declaration: 'export interface WorkflowRemoteNode {\n    nodeId: string;\n    toolName: string | null;\n    state: string;\n    attempt: number;\n    dirty: boolean;\n    verified: boolean;\n    diagnostic: string | null;\n    verifiedFacts: WorkflowRemoteFact[];\n}',
+    declaration: 'export interface WorkflowRemoteNode {\n    nodeId: string;\n    toolName: string | null;\n    state: string;\n    attempt: number;\n    dirty: boolean;\n    verified: boolean;\n    diagnostic: string | null;\n    fanOutProgress?: WorkflowFanOutProgress;\n    verifiedFacts: WorkflowRemoteFact[];\n}',
   },
   {
     name: 'WorkflowRemoteSnapshot',
-    declaration: 'export interface WorkflowRemoteSnapshot {\n    run: WorkflowRunSummary & {\n        workflow: GisWorkflowV2;\n    };\n    fence: WorkflowFence;\n    queued: boolean;\n    nodes: WorkflowRemoteNode[];\n    samples: {\n        sampleId: string;\n        nodeId: string;\n        state: string;\n        verifiedFacts: WorkflowRemoteFact[];\n    }[];\n    artifacts: WorkflowRemoteArtifact[];\n    ports: WorkflowNodePorts[];\n}',
+    declaration: 'export interface WorkflowRemoteSnapshot {\n    displayReason?: {\n        en: string;\n        zh: string;\n    };\n    run: WorkflowRunSummary & {\n        workflow: GisWorkflowV2;\n    };\n    fence: WorkflowFence;\n    queued: boolean;\n    nodes: WorkflowRemoteNode[];\n    samples: {\n        sampleId: string;\n        nodeId: string;\n        state: string;\n        verifiedFacts: WorkflowRemoteFact[];\n    }[];\n    artifacts: WorkflowRemoteArtifact[];\n    ports: WorkflowNodePorts[];\n}',
   },
   {
     name: 'WorkflowResult',

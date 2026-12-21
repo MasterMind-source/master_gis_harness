@@ -1,35 +1,141 @@
-/** Attach only after an explicit user action and a successful host grant. */
+/** Present preview facts and add a selection only on explicit confirmation. */
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SelectionIntent } from '../types.ts'
+import type { PreviewWindow, SelectionAttachResult, SelectionFailure, SelectionIntent } from '../types.ts'
+import type { AttachSelection } from './attach-selection.ts'
 import type { GisKey } from './locales.ts'
 import css from './GisPreview.module.css'
 
-export type AttachSelection = (sessionId: SessionId, intent: SelectionIntent, label: string, signal: AbortSignal) => Promise<boolean>
+export type { AttachSelection } from './attach-selection.ts'
 
-export function SelectionButton({ sessionId, intent, attach, label, signal, t }: {
+type Translate = (key: GisKey) => string
+
+type SelectionDetails = {
+  layer?: string | undefined
+  crs?: string | undefined
+  bounds?: PreviewWindow | null | undefined
+}
+
+const errorCopy: Record<SelectionFailure, GisKey> = {
+  EXPIRED: 'selectionExpired',
+  STALE: 'selectionStale',
+  SESSION_DENIED: 'selectionSessionDenied',
+  INVALID_GEOMETRY: 'selectionInvalidGeometry',
+  UNAVAILABLE: 'attachFailed',
+}
+
+const sources = { vector: 'selectionMap', raster: 'selectionMap', pick: 'selection3d', qgis: 'selectionQgis' } as const
+const suggestions = {
+  vector: ['selectionNearby', 'selectionBuffer'],
+  raster: ['selectionRasterStats', 'selectionRasterOverlay'],
+  pick: ['selectionElevation', 'selectionProfile'],
+  qgis: ['selectionAttributes', 'selectionBuffer'],
+} as const
+
+function describe(intent: SelectionIntent, bounds: SelectionDetails['bounds'], t: Translate): string {
+  if (intent.kind === 'pick') {
+    const xyz = intent.pickXyz.map(value => value.toFixed(3)).join(', ')
+    return t('selectionPoint').replace('{xyz}', xyz)
+  }
+  if (intent.kind === 'raster') {
+    if (!bounds) return t('selectionRaster')
+    const point = (x: number, y: number) => `(${x}, ${y})`
+    return t('selectionExtent').replace('{min}', point(bounds.west, bounds.south)).replace('{max}', point(bounds.east, bounds.north))
+  }
+  const count = intent.kind === 'vector' ? intent.fids.length : (intent.fids?.length ?? 1)
+  return t(count === 1 ? 'selectionOneFeature' : 'selectionFeatures').replace('{count}', String(count))
+}
+
+function remainingTime(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function secondsUntil(expiresAt: number): number {
+  return Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+}
+
+/** @param props - Current preview intent, display metadata and user actions.
+ * @returns Selection details, example prompts, and the draft attachment controls.
+ */
+export function SelectionButton({ sessionId, intent, details, attach, label, signal, onReselect, t }: {
   sessionId: SessionId
   intent: SelectionIntent
+  details?: SelectionDetails | undefined
   attach: AttachSelection
   label: string
   signal: AbortSignal
-  t: (key: GisKey) => string
+  onReselect: () => void
+  t: Translate
 }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'attached' | 'failed'>('idle')
+  const [result, setResult] = useState<SelectionAttachResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [seconds, setSeconds] = useState(0)
   const operation = useRef<AbortController | null>(null)
-  useEffect(() => () => operation.current?.abort(), [])
+  const expiresAt = result?.ok ? result.expiresAt : undefined
+  const expired = result?.ok ? seconds === 0 : result?.code === 'EXPIRED'
+
+  useEffect(() => () => operation.current?.abort(), [signal])
+  useEffect(() => {
+    if (expiresAt === undefined) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      const remaining = secondsUntil(expiresAt)
+      setSeconds(remaining)
+      if (remaining > 0) {
+        const delay = expiresAt - Date.now() - (remaining - 1) * 1000
+        timer = setTimeout(tick, Math.max(0, delay))
+      }
+    }
+    tick()
+    return () => { clearTimeout(timer) }
+  }, [expiresAt])
+
   const send = async () => {
-    setState('busy')
-    operation.current?.abort()
-    operation.current = new AbortController()
-    const owned = AbortSignal.any([signal, operation.current.signal])
-    const ok = await attach(sessionId, intent, label, owned).catch(() => false)
-    if (!owned.aborted) setState(ok ? 'attached' : 'failed')
+    if (operation.current || signal.aborted || expired) return
+    if (expiresAt !== undefined && expiresAt <= Date.now()) {
+      setSeconds(0)
+      return
+    }
+    const controller = new AbortController()
+    operation.current = controller
+    setBusy(true)
+    const owned = AbortSignal.any([signal, controller.signal])
+    try {
+      const reply = await attach(sessionId, intent, label, owned)
+      if (owned.aborted) return
+      if (reply.ok) setSeconds(secondsUntil(reply.expiresAt))
+      setResult(reply)
+    } catch (_operationError) {
+      if (!owned.aborted) setResult({ ok: false, code: 'UNAVAILABLE' })
+    } finally {
+      operation.current = null
+      if (!owned.aborted) setBusy(false)
+    }
   }
-  return <div className={css.controlRow}>
-    <button type="button" data-testid="gis-attach-selection" className={css.btn}
-      disabled={state === 'busy'} onClick={() => void send()}>{t('attachSelection')}</button>
-    {state === 'failed' && <span role="alert">{t('attachFailed')}</span>}
-    {state === 'attached' && <span role="status">{t('attached')}</span>}
-  </div>
+
+  return <section className={css.card} aria-label={t('selectionSummary')}>
+    <div>{t(sources[intent.kind])} · {describe(intent, details?.bounds, t)}</div>
+    {(details?.layer || details?.crs) && <div className={css.controlRow}>
+      {details.layer && <span>{t('selectionLayer').replace('{layer}', () => details.layer ?? '')}</span>}
+      {details.crs && <span>{t('selectionCrs').replace('{crs}', () => details.crs ?? '')}</span>}
+    </div>}
+    {!expired && <details>
+      <summary>{t('selectionSuggestions')}</summary>
+      <ul className={css.selectionPrompts}>
+        {suggestions[intent.kind].map(key => <li key={key}>{t(key)}</li>)}
+      </ul>
+    </details>}
+    <div className={css.controlRow}>
+      {expired
+        ? <button type="button" className={css.btn} onClick={onReselect}>{t('selectionReselect')}</button>
+        : <button type="button" data-testid="gis-attach-selection" className={css.btn}
+          disabled={busy} onClick={() => void send()}>{t('attachSelection')}</button>}
+      {expired && <span role="alert">{t(result?.ok ? 'selectionDraftExpired' : 'selectionExpired')}</span>}
+      {!expired && result?.ok && <>
+        <span role="status">{t('attached')}</span>
+        <span>{t('selectionExpiresIn').replace('{time}', remainingTime(seconds))}</span>
+      </>}
+      {!expired && result && !result.ok && <span role="alert">{t(errorCopy[result.code])}</span>}
+    </div>
+  </section>
 }

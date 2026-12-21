@@ -35,7 +35,7 @@ async function withHost(operation) {
     ctx.provide('agents', { get: id => id === sessionId ? agent : undefined })
     ctx.provide('gisAgentPlanning', {})
     await ctx.plugin(GisWorkflowDagHost, { databasePath: join(directory, 'workflows.sqlite') })
-    await operation(ctx.gisWorkflowDag, ctx.gisWorkflowDagTools, agent, directory)
+    await operation(ctx.gisWorkflowDag, ctx.gisWorkflowDagTools, agent, directory, ctx)
   } finally {
     try { await ctx.fiber.dispose() } finally {
       if (priorBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
@@ -150,5 +150,75 @@ test('missing files and invalid workflow schemas give safe remediation on tool a
     assert.deepEqual(result.readback.diagnostic.location, { field: 'nodes.0.kind' })
     assert.match(result.readback.diagnostic.remediation, /workflow schema/u)
     assert.doesNotMatch(JSON.stringify(result), /private-invalid-value/u)
+  })
+})
+
+test('the approval request and snapshot describe one measured manifest and bind the same review', async () => {
+  await withHost(async (host, tools, agent, directory, ctx) => {
+    const requests = []
+    ctx.provide('approval', { request: async request => { requests.push(request); return 'allowed-once' } })
+    for (const path of ['one.gpkg', 'two.gpkg']) writeFileSync(join(directory, path), path)
+    const batch = {
+      keyFields: ['site'],
+      sources: { files: { columns: { site: 'string', path: 'path' }, inputs: { input: 'path' },
+        rows: ['one', 'two'].map(site => ({ site, path: site + '.gpkg' })) } },
+      outputs: { output: 'out/{site}.gpkg' },
+    }
+    const plan = { ...workflow, name: '修复地块', assetSnapshotDigest: 'c'.repeat(64), nodes: [
+      { kind: 'input', nodeId: 'files', declaredCrs: 'EPSG:26918', declaredUnit: 'meter', params: { dataType: 'vector[]', batch } },
+      { kind: 'fan_out', nodeId: 'each', params: { dataType: 'vector' } },
+      { kind: 'tool', nodeId: 'fix', toolName: 'vector.geometry.repair', params: { output: 'fixed.gpkg' } },
+    ], edges: [...workflow.edges, { edgeId: 'fix', fromNodeId: 'each', fromPort: 'output', toNodeId: 'fix', toPort: 'input' }] }
+    const { run, fence, nodes, displayReason } = await host.createRun(sessionId, { workflow: plan })
+    assert.match(displayReason.zh, /修复地块.*vector.geometry.repair/u)
+    assert.match(displayReason.zh, /读取 one.gpkg.*two.gpkg.*写入 out\/\{site\}.gpkg/u)
+    assert.match(displayReason.zh, /1 份清单.*2 个样本/u)
+    assert.match(displayReason.zh, /预算上限 CPU 1.*128 MiB.*10 s.*仅 CPU.*矢量密集计算/u)
+    assert.match(displayReason.zh, /覆盖风险/u)
+    assert.equal(JSON.stringify(displayReason).includes(directory), false)
+    assert.deepEqual(nodes.find(n => n.nodeId === 'each').fanOutProgress,
+      { total: 2, completed: 0, succeeded: 0, reused: 0, skipped: 0, failed: 0, aborted: 0, pending: 2, running: 0 })
+    const { runId, graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = run
+    const digests = { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest }
+    const input = { runId, ...digests, ...fence }
+    const options = { agent, name: 'gis.workflow.approve', callId: 'review', signal: new AbortController().signal }
+    for (const key of Object.keys(digests)) {
+      const rejected = await tools.approve({ ...input, [key]: '0'.repeat(64) }, options)
+      assert.equal(rejected.readback.diagnostic.code, 'APPROVAL_DIGEST_MISMATCH')
+    }
+    for (const key of Object.keys(fence)) {
+      const rejected = await tools.approve({ ...input, [key]: input[key] + 1 }, options)
+      assert.equal(rejected.readback.diagnostic.code, 'STALE_REVISION_OR_LEASE')
+    }
+    assert.equal(requests.length, 0)
+    assert.deepEqual(host.getRunSnapshot(sessionId, runId).displayReason, displayReason)
+    assert.equal((await tools.approve(input, options)).readback.state, 'ready')
+    assert.equal(requests.length, 1)
+    for (const locale of ['en', 'zh']) {
+      const prompt = requests[0].displayReason[locale]
+      assert.ok(prompt.startsWith(displayReason[locale] + '\n'))
+      for (const [key, value] of Object.entries({ ...digests, revision: run.revision, leaseGeneration: run.leaseGeneration })) {
+        assert.ok(prompt.includes(`${key} ${value}`))
+        assert.ok(!displayReason[locale].includes(`${key} ${value}`))
+      }
+    }
+    for (const digest of Object.values(digests)) assert.ok(requests[0].reason.includes(digest))
+    assert.match(requests[0].reason, /revision 1, lease generation 0/u)
+    assert.equal(host.getRunSnapshot(sessionId, runId).displayReason, undefined)
+  })
+})
+
+test('approval copy hides private paths and credentials and omits raw sample records', async () => {
+  await withHost(async (host, _, _agent, directory) => {
+    const plan = structuredClone(workflow)
+    plan.name = 'api_key=private-value'
+    plan.nodes[0].params.items = [
+      join(directory, 'private.tif'), 'C:\\private\\data.tif', { path: 'tiles/ok.tif', token: 'private-value' },
+    ]
+    const { displayReason } = await host.createRun(sessionId, { workflow: plan })
+    assert.doesNotMatch(JSON.stringify(displayReason), /private|workflow-csv-host|api_key/u)
+    assert.match(displayReason.zh, /已隐藏.*tiles\/ok.tif/u)
+    assert.match(displayReason.zh, /3 个样本/u)
+    assert.match(displayReason.zh, /只读/u)
   })
 })

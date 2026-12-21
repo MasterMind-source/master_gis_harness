@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { nextLoad, prepareViewer, verifiedPick, verifiedQgisPick } from '../src/client/viewer-channel.ts'
 
 const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-original'">
-<body><script id="viewer-data" type="application/json">{"sessionId":"s","objectId":"tower"}</script></body>`
+<body><script id="viewer-data" type="application/json">{"sessionId":"s","objectId":"tower","frame":{"id":"local-z"}}</script></body>`
 const grant = prepareViewer(html, 's', 'runs/a/viewer.html', 'a'.repeat(64))!.grant
 const first = nextLoad(grant, 1)
 const current = nextLoad(grant, 2)
@@ -12,7 +12,9 @@ const event = (changes = {}, source: Window | null = window) =>
   new MessageEvent('message', { origin: 'null', source, data: { ...data, ...changes } })
 
 it('pins the offline CSP, rotates the challenge on reload and admits only the authorized pick', () => {
-  expect(prepareViewer(html, 's', grant.artifactRef, grant.sha256)?.html).toContain("'sha256-original'")
+  const viewer = prepareViewer(html, 's', grant.artifactRef, grant.sha256)
+  expect(viewer?.html).toContain("'sha256-original'")
+  expect(viewer?.frameId).toBe('local-z')
   expect(prepareViewer(html, 'other', grant.artifactRef, grant.sha256)).toBeNull()
   expect(first.challenge).not.toBe(current.challenge)
   expect(verifiedPick(event(), window, current)).toEqual([1, 2, 3])

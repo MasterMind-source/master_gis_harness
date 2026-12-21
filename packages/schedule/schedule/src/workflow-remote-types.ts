@@ -63,6 +63,19 @@ export interface WorkflowComparison {
   rows: WorkflowComparisonRow[]
 }
 
+/** Mutually exclusive sample counts for one node. Completed includes successful and reused results. */
+export interface WorkflowFanOutProgress {
+  total: number
+  completed: number
+  succeeded: number
+  reused: number
+  skipped: number
+  failed: number
+  aborted: number
+  running: number
+  pending: number
+}
+
 /** Live node state and the facts verified by its execution. */
 export interface WorkflowRemoteNode {
   nodeId: string
@@ -72,6 +85,7 @@ export interface WorkflowRemoteNode {
   dirty: boolean
   verified: boolean
   diagnostic: string | null
+  fanOutProgress?: WorkflowFanOutProgress
   verifiedFacts: WorkflowRemoteFact[]
 }
 
@@ -118,6 +132,7 @@ export interface WorkflowNodePorts {
 
 /** The reviewed graph, current counters and evidence exposed through Remote. */
 export interface WorkflowRemoteSnapshot {
+  displayReason?: { en: string; zh: string }
   run: WorkflowRunSummary & { workflow: GisWorkflowV2 }
   fence: WorkflowFence
   queued: boolean

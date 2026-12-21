@@ -1,6 +1,6 @@
 /** JSON view and command types for a Session's Workflow tab. */
 import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
-import type { WorkflowDraft } from '@deepseek-ai/dsh-schedule/workflow-types'
+import type { WorkflowComparison, WorkflowDraft } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
@@ -68,7 +68,17 @@ export interface WorkflowNodeView {
   readonly fanOutProgress?: {
     readonly completed: number
     readonly total: number
+    readonly succeeded: number
+    readonly reused: number
+    readonly skipped: number
+    readonly failed: number
+    readonly aborted: number
+    readonly running: number
+    readonly pending: number
   }
+  /** Only the verified numeric summary and coverage flags of a completed reduction. */
+  readonly reduction?: Partial<Record<'completedCount' | 'skippedCount' | 'min' | 'mean' | 'median' | 'max', number>>
+    & Partial<Record<'sampled' | 'truncated' | 'chartTruncated', boolean>>
 }
 
 /** Intermediate artifact and its current publication state. */
@@ -105,7 +115,7 @@ export interface WorkflowCanvasPorts {
   readonly outputs: readonly WorkflowCanvasPort[]
 }
 
-/** A successful Host compile of the current draft. */
+/** A successful Host compile of draft metadata. Saving measures the referenced files separately. */
 export interface WorkflowDraftPreview extends WorkflowApprovalDigests {
   readonly revision: number
   readonly dirtyNodes: readonly { nodeId: string; status: 'dirty' | 'clean'; invalidationReasons: readonly string[] }[]
@@ -120,6 +130,7 @@ export interface WorkflowObservedRun {
 
 /** One run's current view. Nodes arrive in topological order. */
 export interface WorkflowRunSnapshotView extends WorkflowRunSummary {
+  readonly displayReason?: { readonly en: string; readonly zh: string }
   readonly workflow?: GisWorkflowV2
   readonly ports?: readonly WorkflowCanvasPorts[]
   readonly queued?: boolean
@@ -153,13 +164,30 @@ export interface WorkflowHardwareStatusView {
 export type WorkflowActionErrorCode = 'STALE_REVISION_OR_LEASE' | 'APPROVAL_DIGEST_MISMATCH' |
   'SESSION_BUSY' | 'POLICY_DENIED' | 'GPU_QUARANTINED'
 
+/** A location reported by the Host. CSV line and column numbers are one-based. */
+export interface WorkflowDiagnosticLocation {
+  readonly nodeId?: string
+  readonly file?: string
+  readonly row?: number
+  readonly column?: number
+  readonly field?: string
+  readonly key?: 'keyFields'
+}
+
 /** Stable code and optional detail from a refused operation or failed request. */
 export interface WorkflowFailure {
   readonly ok: false
   readonly code: string
   /** Detail suitable for display to the operator. */
   readonly message?: string | undefined
-  readonly diagnostic?: { nodeId?: string; edgeId?: string; port?: string; path?: string }
+  readonly diagnostic?: {
+    nodeId?: string
+    edgeId?: string
+    port?: string
+    path?: string
+    location?: WorkflowDiagnosticLocation
+    conflict?: WorkflowDiagnosticLocation
+  }
 }
 
 /** Business result carried by a Workflow Remote call. */
@@ -234,6 +262,16 @@ export interface WorkflowRemote {
 /** Session-local operations and optional navigation supplied by the Workflow integration. */
 export interface WorkflowPanelController extends WorkflowRemote {
   /**
+   * @param runIds - Distinct runs from this Session, with the baseline first.
+   * @returns The Host's verified comparison or refusal.
+   */
+  compareRuns?(runIds: readonly WorkflowRunId[]): Promise<WorkflowRemoteReply<WorkflowComparison>>
+  /**
+   * @param runIds - Distinct runs from this Session, with the baseline first.
+   * @returns The Host's redacted, spreadsheet-safe CSV or refusal.
+   */
+  exportRunComparison?(runIds: readonly WorkflowRunId[]): Promise<WorkflowRemoteReply<string>>
+  /**
    * @param run - Run whose graph was edited.
    * @param workflow - Draft to compile without changing the run.
    * @returns Current diagnostics or a checked dirty-node preview.
@@ -241,7 +279,7 @@ export interface WorkflowPanelController extends WorkflowRemote {
   validateDraft?(run: WorkflowRunSnapshotView, workflow: WorkflowDraft): Promise<WorkflowRemoteReply<WorkflowDraftPreview>>
   /**
    * @param run - Run whose graph was edited.
-   * @param workflow - Reviewed draft to save as a revision.
+   * @param workflow - Reviewed draft whose referenced file contents the Host must recheck before saving.
    * @returns Committed successor revision.
    */
   saveDraft?(run: WorkflowRunSnapshotView, workflow: WorkflowDraft): Promise<WorkflowRemoteReply<number>>

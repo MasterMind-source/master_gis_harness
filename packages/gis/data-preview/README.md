@@ -9,9 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-View PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF files in the Session Sidebar through the native Gateway without adding a model Tool or execution engine. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare with one workspace GeoPackage in the same CRS.
+Both GIS profiles let you preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF files in the Session Sidebar through the native Gateway without adding a model Tool or execution engine. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare two workspace files in the same CRS.
 
-Attach a feature, a raster view with optional comparison, or a local 3D surface pick to the conversation. The Host rechecks file hashes and workspace revisions on send. The sandbox reports coordinates in metres to three decimal places. Remove expired selections and attach them again.
+Review a selection from the 2D map, 3D viewer or QGIS and use the suggested questions to compose a prompt. Choose **Attach selection** to add it to the draft and see its remaining lifetime.
 
 ## Table of Contents
 
@@ -28,6 +28,8 @@ Composite receipt attribution covers GeoPackage and TIFF output. Open the standa
 Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its patch mounts the existing Typert provider and the native right-sidebar client. Both shipped GIS profiles include this bundle. Set `GIS_BACKEND_PYTHON` to an absolute Python executable with Pillow, NumPy and GDAL/OGR available in isolated mode (`-I`). Set `GIS_WORKSPACE_ROOT` to an absolute, canonical root for permitted Session workspaces. The defaults are `/usr/bin/python3` and the launch directory.
 
 ## Implementation
+
+If a selection expires, remove the expired attachment from the draft and choose **Clear and select again** in the preview. The Host rechecks file hashes and workspace revisions on send. The 3D viewer reports local coordinates in metres to three decimal places.
 
 For a 3D preview, the Host checks the Session’s live Agent and workspace before and after reading the file. It queries the Agent’s active viewer mount first, then its retained preset. A changed grant blocks delivery.
 

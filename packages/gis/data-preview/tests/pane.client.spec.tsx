@@ -2,6 +2,7 @@
 import { act, fireEvent, render } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { Pane, type ReadPreview } from '../src/client/Pane.tsx'
+import type { AttachSelection } from '../src/client/AttachSelection.tsx'
 import { en } from '../src/client/locales.ts'
 
 it('settles a PNG once, refreshes by revision and cancels obsolete navigation', async () => {
@@ -52,7 +53,9 @@ it('attaches only a verified hit from the active Studio tab and refreshes on a p
   const frame = { projectRevision: 8, requestSeq: 4, sha256: 'b'.repeat(64), png: 'iVBORw0KGgo=',
     selection, layers: [{ layerId: selection.layerId, dataDigest: selection.dataDigest }] }
   const qgis = vi.fn(async () => ({ ok: true as const, frame }))
-  const attach = vi.fn(async () => true)
+  const attach = vi.fn<AttachSelection>()
+    .mockResolvedValueOnce({ ok: false, code: 'EXPIRED' })
+    .mockImplementation(async () => ({ ok: true, expiresAt: Date.now() + 5000 }))
   const signal = new AbortController().signal
   const navigation = { address: 'dsh-resource://file/session/s1/map.qgz', revision: 1 }
   const useTabInfo = () => ({ tab: { navigation, signal, actions: { close: vi.fn() } } })
@@ -77,6 +80,12 @@ it('attaches only a verified hit from the active Studio tab and refreshes on a p
     expect(attach).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(ui.getByTestId('gis-attach-selection')) })
     expect(attach).toHaveBeenCalledWith('s1', { kind: 'qgis', ...selection }, 'roads / ' + selection.fid, expect.anything())
+    expect(ui.getByRole('alert').textContent).toBe(en.selectionExpired)
+    fireEvent.click(ui.getByRole('button', { name: en.selectionReselect }))
+    expect(ui.queryByRole('region', { name: en.selectionSummary })).toBeNull()
+    dispatch({})
+    expect(ui.getByTestId('gis-attach-selection')).toBeTruthy()
+    expect(attach).toHaveBeenCalledTimes(1)
     fireEvent.load(viewer)
     dispatch({})
     expect(ui.queryByTestId('gis-attach-selection')).toBeNull()

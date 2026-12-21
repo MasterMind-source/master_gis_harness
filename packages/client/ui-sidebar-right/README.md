@@ -134,6 +134,10 @@ The guide tab is a muted compass over one entry capsule per `guide` entry the re
 
 GIS Web profiles expose a Session-bound Workflow tab through the authenticated `gisWorkflowDag` Remote. Open a run in the Workflow canvas to pan, zoom, move nodes and connect typed ports. Node positions are local to the open canvas. The canvas accepts a JSON object for node parameters. The Host checks the reduction strategy and skip policy when it validates the draft. Validate drafts to see CRS, unit and contract diagnostics and which nodes need recomputing. Saving a graph or parameter change creates a new revision that requires approval of the graph, parameters, asset snapshot and budget digests. The node inspector opens intermediate artifacts through the workspace preview and displays verified facts.
 
+Review the Host summary alongside the four digests, revision and lease generation. Each batch step separates successful, reused, skipped, failed and aborted samples from running and pending work. Aggregation shows verified statistics, box plot data availability and coverage limits, or the reason it stopped.
+
+In **Compare runs**, select at least two runs from the current Session and choose a baseline. The table shows verified values and differences within matching metric groups. A warning identifies differences in the dataset, split, unit, definition or formula version when those fields are visible. **Download CSV** saves the Host's redacted, spreadsheet-safe export for the selected runs and baseline. If a selected run changes revision or lease generation, the tab clears the table and discards pending results. Run the comparison again to enable downloads. Both actions require Session owner access in LiveShare.
+
 <a id="copy"></a>
 ## Copy
 
