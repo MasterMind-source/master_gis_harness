@@ -3,21 +3,36 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 134973d988794e33
-  zh: f96b0c34004f3b96
-/master-gis-harness/1-product-overview:
-  en: 630e555adee781fd
-  zh: 8b391371c4addf69
-/master-gis-harness/2-architecture-and-core-capabilities:
-  en: 47f911a8aa60531a
-  zh: 731828baef1bec2a
-/master-gis-harness/2-architecture-and-core-capabilities/plugin-catalog:
-  en: b511327ccb339ba1
-  zh: b7b20b2dd0c6bfad
-/master-gis-harness/2-architecture-and-core-capabilities/offline-packs:
-  en: fb1f083d5d4ebe2d
-  zh: f18e807d33c0d1e7
-/master-gis-harness/2-architecture-and-core-capabilities/product-guides:
+  en: c6b65bcb90ed472f
+  zh: 346179e59110fdb6
+/master-gis-harness/1-core-capabilities:
+  en: d3cd99c72c54b99c
+  zh: 8780f81c74a16c89
+/master-gis-harness/1-core-capabilities/1-1-spatial-agent-loop-planning-and-self-extension:
+  en: 50c87d0e5e32b781
+  zh: 51bb81189e9d48a2
+/master-gis-harness/1-core-capabilities/1-2-broad-spatial-formats-domain-operators-and-cartography:
+  en: 23a6394e6a668284
+  zh: 703d8428e6b132b6
+/master-gis-harness/1-core-capabilities/1-3-visual-node-workflows-multi-dimensional-batching-and-reproducible-delivery:
+  en: 67a233bad81391ed
+  zh: 1aa32d1097f8f1cd
+/master-gis-harness/1-core-capabilities/1-4-hardware-adaptive-geoai-training-and-offline-evaluation:
+  en: b22660ef7d3875f6
+  zh: 69ffbdbbe4b4b78b
+/master-gis-harness/1-core-capabilities/1-5-embedded-qgis-studio-and-open-source-geospatial-ecosystem:
+  en: efecd831acf75d4f
+  zh: 257b9a766cecc56e
+/master-gis-harness/2-architecture-catalog-and-offline-packs:
+  en: 955c14c1d3b65519
+  zh: c48945195b498777
+/master-gis-harness/2-architecture-catalog-and-offline-packs/plugin-catalog:
+  en: 418d270fa25b9e6d
+  zh: d0ab31db7a65d7e3
+/master-gis-harness/2-architecture-catalog-and-offline-packs/offline-packs:
+  en: 2aa4c6d0f6eb1e7d
+  zh: 95026268a2324217
+/master-gis-harness/2-architecture-catalog-and-offline-packs/product-guides:
   en: ff4e0cb1c4670565
   zh: 92942bf4b120c050
 /master-gis-harness/3-quick-start:
@@ -27,8 +42,8 @@
   en: 9a25b531d3b84ef9
   zh: c21464d0b51164a9
 /master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
-  en: 72411c64fa78d1ab
-  zh: db461e9f1b68591c
+  en: 9ec1fa1e3d5c786c
+  zh: d0210e1cff56b7e2
 /master-gis-harness/4-representative-live-showcase:
   en: fa9c996596e84275
   zh: 07fb9678b8cba2c3
@@ -48,14 +63,14 @@
   en: 4790b4d468d2114e
   zh: d69f16f38e6da665
 /master-gis-harness/5-runtime-and-output-limits:
-  en: 0b30a0a6eccd7285
-  zh: deb1bafa2c19d2de
+  en: caa4bf8743316624
+  zh: 64fe30dcc6830ee3
 /master-gis-harness/6-repository-development-and-license:
   en: 0c5747aa8d162440
   zh: 183fe8079a802746
 /master-gis-harness/6-repository-development-and-license/repository-layout:
-  en: 329b0fda338ef9fc
-  zh: 368133bb0228f8ac
+  en: c7264c14fa167769
+  zh: 3c6510370fa798da
 /master-gis-harness/6-repository-development-and-license/integrate-the-workbench:
   en: 2c1f4a3ee75c39e3
   zh: 4d247f5777784755

@@ -1,42 +1,68 @@
 # Master GIS Harness
 
-**开源 AI 智能体地理空间工程工作台：多引擎空间编排、跨平台沙箱隔离、离线交互复核与可追溯交付。**
+**开源 AI 智能体地理空间工程工作台：多引擎空间编排、可扩展沙箱隔离、可视化批量工作流与可追溯交付。**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![120 GIS plugins](https://img.shields.io/badge/GIS_plugins-120-21618c)](#plugin-architecture) [![118 local plugins](https://img.shields.io/badge/local_plugins-118-21618c)](#packs) [![20 offline packs](https://img.shields.io/badge/offline_packs-20-21618c)](#packs)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![120 GIS plugins](https://img.shields.io/badge/GIS_plugins-120-21618c)](#plugin-architecture) [![158 GIS tools](https://img.shields.io/badge/GIS_tools-158-21618c)](#plugin-architecture) [![20 offline packs](https://img.shields.io/badge/offline_packs-20-21618c)](#packs)
 
 [English](README.md) | 中文
 
-[产品概述](#overview) · [系统架构](#architecture) · [均衡业务包](#packs) · [快速开始](#run) · [使用示例](#live-showcase) · [运行边界](#validation) · [仓库目录](#repository-layout) · [许可证](#license)
+[核心能力](#overview) · [架构与离线包](#architecture) · [快速开始](#run) · [实战展示](#live-showcase) · [运行边界](#validation) · [仓库目录](#repository-layout) · [许可证](#license)
 
 > **[安全说明](docs/project/SAFETY.zh.md)** · 本软件可执行空间工具与本地命令。请始终在可丢弃的数据副本上操作，启动前检查沙箱隔离与费用策略，并严禁将 API 凭据提交到 Git 或挂载进计算容器。托管模型会接收任务提示词并产生提供方费用。
 
 <a id="overview"></a>
 
-## 1 · 产品概览
+## 1 · 核心能力
 
-Master GIS Harness 是基于 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 和 [Cordis](https://github.com/cordiverse/cordis) 的 GIS 工程工作台。通过桌面启动器或 Web 界面管理工作区，编排空间分析，检查成果并交付。
+Master GIS Harness 是基于 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 和 [Cordis](https://github.com/cordiverse/cordis) 构建的开源地理空间工程工作台，主要围绕以下五个方面展开：
 
-- **空间分析。** 通过类型化工具调用 GDAL/OGR、PROJ、PyQGIS、GRASS GIS、SAGA GIS、PDAL 和本地 PostGIS 等引擎，处理矢量、栅格、遥感、水文、点云、测绘和摄影测量数据。
-- **工作流与制图。** 在节点画布审查 GIS 工作流并批量运行。在 QGIS Studio 中编辑样式、筛选条件和布局，将选中的要素附加到对话，并从草稿恢复未保存的修改。
-- **GeoAI。** 根据沙箱中实际可运行的硬件规划实验，使用 CPU 准备空间样本、运行表格模型，或用经审查的 GPU 驱动训练视觉模型并离线检查产物。
+### 1.1 · 适配空间数据处理的 Agent 闭环与任务规划
+
+- **空间上下文与按需工具发现。** 自动管理工程会话与获准工作区元数据，在收录 **158 个空间工具**的静态目录内按配置与授权按需发现和激活工具；支持在二维地图及嵌入式 WebGL2 静态 GLB 三维视图中直接点选要素并手动附加到对话草稿。
+- **空间感知校核与可验证沙箱执行。** 适用工具与工作流在执行前自动预检坐标系（CRS）、单位及宿主机硬件/内存预算；计算路径在断网的一次性沙箱（`L1_BWRAP` 或 `L1_OCI`）内运行，原子发布前执行独立回读质检，并以 `gis.receipt.v2` 记录可追溯来源与确定性 `verifiedFacts`。
+- **自扩展“创造模式”。** 遇到未内置的新格式或新算子时，在开发授权下可由 AI 协助生成候选编解码器或算子，经静态审计、离线样例试跑及人工批准后由宿主执行 Ed25519 签名，启用快照在下一次解析即刻生效、无需重启。
+
+### 1.2 · 丰富的空间数据格式、基础算子与出图能力
+
+- **多源数据格式与窗口流式计算。** 除 GeoTIFF、Shapefile、GeoPackage、ENVI、LAS/LAZ 等常规格式外，本地科学计算容器内置 **NetCDF、HDF5、Zarr**（支持变量、时间、层级切片与整数 QA 掩膜解码）、**COG**（支持波段、概览、QA 与窗口读取）及 **GeoParquet**（支持几何列、属性列、空间范围与 CRS）五种解码能力；共享窗口流式 I/O 使适用栅格工具能在常规工作站内存上限内稳定运行。
+- **全领域空间与科研算子。** 已封装 **118 个本地可部署插件**，覆盖矢量与栅格分析、拓扑投影、地形水文、多源遥感（光谱、变化检测、SAR、高光谱、LiDAR）、大地测绘平差、摄影测量、点云三维与路网轨迹；随仓科研扩展示例在经试跑、签名并启用后，支持 Theil–Sen 趋势、Mann–Kendall 检验、单断点分段回归、时空配对验证（`R`/`Bias`/`RMSE`/`ubRMSE`）、面积守恒重采样、普通克里金与空间表格归因。
+- **专业制图与出版级统计图表。** 支持专题分级、避碰及沿线弯曲标注、规则合规预检（法律状态始终为 `legalStatus: UNKNOWN`）与按页导出的多页 GeoPDF 图册（取决于 GDAL 能力），同时支持散点密度、时间序列、箱线图、误差分布、特征重要性与 PDP 等出版级统计图表（输出 PNG、SVG、PDF）。
+
+### 1.3 · 长流程节点编排、多维批处理与可复现交付
+
+- **可视化节点工作流画布。** 提供类似 ComfyUI 的有向无环图（DAG）画布，覆盖 **110 项经审计的工作流约定**，可将空间分析、专业制图、QGIS 处理与已签名自定义算子串成端到端长流程；输入变更自动失效下游节点，重跑时复用已验证中间结果，并支持符合条件的单节点调度与回执查看。
+- **表驱动多维批处理。** 支持导入 CSV 或类型化清单表，按复合键（如产品 × 年份 × 区域/站点）批量配对运行，提供检查点续跑与 JSON/CSV 汇总表；仅显式允许的发布前业务错误可跳过，遇到系统故障或发布状态不明时自动停止调度待复核。
+- **工程与科研双出口交付。** 宿主可将已完成的工作流一键导出为**工程交付 ZIP**（数据、地图/图册、图表、质检与溯源清单），或轻量化的 **RO-Crate 1.1 科研复现 ZIP**（锁定工作流图、脱敏参数、回执、小型产物、数据 SHA-256 摘要以及记录的镜像与扩展快照标识）。
+
+### 1.4 · 硬件自适应空间模型训练与离线评测（GeoAI）
+
+- **空间视觉与表格建模。** 通过 `gis_geoai_kit` 提供影像切片、带缓冲区的空间防泄漏划分、旋转仿射回投及同源栅格拼接；经审查的视觉驱动覆盖目标检测、语义分割与双时相变化检测，同时提供表格型空间机器学习与扩展归因能力。
+- **硬件自适应规划与显存治理。** 自动探测宿主机 CPU、内存与 GPU 能力（支持 CPU 与合格 NVIDIA CUDA 执行，支持 ROCm 与 MPS 探测）并自适应生成训练方案；通过设备 UUID 独占租约、显存余量控制与退出后强制复核降低 OOM 风险，清理未确认时隔离设备。
+- **零 pickle 离线安全评测。** 离线 CPU 评测接受内嵌图 ONNX、具名有限值 `safetensors` 与结构化 JSON，严格拒绝 `pickle` 反序列化风险；ONNX 支持 CPU 冒烟推理，真实预测质量须使用独立标注的地理留出数据评估。
+
+### 1.5 · 嵌入式 QGIS 工作室与主流开源地学生态
+
+- **嵌入式 PyQGIS 实时工作室。** Mode B 在右栏为可信本地工程提供基于 PyQGIS 的实时交互画布（使用隔离的私有配置，不启用操作系统级沙箱），支持矢量/栅格调样式、安全过滤表达式、属性表与地图双向点选联动、打印布局微调、多工程切换及崩溃草稿恢复；Mode A 预留可选原生桌面交接，需宿主机具备 QGIS、Xvfb、支持 HTML5 的 Xpra 及查看器前置条件。
+- **QGIS 算子扩族与热插拔。** 内置 **45 个 QGIS Processing 配方**（含多输出水文分析），支持按批准资产 ID 热插拔 `.qml` 样式与 `.qpt` 布局模板，并支持将经签名与静态审计的自定义 Python 脚本及 `.model3` 模型放入断网 `L1_OCI` 沙箱运行并做独立回读。
+- **主流开源引擎集成与签名离线分发。** 在统一沙箱架构下集成 **GDAL/OGR、GRASS GIS、SAGA GIS、WhiteboxTools、PDAL、Orfeo ToolBox（OTB）、COLMAP、OpenDroneMap、RTKLIB 与 PostGIS**，全套能力编排为 **20 个带签名的均衡离线 `.dspack` 包**，由受信 Ed25519 公钥与逐包 SHA-256 摘要核验后支持纯本地离线部署。
 
 <a id="architecture"></a>
 
-## 2 · 架构与核心能力
+## 2 · 架构、目录与离线业务包
 
-启动器验证业务包、隔离实例，并将模型凭据保留在宿主侧。工作台提供获准的工作区上下文，按需激活工具。计算工具在一次性沙箱中读取冻结的输入，回读检查后发布成果。本地科学计算容器支持多维数据和分窗口栅格处理。宿主可将已完成的工作流打包为工程 ZIP 或研究 RO-Crate。
+启动器核验业务包签名、隔离本地实例，并将模型凭据严格保留在宿主侧。工作台按授权注入工作区上下文，按需激活工具与内置技能。计算工具在一次性断网沙箱中读取冻结输入快照，回读核验后由宿主原子发布成果。
 
 <a id="plugin-architecture"></a>
 
 ### 插件目录
 
-[插件目录](packages/gis/plugin-catalog/README.zh.md)收录 **120 个规范 GIS 插件、158 个工具和 110 项工作流约定**。其中 **118 个插件可在本地部署**，另有两个延后开放的云连接器 `gis-ext-earth-engine` 和 `gis-ext-ogc-processes`。具体工具由所选配置、引擎可用性和 Session 授权决定。
+[插件目录](packages/gis/plugin-catalog/README.zh.md)收录 **120 个规范 GIS 插件、158 个工具、110 项工作流约定与 27 个内置技能**（每个配置最多向模型开放 10 个技能）。目录涵盖 **118 个本地可部署插件**（均衡清单中 15 个标为延后激活）以及两个延后开放的云连接器 `gis-ext-earth-engine` 和 `gis-ext-ogc-processes`。实际可用工具取决于所选配置、本地引擎就绪度与 Session 授权。
 
 <a id="packs"></a>
 
 ### 离线业务包
 
-发行包含 **20 个均衡离线 `.dspack` 包**及 **5 个传统包**。每个本地插件在均衡系列中恰好由一个基础、领域或扩展包拥有。场景包和全工作台包复用这些所有者的内容。启动器通过受信公钥验证 Ed25519 签名，并核对 SHA-256 摘要。
+发行定义 **20 个均衡离线 `.dspack` 包**及 **5 个传统包**。每个本地插件在均衡基础、领域与扩展包中恰好由单一包独占拥有（包含独立的 `gis-pack-qgis` 与 `gis-pack-cartography-pro` 整合包），场景包与全工作台包无重复地组合这些所有者的能力。
 
 ### 产品指南
 
@@ -89,7 +115,7 @@ export DSH_FS_READ_ROOTS="$GIS_WORKSPACE_ROOT"
 pnpm dsh --profile gis-core
 ```
 
-内置源码配置包括：`gis-core`（矢量与制图）、`gis-terrain-hydro`（地形、水文与淹没）、`gis-remote-sensing`（光谱与变化检测）、`gis-3d-survey`（三维网格与测绘）及 `gis-dev-authoring`（依托 `gis_author_trial` 在隔离沙箱内自建插件、技能与清单）。打开 `dsh` 输出的本地地址，选择工作区并在**设置 → 模型**配置提供方后即可开始对话。
+内置源码配置包括：`gis-core`（矢量与制图）、`gis-terrain-hydro`（地形、水文与淹没）、`gis-remote-sensing`（光谱与变化检测）、`gis-3d-survey`（三维网格与测绘）及 `gis-dev-authoring`（依托 `gis_author_trial` 在隔离沙箱内自建插件、技能与扩展）。打开 `dsh` 输出的本地地址，选择工作区并在**设置 → 模型**配置提供方后即可开始对话。
 
 **提示词示例：**
 - *矢量分析（`gis-core`）*：“检查 `entrances.gpkg` 的坐标系与单位。如果是米制投影坐标系，为每个入口生成 50 米缓冲区，与 `flood.gpkg` 求交计数，并打包混合交付 ZIP。”
@@ -142,7 +168,7 @@ pnpm dsh --profile gis-core
 
 <a id="verification-status-and-boundaries"></a>
 
-工具回读验证成果字节、结构和已声明的检查项。请核对 CRS、单位、垂直基准和输入覆盖范围，再将成果用于实际决策。制图合规检查提供规则匹配结果，法律状态始终为 `UNKNOWN`。GeoAI 静态离线检查验证模型格式、数值和可用的推理路径。预测质量需要有标注的独立地理留出数据。
+工具回读验证成果字节、结构和已声明的检查项。请核对 CRS、单位、垂直基准和输入覆盖范围，再将成果用于实际决策。制图合规检查提供规则匹配结果，法律状态始终为 `UNKNOWN`。GeoAI 静态离线检查验证模型格式、数值和可用的推理路径；真实预测质量需要有标注的独立地理留出数据。QGIS Studio Mode B 在可信本地工程上使用隔离私有配置运行，不启用操作系统级沙箱；Mode A 原生桌面串流需要可选宿主机显示依赖（QGIS、Xvfb 及支持 HTML5 的 Xpra）。
 
 <a id="repository-layout"></a>
 
@@ -154,14 +180,16 @@ pnpm dsh --profile gis-core
 |---|---|
 | `apps/gis-launcher-desktop/` | 轻量 Tauri v2 桌面启动器壳 |
 | `packages/gis/launcher-core/` | 无头启动器核心、多实例管理、签名包组合与宿主独占 WAL 代理 |
-| `packages/gis/sandbox-runner/` | 统一跨平台沙箱隔离（`L1_BWRAP` / `L1_OCI`）与原子发布层 |
-| `packages/gis/geoai-lab/` | 自由 GeoAI 实验室、`gis_geoai_kit` 空间原语与受审 GPU/ONNX 评测集成 |
+| `packages/gis/sandbox-runner/` | 统一跨平台沙箱隔离（`L1_BWRAP` / `L1_OCI`）、硬件租约与原子发布层 |
+| `packages/gis/asset-registry/` | 只读热插拔资产、数据集规范与引擎配方快照注册表 |
+| `packages/gis/qgis-studio/` | 嵌入式 PyQGIS Mode B 工作室、工程锁交接、布局桥接与可选 Mode A 适配器 |
+| `packages/gis/geoai-lab/` | GeoAI 硬件规划、`gis_geoai_kit` 空间原语、受审视觉/表格驱动与零 pickle 评测 |
 | `packages/gis/` | 全部规范 GIS 业务插件、专业引擎适配器、只读预览工作台与目录 |
 | `packages/bundle/gis-*/` | 编译后的源码配置与 Cordis 补丁 |
 | `skills/`、`packages/skill/skill-gis-bundled/` | 内置 GIS `SKILL.md` 作业指南与加载器 |
 | `packages/mcp/` | 受策略控制的 QGIS Desktop MCP 连接器 |
 | `packages/core/`、`packages/host/`、`packages/client/`、`apps/` | 智能体运行时、Web/CLI 宿主与前端工作台 |
-| `deploy/`、`docker/` | Conda、Pixi 与 OCI CPU/SAGA/GPU 运行时定义 |
+| `deploy/`、`docker/` | Conda、Pixi 与 OCI CPU/SAGA/GPU/科研运行时定义 |
 | `scripts/gis-*/` | 宿主体检（`gis-doctor`）、业务包构建验签、表驱动 E2E 与工作流回归 |
 | `docs/showcase.zh.md`、`docs/assets/showcase/` | 全 11 大业务领域完整实测图集与精选展示截图 |
 
