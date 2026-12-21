@@ -8,6 +8,12 @@ from shapely import STRtree, box
 from shapely.geometry import mapping, shape
 
 
+def require_spatial_blocks(blocks):
+    """Count only non-empty blocks after edge and buffer exclusions."""
+    if len(blocks) < 4:
+        raise ValueError(f"Need at least 4 non-empty spatial blocks after quarantine, got {len(blocks)}")
+
+
 def assert_isolated(plan):
     """Recheck full footprints against other sets, including zero-buffer intersections."""
     sets = {key: [shape(row["geometry"]) for row in plan[key]] for key in ("train", "val", "test")}
@@ -51,8 +57,7 @@ def spatial_block_split(samples, *, crs, block_size, buffer, ratios=(0.7, 0.15, 
             plan["quarantine"].append(dict(row, reason="block_edge_or_buffer"))
         else:
             blocks.setdefault((i, j), []).append(row)
-    if len(blocks) < 3:
-        raise ValueError("Need three occupied blocks after quarantine")
+    require_spatial_blocks(blocks)
     ordered = sorted(blocks, key=lambda cell: sha256(f"{seed}:{cell}".encode()).digest())
     n = len(ordered)
     train = max(1, min(n - 2, round(n * ratios[0] / sum(ratios))))

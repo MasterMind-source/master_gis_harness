@@ -1,9 +1,12 @@
-"""Validate inert GeoAI artifacts inside the pinned offline CPU image."""
+"""Inspect inert GeoAI artifacts and score frozen holdouts in the offline CPU image."""
+from contextlib import contextmanager
 from hashlib import sha256
+from itertools import groupby
 import json
 from math import fsum, isfinite, prod, sqrt
 from pathlib import Path
 import re
+from statistics import fmean
 import sys
 
 
@@ -262,46 +265,55 @@ def inspect_onnx(data):
     visit(data, "model")
 
 
-def onnx(data):
+@contextmanager
+def cpu_onnx(data):
+    """Check embedded tensors and open a CPU-only session from model bytes."""
     inspect_onnx(data)
-    try:
-        import onnxruntime as ort
-        from onnxruntime.capi.onnxruntime_pybind11_state import (
-            Fail, InvalidArgument, InvalidGraph, InvalidProtobuf, NotImplemented, RuntimeException,
-        )
-    except ModuleNotFoundError as error:
-        if error.name != "onnxruntime":
-            raise
-        return dict(check="onnx_structure", inference="UNAVAILABLE")
-    import numpy as np
+    import onnxruntime as ort
+    from onnxruntime.capi.onnxruntime_pybind11_state import (
+        Fail, InvalidArgument, InvalidGraph, InvalidProtobuf, NotImplemented, RuntimeException,
+    )
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     try:
-        session = ort.InferenceSession(bytes(data), options, providers=["CPUExecutionProvider"])
-        dtypes = {f"tensor({name})": name for name in ("float16", "double", "int32", "int64", "uint8", "bool")}
-        dtypes["tensor(float)"] = "float32"
-        inputs, elements = {}, 0
-        for spec in session.get_inputs():
-            require(len(spec.shape) <= 8 and spec.type in dtypes, "UNSUPPORTED_ONNX")
-            shape = [integer(dim, 1, 2**24) if type(dim) is int else 1 for dim in spec.shape]
-            elements += prod(shape)
-            require(elements <= 4 * 1024 * 1024, "BUDGET_EXCEEDED")
-            inputs[spec.name] = np.zeros(shape, dtype=dtypes[spec.type])
-        specs = session.get_outputs()
-        require(1 <= len(specs) <= 256 and all(len(spec.shape) <= 16 for spec in specs), "BUDGET_EXCEEDED")
-        outputs = session.run(None, inputs)
+        yield ort.InferenceSession(bytes(data), options, providers=["CPUExecutionProvider"]), ort.__version__
     except (TypeError, ValueError, RuntimeError, Fail, InvalidArgument,
             InvalidGraph, InvalidProtobuf, NotImplemented, RuntimeException) as error:
         if isinstance(error, Invalid):
             raise
         raise Invalid("ONNX_READBACK_FAILED") from error
+
+
+ONNX_FLOATS = {"tensor(float)": "float32", "tensor(float16)": "float16", "tensor(double)": "float64"}
+
+
+def onnx(data):
+    import numpy as np
+
+    try:
+        with cpu_onnx(data) as (session, version):
+            dtypes = {**ONNX_FLOATS, **{f"tensor({name})": name for name in ("int32", "int64", "uint8", "bool")}}
+            inputs, elements = {}, 0
+            for spec in session.get_inputs():
+                require(len(spec.shape) <= 8 and spec.type in dtypes, "UNSUPPORTED_ONNX")
+                shape = [integer(dim, 1, 2**24) if type(dim) is int else 1 for dim in spec.shape]
+                elements += prod(shape)
+                require(elements <= 4 * 1024 * 1024, "BUDGET_EXCEEDED")
+                inputs[spec.name] = np.zeros(shape, dtype=dtypes[spec.type])
+            specs = session.get_outputs()
+            require(1 <= len(specs) <= 256 and all(len(spec.shape) <= 16 for spec in specs), "BUDGET_EXCEEDED")
+            outputs = session.run(None, inputs)
+    except ModuleNotFoundError as error:
+        if error.name != "onnxruntime":
+            raise
+        return dict(check="onnx_structure", inference="UNAVAILABLE")
     require(outputs and all(isinstance(out, np.ndarray) and out.size > 0 and out.dtype.kind in "biuf"
                             for out in outputs), "ONNX_READBACK_FAILED")
     require(sum(out.size for out in outputs) <= 4 * 1024 * 1024, "BUDGET_EXCEEDED")
     require(all(np.isfinite(out).all() for out in outputs), "NONFINITE")
     return dict(check="onnx_structure", inference="CPU_ZERO_INPUT", inputCount=len(inputs),
-                outputShapes=[list(out.shape) for out in outputs], onnxruntime=ort.__version__)
+                outputShapes=[list(out.shape) for out in outputs], onnxruntime=version)
 
 
 def label(value):
@@ -314,8 +326,9 @@ def labels(values):
     return values
 
 
-def model_prediction(model):
-    if type(model) is dict and model.keys() == {"weight"}:
+def model_prediction(model, samples=None):
+    """Validate a numeric model and apply it to supplied rows or one static probe."""
+    if samples is None and type(model) is dict and model.keys() == {"weight"}:
         weights = [number(v) for v in array(model["weight"], 4, 4)]
         return "linear_binary", int(number(fsum(weights)) > 0)
 
@@ -323,6 +336,9 @@ def model_prediction(model):
     task, kind = model.get("task"), model.get("kind")
     require(task in ("classification", "regression"))
     common = "task target features trainingRows seed kind"
+    if "splitSha256" in model:
+        require(re.fullmatch(r"[a-f0-9]{64}", text(model["splitSha256"], 64)))
+        common += " splitSha256"
     if kind == "constant":
         fields(model, common + " value")
     elif task == "regression":
@@ -335,30 +351,67 @@ def model_prediction(model):
     require(len(set(features)) == len(features) and text(model["target"]) not in features)
     integer(model["trainingRows"], 1)
     integer(model["seed"], 0, 2**32-1)
-    if kind == "constant":
-        return kind, (label if task == "classification" else number)(model["value"])
     size = len(features)
+    if samples is not None:
+        require(samples.ndim == 2 and samples.shape[1] == size and len(samples) > 0)
+    if kind == "constant":
+        value = (label if task == "classification" else number)(model["value"])
+        return kind, value if samples is None else [value] * len(samples)
+
     means = [number(v) for v in array(model["mean"], size, size)]
     scales = [number(v, 0) for v in array(model["scale"], size, size)]
     require(all(scales))
-    # Independently apply the exported scaler and coefficients to an all-ones feature vector.
-    transformed = [number((1 - mean) / scale) for mean, scale in zip(means, scales)]
-
-    def score(row, intercept):
-        coefficients = [number(v) for v in array(row, size, size)]
-        terms = [number(a*b) for a, b in zip(transformed, coefficients)]
-        return number(fsum([*terms, number(intercept)]))
-
     if task == "regression":
-        return kind, score(model["coefficients"], model["intercept"])
-    classes = labels(model["classes"])
-    require(len(classes) >= 2)
-    count = 1 if len(classes) == 2 else len(classes)
-    coeffs = array(model["coefficients"], count, count)
-    intercepts = array(model["intercept"], count, count)
-    scores = [score(row, intercept) for row, intercept in zip(coeffs, intercepts)]
-    best = int(scores[0] > 0) if count == 1 else max(range(count), key=scores.__getitem__)
-    return kind, classes[best]
+        classes, count = None, 1
+        rows, offsets = [model["coefficients"]], [model["intercept"]]
+    else:
+        classes = labels(model["classes"])
+        require(len(classes) >= 2)
+        count = 1 if len(classes) == 2 else len(classes)
+        rows = array(model["coefficients"], count, count)
+        offsets = array(model["intercept"], count, count)
+    coefficients = [[number(v) for v in array(row, size, size)] for row in rows]
+    intercepts = [number(v) for v in offsets]
+
+    if samples is None:
+        transformed = [number((1 - mean) / scale) for mean, scale in zip(means, scales)]
+        scores = []
+        for row, offset in zip(coefficients, intercepts):
+            terms = [number(a*b) for a, b in zip(transformed, row)]
+            scores.append(number(fsum([*terms, offset])))
+        if classes is None:
+            return kind, scores[0]
+        best = int(scores[0] > 0) if count == 1 else max(range(count), key=scores.__getitem__)
+        return kind, classes[best]
+
+    import numpy as np
+
+    coefficients = np.asarray(coefficients, dtype=np.float64).T
+    predictions = []
+    # Bound temporary feature and class-score matrices.
+    for start in range(0, len(samples), 1024):
+        with np.errstate(over="ignore", invalid="ignore"):
+            batch = samples[start:start + 1024].astype(np.float64, copy=False)
+            transformed = (batch - means) / scales
+            scores = transformed @ coefficients + intercepts
+        require(np.isfinite(transformed).all() and np.isfinite(scores).all(), "NONFINITE")
+        if classes is None:
+            predictions.extend(scores[:, 0].tolist())
+        else:
+            best = scores[:, 0] > 0 if count == 1 else np.argmax(scores, axis=1)
+            predictions.extend(classes[int(index)] for index in best)
+    return kind, predictions
+
+
+def confusion_totals(matrix):
+    """Return support, diagonal hits and macro F1 over present classes."""
+    actual = [sum(row) for row in matrix]
+    predicted = [sum(col) for col in zip(*matrix)]
+    hits = [row[i] for i, row in enumerate(matrix)]
+    f1 = [2*hit / (support + prediction) for hit, support, prediction in zip(hits, actual, predicted)
+          if support + prediction]
+    require(f1)
+    return actual, hits, fmean(f1)
 
 
 def metric_set(value, classification):
@@ -376,20 +429,24 @@ def metric_set(value, classification):
     count = integer(value["count"], 1)
     confusion = [[integer(cell, upper=count) for cell in array(row, size, size)]
                  for row in array(value["confusion"], size, size)]
-    actual, predicted = [sum(row) for row in confusion], [sum(col) for col in zip(*confusion)]
+    actual, hits, f1 = confusion_totals(confusion)
     require(sum(actual) == count)
-    recall, f1 = array(value["recall"], size, size), []
-    for i, (support, prediction) in enumerate(zip(actual, predicted)):
-        hit = confusion[i][i]
-        require(recall[i] is None if not support else abs(number(recall[i], 0, 1) - hit/support) <= 1e-12)
-        if support + prediction:
-            f1.append(2*hit / (support + prediction))
-    require(abs(number(value["macroF1"], 0, 1) - fsum(f1)/len(f1)) <= 1e-12)
+    for recall, support, hit in zip(array(value["recall"], size, size), actual, hits):
+        require(recall is None if not support else abs(number(recall, 0, 1) - hit/support) <= 1e-12)
+    require(abs(number(value["macroF1"], 0, 1) - f1) <= 1e-12)
     return count, classes
 
 
-def spatial_metrics(metrics, model):
-    fields(metrics, "seed crossValidation validation test")
+def spatial_metrics(metrics, model, split=None):
+    """Validate development metrics and compare paired folds when supplied."""
+    require(type(metrics) is dict)
+    common = {"seed", "crossValidation", "validation"}
+    if "splitSha256" in model or "splitSha256" in metrics:
+        require(metrics.get("splitSha256") == model.get("splitSha256") and "splitSha256" in model,
+                "SPLIT_MISMATCH")
+        common.add("splitSha256")
+    paired = {"randomCrossValidation", "spatialLeakageDelta"}
+    require(metrics.keys() in (common, common | {"test"}, common | paired))
     require(model.get("task") in ("classification", "regression") and
             integer(metrics["seed"], 0, 2**32-1) == model["seed"])
     classification = model["task"] == "classification"
@@ -400,27 +457,309 @@ def spatial_metrics(metrics, model):
         require(actual == metric_set(value["baseline"], classification))
         return actual
 
-    validation, test = compare(metrics["validation"]), compare(metrics["test"])
-    require(validation[1] == test[1] and ("classes" not in model or validation[1] == model["classes"]))
+    validation = compare(metrics["validation"])
+    require("classes" not in model or validation[1] == model["classes"])
+    if split is not None:
+        require(validation[0] == len(split["val"]), "INVALID_SPLIT")
     folds = array(metrics["crossValidation"], upper=64)
     ids, blocks = set(), set()
+    paired_cv = paired <= metrics.keys()
+    train = {row["id"]: tuple(row["block"]) for row in split["train"]} if split is not None else None
     for fold in folds:
         fields(fold, "validationBlocks validationIds validation")
-        fold_ids = array(fold["validationIds"], 1)
-        for key in fold_ids:
-            require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text(key, 64)) and key not in ids)
-            ids.add(key)
-        for pair in array(fold["validationBlocks"], 1):
-            block = tuple(integer(value, -2**53+1) for value in array(pair, 2, 2))
-            require(block not in blocks)
-            blocks.add(block)
+        fold_ids = cv_ids(fold, ids)
+        fold_blocks = [tuple(integer(v, 1-2**53) for v in array(pair, 2, 2))
+                       for pair in array(fold["validationBlocks"], 1)]
+        require(len(set(fold_blocks)) == len(fold_blocks) and blocks.isdisjoint(fold_blocks))
+        blocks.update(fold_blocks)
+        if train is not None:
+            require(fold_ids <= train.keys() and {train[key] for key in fold_ids} == set(fold_blocks), "INVALID_SPLIT")
         require(len(fold_ids) == compare(fold["validation"])[0])
     require(not folds or len(folds) >= 2 and len(ids) == model["trainingRows"])
-    return dict(folds=len(folds), validationRows=validation[0], testRows=test[0])
+    result = dict(folds=len(folds), validationRows=validation[0])
+    if "test" in metrics:
+        test = compare(metrics["test"])
+        require(validation[1] == test[1])
+        result["testRows"] = test[0]
+    if paired_cv:
+        require(len(blocks) >= 4)
+        random = array(metrics["randomCrossValidation"], len(folds), len(folds))
+        random_ids = set()
+        for spatial_fold, random_fold in zip(folds, random):
+            fields(random_fold, "validationIds validation")
+            count = len(cv_ids(random_fold, random_ids))
+            require(count == len(spatial_fold["validationIds"]) == compare(random_fold["validation"])[0])
+        require(ids == random_ids)
+        metric = "macroF1" if classification else "rmse"
+        spatial_score = fmean(fold["validation"]["model"][metric] for fold in folds)
+        random_score = fmean(fold["validation"]["model"][metric] for fold in random)
+        delta = random_score - spatial_score if classification else spatial_score - random_score
+        reported = number(metrics["spatialLeakageDelta"])
+        require(abs(delta - reported) <= 1e-12 * max(1, abs(delta)))
+        result["spatialLeakageDelta"] = delta
+    return result
+
+
+def cv_ids(fold, seen):
+    fold_ids = array(fold["validationIds"], 1)
+    ids = set()
+    for key in fold_ids:
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", text(key, 64)) and key not in seen)
+        seen.add(key)
+        ids.add(key)
+    return ids
+
+
+def regression_scores(predicted, actual):
+    """Compute residual metrics and Pearson status for matching finite numeric vectors."""
+    import numpy as np
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        residuals = np.subtract(predicted, actual, dtype=np.float64)
+    scale = float(np.max(np.abs(residuals)))
+    number(scale)
+    scaled = residuals / scale if scale else residuals
+    metrics = dict(rmse=scale * sqrt(float(np.mean(scaled**2))),
+                   bias=scale * float(np.mean(scaled)), ubrmse=scale * float(np.std(scaled)))
+    if len(residuals) == 1:
+        return metrics, "insufficient_samples"
+
+    def normalized(values):
+        values = np.asarray(values, dtype=np.float64)
+        low, high = float(values.min()), float(values.max())
+        if low == high:
+            return None
+        span = high - low
+        scaled = (values - low) / span if isfinite(span) else values / max(abs(low), abs(high))
+        centered = scaled - scaled.mean()
+        return centered / np.linalg.norm(centered)
+
+    target = normalized(actual)
+    if target is None:
+        return metrics, "zero_variance_target"
+    estimate = normalized(predicted)
+    if estimate is None:
+        return metrics, "zero_variance_prediction"
+    correlation = number(float(target @ estimate))
+    metrics["pearsonR"] = min(1.0, max(-1.0, correlation))
+    return metrics, "ok"
+
+
+def classification_scores(predicted, actual):
+    """Compute accuracy and macro F1 with actual classes on the confusion rows."""
+    if type(actual) is not list:
+        numeric = actual.tolist()
+        actual = [int(value) for value in numeric]
+        require(actual == numeric)
+    actual = [label(value) for value in actual]
+    require(all(type(value) is type(predicted[0]) for value in actual))
+    classes = labels(sorted(set(actual) | set(predicted)))
+    index = {value: i for i, value in enumerate(classes)}
+    matrix = [[0] * len(classes) for _ in classes]
+    for target, estimate in zip(actual, predicted):
+        matrix[index[target]][index[estimate]] += 1
+    _, hits, f1 = confusion_totals(matrix)
+    return dict(accuracy=sum(hits) / len(actual), macroF1=f1), dict(labels=classes, matrix=matrix)
+
+
+def test_ids(plan, cv):
+    """Check sample and block isolation across the frozen split and return test IDs."""
+    require(type(plan) is dict, "INVALID_SPLIT")
+    ids, blocks = set(), set()
+    for group in ("train", "val", "test"):
+        rows = array(plan.get(group), 1)
+        current = set()
+        for row in rows:
+            require(type(row) is dict, "INVALID_SPLIT")
+            key = text(row.get("id"), 64)
+            cell = tuple(integer(v, 1-2**53) for v in array(row.get("block"), 2, 2))
+            require(key not in ids and cell not in blocks, "INVALID_SPLIT")
+            ids.add(key)
+            current.add(cell)
+        require(group != "train" or not cv or len(current) >= 4, "INVALID_SPLIT")
+        blocks.update(current)
+    require(len(blocks) >= 4, "INVALID_SPLIT")
+    return {row["id"] for row in plan["test"]}
+
+
+def numeric_array(values, kinds="iuf"):
+    import numpy as np
+
+    require(isinstance(values, np.ndarray) and values.dtype.kind in kinds, "UNSUPPORTED_DTYPE")
+    require(values.size and np.isfinite(values).all(), "NONFINITE")
+
+
+def score_table(result, request, model, assets, count):
+    """Score digest-checked rows ordered by split.test and model.features."""
+    objective = request["objective"]
+    require(type(model) is dict and model.get("task") == objective)
+    split = assets["split"]
+    require(model.get("seed") == split.get("seed") and model.get("trainingRows") == len(split["train"]),
+            "INVALID_SPLIT")
+    samples, actual = assets["features"], assets["labels"]
+    numeric_array(samples)
+    require(samples.ndim == 2 and len(samples) == count)
+    if type(actual) is list:
+        require(objective == "classification" and len(actual) == count)
+    else:
+        numeric_array(actual)
+        require(actual.shape == (count,))
+    _, predicted = model_prediction(model, samples)
+    result.update(objective=objective, sampleCount=count)
+    if "metrics" in assets:
+        summary = spatial_metrics(assets["metrics"], model, split)
+        require("spatialLeakageDelta" in summary)
+        result["spatialLeakageDelta"] = summary["spatialLeakageDelta"]
+    if objective == "classification":
+        result["metrics"], result["confusion"] = classification_scores(predicted, actual)
+    else:
+        result["metrics"], result["pearsonRStatus"] = regression_scores(predicted, actual)
+
+
+def unique_pixels(windows, labels, mask, ids):
+    """Yield first valid occurrences in scene, row, column and manifest order.
+
+    Compare overlapping valid labels to the first occurrence. Keep only selected
+    masks from windows that can still overlap the current source row.
+    """
+    height, width = labels.shape[1:]
+    positions = []
+    for index, window in enumerate(windows):
+        fields(window, "id row col")
+        positions.append((text(window["id"], 64), integer(window["row"], upper=2**53-height),
+                          integer(window["col"], upper=2**53-width), index))
+    if ids is not None:
+        require({position[0] for position in positions} == ids, "INVALID_SPLIT")
+    for _, scene in groupby(sorted(positions), key=lambda position: position[0]):
+        active = []
+        for _, row, col, index in scene:
+            selected = mask[index].astype(bool, copy=True)
+            active = [previous for previous in active if previous[0] + height > row]
+            for top, left, previous_index, previous_mask in active:
+                start, end = max(col, left), min(col + width, left + width)
+                if start >= end:
+                    continue
+                current = (slice(0, top + height - row), slice(start - col, end - col))
+                previous = (slice(row - top, height), slice(start - left, end - left))
+                shared = selected[current] & previous_mask[previous]
+                require((labels[index][current][shared] == labels[previous_index][previous][shared]).all())
+                selected[current] &= ~shared
+            if selected.any():
+                active.append((row, col, index, selected))
+            yield index, selected
+
+
+def score_vision(result, model, assets, ids):
+    """Score aligned NCHW pixels from one embedded floating-point ONNX graph."""
+    import numpy as np
+
+    rasters, labels, mask = (assets[key] for key in ("rasters", "labels", "mask"))
+    numeric_array(rasters)
+    numeric_array(labels)
+    numeric_array(mask, "biuf")
+    windows = array(assets["windows"], 1)
+    require(rasters.ndim == 4 and rasters.shape[0] == len(windows))
+    tiles, channels, height, width = rasters.shape
+    require(labels.shape == mask.shape == (tiles, height, width))
+    require(((mask == 0) | (mask == 1)).all())
+    continuous = result["task"] == "continuous_regression"
+    expected_input = (1, channels, height, width)
+    count = 0
+    class_count, counts = None, None
+    targets, estimates = [], []
+    try:
+        with cpu_onnx(memoryview(model)) as (session, _):
+            inputs, outputs = session.get_inputs(), session.get_outputs()
+            require(len(inputs) == len(outputs) == 1, "UNSUPPORTED_ONNX")
+            spec = inputs[0]
+            require(spec.type in ONNX_FLOATS and outputs[0].type in ONNX_FLOATS, "UNSUPPORTED_ONNX")
+            require(len(spec.shape) == 4 and all(type(dim) is not int or dim == size
+                    for dim, size in zip(spec.shape, expected_input)), "ONNX_READBACK_FAILED")
+            for index, selected in unique_pixels(windows, labels, mask, ids):
+                with np.errstate(over="ignore", invalid="ignore"):
+                    tile = np.ascontiguousarray(rasters[index:index+1], dtype=ONNX_FLOATS[spec.type])
+                require(np.isfinite(tile).all(), "NONFINITE")
+                output, = session.run([outputs[0].name], {spec.name: tile})
+                require(isinstance(output, np.ndarray) and output.dtype.kind == "f" and output.ndim == 4 and
+                        output.shape[0] == 1 and output.shape[2:] == (height, width), "ONNX_READBACK_FAILED")
+                classes = output.shape[1]
+                require(classes == 1 if continuous else classes >= 2, "ONNX_READBACK_FAILED")
+                require(class_count is None or classes == class_count, "ONNX_READBACK_FAILED")
+                class_count = classes
+                require(np.isfinite(output).all(), "NONFINITE")
+                target = labels[index][selected]
+                count += target.size
+                if not target.size:
+                    continue
+                if continuous:
+                    targets.append(target)
+                    estimates.append(output[0, 0][selected])
+                else:
+                    require(((target >= 0) & (target < classes)).all())
+                    actual = target.astype(np.int64)
+                    require((actual == target).all())
+                    predicted = np.argmax(output[0][:, selected], axis=0)
+                    totals = np.stack([np.bincount(values, minlength=classes) for values in
+                                       (actual, predicted, actual[actual == predicted])])
+                    counts = totals if counts is None else counts + totals
+    except ModuleNotFoundError as error:
+        if error.name != "onnxruntime":
+            raise
+        raise Invalid("HOLDOUT_UNAVAILABLE") from error
+
+    require(count > 0, "NO_VALID_SAMPLES")
+    result["uniqueValidPixels"] = count
+    if continuous:
+        result["metrics"], result["pearsonRStatus"] = regression_scores(np.concatenate(estimates), np.concatenate(targets))
+    else:
+        actual, predicted, hits = counts
+        support = actual + predicted
+        present = support > 0
+        result["metrics"] = dict(miou=float(np.mean(hits[present] / (support - hits)[present])),
+                                 f1=float(np.mean(2 * hits[present] / support[present])))
+
+
+def training_split(request, model, assets):
+    """Read the training identity from the pinned model or the receipt-bound ONNX publication."""
+    table = request["format"] == "json"
+    source = model if table else assets.get("manifest")
+    digest = request["holdoutSha256"].get("split")
+    require(type(digest) is str and re.fullmatch(r"[a-f0-9]{64}", digest) and
+            type(source) is dict and source.get("splitSha256") == digest, "SPLIT_MISMATCH")
+    if not table:
+        driver = source.get("driver")
+        require(type(driver) is dict and driver.get("splitSha256") == digest, "SPLIT_MISMATCH")
+        require(driver.get("task") == request["task"] and driver.get("exportFormat") == "onnx")
+        files = array(source.get("files"), 1, 3)
+        require(all(type(item) is dict for item in files))
+        require([item.get("sha256") for item in files if item.get("path") == "model.onnx"] ==
+                [request["modelSha256"]], "INPUT_CHANGED")
+    return digest
+
+
+def score_holdout(request, model, assets):
+    """Score verified numeric assets without returning partial scores or sample predictions."""
+    fmt = request["format"]
+    require(fmt != "safetensors", "VISION_GRAPH_REQUIRED")
+    require(fmt in ("json", "onnx"), "HOLDOUT_UNAVAILABLE")
+    ids = test_ids(assets["split"], "metrics" in assets)
+    result = {key: request[key] for key in ("format", "task", "unit", "modelSha256", "holdoutSha256")}
+    result.update(status="PASS", evaluationMode="holdout_scored",
+                  splitSha256=training_split(request, model, assets))
+    if fmt == "json":
+        score_table(result, request, model, assets, len(ids))
+    else:
+        result["manifestSha256"] = request["manifestSha256"]
+        score_vision(result, model, assets, ids)
+    return result
 
 
 def vision_metrics(report):
-    fields(report, "driver uuid steps runtime testVisible sha256 validation averagePrecision peakReservedBytes")
+    keys = "driver uuid steps runtime testVisible sha256 validation averagePrecision peakReservedBytes"
+    if "splitSha256" in report:
+        require(re.fullmatch(r"[a-f0-9]{64}", text(report["splitSha256"], 64)))
+        keys += " splitSha256"
+    fields(report, keys)
     tasks = {"yolo11": "object_detection", "pytorch_segmentation": "semantic_segmentation",
              "pytorch_change_detection": "change_detection"}
     task = tasks.get(text(report["driver"]))
@@ -464,7 +803,9 @@ def structured(data, metrics):
     kind, prediction = model_prediction(model)
     result = dict(check="tabular_readback", modelKind=kind, prediction=prediction)
     if metrics is not None:
-        result["spatialMetrics"] = spatial_metrics(load_json(metrics), model)
+        summary = spatial_metrics(load_json(metrics), model)
+        summary.pop("spatialLeakageDelta", None)
+        result["spatialMetrics"] = summary
     return result
 
 

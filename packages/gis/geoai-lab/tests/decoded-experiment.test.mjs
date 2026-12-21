@@ -45,5 +45,5 @@ gdal.GetDriverByName("GTiff").Create(sys.argv[1], 1, 1, 1).Close()
   assert.equal(persisted.memoryTierGiB, 1)
   assert.equal(persisted.stagingBytes, 64 * 2 ** 20)
   const other = { ...request, expId: 'changed', inputs: [{ ...source, sha256: 'a'.repeat(64) }] }
-  await assert.rejects(tool.execute(issue(other), exec), { code: 'INPUT_CHANGED' })
+  await assert.rejects(tool.execute(issue(other), exec), { code: 'APPROVAL_DIGEST_MISMATCH' })
 })

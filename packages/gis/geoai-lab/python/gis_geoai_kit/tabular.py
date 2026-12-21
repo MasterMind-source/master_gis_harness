@@ -1,33 +1,51 @@
 """Fit and score CPU baselines or linear estimators on disjoint spatial blocks."""
 from collections import Counter
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 from math import fsum, isfinite, sqrt
+from random import Random
 from statistics import fmean
 
 from pyproj import CRS
 from shapely import get_coordinates
 from shapely.geometry import Point, mapping, shape
 
-from .scaffold import asset, read_json, roots, sample_id, write_results
-from .split import assert_isolated, spatial_block_split
+from .scaffold import asset, encode_document, read_json, roots, sample_id, write_results
+from .split import assert_isolated, require_spatial_blocks, spatial_block_split
 
 
 def _numeric(value):
     return type(value) in (int, float) and isfinite(value)
 
 
-def _samples(data, config, grid):
-    samples, values, target_type = [], {}, None
+def _footprints(data, grid):
+    samples, seen = [], set()
     for row in data["samples"]:
         key = sample_id(row["id"])
         geom = shape(row["geometry"])
-        if (key in values or geom.is_empty or not geom.is_valid or geom.has_z or geom.has_m or
+        if (key in seen or geom.is_empty or not geom.is_valid or geom.has_z or geom.has_m or
                 geom.geom_type == "GeometryCollection" or
                 not all(isfinite(value) for point in get_coordinates(geom) for value in point) or
                 CRS.from_user_input(row.get("crs", grid)) != grid):
             raise ValueError("Use unique IDs and valid finite 2D geometries in the common projected metre CRS")
-        props = row["properties"]
+        seen.add(key)
+        samples.append(dict(id=key, image_id="table", geometry=mapping(geom)))
+    return sorted(samples, key=lambda row: row["id"])
+
+
+def _development_values(data, config, plan):
+    ids = {row["id"] for group in ("train", "val") for row in plan[group]}
+    values, target_type = {}, None
+    if config.get("artifactKind"):
+        from pyarrow.parquet import read_table
+
+        columns = list(dict.fromkeys(["id", *config["features"], config["target"]]))
+        keys = [row["sourceId"] for row in data["samples"] if row["id"] in ids]
+        table = read_table(data["path"], columns=columns, filters=[("id", "in", keys)])
+        records = ((str(row["id"]), row) for row in table.to_pylist())
+    else:
+        records = ((row["id"], row["properties"]) for row in data["samples"] if row["id"] in ids)
+    for key, props in records:
         features = [props.get(name) for name in config["features"]]
         target = props.get(config["target"])
         if not features or not all(map(_numeric, features)):
@@ -39,9 +57,10 @@ def _samples(data, config, grid):
                 target_type is not None and type(target) is not target_type):
             raise ValueError(f"Sample {key} needs a nonempty string or integer target of a consistent type")
         target_type = type(target)
-        samples.append(dict(id=key, image_id="table", geometry=mapping(geom)))
         values[key] = features, target
-    return sorted(samples, key=lambda row: row["id"]), values
+    if values.keys() != ids:
+        raise ValueError("Development rows differ from the spatial split")
+    return values
 
 
 def _fit(config, rows, values):
@@ -95,13 +114,11 @@ def _score(config, rows, values, predict, labels):
                 recall=[hit / total if total else None for hit, total in zip(hits, support)])
 
 
-def _evaluate(config, train, partitions, values):
+def _evaluate(config, train, val, values):
     model, predict, baseline = _fit(config, train, values)
     labels = sorted({values[row["id"]][1] for row in train}) if config["task"] == "classification" else []
-    scores = {name: dict(model=_score(config, rows, values, predict, labels),
-                         baseline=_score(config, rows, values, baseline, labels))
-              for name, rows in partitions.items()}
-    return model, scores
+    return model, dict(model=_score(config, val, values, predict, labels),
+                       baseline=_score(config, val, values, baseline, labels))
 
 
 def _cross_validate(config, plan, values):
@@ -109,17 +126,36 @@ def _cross_validate(config, plan, values):
     for row in plan["train"]:
         groups.setdefault(tuple(row["block"]), []).append(row)
     count = config["folds"]
-    if count > len(groups):
-        raise ValueError("Cross-validation needs at least one occupied training block per fold")
-    block_folds = [list(groups)[i::count] for i in range(count)]
-    results = []
-    for held_out in block_folds:
+    require_spatial_blocks(groups)
+    if not 2 <= count <= min(10, len(groups)):
+        raise ValueError("Cross-validation needs 2 to 10 folds and at least one occupied training block per fold")
+    shuffled = list(plan["train"])
+    Random(config["seed"]).shuffle(shuffled)
+    spatial, random = [], []
+    offset = 0
+    for i in range(count):
+        held_out = list(groups)[i::count]
         val = [row for key in held_out for row in groups[key]]
         train = [row for key in groups if key not in held_out for row in groups[key]]
         assert_isolated(dict(train=train, val=val, test=[], buffer=plan["buffer"]))
-        _, metrics = _evaluate(config, train, {"validation": val}, values)
-        results.append(dict(validationBlocks=held_out, validationIds=[row["id"] for row in val], **metrics))
-    return results
+        _, metrics = _evaluate(config, train, val, values)
+        spatial.append(dict(validationBlocks=held_out, validationIds=[row["id"] for row in val], validation=metrics))
+
+        end = offset + len(val)
+        val = shuffled[offset:end]
+        _, metrics = _evaluate(config, shuffled[:offset] + shuffled[end:], val, values)
+        random.append(dict(validationIds=[row["id"] for row in val], validation=metrics))
+        offset = end
+
+    # Positive deltas measure optimism in random CV for both loss and score.
+    metric = "rmse" if config["task"] == "regression" else "macroF1"
+
+    def average(folds):
+        return fmean(fold["validation"]["model"][metric] for fold in folds)
+
+    delta = average(random) - average(spatial)
+    return dict(crossValidation=spatial, randomCrossValidation=random,
+                spatialLeakageDelta=-delta if metric == "rmse" else delta)
 
 
 def _load_table(root, config):
@@ -134,8 +170,10 @@ def _load_table(root, config):
                 raise ValueError("Decoded input SHA-256 differs")
     from pyarrow.parquet import ParquetFile
 
-    columns = list(dict.fromkeys(["id", *config["features"], config["target"]]))
     geo = kind == "geoparquet"
+    coords = config.get("coordinates", {})
+    if config["target"] in ("id", coords.get("x"), coords.get("y")):
+        raise ValueError("The target must be independent of split identifiers and coordinates")
     with ParquetFile(path) as table:
         if (b"geo" in (table.schema_arrow.metadata or {})) != geo:
             raise ValueError("Parquet kind differs from its geometry metadata")
@@ -143,22 +181,22 @@ def _load_table(root, config):
             import geopandas as gpd
 
             geometry = json.loads(table.schema_arrow.metadata[b"geo"])["primary_column"]
-            frame = gpd.read_parquet(path, columns=[*columns, geometry])
+            frame = gpd.read_parquet(path, columns=["id", geometry])
             if frame.crs is None:
                 raise ValueError("Declare the GeoParquet CRS in geometry metadata")
             crs = frame.crs
-            records = frame[columns].to_dict("records")
+            records = frame[["id"]].to_dict("records")
             geometries = frame.geometry
         else:
-            coords = config["coordinates"]
             crs = coords["crs"]
-            records = table.read(columns=list(dict.fromkeys([*columns, coords["x"], coords["y"]]))).to_pylist()
+            records = table.read(columns=["id", coords["x"], coords["y"]]).to_pylist()
             if not all(_numeric(row[coords["x"]]) and _numeric(row[coords["y"]]) for row in records):
                 raise ValueError("Provide finite numeric X/Y values")
             geometries = [Point(row[coords["x"]], row[coords["y"]]) for row in records]
-    return dict(crs=crs, samples=[dict(id=str(row["id"]) if type(row["id"]) is int else row["id"],
-                                       geometry=mapping(geometry), properties=row)
-                                  for row, geometry in zip(records, geometries, strict=True)])
+    samples = [dict(id=str(row["id"]) if type(row["id"]) is int else row["id"],
+                    geometry=mapping(geometry), sourceId=row["id"])
+               for row, geometry in zip(records, geometries, strict=True)]
+    return dict(crs=crs, path=path, samples=samples)
 
 
 def run(config):
@@ -170,17 +208,22 @@ def run(config):
         raise ValueError("Use a supported task and estimator with unique features excluding the target")
     data = _load_table(root, config)
     grid = CRS.from_user_input(data["crs"])
-    samples, values = _samples(data, config, grid)
+    samples = _footprints(data, grid)
     plan = spatial_block_split(samples, crs=grid, block_size=config["blockSize"],
                                buffer=config["buffer"], seed=config["seed"])
-    cv = _cross_validate(config, plan, values) if config["folds"] else []
-    model, holdout = _evaluate(config, plan["train"], {"validation": plan["val"], "test": plan["test"]}, values)
+    split_digest = sha256(encode_document(plan)).hexdigest()
+    values = _development_values(data, config, plan)
+    del data
+    cv = _cross_validate(config, plan, values) if config["folds"] else dict(crossValidation=[])
+    model, validation = _evaluate(config, plan["train"], plan["val"], values)
     write_results(output, documents={
         "eval-tabular-splits.json": plan,
-        "eval-tabular-metrics.json": dict(seed=config["seed"], crossValidation=cv, **holdout),
+        "eval-tabular-metrics.json": dict(seed=config["seed"], splitSha256=split_digest, validation=validation, **cv),
         "checkpoints-tabular-model.json": dict(task=config["task"], target=config["target"], features=features,
-                                             trainingRows=len(plan["train"]), seed=config["seed"], **model),
+                                             trainingRows=len(plan["train"]), seed=config["seed"],
+                                             splitSha256=split_digest, **model),
     }, metrics={
         "training_rows": len(plan["train"]), "validation_rows": len(plan["val"]),
-        "test_rows": len(plan["test"]), "quarantined_rows": len(plan["quarantine"]), "cv_folds": len(cv),
+        "test_rows": len(plan["test"]), "quarantined_rows": len(plan["quarantine"]),
+        "cv_folds": len(cv["crossValidation"]),
     })

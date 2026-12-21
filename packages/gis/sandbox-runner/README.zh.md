@@ -24,9 +24,9 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 
 Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。可用 `gpuDeviceUuid` 指定物理 GPU。省略时，资源管理器按驱动枚举顺序尝试各 UUID。NVML 解析设备节点，无网只读容器通过 `CUDA_VISIBLE_DEVICES` 接收同一 UUID，内存与内存加交换上限相等，进程上限为 64。
 
-静态评估器启动本地固定镜像 `gis-oci-eval:v7`，禁用网络和 GPU。评估程序与经摘要核验的私有输入副本均以只读方式挂载。运行器在启动容器前拒绝不安全的扩展名、符号链接和路径越界。产物格式及读回结果见 [GeoAI 包](../geoai-lab/README.zh.md#dev-note)。
+静态检查和地理留出评分均使用本地固定镜像 `gis-oci-eval:v7`，禁用网络和 GPU。`verify.py --eval-only` 核对镜像标签与固定 ID，并在评估入口的 Python 运行环境（`/opt/python/bin/python3.12`）中检查禁用包。评估程序与经摘要核验的私有输入副本均以只读方式挂载。CPU 评估器拒绝 pickle 和对象数组。运行器在启动容器前拒绝不安全的扩展名、符号链接和路径越界。产物格式及读回结果见 [GeoAI 包](../geoai-lab/README.zh.md#dev-note)。
 
-普通 CPU 工作进程的 `CUDA_VISIBLE_DEVICES` 为空，且不挂载 GPU 设备。视觉训练监护器核验已安装的[工作进程](host/vision_driver.py)摘要、请求的 UUID 和训练验证清单后才挂载私有副本。最后一次心跳将相对 NVML 基线的显存峰值增量记录为 `peakVramBytes`。发生隔离时，`SandboxError.quarantine` 给出设备和待检查原因。
+普通 CPU 工作进程的 `CUDA_VISIBLE_DEVICES` 为空，且不挂载 GPU 设备。视觉训练监护器核验已安装的[工作进程](host/vision_driver.py)摘要、请求的 UUID 和训练验证清单后才挂载私有副本。`pytorch_pixel_regression` 的输入数据仅含训练清单、六个训练和验证数组及验证窗口坐标。监护器核验这些文件的摘要，并将冻结划分与 ONNX 模型的摘要一同写入回执绑定的发布清单。最后一次心跳将相对 NVML 基线的显存峰值增量记录为 `peakVramBytes`。发生隔离时，`SandboxError.quarantine` 给出设备和待检查原因。
 
 `withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
 

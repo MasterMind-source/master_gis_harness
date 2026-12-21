@@ -2391,7 +2391,7 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-geoai-lab`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/geoai-lab/src/index.ts:22`](../packages/gis/geoai-lab/src/index.ts)
+- `source`: [`packages/gis/geoai-lab/src/index.ts:23`](../packages/gis/geoai-lab/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment settings. No configuration grants execution. */

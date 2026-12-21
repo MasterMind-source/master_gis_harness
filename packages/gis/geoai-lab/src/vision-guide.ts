@@ -5,9 +5,9 @@ import schema from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { plannedSandbox, scienceFields, scienceParameters } from './science.ts'
-import { driverRegistry } from './driver-registry.ts'
+import { driverRegistry, pixelRegression, pixelRegressionUnit } from './driver-registry.ts'
 import { cpuScript, hardwareProfile, parsePlanRequest, planHardware, planOutput,
-  scaffoldFields, scaffoldParameters, spatialSettings } from './planning.ts'
+  regressionTiling, scaffoldFields, scaffoldParameters, spatialSettings } from './planning.ts'
 
 /** Canonical Vision Guide plugin. */
 export const name = 'gis-geoai-vision-guide'
@@ -41,10 +41,16 @@ const hardwareRequest = z.strictObject({
   request => request.minVramMiB === undefined || request.workload === 'reviewed-gpu',
   { path: ['minVramMiB'], message: 'Set a GPU memory requirement only for reviewed GPU work.' },
 )
-const visionTask = z.enum(['object_detection', 'semantic_segmentation', 'change_detection',
+const legacyTask = z.enum(['object_detection', 'semantic_segmentation', 'change_detection',
   'object-detection', 'semantic-segmentation', 'change-detection'])
+const regressionTask = z.literal('continuous_regression')
 const exports = z.enum(['onnx', 'safetensors', 'json'])
-const visionRequest = z.strictObject({ ...scaffoldFields, task: visionTask, exportFormat: exports.optional() })
+const regressionLoss = z.enum(pixelRegression.losses)
+const visionRequest = z.discriminatedUnion('task', [
+  z.strictObject({ ...scaffoldFields, task: legacyTask, exportFormat: exports.optional() }),
+  z.strictObject({ ...scaffoldFields, ...scienceFields, task: regressionTask, unit: pixelRegressionUnit,
+    loss: regressionLoss.default(pixelRegression.defaults.loss), exportFormat: z.literal(pixelRegression.exportFormat).optional() }),
+])
 const canonicalTask = {
   object_detection: 'object_detection', 'object-detection': 'object_detection',
   semantic_segmentation: 'semantic_segmentation', 'semantic-segmentation': 'semantic_segmentation',
@@ -100,21 +106,50 @@ export function apply(ctx: Context): void {
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'geoai.scaffold_vision',
-    description: 'Generate a CPU preparation script for per-call review and suggest driver settings for detection, segmentation or change detection.',
+    description: 'Generate a CPU preparation script for per-call review and suggest reviewed driver settings for detection, segmentation, change detection or continuous pixel regression.',
     parameters: {
       ...scaffoldParameters,
-      task: { type: 'string', enum: visionTask.options, required: true },
-      exportFormat: { type: 'string', enum: exports.options, description: 'Driver export format. JSON requests metrics only.' },
+      ...scienceParameters,
+      task: { type: 'string', enum: [...legacyTask.options, regressionTask.value], required: true },
+      exportFormat: { type: 'string', enum: exports.options, description: 'Driver export format. Continuous pixel regression requires ONNX.' },
+      unit: { type: 'string', description: 'Required physical unit of continuous pixel targets, such as m or K.' },
+      loss: { type: 'string', enum: regressionLoss.options, description: 'Continuous pixel regression loss. Defaults to huber.' },
     },
     output: planOutput,
     async execute(args, { signal }) {
       const request = parsePlanRequest(visionRequest, args)
-      const { task, profile, exportFormat = 'onnx' } = request
+      const { profile, exportFormat = 'onnx' } = request
       const spatial = spatialSettings(request, 'assets/vision.json')
-      const operation = canonicalTask[task]
-      const { id, skill, labels, metrics } = vision[operation]
       const hardware = planHardware(profile ?? await ctx.gisHardwareAdvisor.probe(signal), 'reviewed-gpu')
       const { cpu, gpu, policy } = hardware
+      if (request.task === 'continuous_regression') {
+        const { task, unit, loss } = request
+        const config = { task, unit, ...spatial, ...regressionTiling }
+        const id = 'pytorch_pixel_regression'
+        return { plan: {
+          task, unit, metrics: ['RMSE', 'Bias', 'ubRMSE', 'Pearson R'],
+          split: 'spatial-block', holdout: 'independent-test', profileSource: profile ? 'offline' : 'live',
+          policy: { ...policy, arbitraryGpuScripts: policy.arbitraryGpuScripts.map(({ backend }) =>
+            ({ backend, status: 'DISALLOWED' })), selectedArbitraryGpuScript: 'DISALLOWED' },
+          executionAuthorized: false,
+          gpuDriver: gpu?.backend === 'cuda' && gpu.uuid.startsWith('GPU-') ? {
+            execution: 'AUDITED_PARAMETERIZED_DRIVER_REQUIRED', id, ...driverRegistry[id], backend: gpu.backend,
+            uuid: gpu.uuid, vramBudgetMiB: gpu.vramBudgetMiB, seed: spatial.seed,
+            ...pixelRegression.defaults, loss, unit, exportFormat, tileManifest: pixelRegression.fitManifest,
+          } : null,
+          cpuPrep: {
+            ...cpu, ...config, sandbox: plannedSandbox(request, 'sci'),
+            input: 'Use a common projected metre CRS. Each scene declares a north-up source grid (affine, height, width), rasters and labels with their own NPY path and affine, and an optional binary mask aligned to labels.',
+            script: cpuScript('vision', config, cpu.threadBudgets),
+            outputs: ['eval-vision-fit.json', 'eval-vision-holdout.json', 'metrics.jsonl',
+              ...pixelRegression.fitPaths.map(path => path.replace('/', '-')),
+              ...pixelRegression.holdoutFiles.map(file => 'eval-holdout-' + file)],
+          },
+        } }
+      }
+      const { task } = request
+      const operation = canonicalTask[task]
+      const { id, skill, labels, metrics } = vision[operation]
       const tiling = { tileSize: gpu?.tileSize ?? cpu.tileSize, tileOverlap: gpu?.tileOverlap ?? cpu.tileOverlap }
       const config = { task: operation, ...spatial, ...tiling }
       return { plan: {
@@ -126,7 +161,7 @@ export function apply(ctx: Context): void {
         },
         cpuPrep: {
           ...cpu, ...config, exportFormat: 'json', script: cpuScript('vision', config, cpu.threadBudgets),
-          outputs: ['eval-vision-tiles.json', 'eval-vision-fit.json', 'eval-vision-qc.json', 'metrics.jsonl'],
+          outputs: ['eval-holdout-split.json', 'eval-vision-tiles.json', 'eval-vision-fit.json', 'eval-vision-qc.json', 'metrics.jsonl'],
         },
         cpuFallback: { ...cpu, ...spatial, task: operation, execution: 'prep-and-qc', exportFormat: 'json' },
       } }

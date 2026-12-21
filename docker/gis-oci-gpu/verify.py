@@ -1,5 +1,6 @@
-"""Check the locked GPU ABI and initialize YOLO offline under an exclusive device lease."""
+"""Verify the local eval runtime with --eval-only or verify both images from build receipts."""
 from hashlib import sha256
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -7,10 +8,7 @@ import subprocess
 import sys
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here))
-sys.path.insert(0, str(here.parents[1] / "packages/gis/sandbox-runner/host"))
-import gpu
-from wheel_lock import read_lock
+EVAL_PYTHON = "/opt/python/bin/python3.12"
 
 probe = """
 import sys, json, torch, torchvision, safetensors, onnxruntime, numpy, pyproj, shapely
@@ -32,18 +30,55 @@ print(json.dumps(dict(python=sys.version, gpuUuid=str(props.uuid), gpuVramBytes=
     yolo=dict(config="yolo11n.yaml", task=model.task, parameters=sum(p.numel() for p in model.model.parameters())),
     numpy=numpy.__version__, pyproj=pyproj.__version__, shapely=shapely.__version__)))
 """
-eval_probe = """
-from hashlib import sha256
-from importlib.util import find_spec
-import json
-from pathlib import Path
-import gis_geoai_kit.evaluate, onnxruntime
-from PIL import Image
-print(json.dumps(dict(onnxruntime=onnxruntime.__version__,
-    evaluatorSha256=sha256(Path("/opt/evaluate_yolo.py").read_bytes()).hexdigest(),
-    trainers=[p for p in ("approved.py", "yolo_detect.py") if (Path("/opt") / p).exists()],
-    trainingModules=[p for p in ("torch", "ultralytics") if find_spec(p)])))
-"""
+
+
+def eval_runtime():
+    """Return the Python 3.12 evaluator's offline inventory and staged files."""
+    from importlib.metadata import distributions
+    import platform
+
+    import gis_geoai_kit.evaluate
+    import numpy
+    import onnxruntime
+    import pyproj
+    import shapely
+    from PIL import Image
+
+    opt = Path("/opt")
+    return dict(
+        python=platform.python_version(),
+        packages=dict(sorted((dist.metadata["Name"], dist.version) for dist in distributions())),
+        onnxruntime=onnxruntime.__version__,
+        providers=onnxruntime.get_available_providers(),
+        evaluatorSha256=sha256((opt / "evaluate_yolo.py").read_bytes()).hexdigest(),
+        trainers=[p for p in ("approved.py", "yolo_detect.py") if (opt / p).exists()],
+    )
+
+
+def print_eval_runtime():
+    """Print the evaluator inventory and fail if isolation or CPU inference support is missing."""
+    abi = eval_runtime()
+    abi["forbiddenPackageAuditScope"] = f"eval entrypoint Python 3.12 ({EVAL_PYTHON})"
+    abi["trainingModules"] = [name for name in ("torch", "ultralytics", "sklearn", "scipy") if find_spec(name)]
+    print(json.dumps(abi, sort_keys=True))
+    if abi["trainers"] or abi["trainingModules"]:
+        sys.exit("Unexpected training files or modules in the evaluator")
+    if "CPUExecutionProvider" not in abi["providers"]:
+        sys.exit("ONNX Runtime lacks CPUExecutionProvider")
+
+
+def run_eval(image, limits):
+    """Run this verifier with the local evaluator's interpreter and verify the worker digest."""
+    cmd = ["docker", "run", "--rm", *limits, "-i", f"--entrypoint={EVAL_PYTHON}",
+           image, "-IB", "-", "--eval-runtime"]
+    output = subprocess.run(cmd, input=Path(__file__).read_text(), text=True,
+                            stdout=subprocess.PIPE, timeout=60)
+    if output.returncode:
+        sys.exit(output.stdout.strip() or f"Evaluator verification exited with status {output.returncode}")
+    abi = json.loads(output.stdout)
+    if abi["evaluatorSha256"] != sha256((here / "evaluate_yolo.py").read_bytes()).hexdigest():
+        sys.exit("Evaluator image worker differs from evaluate_yolo.py")
+    return abi
 
 
 def matches_device(abi, baseline):
@@ -53,6 +88,25 @@ def matches_device(abi, baseline):
 
 
 def main():
+    if sys.argv[1:] == ["--eval-runtime"]:
+        print_eval_runtime()
+        return
+
+    sys.path.insert(0, str(here))
+    sys.path.insert(0, str(here.parents[1] / "packages/gis/sandbox-runner/host"))
+    import gpu
+    from wheel_lock import read_lock
+
+    if sys.argv[1:] == ["--eval-only"]:
+        image = gpu.docker("image", "inspect", "gis-oci-eval:v7", "--format", "{{.Id}}")
+        if image != gpu.EVAL_IMAGE:
+            sys.exit("Evaluation image ID mismatch between gis-oci-eval:v7 and pinned EVAL_IMAGE")
+        abi = run_eval(gpu.EVAL_IMAGE, gpu.limits(2 * 1024**3))
+        print(json.dumps(dict(abi, imageId=gpu.EVAL_IMAGE), sort_keys=True))
+        return
+
+    if len(sys.argv) != 2:
+        sys.exit("Usage: verify.py --eval-only | BUILD_RECEIPT_DIRECTORY")
     path = Path(sys.argv[1]) / "gpu_image_build.json"
     result = json.loads(path.read_text())
     records, extras = read_lock()
@@ -63,9 +117,7 @@ def main():
     evaluation = json.loads(path.with_name("gis-oci-eval.json").read_text())
     if evaluation["id"] != gpu.docker("image", "inspect", "gis-oci-eval:v7", "--format", "{{.Id}}"):
         sys.exit("Evaluation image ID mismatch")
-    eval_cmd = ["run", "--rm", *gpu.limits(2 * 1024**3), "--entrypoint=/opt/python/bin/python3.12",
-                evaluation["id"], "-IBc", eval_probe]
-    eval_abi = json.loads(subprocess.check_output(["docker", *eval_cmd], text=True, timeout=60))
+    eval_abi = run_eval(evaluation["id"], gpu.limits(2 * 1024**3))
     result["evaluation"] = dict(id=evaluation["id"], abi=eval_abi)
     identity = gpu.device_uuid()
     fd = gpu.reserve(identity)
@@ -95,8 +147,8 @@ def main():
                 valid = abi[key] == staging[key] == digest
             if not valid:
                 mismatches.append(file)
-        if not abi["offline"] or eval_abi["trainers"] or eval_abi["trainingModules"]:
-            mismatches.append("offline trainer or isolated evaluator")
+        if not abi["offline"]:
+            mismatches.append("offline trainer")
         if eval_abi["onnxruntime"] != abi["onnxruntime"]:
             mismatches.append("ONNX Runtime")
         if not abi["cudaAvailable"] or abi["cuda"] != "12.8" or not matches_device(abi, baseline):

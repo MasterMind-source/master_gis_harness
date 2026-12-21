@@ -9,7 +9,7 @@ import pyarrow as pa
 from pyarrow.parquet import write_table
 from shapely.geometry import Point
 
-from gis_geoai_kit.tabular import _load_table
+from gis_geoai_kit.tabular import _development_values, _load_table
 
 
 class DecodedSourceTests(unittest.TestCase):
@@ -34,4 +34,7 @@ class DecodedSourceTests(unittest.TestCase):
             plain = _load_table(root, dict(config, inputSha256=pin, artifactKind='parquet',
                                 coordinates=dict(x='x', y='y', crs='EPSG:32610')))
             self.assertEqual(plain['samples'][1]['geometry']['coordinates'], geo['samples'][1]['geometry']['coordinates'])
-            self.assertEqual(plain['samples'][1]['properties']['label'], 1)
+            self.assertNotIn("properties", plain["samples"][1])
+            plan = dict(train=[dict(id="b")], val=[], test=[dict(id="a")])
+            self.assertEqual(_development_values(plain, dict(config, task="classification"), plan),
+                             {"b": ([1.0], 1)})

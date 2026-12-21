@@ -275,6 +275,30 @@ it('rejects extra prompt fields at the proxy even if a caller bypasses file pars
 })
 
 it.each([
+  ['plateau', [1, .995, .99], {}],
+  ['loss_divergence', [1, 1, 1], { val_loss: 3 }],
+  ['loss_divergence', [1, 1, 1], { val_rmse: 5 }],
+  ['loss_divergence', [1, 1, 1], { val_ubrmse: .02 }],
+  [undefined, [1, .8, .7], {}],
+  [undefined, [1, 1, 1], { val_ubrmse: .009 }],
+  [undefined, [1, 1, 1], { val_rmse: 3 }],
+  [undefined, [1, 1], { val_loss: 3 }],
+] as const)('interprets falling validation errors as gains for pixel regression %#', (trigger, factors, last) => {
+  const f = fixture()
+  const rows = factors.map((scale, i) => ({
+    epoch: i + 1, loss: 1, batch_size: 1, tile_size: 256,
+    val_loss: 2 * scale, val_rmse: 4 * scale, val_ubrmse: .01 * scale,
+    ...(i === factors.length - 1 ? last : {}),
+  }))
+  writeFileSync(f.file, rows.map(row => JSON.stringify(row)).join('\n'))
+  const task = 'continuous_regression'
+  open(f.advisor).watch({ ...f.options, task }, f.source)
+  expect(f.stop).not.toHaveBeenCalled()
+  if (trigger) expect(f.advisor.mock.calls[0]?.[0]).toEqual({ task, trigger, first: rows[0], last: rows.at(-1) })
+  else expect(f.advisor).not.toHaveBeenCalled()
+})
+
+it.each([
   ['object_detection', 'loss_divergence', [{ mAP: .3, box_loss: .2 }, { mAP: .4, box_loss: .25 }, { mAP: .5, box_loss: .4 }]],
   ['object_detection', 'plateau', [{ mAP: .3, recall: .2 }, { mAP: .4, recall: .2 }, { mAP: .5, recall: .2 }]],
   ['object_detection', 'vram_pressure', [{ mAP: .4, vram_mib: 5900, batch_size: 2 }]],
@@ -303,6 +327,7 @@ it.each([
 })
 
 it.each([
+  ['continuous_regression', '{"epoch":1,"loss":0,"val_loss":1,"val_rmse":1e999,"val_ubrmse":0}'],
   ['semantic_segmentation', '{"epoch":1,"loss":0,"miou":0,"dice":NaN,"foreground_fraction":0}'],
   ['change_detection', '{"epoch":1,"loss":0,"f1":0,"iou":0,"false_alarm_rate":1e999,"no_change_fraction":1}'],
   ['tabular_spatial_ml', '{"epoch":1,"loss":0,"residual_rmse":1e999,"majority_class_fraction":1}'],

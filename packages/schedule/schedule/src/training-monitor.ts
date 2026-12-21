@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { Watchdog } from './batch-watchdog.ts'
 
 const positive = z.int().positive()
-const task = z.enum(['object_detection', 'semantic_segmentation', 'change_detection', 'tabular_spatial_ml'])
+const task = z.enum(['object_detection', 'semantic_segmentation', 'change_detection', 'continuous_regression', 'tabular_spatial_ml'])
 const rate = z.number().min(0).max(1)
 const optionsSchema = z.strictObject({
   taskId: z.uuidv4(), directory: z.string().refine(isAbsolute),
@@ -34,6 +34,9 @@ const segmentation = epoch.extend({
   ...memory, mAP: rate.optional(), miou: rate, dice: rate, foreground_fraction: rate, tile_size: positive.optional(),
 })
 const change = epoch.extend({ mAP: rate.optional(), f1: rate, iou: rate, false_alarm_rate: rate, no_change_fraction: rate })
+const regression = epoch.extend({
+  ...memory, tile_size: positive.optional(), val_loss: nonnegative, val_rmse: nonnegative, val_ubrmse: nonnegative,
+})
 const tabular = epoch.extend({
   spatial_cv: rate.optional(), random_cv: rate.optional(), residual_rmse: nonnegative.optional(),
   majority_class_fraction: rate.optional(),
@@ -51,6 +54,8 @@ const taskPayload = z.discriminatedUnion('task', [
     trigger: z.enum(['interval', 'metric_collapse', 'foreground_collapse', 'tile_pressure']), first: segmentation, last: segmentation }),
   z.strictObject({ task: z.literal('change_detection'),
     trigger: z.enum(['interval', 'metric_collapse', 'change_imbalance']), first: change, last: change }),
+  z.strictObject({ task: z.literal('continuous_regression'),
+    trigger: z.enum(['interval', 'plateau', 'loss_divergence', 'tile_pressure']), first: regression, last: regression }),
   z.strictObject({ task: z.literal('tabular_spatial_ml'),
     trigger: z.enum(['interval', 'spatial_cv_gap', 'class_collapse']), first: tabular, last: tabular }),
 ])
@@ -68,6 +73,7 @@ const suggestions = {
   object_detection: ['reduce_batch_size', 'review_box_labels'],
   semantic_segmentation: ['reduce_tile_size', 'reduce_batch_size', 'review_mask_labels'],
   change_detection: ['review_temporal_alignment', 'review_change_labels'],
+  continuous_regression: ['reduce_tile_size', 'reduce_batch_size', 'review_spatial_split', 'review_mask_labels'],
   tabular_spatial_ml: ['review_spatial_split', 'review_class_balance'],
 } as const
 /** The legacy proxy result for callers without a selected task. */
@@ -125,6 +131,7 @@ type Point = { task: undefined; values: z.infer<typeof metric> }
   | { task: 'object_detection'; values: z.infer<typeof detection> }
   | { task: 'semantic_segmentation'; values: z.infer<typeof segmentation> }
   | { task: 'change_detection'; values: z.infer<typeof change> }
+  | { task: 'continuous_regression'; values: z.infer<typeof regression> }
   | { task: 'tabular_spatial_ml'; values: z.infer<typeof tabular> }
 interface History { hash: string; points: Point[] }
 
@@ -133,6 +140,7 @@ function parsePoint(raw: unknown, family: TrainingOptions['task']): Point {
     case 'object_detection': return { task: family, values: detection.parse(raw) }
     case 'semantic_segmentation': return { task: family, values: segmentation.parse(raw) }
     case 'change_detection': return { task: family, values: change.parse(raw) }
+    case 'continuous_regression': return { task: family, values: regression.parse(raw) }
     case 'tabular_spatial_ml': return { task: family, values: tabular.parse(raw) }
     case undefined: {
       const { epoch, loss, mAP } = fileMetric.parse(raw)
@@ -211,6 +219,20 @@ function diagnostic(points: Point[], first: Point, last: Point, options: z.outpu
       const { f1, iou, false_alarm_rate, no_change_fraction } = last.values
       if (collapsed(first.values.f1, f1) || collapsed(first.values.iou, iou)) return 'metric_collapse'
       if (no_change_fraction >= 1 - gain || false_alarm_rate - first.values.false_alarm_rate >= gain) return 'change_imbalance'
+      return
+    }
+    case 'continuous_regression': {
+      if (first.task !== last.task) return
+      if (pressure(last.values.vram_mib)) return 'tile_pressure'
+      if (!full) return
+      // Use relative changes so unit conversion preserves the diagnosis.
+      const keys = ['val_rmse', 'val_ubrmse', 'val_loss'] as const
+      const start = first.values
+      const end = last.values
+      if (keys.some(key => end[key] > start[key] && end[key] - start[key] >= gain * start[key])) return 'loss_divergence'
+      const improved = points.some(point => point.task === last.task && keys.some(key =>
+        start[key] > 0 && start[key] - point.values[key] >= gain * start[key]))
+      if (!improved) return 'plateau'
       return
     }
     case 'tabular_spatial_ml': {

@@ -33,8 +33,7 @@ def fail(code, **details):
     sys.exit(1)
 
 
-def samples():
-    fit = json.loads((FIT / "fit.json").read_bytes())
+def samples(fit):
     groups = {"train": [], "val": []}
     for scene in fit["scenes"]:
         group = groups[scene["split"]]
@@ -217,6 +216,8 @@ def export_model(model, sample):
             head = model.model[-1]
             head.export, head.format = True, "onnx"
         reference = model(sample).numpy()
+        if cfg["id"] == "pytorch_pixel_regression" and reference.shape != (1, 1, size, size):
+            fail("DRIVER_FAILED", stage="output_dimensions")
         utils._trigger_symbolic_function_registration()
         utils.GLOBALS.export_onnx_opset_version = 17
         graph, params, _ = utils._model_to_graph(model, (sample,), input_names=["images"], output_names=["scores"])
@@ -230,6 +231,125 @@ def export_model(model, sample):
         actual, = session.run(["scores"], {"images": sample.numpy()})
         np.testing.assert_allclose(actual, reference, rtol=1e-4, atol=1e-3, equal_nan=False)
         (OUT / "model.onnx").write_bytes(data)
+
+
+def regression_samples(paths):
+    """Validate the frozen numeric grids and drop empty windows before batching."""
+    def load(role, dtype):
+        path = FIT / paths[role]
+        array = np.load(path, mmap_mode="r", allow_pickle=False)
+        if (not isinstance(array, np.memmap) or array.dtype != np.dtype(dtype) or
+                array.offset + array.nbytes != path.stat().st_size or not array.size or
+                not array.flags.c_contiguous or not np.isfinite(array).all()):
+            raise ValueError("Invalid frozen array")
+        return array
+
+    features, labels, mask = load("rasters", "<f4"), load("labels", "<f4"), load("mask", "u1")
+    if (features.ndim != 4 or features.shape[2:] != (size, size) or
+            labels.shape != (len(features), size, size) or mask.shape != labels.shape or mask.max() > 1):
+        raise ValueError("Misaligned regression grids or invalid mask")
+    if "windows" in paths:
+        from static_eval import unique_pixels
+
+        windows = json.loads((FIT / paths["windows"]).read_bytes())
+        if not isinstance(windows, list) or len(windows) != len(mask):
+            raise ValueError("Misaligned validation windows")
+        # Freeze the first-valid masks once for every validation epoch.
+        chosen = np.empty(mask.shape, dtype=bool)
+        for index, selected in unique_pixels(windows, labels, mask, None):
+            chosen[index] = selected
+        mask = chosen
+    counts = mask.sum(axis=(1, 2))
+    samples = [(features[i], labels[i], mask[i], int(counts[i])) for i in np.flatnonzero(counts)]
+    if not samples:
+        raise ValueError("No valid labels")
+    return samples
+
+
+def regression_values(model, items):
+    features, labels, masks, _ = zip(*items)
+    images = torch.from_numpy(np.stack(features)).cuda()
+    target = torch.from_numpy(np.stack(labels)).cuda()
+    valid = torch.from_numpy(np.stack(masks)).cuda().bool()
+    prediction = model(images)[:, 0].float()
+    return prediction[valid], target[valid]
+
+
+def regression_validation(model, validation, criterion):
+    model.eval()
+    total = loss = 0
+    residuals = []
+    for item in validation:
+        predicted, target = regression_values(model, [item])
+        loss += criterion(predicted, target, reduction="sum").item()
+        total += item[3]
+        residuals.append((predicted.double() - target.double()).cpu())
+    errors = torch.cat(residuals)
+    if not errors.isfinite().all() or not np.isfinite(loss):
+        fail("NONFINITE")
+    return dict(val_loss=loss / total, val_rmse=errors.square().mean().sqrt().item(),
+                val_ubrmse=errors.std(correction=0).item())
+
+
+def optimizer_step(model, optimizer, scaler):
+    scaler.unscale_(optimizer)
+    if not torch.nn.utils.clip_grad_norm_(model.parameters(), 10).isfinite():
+        fail("NONFINITE")
+    scaler.step(optimizer)
+    scaler.update()
+
+
+def train_regression(fit, dtype, scaler):
+    training, validation = (regression_samples(fit[group]) for group in ("train", "val"))
+    channels = training[0][0].shape[0]
+    if channels != validation[0][0].shape[0]:
+        raise ValueError("Inconsistent feature channels")
+    model = nn.Sequential(nn.Conv2d(channels, 16, 3, padding=1), nn.ReLU(),
+                          nn.Conv2d(16, 16, 3, padding=1), nn.ReLU(), nn.Conv2d(16, 1, 1)).cuda()
+    optimizer = torch.optim.SGD(model.parameters(), lr=.001, foreach=False)
+    criterion = {"l1": F.l1_loss, "mse": F.mse_loss, "huber": F.huber_loss}[cfg["loss"]]
+    batch = cfg["batchSize"]
+    stride = batch * cfg["gradAccumSteps"]
+    steps, lines = 0, []
+    for epoch in range(1, cfg["epochs"]+1):
+        model.train()
+        order = torch.randperm(len(training)).tolist()
+        total = epoch_loss = 0
+        for start in range(0, len(order), stride):
+            group = [training[j] for j in order[start:start+stride]]
+            # Each valid pixel has equal weight, including in the last partial update.
+            pixels = sum(item[3] for item in group)
+            optimizer.zero_grad(set_to_none=True)
+            for i in range(0, len(group), batch):
+                with torch.amp.autocast("cuda", dtype=dtype):
+                    predicted, target = regression_values(model, group[i:i+batch])
+                    loss = criterion(predicted, target, reduction="sum")
+                if not loss.isfinite():
+                    fail("NONFINITE")
+                scaler.scale(loss / pixels).backward()
+                epoch_loss += loss.item()
+            optimizer_step(model, optimizer, scaler)
+            total += pixels
+            steps += 1
+            if steps == cfg["maxSteps"]:
+                break
+        with torch.no_grad():
+            metrics = regression_validation(model, validation, criterion)
+        row = dict(epoch=epoch, loss=epoch_loss / total, batch_size=batch, tile_size=size, **metrics)
+        lines.append(json.dumps(row, allow_nan=False))
+        write("metrics.jsonl", "\n".join(lines))
+        if steps == cfg["maxSteps"]:
+            break
+    with torch.no_grad():
+        export_model(model, torch.from_numpy(validation[0][0].copy())[None])
+    return steps, metrics
+
+
+def publish(fit, steps, metrics, **details):
+    hashes = {p.name: sha256(p.read_bytes()).hexdigest() for p in OUT.iterdir()}
+    write("result.json", json.dumps(dict(driver=cfg["id"], uuid=cfg["uuid"], steps=steps, runtime=runtime,
+          testVisible=Path("/test").exists(), splitSha256=fit["splitSha256"], sha256=hashes, validation=metrics, **details,
+          peakReservedBytes=torch.cuda.max_memory_reserved()), allow_nan=False))
 
 
 def train():
@@ -246,12 +366,17 @@ def train():
     torch.set_num_threads(1)
     torch.backends.cudnn.benchmark = torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.deterministic = True
-    training, validation = samples()
-    model = build_model()
-    optimizer = torch.optim.SGD(model.parameters(), lr=.001, foreach=False)
     precision = cfg["precision"]
     scaler = torch.amp.GradScaler("cuda", enabled=precision == "fp16", init_scale=128)
     dtype = torch.float16 if precision == "fp16" else torch.bfloat16
+    fit = json.loads((FIT / "fit.json").read_bytes())
+    if cfg["id"] == "pytorch_pixel_regression":
+        sys.path.insert(0, str(FIT))
+        steps, metrics = train_regression(fit, dtype, scaler)
+        return publish(fit, steps, metrics, opset=17, unit=cfg["unit"])
+    training, validation = samples(fit)
+    model = build_model()
+    optimizer = torch.optim.SGD(model.parameters(), lr=.001, foreach=False)
     steps, lines = 0, []
     batch, accum = cfg["batchSize"], cfg["gradientAccumulation"]
     for epoch in range(1, cfg["epochs"]+1):
@@ -271,11 +396,7 @@ def train():
                 losses.append(loss.item())
                 if parts is not None:
                     components.append(parts.tolist())
-            scaler.unscale_(optimizer)
-            if not torch.nn.utils.clip_grad_norm_(model.parameters(), 10).isfinite():
-                fail("NONFINITE")
-            scaler.step(optimizer)
-            scaler.update()
+            optimizer_step(model, optimizer, scaler)
             steps += 1
             if steps == cfg["maxSteps"]:
                 break
@@ -297,11 +418,7 @@ def train():
             break
     with torch.no_grad():
         export_model(model, example(validation[0])[0][None])
-    hashes = {p.name: sha256(p.read_bytes()).hexdigest() for p in OUT.iterdir()}
-    write("result.json", json.dumps(dict(driver=cfg["id"], uuid=cfg["uuid"], steps=steps, runtime=runtime,
-          testVisible=Path("/test").exists(), sha256=hashes, validation=metrics,
-          averagePrecision="box_iou_50_95" if detection else "foreground_pixel_256_bins",
-          peakReservedBytes=torch.cuda.max_memory_reserved()), allow_nan=False))
+    publish(fit, steps, metrics, averagePrecision="box_iou_50_95" if detection else "foreground_pixel_256_bins")
 
 
 if __name__ == "__main__":

@@ -30,16 +30,18 @@ kind: package-bundle
 
 用同一组字段调用 `geoai.run_python`，将 `device` 设为 `cpu`，附上返回的 `nonce` 和 `approval`。匹配的凭证在启动前消费，失败后重试仍需重新复核。脚本可见只读的 `/input/assets/`、私有的 `/tmp` 和可写的 `/output`，网络禁用。仅执行可信脚本，工具参数中避免出现秘密。
 
-平铺写入 `/output/eval-predictions.json` 或 `/output/checkpoints-weights.safetensors` 等文件。宿主去掉前缀并按 `runs/<expId>/{scripts,config,metrics.jsonl,checkpoints,eval}` 发布，附带 `manifest.json` 和 `receipt.json`。可选指标文件每行只含非负整数 `step`、指标标识符 `name` 和有限数值 `value`。未提供时写入完成记录。宿主核验摘要和结构，脚本生成的数值和检查点仍按不可信数据处理。
+平铺写入 `/output/eval-predictions.json` 或 `/output/checkpoints-weights.safetensors` 等文件。宿主去掉前缀并按 `runs/<expId>/{scripts,config,metrics.jsonl,checkpoints,eval,holdout}` 发布，附带 `manifest.json` 和 `receipt.json`。可选指标文件每行只含非负整数 `step`、指标标识符 `name` 和有限数值 `value`。未提供时写入完成记录。宿主核验摘要和结构，脚本生成的数值和检查点仍按不可信数据处理。
 
 <a id="spatial-workflows"></a>
 ## 空间工作流程
 
-选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。未经验证的任意 GPU 脚本只有在确认硬件 MIG 后才能进入审批。GPU 建议要求采用经过审计的驱动。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
+选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。训练器仅接受受审 GPU 驱动，拒绝用户脚本。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
 
-`geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供待审计驱动的参数。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。驱动导出参数支持 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
+`geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供受审驱动的参数。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。目标检测、分割和变化检测任务每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。这三个驱动支持导出 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
 
-`geoai.scaffold_tabular` 生成 CPU 分类或回归脚本。默认输入 `assets/tabular.json` 声明米制投影 `crs` 和 `samples`。每个样本包含 `id`、GeoJSON `geometry` 和存放数值特征与目标列的 `properties`。回归目标须为有限数值，分类目标须统一使用非空字符串或整数。默认使用常数基线，CPU 环境具备 `scikit-learn` 时可以选择线性模型。可选的 `folds` 仅在训练块内执行交叉验证。验证和测试使用各自冻结的空间块。脚本导出 JSON 指标和模型参数，线性模型还包含特征缩放参数和系数。
+像元回归使用 `task` 值 `continuous_regression`，须声明目标物理单位 `unit`。每景提供 `id`、正北朝上的参考网格（`affine`、`width`、`height`）、有序的 `rasters` 和一个 `labels` 网格。每个栅格及标签分别指定 NPY 的 `path`、GDAL `affine` 和可选的 `nodata`。可选的二值 `mask` 与标签网格对齐。使用统一的米制投影坐标系，至少保留四个有效空间块。CPU 脚本先排除跨块的原始像元，再在各块内独立插值。
+
+`geoai.scaffold_tabular` 生成 CPU 分类或回归脚本。默认输入 `assets/tabular.json` 声明米制投影 `crs` 和 `samples`。每个样本包含 `id`、GeoJSON `geometry` 和存放数值特征与目标列的 `properties`。回归目标须为有限数值，分类目标须统一使用非空字符串或整数。默认使用常数基线，CPU 环境具备 `scikit-learn` 时可以选择线性模型。设置 `folds` 后，脚本在至少四个非空训练块上用相同的训练样本、种子和折数比较随机与空间交叉验证。测试标签不参与拟合或验证。脚本导出 JSON 指标和模型参数，线性模型还包含特征缩放参数和系数。
 
 表格计划也接受带几何和米制投影坐标系元数据的 GeoParquet，或带显式 `coordinates.x`、`coordinates.y` 和 `coordinates.crs` 的 Parquet。输入需包含 `id`、特征及目标列。计划核验解码引用，为 Parquet 或 scikit-learn 选择 `sci`，并返回待审核的沙箱字段。算子路由给出 `gis_extension_run_operator` 和 `geoai.tabular_ml` 能力标签。
 
@@ -58,15 +60,21 @@ kind: package-bundle
 
 确定性 CPU 训练使用 `APPROVED_CPU_TRAINER`、目录中 `linear_binary` 的摘要和正整数 `cgroupRamBytes`。`driver` 包含 `id`（`linear_binary`）、`epochs`（1–500）和 `trainSha256`。`train.json` 是样本数组，每行依次为四个有界数值特征和一个二元标签。CPU 工作进程输出 JSON 权重和损失记录。
 
-CUDA 视觉训练固定 `reviewedGpu.image` 和 `reviewedGpu.vision`，按[监控策略和示例](tests/vision-smoke.mjs)配置。将脚手架的 `id`、`task`、`framework`、`backbone`、`backend`、物理 GPU 的 `uuid`、`precision`、`batchSize`、`gradientAccumulation`、`tileSize`、`seed`、`vramBudgetMiB`、`tileManifest` 和 `exportFormat` 放入 `driver`。补充 `epochs`、优化器更新次数上限 `maxSteps`、记录 `eval/vision-fit.json` SHA-256 的 `manifestSha256`，以及训练和验证所用 NPY 路径到 SHA-256 的精确映射 `assetSha256`。文件按相对路径放入实验目录。监护器拒绝额外路径，只挂载私有副本。显存软预算不能超过 `nvmlLimitBytes`，实际额度以实时空闲显存为上限。
+CUDA 视觉训练固定 `reviewedGpu.image` 和 `reviewedGpu.vision`，按[监控策略和示例](tests/vision-smoke.mjs)配置。将脚手架的 `id`、`task`、`framework`、`backbone`、`backend`、物理 GPU 的 `uuid`、`precision`、`batchSize`、`tileSize`、`seed`、`vramBudgetMiB`、`tileManifest` 和 `exportFormat` 放入 `driver`。补充 `epochs`、优化器更新次数上限 `maxSteps`、记录 `eval/vision-fit.json` SHA-256 的 `manifestSha256`及清单中的 `splitSha256`。用 `assetSha256` 提供所有训练和验证资产的摘要，像元回归还需包含 `eval/val-windows.json`。文件按相对路径放入实验目录。监护器拒绝额外路径，只挂载私有副本。显存软预算不能超过 `nvmlLimitBytes`，实际额度以实时空闲显存为上限。
 
-每期影像使用一个或三个通道，工作进程将无符号 8 位样本缩放到 [0, 1]。`yolo11` 使用类别为 `0` 的多边形。`pytorch_segmentation` 和 `pytorch_change_detection` 使用二值掩膜，忽略 -1。变化检测要求两期影像对齐。这两类任务的验证平均精度按前景分数分 256 档计算，检测任务计算 IoU 阈值 0.50 至 0.95 的框 mAP。模型从随机权重开始训练。缺依赖时返回 `BACKEND_UNAVAILABLE`，错误原因中包含运行时证据。
+`pytorch_pixel_regression` 使用固定的 `backbone` 值 `small_fcn_v1`、目标单位 `unit` 和带掩膜的损失函数（默认 `huber`，可选 `l1` 或 `mse`）。建议从 256 × 256 切片、`batchSize` 为 1、`gradAccumSteps` 为 4 和 FP16 自动混合精度（AMP）开始。必须启用 AMP，使用 BF16 需要设备支持。六个 `eval/{train,val}-{rasters,labels,mask}.npy` 文件分别保存有限的 float32 特征 [N,C,H,W]、float32 标签和 uint8 二值掩膜 [N,H,W]。训练器跳过空窗口，每次更新时各有效像元等权。训练集和验证集都必须有有效标签。验证和留出评分按 ID、行、列及窗口顺序，为每个源像元取首次有效预测。重叠处的有效标签必须一致。监控器在完整趋势窗口内检查 `val_rmse`、`val_ubrmse` 和 `val_loss`。任一指标相对上升达到 `minGain` 时提示发散，三项指标均未达到该改善幅度时提示停滞。
 
-显式驱动在 `published/manifest.json` 记录文件大小和 SHA-256。本地 `gis.receipt.v2` 回执把核验后的文件数绑定到清单摘要。训练证据与 Session 工具回执分开保存。视觉任务可以导出具名有限值 safetensors、经 ONNX Runtime 核对的自包含 opset 17 ONNX，或仅导出 JSON 指标。
+目标检测、分割和变化检测设置 `gradientAccumulation`，每期影像使用一个或三个通道，工作进程将无符号 8 位样本缩放到 [0, 1]。`yolo11` 使用类别为 `0` 的多边形。`pytorch_segmentation` 和 `pytorch_change_detection` 使用二值掩膜，忽略 -1。变化检测要求两期影像对齐。这两类任务的验证平均精度按前景分数分 256 档计算，检测任务计算 IoU 阈值 0.50 至 0.95 的框 mAP。模型从随机权重开始训练。缺依赖时返回 `BACKEND_UNAVAILABLE`，错误原因中包含运行时证据。
+
+显式驱动在 `published/manifest.json` 记录文件大小和 SHA-256。本地 `gis.receipt.v2` 回执把核验后的文件数绑定到清单摘要。训练证据与 Session 工具回执分开保存。像元回归仅导出一个模型 `published/model.onnx`。该自包含的 opset 17 计算图只有一个 [1,1,H,W] 输出。工作进程在发布前对照 PyTorch 核验 CPU 推理结果。
 
 省略 `driver` 时沿用镜像内的固定 GPU 入口。默认 FP32 线性分类器读取 `train.json`，训练 20 轮。独立评测调用[监护器](../sandbox-runner/host/gpu.py)的 `evaluate`，只给 CPU 容器传入测试样本和单个 safetensors 张量。
 
-从 `/trainer` 入口调用 `evaluatePublishedArtifact`，传入任务、可信发布根目录，以及独立保留的模型和可选表格指标 SHA-256 引用。离线评估器检查内联 ONNX，安装 ONNX Runtime 时用全零输入做 CPU 推理读回。它核验 safetensors 的张量名称、数据类型、维度和有限性，并检查视觉验证 JSON。对表格模型则校验参数结构、对全一特征向量预测，并检查所提供的空间交叉验证折及留出集指标。任务精度须通过独立的标注数据评估。
+静态检查从 `./trainer` 调用 `evaluatePublishedArtifact`，传入任务、可信根目录、模型及可选表格指标的 SHA-256 引用。`static_only` 报告涵盖结构、数值有限性和可用的回读结果，无法据此判断预测精度。
+
+模型选定后，从 `./trainer` 调用 `scoreHoldout`，提供可信根目录 `root`、模型引用 `model`（`path` 和 `sha256`）、`task`、`unit` 和 `holdout`。像元回归应保留 CPU 准备阶段已核验的 `eval/vision-holdout.json`。该清单提供后三个字段，并绑定同一根目录下的 `holdout/split.json` 及同目录的 `rasters.npy`、`labels.npy`、`mask.npy`、`windows.json`。所有视觉任务都要传入 ONNX 摘要，并单独提供指向 `published/manifest.json` 的 `manifest` 引用，摘要取自训练回执。清单将计算图摘要与 `splitSha256` 绑定。离线 CPU 评估器逐一核验摘要，每个重叠有效像元只计一次。仅提供权重时返回 `VISION_GRAPH_REQUIRED`。
+
+表格评分需提供 JSON 模型、`objective`、原始 `eval/tabular-splits.json` 文件，以及按 `split.test` 排列的留出特征与标签。特征列顺序须与模型一致。提供配对交叉验证指标可获得 `spatialLeakageDelta`。分类使用单位 `1`。模型和开发集指标都记录 `splitSha256`。训练划分摘要缺失或不匹配时，表格和视觉评分均返回 `SPLIT_MISMATCH`。`holdout_scored` 报告将评分与模型及全部提交的测试文件摘要绑定。
 
 检测任务在宿主和请求中固定 `reviewedGpu.image` 与 `reviewedGpu.yolo_detect` 对应的镜像和训练器摘要。在 0700 的 UUID v4 目录准备独立的 `train/`、`val/` 平铺目录。每个目录最多 256 张方形 RGB PNG，合计上限 512 MiB。文件主名限 1–96 位 ASCII 字母、数字、下划线或短横线。每图配同名 `.txt`，每行写 `0 cx cy w h`，坐标按填充后尺寸归一化，空窗保留空文件。按文件名字典序拼接文件名、NUL、文件 SHA-256 小写十六进制值和 LF，再计算整体 SHA-256。冻结各分区摘要并在宿主独立保存。
 

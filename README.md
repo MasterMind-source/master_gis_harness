@@ -36,9 +36,9 @@ Master GIS Harness is an open-source geospatial engineering workbench built on [
 
 ### 1.4 · Hardware-adaptive GeoAI training and offline evaluation
 
-- **Spatial vision and tabular modeling.** Provides tiling, buffered spatial anti-leakage splits, rotated affine back-projection, and same-source raster stitching (`gis_geoai_kit`), paired with audited vision drivers for object detection, semantic segmentation and bi-temporal change detection, plus tabular spatial machine learning and extension-based feature attribution.
+- **Spatial vision and tabular modeling.** `gis_geoai_kit` supports buffered spatial splits, tiling, rotated affine back-projection and same-source raster stitching. Four reviewed CUDA drivers cover detection, segmentation, bi-temporal change detection and pixel regression (`pytorch_pixel_regression`). Spatial tabular models also support extension-based feature attribution.
 - **Hardware-adaptive planning and VRAM governance.** Probes host CPU, RAM and GPU capabilities (CPU and qualified NVIDIA CUDA executable; ROCm and MPS detectable) to plan adaptive training configurations, and governs GPU access via exclusive UUID leases, VRAM headroom checks and post-exit reconciliation to mitigate OOM and quarantine unverified cleanup.
-- **Zero-pickle offline evaluation.** Offline CPU evaluation validates embedded-graph ONNX, named finite `safetensors`, and structured JSON outputs while strictly rejecting `pickle` deserialization. ONNX models support CPU smoke inference; real-world prediction accuracy requires independently labeled geographic holdouts.
+- **Geographic holdout scoring without pickle.** After model selection, `scoreHoldout` runs tabular JSON models and self-contained raster ONNX graphs on independently labeled test blocks in an offline CPU container. Overlapping tiles contribute each valid source pixel once. Static checks also support named finite `safetensors` weights.
 
 ### 1.5 · Embedded QGIS Studio and open-source geospatial ecosystem
 

@@ -1,4 +1,4 @@
-"""Stage locked, extracted uv wheels on Fedora with the local CPython 3.12 runtime."""
+"""Stage offline wheels and CPython 3.12 with an explicit repo-local GIS_GPU_SPATIAL directory."""
 import hashlib
 import io
 import json
@@ -13,6 +13,40 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
 from wheel_lock import read_lock
 
+
+def spatial_sources(repo):
+    """Validate the approved pyproj and Shapely trees before writing the build context."""
+    value = os.environ.get("GIS_GPU_SPATIAL")
+    if not value:
+        sys.exit("Set GIS_GPU_SPATIAL to an approved dependency directory inside the repository")
+    candidate = Path(value).absolute()
+    if repo not in Path(os.path.abspath(candidate)).parents:
+        sys.exit("GIS_GPU_SPATIAL must point inside the repository")
+    try:
+        spatial = candidate.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as error:
+        sys.exit(f"Invalid GIS_GPU_SPATIAL directory: {error}")
+    if repo not in spatial.parents or not spatial.is_dir():
+        sys.exit("GIS_GPU_SPATIAL must resolve to a directory inside the repository")
+
+    sources = {}
+    for module, pin in (("pyproj", "pyproj-3.7.1"), ("shapely", "shapely-2.1.1")):
+        metadata = spatial / (pin + ".dist-info")
+        directories = (metadata, spatial / module, spatial / (module + ".libs"))
+        for directory in directories:
+            if directory.is_symlink() or not directory.is_dir():
+                sys.exit(f"GIS_GPU_SPATIAL requires a real directory at {directory.name}")
+            for item in directory.rglob("*"):
+                if item.is_symlink() or not (item.is_file() or item.is_dir()):
+                    sys.exit(f"GIS_GPU_SPATIAL entries must be regular files or directories: {item.relative_to(spatial)}")
+        if not (metadata / "RECORD").is_file():
+            sys.exit(f"GIS_GPU_SPATIAL is missing {metadata.name}/RECORD")
+        sources[pin] = directories
+    return sources
+
+
+repo = here.parents[1]
+spatial = spatial_sources(repo)
 records, extras = read_lock()
 directory = Path(os.environ.get("GIS_GPU_WHEELHOUSE", Path.home() / ".cache/gis-oci-gpu/v7"))
 evaluation = sys.argv[2:] == ["evaluate"]
@@ -25,14 +59,11 @@ for file, sha in extras.items():
     archives[file] = (directory / file).read_bytes()
     if hashlib.sha256(archives[file]).hexdigest() != sha:
         raise SystemExit("Wheel digest mismatch: " + file)
-repo = here.parents[1]
 temp = Path(sys.argv[1])
 opt = temp / "context/opt"
 site = opt / "python/lib/python3.12/site-packages"
 cache = Path(os.environ.get("UV_CACHE_DIR", Path.home() / ".cache/uv")) / "archive-v0"
 python = Path.home() / ".local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu"
-spatial = Path(os.environ.get("GIS_GPU_SPATIAL", repo.parent /
-    "runs/gis-internship-validation/20261218T171835Z_v7_stage2/w6-odm.bundle/rootfs/code/venv/lib/python3.12/site-packages"))
 ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.a", "site-packages")
 shutil.copytree(python, opt / "python", symlinks=True, ignore=ignore)
 site.mkdir()
@@ -49,9 +80,9 @@ for pin, expected in records.items():
     if expected and any((site / item.name).exists() for item in wheel.parent.iterdir()):
         raise SystemExit("Duplicate uv package path: " + pin)
     shutil.copytree(wheel.parent, site, dirs_exist_ok=True, ignore=ignore)
-for name in ["pyproj-3.7.1", "shapely-2.1.1"]:
-    for suffix in [name + ".dist-info", name.split("-")[0], name.split("-")[0] + ".libs"]:
-        shutil.copytree(spatial / suffix, site / suffix, ignore=ignore)
+for name, sources in spatial.items():
+    for source in sources:
+        shutil.copytree(source, site / source.name, ignore=ignore)
     pins[name] = hashlib.sha256((site / (name + ".dist-info/RECORD")).read_bytes()).hexdigest()
 for file, data in archives.items():
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:

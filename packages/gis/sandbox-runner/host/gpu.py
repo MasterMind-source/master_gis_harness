@@ -24,10 +24,11 @@ GPU_IMAGE = "sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28
 LINEAR_SHA = "423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146"
 YOLO_SHA = "8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508"
 EVAL_IMAGE = "sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3"
-STATIC_EVAL_SHA = "48deb133f16c75b4ee3117227823644177a87f715fe1029403727e24be0d4526"
+STATIC_EVAL_SHA = "eda996cab37170f4023c38b700591d4c4a819f059886288cd7db34de5b13ca84"
 EVAL_SHA = "deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2"
-VISION_SHA = "8a88229977cd1776707653166a206b1ef8bb02811a6439253cb32b7499d92b80"
+VISION_SHA = "6406f9299f6817c2c0292fa01b6aa9212ef35afa4965b199ed1dbf43f40d2b1e"
 VISION = {
+    "pytorch_pixel_regression": ("continuous_regression", "pytorch", "small_fcn_v1"),
     "yolo11": ("object_detection", "ultralytics", "yolo11n"),
     "pytorch_segmentation": ("semantic_segmentation", "torchvision", "lraspp_mobilenet_v3_large"),
     "pytorch_change_detection": ("change_detection", "pytorch", "siamese_unet_resnet18"),
@@ -230,34 +231,28 @@ def backbone(cache, target, digest):
             raise Stop("INPUT_CHANGED")
 
 
-def prepare_vision(job, root, inputs):
-    """Copy only approved fit assets. No user module, checkpoint or test mount enters the container."""
-    cfg = job["driver"]
-    bounds = dict(batchSize=(1, 16), gradientAccumulation=(1, 64), seed=(0, 2**32-1),
-                  epochs=(1, 500), maxSteps=(1, 100000), vramBudgetMiB=(1, 2**32))
-    fields = {"id", "task", "framework", "backbone", "backend", "uuid", "precision", "exportFormat",
-              "tileSize", "tileManifest", "manifestSha256", "assetSha256"} | bounds.keys()
-    if (not isinstance(cfg, dict) or cfg.keys() != fields or not isinstance(cfg["id"], str) or
-            VISION.get(cfg["id"]) != (cfg["task"], cfg["framework"], cfg["backbone"]) or
-            cfg["backend"] != "cuda" or cfg["uuid"] != device_uuid() or
-            cfg["precision"] not in ("fp16", "bf16", "fp32") or
-            cfg["exportFormat"] not in ("onnx", "safetensors", "json") or
-            type(cfg["tileSize"]) is not int or cfg["tileSize"] not in (64, 128, 256, 512, 640, 768, 1024) or
-            any(type(cfg[k]) is not int or not lo <= cfg[k] <= hi for k, (lo, hi) in bounds.items()) or
-            cfg["vramBudgetMiB"] * MIB != job["nvmlLimitBytes"] or
-            cfg["tileManifest"] != "eval/vision-fit.json" or not isinstance(cfg["assetSha256"], dict) or
-            not 2 <= len(cfg["assetSha256"]) <= 64 or str(uuid.UUID(root.name, version=4)) != root.name):
+def static_reader():
+    data = Path(__file__).with_name("static_eval.py").read_bytes()
+    if sha256(data).hexdigest() != STATIC_EVAL_SHA:
         raise Stop("CONFIG")
-    source = Path(__file__).with_name("vision_driver.py").read_bytes()
-    if sha256(source).hexdigest() != VISION_SHA:
-        raise Stop("BLOCKED_NO_HW_VRAM_ISOLATION")
-    (inputs / "driver.py").write_bytes(source)
-    (inputs / "params.json").write_text(json.dumps(cfg, allow_nan=False))
-    with ExitStack() as stack:
-        manifest = copy_file(Directory(stack, root / "eval", root), "vision-fit.json", inputs / "fit.json", 8 * MIB)
-    if sha256(manifest).hexdigest() != cfg["manifestSha256"]:
-        raise Stop("INPUT_CHANGED")
-    fit = json.loads(manifest)
+    return data
+
+
+def regression_paths(cfg, fit):
+    groups = {group: {role: f"eval/{group}-{role}.npy" for role in ("rasters", "labels", "mask")}
+              for group in ("train", "val")}
+    groups["val"]["windows"] = "eval/val-windows.json"
+    if (not isinstance(fit, dict) or
+            fit.keys() != {"task", "crs", "unit", "tileSize", "tileOverlap", "assetSha256", "splitSha256", "train", "val"} or
+            any(fit[key] != cfg[key] for key in ("task", "unit", "tileSize", "assetSha256")) or
+            type(fit["tileSize"]) is not int or not isinstance(fit["crs"], str) or not fit["crs"].strip() or
+            type(fit["tileOverlap"]) is not int or not 0 <= fit["tileOverlap"] < cfg["tileSize"] or
+            any(fit[group] != paths for group, paths in groups.items())):
+        raise Stop("INVALID_INPUT")
+    return [path for paths in groups.values() for path in paths.values()]
+
+
+def scene_paths(cfg, fit):
     if (fit["task"] != cfg["task"] or fit["tileSize"] != cfg["tileSize"] or not isinstance(fit["scenes"], list)
             or len(fit["scenes"]) > 64 or {s["split"] for s in fit["scenes"]} != {"train", "val"}):
         raise Stop("INVALID_INPUT")
@@ -271,17 +266,65 @@ def prepare_vision(job, root, inputs):
             paths.append(scene["mask"])
         elif scene["mask"] is not None:
             raise Stop("INVALID_INPUT")
+    if any(len(path) > 240 or not re.fullmatch(r"assets/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.npy", path, re.ASCII)
+           for path in paths):
+        raise Stop("PATH_DENIED")
+    return paths
+
+
+def prepare_vision(job, root, inputs):
+    """Copy only approved fit assets. No user module, checkpoint or test mount enters the container."""
+    cfg = job["driver"]
+    regression = isinstance(cfg, dict) and cfg.get("id") == "pytorch_pixel_regression"
+    bounds = dict(batchSize=(1, 16), seed=(0, 2**32-1),
+                  epochs=(1, 500), maxSteps=(1, 100000), vramBudgetMiB=(1, 2**32))
+    bounds["gradAccumSteps" if regression else "gradientAccumulation"] = (1, 64)
+    fields = {"id", "task", "framework", "backbone", "backend", "uuid", "precision", "exportFormat",
+              "tileSize", "tileManifest", "manifestSha256", "splitSha256", "assetSha256"} | bounds.keys()
+    if regression:
+        fields.update(("amp", "unit", "loss"))
+    if (not isinstance(cfg, dict) or cfg.keys() != fields or not isinstance(cfg["id"], str) or
+            VISION.get(cfg["id"]) != (cfg["task"], cfg["framework"], cfg["backbone"]) or
+            cfg["backend"] != "cuda" or cfg["uuid"] != device_uuid() or
+            cfg["precision"] not in ("fp16", "bf16", "fp32") or
+            cfg["exportFormat"] not in ("onnx", "safetensors", "json") or
+            type(cfg["tileSize"]) is not int or cfg["tileSize"] not in (64, 128, 256, 512, 640, 768, 1024) or
+            any(type(cfg[k]) is not int or not lo <= cfg[k] <= hi for k, (lo, hi) in bounds.items()) or
+            cfg["vramBudgetMiB"] * MIB != job["nvmlLimitBytes"] or
+            cfg["tileManifest"] != "eval/vision-fit.json" or not isinstance(cfg["assetSha256"], dict) or
+            not 2 <= len(cfg["assetSha256"]) <= 64 or str(uuid.UUID(root.name, version=4)) != root.name):
+        raise Stop("CONFIG")
+    if regression and (cfg["amp"] is not True or cfg["precision"] == "fp32" or cfg["exportFormat"] != "onnx" or
+                       cfg["loss"] not in ("l1", "mse", "huber") or not isinstance(cfg["unit"], str) or
+                       not 1 <= len(cfg["unit"]) <= 64 or not cfg["unit"].isprintable() or
+                       cfg["unit"] != cfg["unit"].strip()):
+        raise Stop("CONFIG")
+    source = Path(__file__).with_name("vision_driver.py").read_bytes()
+    if sha256(source).hexdigest() != VISION_SHA:
+        raise Stop("BLOCKED_NO_HW_VRAM_ISOLATION")
+    (inputs / "driver.py").write_bytes(source)
+    (inputs / "params.json").write_text(json.dumps(cfg, allow_nan=False))
+    with ExitStack() as stack:
+        manifest = copy_file(Directory(stack, root / "eval", root), "vision-fit.json", inputs / "fit.json", 8 * MIB)
+    if sha256(manifest).hexdigest() != cfg["manifestSha256"]:
+        raise Stop("INPUT_CHANGED")
+    fit = json.loads(manifest)
+    if (not isinstance(cfg["splitSha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", cfg["splitSha256"]) or
+            not isinstance(fit, dict) or fit.get("splitSha256") != cfg["splitSha256"]):
+        raise Stop("SPLIT_MISMATCH")
+    if regression:
+        (inputs / "static_eval.py").write_bytes(static_reader())
+    paths = regression_paths(cfg, fit) if regression else scene_paths(cfg, fit)
     if len(paths) != len(set(paths)) or set(paths) != cfg["assetSha256"].keys():
         raise Stop("INVALID_INPUT")
     remaining = 512 * MIB
     for path in paths:
-        if len(path) > 240 or not re.fullmatch(r"assets/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.npy", path, re.ASCII):
-            raise Stop("PATH_DENIED")
         target = inputs / path
         target.parent.mkdir(parents=True, exist_ok=True)
         with ExitStack() as stack:
             directory = Directory(stack, (root / path).parent, root)
-            data = copy_file(directory, target.name, target, remaining)
+            limit = (8 if path.endswith(".json") else 96) * MIB
+            data = copy_file(directory, target.name, target, min(remaining, limit) if regression else remaining)
         if sha256(data).hexdigest() != cfg["assetSha256"][path]:
             raise Stop("INPUT_CHANGED")
         remaining -= len(data)
@@ -304,12 +347,21 @@ def verify_vision(output, job):
     result = json.loads((output / "result.json").read_bytes())
     rows = [json.loads(line) for line in (output / "metrics.jsonl").read_bytes().splitlines()]
     rates, counts, losses = {
+        "continuous_regression": (set(), {"batch_size", "tile_size"}, {"val_rmse", "val_ubrmse", "val_loss"}),
         "object_detection": ({"mAP50", "mAP50_95", "recall"}, {"batch_size"}, {"box_loss", "cls_loss", "dfl_loss"}),
         "semantic_segmentation": ({"miou", "dice", "foreground_fraction"}, {"batch_size", "tile_size"}, set()),
         "change_detection": ({"f1", "iou", "false_alarm_rate", "no_change_fraction"}, set(), set()),
     }[cfg["task"]]
-    rates.add("mAP")
+    if cfg["task"] == "continuous_regression":
+        if (cfg["exportFormat"] != "onnx" or result.get("opset") != 17 or result.get("unit") != cfg["unit"] or
+                type(result.get("steps")) is not int or not rows or not isinstance(rows[-1], dict) or
+                result.get("validation") != {key: rows[-1].get(key) for key in losses}):
+            raise Stop("OUTPUT_QC_FAILED")
+    else:
+        rates.add("mAP")
     losses.add("loss")
+    if result.get("splitSha256") != cfg["splitSha256"]:
+        raise Stop("SPLIT_MISMATCH")
     if (result["sha256"] != {a["path"]: a["sha256"] for a in artifacts if a["path"] != "result.json"} or
             result["driver"] != cfg["id"] or result["uuid"] != cfg["uuid"] or result["testVisible"] is not False or
             not 1 <= result["steps"] <= cfg["maxSteps"] or not 1 <= len(rows) <= cfg["epochs"] or
@@ -320,7 +372,8 @@ def verify_vision(output, job):
                     for key in counts) or
                 ("mAP50_95" in row and row["mAP50_95"] != row["mAP"]) for i, row in enumerate(rows, 1))):
         raise Stop("OUTPUT_QC_FAILED")
-    manifest = json.dumps(dict(driver=cfg, trainerSha256=VISION_SHA, image=GPU_IMAGE, files=artifacts),
+    manifest = json.dumps(dict(driver=cfg, trainerSha256=VISION_SHA, image=GPU_IMAGE,
+                               splitSha256=result["splitSha256"], files=artifacts),
                           allow_nan=False, sort_keys=True).encode() + b"\n"
     (output / "manifest.json").write_bytes(manifest)
     digest = sha256(manifest).hexdigest()
@@ -607,28 +660,215 @@ def static_container_output(name, cancelled):
                 child.kill()
 
 
-def evaluate_static(root, model, metrics=None, *, ram=2 * 1024 * MIB, cancelled=lambda: False):
+def evaluation_reference(value):
+    if (not isinstance(value, dict) or value.keys() != {"path", "sha256"} or
+            not isinstance(value["path"], str) or len(value["path"]) > 240 or
+            not re.fullmatch(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*", value["path"]) or
+            not isinstance(value["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", value["sha256"])):
+        raise Stop("PATH_DENIED")
+    return Path(value["path"]), value["sha256"]
+
+
+# Fixed entry point for the isolated CPU interpreter. Only the pinned reader and
+# digest-checked data are mounted. The supervisor never imports NumPy or parses arrays.
+HOLDOUT_ENTRY = r"""
+import io
+import json
+import sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import static_eval as worker
+
+
+def numeric(data, fmt, role):
+    if fmt == "npy":
+        stream = io.BytesIO(data)
+        worker.require(data.startswith(b"\x93NUMPY"), "UNSUPPORTED_DTYPE")
+        try:
+            values = np.load(stream, allow_pickle=False)
+        except ValueError as exc:
+            raise worker.Invalid("UNSUPPORTED_DTYPE") from exc
+        worker.require(stream.tell() == len(data))
+    else:
+        rows = worker.load_json(data)
+        worker.require(type(rows) is list)
+        if role == "labels" and rows and type(rows[0]) is str:
+            return [worker.text(item) for item in rows]
+        for row in rows:
+            for item in row if type(row) is list else [row]:
+                worker.number(item)
+        values = np.asarray(rows, dtype=np.float64)
+    return values
+
+
+def run():
+    root = Path(sys.argv[2])
+    request = worker.load_json(worker.bound(root / "request.json", sys.argv[3]))
+    worker.require(request["format"] != "safetensors", "VISION_GRAPH_REQUIRED")
+    model = worker.bound(root / "model", request["modelSha256"])
+    if request["format"] == "json":
+        model = worker.load_json(model)
+    assets = {}
+    if request["format"] == "onnx":
+        assets["manifest"] = worker.load_json(worker.bound(root / "manifest", request["manifestSha256"]))
+    for name, digest in request["holdoutSha256"].items():
+        data = worker.bound(root / name, digest)
+        if name in ("split", "metrics", "windows"):
+            assets[name] = worker.load_json(data)
+        else:
+            assets[name] = numeric(data, request["formats"][name], name)
+    worker.require(hasattr(worker, "score_holdout"), "HOLDOUT_UNAVAILABLE")
+    return worker.score_holdout(request, model, assets)
+
+
+try:
+    output = json.dumps(run(), allow_nan=False, separators=(",", ":"))
+    worker.require(len(output) < 16384, "BUDGET_EXCEEDED")
+    print(output)
+except worker.Invalid as error:
+    print(json.dumps(dict(status="REJECTED", code=str(error))))
+except (ArithmeticError, EOFError, ValueError, TypeError, RecursionError):
+    print(json.dumps(dict(status="REJECTED", code="INVALID_ARTIFACT")))
+"""
+
+
+def holdout_request(records, task, objective, unit, holdout, manifest):
+    """Bind fixed asset roles to flat private copies. Only metadata crosses as JSON."""
+    table = task == "tabular_spatial_ml"
+    if not table and task not in ("semantic_segmentation", "change_detection", "continuous_regression"):
+        raise Stop("CONFIG")
+    if (not isinstance(holdout, dict) or not isinstance(unit, str) or not 1 <= len(unit) <= 64 or
+            unit != unit.strip() or not unit.isprintable()):
+        raise Stop("CONFIG")
+    model, model_sha, _, _ = records[0]
+    fmt = model.suffix[1:]
+    if not table and fmt == "safetensors":
+        raise Stop("VISION_GRAPH_REQUIRED")
+    if fmt != ("json" if table else "onnx"):
+        raise Stop("UNSUPPORTED_ARTIFACT")
+    if table:
+        if (manifest is not None or objective not in ("classification", "regression") or
+                (objective == "classification" and unit != "1")):
+            raise Stop("CONFIG")
+        roles = {"split", "features", "labels"}
+        if "metrics" in holdout:
+            roles.add("metrics")
+    else:
+        if objective is not None or (task != "continuous_regression" and unit != "1"):
+            raise Stop("CONFIG")
+        if manifest is None:
+            raise Stop("SPLIT_MISMATCH")
+        path, manifest_sha = evaluation_reference(manifest)
+        if path.suffix != ".json":
+            raise Stop("UNSUPPORTED_ARTIFACT")
+        records.append((path, manifest_sha, "manifest", MIB))
+        roles = {"split", "rasters", "labels", "mask", "windows"}
+    if "split" not in holdout:
+        raise Stop("SPLIT_MISMATCH")
+    if holdout.keys() != roles:
+        raise Stop("CONFIG")
+    hashes, formats = {}, {}
+    for role in sorted(roles):
+        path, expected = evaluation_reference(holdout[role])
+        metadata = role in ("split", "windows", "metrics")
+        allowed = (".json",) if metadata else (".npy", ".json") if table else (".npy",)
+        if path.suffix not in allowed or any(path == item[0] for item in records):
+            raise Stop("UNSUPPORTED_ARTIFACT")
+        records.append((path, expected, role, (8 if path.suffix == ".json" else 96) * MIB))
+        hashes[role], formats[role] = expected, path.suffix[1:]
+    return dict(operation="scoreHoldout", task=task, unit=unit, format=fmt, modelSha256=model_sha,
+                holdoutSha256=hashes, formats=formats, **(dict(objective=objective) if table else dict(manifestSha256=manifest_sha)))
+
+
+def check_holdout(result, request):
+    """Require bound table counts or unique pixel counts and task-specific finite metrics."""
+    if not isinstance(result, dict):
+        raise Stop("OUTPUT_QC_FAILED")
+    fields = {key: value for key, value in request.items() if key not in ("operation", "formats")}
+    split = request["holdoutSha256"].get("split")
+    if result.get("evaluationMode") == "holdout_scored" and (not split or result.get("splitSha256") != split):
+        raise Stop("SPLIT_MISMATCH")
+    fields.update(status="PASS", evaluationMode="holdout_scored", splitSha256=split)
+    table = request["format"] == "json"
+    count_key = "sampleCount" if table else "uniqueValidPixels"
+    count = result.get(count_key)
+    metrics = result.get("metrics")
+    if (any(result.get(key) != value for key, value in fields.items()) or type(count) is not int or
+            not 1 <= count < 2**53 or not isinstance(metrics, dict)):
+        raise Stop("OUTPUT_QC_FAILED")
+    keys = fields.keys() | {count_key, "metrics"}
+    if "metrics" in request["holdoutSha256"]:
+        keys.add("spatialLeakageDelta")
+        delta = result.get("spatialLeakageDelta")
+        if type(delta) not in (int, float) or not isfinite(delta):
+            raise Stop("OUTPUT_QC_FAILED")
+    if any(type(value) not in (int, float) or not isfinite(value) for value in metrics.values()):
+        raise Stop("OUTPUT_QC_FAILED")
+    if request.get("objective") == "regression" or request["task"] == "continuous_regression":
+        keys.add("pearsonRStatus")
+        status = result.get("pearsonRStatus")
+        expected = {"rmse", "bias", "ubrmse"}
+        if status == "ok":
+            expected.add("pearsonR")
+        elif status not in ("zero_variance_target", "zero_variance_prediction", "insufficient_samples"):
+            raise Stop("OUTPUT_QC_FAILED")
+        if ((count == 1) != (status == "insufficient_samples") or metrics.keys() != expected or
+                min(metrics["rmse"], metrics["ubrmse"]) < 0 or abs(metrics.get("pearsonR", 0)) > 1):
+            raise Stop("OUTPUT_QC_FAILED")
+    else:
+        expected = {"accuracy", "macroF1"} if table else {"miou", "f1"}
+        if metrics.keys() != expected or any(not 0 <= value <= 1 for value in metrics.values()):
+            raise Stop("OUTPUT_QC_FAILED")
+        if table:
+            keys.add("confusion")
+            check_confusion(result.get("confusion"), count, metrics["accuracy"])
+    if result.keys() != keys:
+        raise Stop("OUTPUT_QC_FAILED")
+    return result
+
+
+def check_confusion(confusion, count, accuracy):
+    """Validate a classification summary against its reported count and accuracy."""
+    if not isinstance(confusion, dict) or confusion.keys() != {"labels", "matrix"}:
+        raise Stop("OUTPUT_QC_FAILED")
+    labels, matrix = confusion["labels"], confusion["matrix"]
+    if (not isinstance(labels, list) or not 1 <= len(labels) <= 512 or
+            not isinstance(matrix, list) or len(matrix) != len(labels)):
+        raise Stop("OUTPUT_QC_FAILED")
+    if (not all(type(label) is type(labels[0]) and
+                (type(label) is int and abs(label) < 2**53 or
+                 type(label) is str and 0 < len(label) <= 256 and label.isprintable())
+                for label in labels) or labels != sorted(set(labels))):
+        raise Stop("OUTPUT_QC_FAILED")
+    if (not all(isinstance(row, list) and len(row) == len(labels) and
+                all(type(cell) is int and 0 <= cell <= count for cell in row) for row in matrix) or
+            sum(map(sum, matrix)) != count or sum(row[i] for i, row in enumerate(matrix)) / count != accuracy):
+        raise Stop("OUTPUT_QC_FAILED")
+
+
+def evaluate_static(root, model, metrics=None, *, operation="staticCheck", task=None, objective=None,
+                    unit=None, holdout=None, manifest=None, ram=2 * 1024 * MIB, cancelled=lambda: False):
     """Verify retained artifact digests and run the reviewed reader in the pinned CPU image."""
     root = Path(root)
+    if not root.is_absolute():
+        raise Stop("PATH_DENIED")
     if type(ram) is not int or not 64 * MIB <= ram <= 2 * 1024 * MIB:
         raise Stop("CONFIG")
 
-    def reference(value):
-        if (not isinstance(value, dict) or value.keys() != {"path", "sha256"} or
-                not isinstance(value["path"], str) or len(value["path"]) > 240 or
-                not re.fullmatch(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*", value["path"]) or
-                not isinstance(value["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", value["sha256"])):
-            raise Stop("PATH_DENIED")
-        return Path(value["path"]), value["sha256"]
-
-    model_path, model_sha = reference(model)
+    model_path, model_sha = evaluation_reference(model)
     fmt = model_path.suffix[1:]
     if fmt not in ("onnx", "safetensors", "json"):
         raise Stop("UNSUPPORTED_ARTIFACT")
     records = [(model_path, model_sha, "model", 4 * MIB if fmt == "json" else 96 * MIB)]
-    metrics_sha = None
-    if metrics is not None:
-        metrics_path, metrics_sha = reference(metrics)
+    metrics_sha = request = None
+    if operation == "scoreHoldout" and metrics is None:
+        request = holdout_request(records, task, objective, unit, holdout, manifest)
+    elif operation != "staticCheck" or any(value is not None for value in (task, objective, unit, holdout, manifest)):
+        raise Stop("CONFIG")
+    elif metrics is not None:
+        metrics_path, metrics_sha = evaluation_reference(metrics)
         if fmt != "json" or metrics_path.suffix != ".json" or metrics_path == model_path:
             raise Stop("UNSUPPORTED_ARTIFACT")
         records.append((metrics_path, metrics_sha, "metrics", 8 * MIB))
@@ -647,16 +887,19 @@ def evaluate_static(root, model, metrics=None, *, ram=2 * 1024 * MIB, cancelled=
                     raise Stop("INPUT_CHANGED")
         except OSError as exc:
             raise Stop("PATH_DENIED") from exc
-        worker_data = Path(__file__).with_name("static_eval.py").read_bytes()
-        if sha256(worker_data).hexdigest() != STATIC_EVAL_SHA:
-            raise Stop("CONFIG")
-        worker.write_bytes(worker_data)
+        worker.write_bytes(static_reader())
         name = "gis-static-eval-" + uuid.uuid4().hex
         args = [*limits(ram), "--entrypoint=/opt/python/bin/python3.12",
                 f"--volume={inputs}:/eval-input:ro,Z", f"--volume={worker}:/static_eval.py:ro,Z",
-                EVAL_IMAGE, "-IB", "/static_eval.py", fmt, model_sha]
-        if metrics_sha is not None:
-            args.append(metrics_sha)
+                EVAL_IMAGE]
+        if request is not None:
+            payload = json.dumps(request, allow_nan=False).encode()
+            (inputs / "request.json").write_bytes(payload)
+            args.extend(["-IBc", HOLDOUT_ENTRY, "/static_eval.py", "/eval-input", sha256(payload).hexdigest()])
+        else:
+            args.extend(["-IB", "/static_eval.py", fmt, model_sha])
+            if metrics_sha is not None:
+                args.append(metrics_sha)
         try:
             if cancelled():
                 raise Stop("CANCELLED")
@@ -670,17 +913,21 @@ def evaluate_static(root, model, metrics=None, *, ram=2 * 1024 * MIB, cancelled=
             if result.get("status") == "REJECTED" and result.get("code") in {
                 "INVALID_ARTIFACT", "NONFINITE", "INPUT_CHANGED", "UNSUPPORTED_ARTIFACT", "UNSUPPORTED_DTYPE",
                 "BUDGET_EXCEEDED", "ONNX_READBACK_FAILED", "UNSUPPORTED_ONNX",
+                "VISION_GRAPH_REQUIRED", "HOLDOUT_UNAVAILABLE", "INVALID_SPLIT", "SPLIT_MISMATCH", "NO_VALID_SAMPLES",
             }:
                 raise Stop(result["code"])
+            if request is not None:
+                return check_holdout(result, request)
             if (result.get("status") != "PASS" or result.get("format") != fmt or
+                    result.get("evaluationMode", "static_only") != "static_only" or "metrics" in result or
                     result.get("modelSha256") != model_sha or result.get("metricsSha256") != metrics_sha):
                 raise Stop("OUTPUT_QC_FAILED")
-            return result
+            return dict(result, evaluationMode="static_only")
         except subprocess.TimeoutExpired as exc:
             raise Stop("TIMEOUT") from exc
         except (OSError, subprocess.CalledProcessError) as exc:
             raise Stop("BACKEND_UNAVAILABLE") from exc
-        except (AttributeError, ValueError) as exc:
+        except (AttributeError, TypeError, ValueError, OverflowError) as exc:
             raise Stop("OUTPUT_QC_FAILED") from exc
         finally:
             try:
@@ -703,7 +950,19 @@ def static_eval_main():
         raise Stop("CONFIG")
     try:
         request = json.loads(raw)
-        if not isinstance(request, dict) or not {"root", "model"} <= request.keys() <= {"root", "model", "metrics", "ram"}:
+        if not isinstance(request, dict):
+            raise Stop("CONFIG")
+        required = {"root", "model"}
+        optional = {"ram", "operation"}
+        if request.get("operation") == "scoreHoldout":
+            required.update(("task", "unit", "holdout"))
+            if request.get("task") == "tabular_spatial_ml":
+                required.add("objective")
+            else:
+                optional.add("manifest")
+        else:
+            optional.add("metrics")
+        if not required <= request.keys() <= required | optional:
             raise Stop("CONFIG")
         if not isinstance(request["root"], str) or not Path(request["root"]).is_absolute():
             raise Stop("PATH_DENIED")

@@ -1,5 +1,6 @@
 """Execute the CPU templates against synthetic projected raster and point fixtures."""
 import ast
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 from shapely.geometry import Point, box, mapping
 
 from gis_geoai_kit.scaffold import cap_threads
-from gis_geoai_kit.split import assert_isolated
+from gis_geoai_kit.split import assert_isolated, spatial_block_split
 
 GENERATED = os.environ.get("GEOAI_GENERATED_TEMPLATES")
 
@@ -92,6 +93,8 @@ class ScaffoldTest(unittest.TestCase):
         output = self.read_result("eval-vision-tiles.json")
         quality = self.read_result("eval-vision-qc.json")
         fit = self.read_result("eval-vision-fit.json")
+        self.assertEqual(fit["splitSha256"], sha256((self.output / "eval-holdout-split.json").read_bytes()).hexdigest())
+        self.assertEqual(output["split"], self.read_result("eval-holdout-split.json"))
         self.assertEqual({row["split"] for row in fit["scenes"]}, {"train", "val"})
         self.assertNotIn("inputPath", fit)
         self.assertTrue({row["id"] for row in fit["scenes"]}.isdisjoint(
@@ -184,8 +187,21 @@ class ScaffoldTest(unittest.TestCase):
         result = self.read_result("eval-tabular-metrics.json")
         model = self.read_result("checkpoints-tabular-model.json")
         train = {row["id"] for row in plan["train"]}
+        digest = sha256((self.output / "eval-tabular-splits.json").read_bytes()).hexdigest()
+        self.assertEqual(model["splitSha256"], digest)
+        self.assertEqual(result["splitSha256"], digest)
         self.assertEqual(model["trainingRows"], len(train))
         self.assertEqual(result["seed"], config["seed"])
+        self.assertNotIn("test", result)
+        random = result["randomCrossValidation"]
+        spatial = result["crossValidation"]
+        self.assertCountEqual([key for fold in random for key in fold["validationIds"]], train)
+        self.assertEqual([len(f["validationIds"]) for f in random], [len(f["validationIds"]) for f in spatial])
+        self.assertNotEqual([f["validationIds"] for f in random], [f["validationIds"] for f in spatial])
+        metric = "rmse" if task == "regression" else "macroF1"
+        diff = sum(a["validation"]["model"][metric] - b["validation"]["model"][metric]
+                   for a, b in zip(random, spatial, strict=True)) / len(random)
+        self.assertAlmostEqual(result["spatialLeakageDelta"], -diff if task == "regression" else diff)
         self.assertEqual(len(result["crossValidation"]), 3)
         folds = [set(fold["validationIds"]) for fold in result["crossValidation"]]
         self.assertEqual(set.union(*folds), train)
@@ -195,7 +211,7 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual(set(cv_blocks), {tuple(row["block"]) for row in plan["train"]})
         if estimator == "baseline":
             self.assertEqual(model["kind"], "constant")
-            self.assertEqual(result["test"]["model"], result["test"]["baseline"])
+            self.assertEqual(result["validation"]["model"], result["validation"]["baseline"])
             if task == "classification":
                 self.assertEqual(model["value"], "negative")
             else:
@@ -203,10 +219,10 @@ class ScaffoldTest(unittest.TestCase):
                 self.assertAlmostEqual(model["value"], sum(targets) / len(targets))
         elif task == "classification":
             self.assertEqual(model["classes"], ["negative", "positive"])
-            self.assertEqual(result["test"]["model"]["macroF1"], 1.0)
+            self.assertEqual(result["validation"]["model"]["macroF1"], 1.0)
             self.assertEqual(len(model["coefficients"][0]), 2)
         else:
-            self.assertLess(result["test"]["model"]["rmse"], result["test"]["baseline"]["rmse"])
+            self.assertLess(result["validation"]["model"]["rmse"], result["validation"]["baseline"]["rmse"])
             self.assertEqual(len(model["coefficients"]), 2)
         if estimator == "scikit-learn":
             for index, feature in enumerate(config["features"]):
@@ -251,7 +267,30 @@ class ScaffoldTest(unittest.TestCase):
         self.write_json("tabular.json", dict(data, crs="EPSG:4326"))
         self.run_template("regression-baseline", config, error="Use a projected metre CRS")
         self.write_json("tabular.json", dict(data, samples=data["samples"][:6]))
-        self.run_template("regression-baseline", config, error="training block per fold")
+        self.run_template("regression-baseline", config, error="at least 4 non-empty spatial blocks")
+        self.write_json("tabular.json", dict(data, samples=data["samples"][:10]))
+        self.run_template("regression-baseline", config, error="at least 4 non-empty spatial blocks")
+
+    def test_holdout_and_quarantine_need_no_properties_or_test_asset(self):
+        data, config = self.tabular("regression", "baseline")
+        plan = spatial_block_split([dict(row, image_id="table") for row in data["samples"]],
+                                   crs=data["crs"], block_size=100, buffer=10, seed=42)
+        hidden = {row["id"] for group in ("test", "quarantine") for row in plan[group]}
+        for row in data["samples"]:
+            if row["id"] in hidden:
+                del row["properties"]
+        data["testPath"] = "assets/missing-test.json"
+        self.write_json("tabular.json", data)
+        self.run_template("regression-baseline", config)
+        self.assertNotIn("test", self.read_result("eval-tabular-metrics.json"))
+        self.assertEqual(self.read_result("eval-tabular-splits.json")["test"],
+                         json.loads(json.dumps(plan["test"])))
+
+    def test_quarantined_fourth_block_does_not_qualify(self):
+        rows = [dict(image_id="a", id=str(i), geometry=mapping(Point(x, 30)))
+                for i, x in enumerate([20, 25, 120, 220, 301])]
+        with self.assertRaisesRegex(ValueError, "at least 4 non-empty spatial blocks.*got 3"):
+            spatial_block_split(rows, crs=3857, block_size=100, buffer=10)
 
     def test_thread_caps_respect_the_runner_environment(self):
         with patch.dict(os.environ, {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "32",

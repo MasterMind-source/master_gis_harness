@@ -160,7 +160,10 @@ test('GeoAI tools compose through the Loader', async t => {
       scaffold_vision: [{ task: 'unknown' }, { task: 'change_detection', exportFormat: 'pt' },
         { task: 'object_detection', inputPath: 'assets/../secret.json' },
         { task: 'semantic_segmentation', inputPath: '/input/assets/vision.json' },
-        { task: 'object_detection', inputPath: 'assets/vision.json\n' }, { task: 'change_detection', blockSize: 10, buffer: 10 }],
+        { task: 'object_detection', inputPath: 'assets/vision.json\n' }, { task: 'change_detection', blockSize: 10, buffer: 10 },
+        { task: 'continuous_regression' },
+        ...[{ loss: 'custom' }, { exportFormat: 'json' }, { backbone: 'custom' }, { id: 'custom' }, { unit: 'm\n' }]
+          .map(patch => ({ task: 'continuous_regression', unit: 'm', ...patch }))],
       scaffold_tabular: [
         ...[['yield'], ['slope', 'slope'], [], ['../slope'], ['x\nimport y']].map(features => ({ features })),
         { target: 'x" + code' }, { folds: 1 }, { exportFormat: 'pkl' },
@@ -195,6 +198,28 @@ test('GeoAI tools compose through the Loader', async t => {
       generated[task] = value.cpuPrep.script
     })
   }
+  await t.test('continuous regression plans CPU preparation and conservative ONNX driver settings', async () => {
+    const task = 'continuous_regression'
+    const { gpuDriver, cpuPrep, ...value } = await plan('scaffold_vision', { task, unit: '°C', profile: live })
+    assert.deepEqual(value.metrics, ['RMSE', 'Bias', 'ubRMSE', 'Pearson R'])
+    assert.equal(value.executionAuthorized, false)
+    assert.equal(value.policy.selectedArbitraryGpuScript, 'DISALLOWED')
+    assert.deepEqual(gpuDriver, {
+      execution: 'AUDITED_PARAMETERIZED_DRIVER_REQUIRED', id: 'pytorch_pixel_regression',
+      task, framework: 'pytorch', backbone: 'small_fcn_v1', backend: 'cuda', uuid: live.backends.cuda.devices[0].uuid,
+      vramBudgetMiB: 6144, seed: 42, tileSize: 256, batchSize: 1, gradAccumSteps: 4, amp: true, precision: 'fp16',
+      loss: 'huber', unit: '°C', exportFormat: 'onnx', tileManifest: 'eval/vision-fit.json',
+    })
+    assert.equal(cpuPrep.tileSize, 256)
+    assert.equal(cpuPrep.unit, '°C')
+    assert.deepEqual(cpuPrep.sandbox, { image: 'sci' })
+    assert.equal(cpuPrep.outputs.filter(name => name.startsWith('eval-holdout-')).length, 5)
+    const cpuOnly = await plan('scaffold_vision', { task, unit: 'm', loss: 'l1', profile: profileOf('cpu') })
+    assert.equal(cpuOnly.gpuDriver, null)
+    assert.equal(cpuOnly.cpuPrep.tileSize, 256)
+    assert.equal((await plan('scaffold_vision', { task, unit: 'm', loss: 'mse', profile: live })).gpuDriver.loss, 'mse')
+    generated[task] = cpuPrep.script
+  })
   await t.test('vision CPU fallback and legacy task spelling', async () => {
     const value = await plan('scaffold_vision', { task: 'change-detection',
       profile: profileOf('mps', 8192, { runnable: false }), exportFormat: 'json' })
@@ -225,7 +250,7 @@ test('GeoAI tools compose through the Loader', async t => {
     }
   }
   await t.test('all generated Python scripts parse and exclude executable model serialization', async () => {
-    assert.equal(Object.keys(generated).length, 7)
+    assert.equal(Object.keys(generated).length, 8)
     for (const script of Object.values(generated)) assert.doesNotMatch(script, /pickle|joblib|torch\.load/i)
     const parsed = spawnSync('python3', ['-B', '-c',
       'import ast, json, sys\nfor script in json.load(sys.stdin).values():\n    ast.parse(script)'],

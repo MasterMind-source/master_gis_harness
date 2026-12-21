@@ -1,4 +1,5 @@
 FROM gis-oci-cpu:v7
+# Stage the isolated Python 3.12 evaluator offline with stage.py and GIS_GPU_SPATIAL.
 COPY opt/ /opt/
 ENV LD_LIBRARY_PATH=/opt/python/lib
 ENTRYPOINT ["/opt/python/bin/python3.12", "-IB", "/opt/evaluate_yolo.py"]

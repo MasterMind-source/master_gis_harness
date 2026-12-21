@@ -3,11 +3,15 @@ import { adviseHardware, hardwareGuidance, type GpuBackend, type HardwareCapabil
   type HardwareProfile, type IsolationTier } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { pixelRegression } from './driver-registry.ts'
 
 /** Planning runs as a single-threaded Host operation. */
 export const resourceBudget = {
   workload: 'standard', cpuThreads: 1, execution: 'host', allowGpu: false, training: false,
 } as const
+
+/** Use the same frozen tile dimensions for CPU preparation and the regression driver. */
+export const regressionTiling = { tileSize: pixelRegression.defaults.tileSize, tileOverlap: 32 } as const
 
 /** The structured result and model text carry the same advisory plan. */
 export const planOutput = {

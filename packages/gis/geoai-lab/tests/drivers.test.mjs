@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { apply } from '../src/index.ts'
+import { pixelRegression } from '../src/driver-registry.ts'
 import { approvedTrainer, driverRegistry, reviewedGpu, trainerConfig } from '../src/trainer.ts'
 
 const sha = data => createHash('sha256').update(data).digest('hex')
@@ -20,7 +21,7 @@ const driver = {
   id: 'pytorch_segmentation', ...driverRegistry.pytorch_segmentation, uuid: 'GPU-' + randomUUID(),
   backend: 'cuda', precision: 'fp16', batchSize: 1, gradientAccumulation: 2, seed: 42, epochs: 2, maxSteps: 1,
   vramBudgetMiB: 1024, tileSize: 512, exportFormat: 'safetensors', tileManifest: 'eval/vision-fit.json',
-  manifestSha256: digest, assetSha256: { 'assets/a.npy': digest, 'assets/b.npy': digest },
+  manifestSha256: digest, splitSha256: digest, assetSha256: { 'assets/a.npy': digest, 'assets/b.npy': digest },
 }
 
 test('each vision family accepts only its matching parameters and bounded data-only exports', () => {
@@ -38,6 +39,31 @@ test('each vision family accepts only its matching parameters and bounded data-o
     { vramBudgetMiB: 1025 }, { vramBudgetMiB: NaN }, { exportFormat: 'joblib' }, { manifestSha256: 'x' },
     { tileManifest: '../fit.json' }, { assetSha256: { ...driver.assetSha256, 'assets/../test.npy': digest } },
   ]) assert.equal(trainerConfig.safeParse({ ...gpu, driver: { ...driver, ...patch } }).success, false, JSON.stringify(patch))
+})
+
+test('pixel regression admits only the reviewed backbone, losses, ONNX and digest-bound validation windows', async () => {
+  const id = 'pytorch_pixel_regression'
+  const { uuid, backend, seed, epochs, maxSteps, vramBudgetMiB, manifestSha256 } = driver
+  const input = { id, ...driverRegistry[id], uuid, backend, seed, epochs, maxSteps, vramBudgetMiB,
+    manifestSha256, splitSha256: digest, unit: 'm/s', tileManifest: 'eval/vision-fit.json',
+    assetSha256: Object.fromEntries(pixelRegression.fitPaths.map(path => [path, digest])) }
+  const parse = driver => trainerConfig.parse({ ...gpu, driver }).driver
+  assert.deepEqual(parse(input), { ...input, tileSize: 256, batchSize: 1, gradAccumSteps: 4,
+    amp: true, precision: 'fp16', loss: 'huber', exportFormat: 'onnx' })
+  for (const loss of ['l1', 'mse', 'huber']) assert.equal(parse({ ...input, loss }).loss, loss)
+  const { 'eval/train-mask.npy': _mask, ...missing } = input.assetSha256
+  for (const patch of [
+    { id: 'user_regression' }, { task: 'semantic_segmentation' }, { framework: 'tensorflow' },
+    { backbone: 'small_fcn_v2' }, { arch: 'small_fcn_v1' }, { loss: 'torch.nn.MSELoss()' },
+    { loss: 'smooth_l1' }, { unit: undefined }, { unit: ' m' }, { unit: 'm\n' }, { amp: false },
+    { precision: 'fp32' }, { gradAccumSteps: 0 }, { gradientAccumulation: 1 },
+    { exportFormat: 'safetensors' }, { exportFormat: 'json' }, { script: 'import torch' },
+    { assetSha256: missing }, { splitSha256: undefined }, { splitSha256: 'bad' },
+    { assetSha256: { ...input.assetSha256, 'holdout/rasters.npy': digest } },
+  ]) assert.equal(trainerConfig.safeParse({ ...gpu, driver: { ...input, ...patch } }).success, false, JSON.stringify(patch))
+  const trainer = approvedTrainer({ image: reviewedGpu.image, trainerSha256: reviewedGpu.vision, root: tmpdir(), timeoutMs: 10000 })
+  const cancelled = AbortSignal.abort()
+  await assert.rejects(trainer.run({ ...gpu, driver: parse(input) }, randomUUID(), cancelled), cancelled.reason)
 })
 
 test('the host rejects scripts, borrowed pins and ambiguous selections before GPU admission', async () => {
@@ -71,6 +97,9 @@ assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
 assert os.environ["NVIDIA_VISIBLE_DEVICES"] == "void"
 assert not list(Path("/dev").glob("nvidia*"))
 assert not Path("/dev/dri").exists()
+for name in ["split.json", "rasters.npy", "labels.npy", "mask.npy", "windows.json"]:
+    Path("/output", "eval-holdout-" + name).write_bytes(name.encode())
+Path("/output/eval-train-rasters.npy").write_bytes(b"fit")
 ` }
   const args = { ...request, ...review.approveOnce(session, request) }
   for (const device of ['cuda', 'gpu', 'cuda:1', 'rocm', 'mps', driver.uuid]) {
@@ -79,6 +108,13 @@ assert not Path("/dev/dri").exists()
   const receipt = await tool.execute({ ...args, device: 'cpu' }, context)
   assert.equal(receipt.receiptVersion, 'gis.receipt.v2')
   assert.equal(receipt.success, true)
+  const { files } = JSON.parse(readFileSync(join(root, 'runs/sample/manifest.json')))
+  for (const name of ['split.json', 'rasters.npy', 'labels.npy', 'mask.npy', 'windows.json']) {
+    const path = 'runs/sample/holdout/' + name
+    assert.equal(readFileSync(join(root, path), 'utf8'), name)
+    assert.equal(files.find(file => file.path === path).sha256, sha(name))
+  }
+  assert.equal(readFileSync(join(root, 'runs/sample/eval/train-rasters.npy'), 'utf8'), 'fit')
 })
 
 test('the legacy pinned GPU entries remain valid without driver options', () => {

@@ -144,6 +144,7 @@ class ImageVerification(unittest.TestCase):
         image = runner.parents[2] / "docker/gis-oci-gpu"
         with patch.object(sys, "path", [str(image), *sys.path]):
             import verify
+            from wheel_lock import read_lock
         identity = "GPU-" + str(uuid.uuid4())
         baseline = dict(uuid=identity, pids=[], total=8192 * gpu.MIB, used=100 * gpu.MIB)
         device = SimpleNamespace(uuid=identity, minor=3, sample=Mock(return_value=baseline))
@@ -151,7 +152,7 @@ class ImageVerification(unittest.TestCase):
                    cudaAvailable=True, cuda="12.8", offline=True, yolo=dict(task="detect", parameters=1))
         self.assertFalse(verify.matches_device(abi | dict(gpuUuid="wrong"), baseline))
         self.assertFalse(verify.matches_device(abi | dict(gpuVramBytes=0), baseline))
-        records, extras = verify.read_lock()
+        records, extras = read_lock()
         for name in ("torch", "torchvision", "safetensors", "onnxruntime"):
             abi[name] = next(pin.split("-")[1] for pin in records if pin.startswith(name + "-"))
         for name in ("ultralytics", "ultralytics_thop"):
@@ -169,7 +170,9 @@ class ImageVerification(unittest.TestCase):
                   patch.object(gpu, "reserve", return_value=os.open(root, os.O_RDONLY)),
                   patch.object(gpu, "Nvidia", return_value=device),
                   patch.object(gpu, "docker", side_effect=["eval", "gpu", "version"]),
-                  patch.object(verify.subprocess, "check_output", side_effect=[json.dumps(evaluator), json.dumps(abi), "driver"]),
+                  patch.object(verify.subprocess, "run", return_value=SimpleNamespace(returncode=0,
+                                                                                      stdout=json.dumps(evaluator))),
+                  patch.object(verify.subprocess, "check_output", side_effect=[json.dumps(abi), "driver"]),
                   patch.object(gpu, "settled", wraps=gpu.settled) as settle, patch("builtins.print")):
                 verify.main()
                 settle.assert_called_once_with(device, 100)
@@ -201,7 +204,7 @@ class VisionAdmission(unittest.TestCase):
             self.scenes.append(dict(split=split, rasters=[name], mask=None))
         self.cfg = dict(id="yolo11", task="object_detection", framework="ultralytics", backbone="yolo11n",
                         uuid=self.identity, precision="fp16", backend="cuda", tileManifest="eval/vision-fit.json",
-                        tileSize=128, batchSize=1, gradientAccumulation=1, seed=1, epochs=1, maxSteps=1,
+                        tileSize=128, batchSize=1, splitSha256="1" * 64, gradientAccumulation=1, seed=1, epochs=1, maxSteps=1,
                         vramBudgetMiB=100, exportFormat="safetensors", assetSha256=assets)
         self.freeze()
         self.job = dict(status=gpu.POLICY, image=gpu.GPU_IMAGE, trainerSha256=gpu.VISION_SHA,
@@ -209,7 +212,7 @@ class VisionAdmission(unittest.TestCase):
                         nvmlLimitBytes=100 * gpu.MIB, nvmlPollMs=25, cgroupRamBytes=512 * gpu.MIB, timeoutMs=10000)
 
     def freeze(self):
-        data = json.dumps(dict(task="object_detection", tileSize=128, scenes=self.scenes)).encode()
+        data = json.dumps(dict(task="object_detection", tileSize=128, scenes=self.scenes, splitSha256=self.cfg["splitSha256"])).encode()
         (self.root / "eval/vision-fit.json").write_bytes(data)
         self.cfg["manifestSha256"] = sha256(data).hexdigest()
 
@@ -249,6 +252,172 @@ class VisionAdmission(unittest.TestCase):
         self.freeze()
         with self.assertRaisesRegex(gpu.Stop, "PATH_DENIED"):
             gpu.prepare(self.job, self.root, self.inputs)
+
+    def regression(self):
+        import numpy as np
+
+        del self.cfg["gradientAccumulation"]
+        self.cfg.update(id="pytorch_pixel_regression", task="continuous_regression", framework="pytorch",
+                        backbone="small_fcn_v1", amp=True, gradAccumSteps=4, loss="huber", unit="m",
+                        exportFormat="onnx", assetSha256={})
+        fit = dict(task=self.cfg["task"], crs="EPSG:32650", tileSize=128, tileOverlap=16, unit="m",
+                   assetSha256=self.cfg["assetSha256"], splitSha256=self.cfg["splitSha256"])
+        for split in ("train", "val"):
+            fit[split] = {}
+            for role in ("rasters", "labels", "mask"):
+                path = f"eval/{split}-{role}.npy"
+                fit[split][role] = path
+                shape = (2, 3, 128, 128) if role == "rasters" else (2, 128, 128)
+                array = np.ones(shape, dtype="u1" if role == "mask" else "<f4")
+                array[0] = 0
+                np.save(self.root / path, array, allow_pickle=False)
+                self.cfg["assetSha256"][path] = sha256((self.root / path).read_bytes()).hexdigest()
+        path = "eval/val-windows.json"
+        fit["val"]["windows"] = path
+        (self.root / path).write_text(json.dumps([dict(id="v", row=0, col=c) for c in (0, 112)]))
+        self.cfg["assetSha256"][path] = sha256((self.root / path).read_bytes()).hexdigest()
+        self.freeze_fit(fit)
+        return fit
+
+    def freeze_fit(self, fit):
+        data = json.dumps(fit).encode()
+        (self.root / self.cfg["tileManifest"]).write_bytes(data)
+        self.cfg["manifestSha256"] = sha256(data).hexdigest()
+
+    def test_regression_mounts_only_bound_arrays_and_windows_and_skips_empty_windows(self):
+        import numpy as np
+        import vision_driver as worker
+
+        fit = self.regression()
+        (self.root / "holdout").mkdir()
+        (self.root / "holdout/labels.npy").touch()
+        gpu.prepare(self.job, self.root, self.inputs)
+        self.assertEqual({str(p.relative_to(self.inputs)) for p in self.inputs.rglob("*") if p.is_file()},
+                         {"fit.json", "driver.py", "static_eval.py", "params.json", *self.cfg["assetSha256"]})
+        self.assertEqual(sha256((self.inputs / "static_eval.py").read_bytes()).hexdigest(), gpu.STATIC_EVAL_SHA)
+        with patch.multiple(worker, FIT=self.inputs, size=128, np=np, create=True):
+            for split in ("train", "val"):
+                samples = worker.regression_samples(fit[split])
+                self.assertEqual(len(samples), 1)
+                self.assertEqual(samples[0][-1], 128**2)
+            path = self.inputs / fit["train"]["mask"]
+            for mask in (np.zeros((2, 128, 128), dtype="u1"), np.full((2, 128, 128), 2, dtype="u1"),
+                         np.ones((2, 64, 128), dtype="u1"), np.ones((2, 128, 128), dtype="<f4")):
+                np.save(path, mask, allow_pickle=False)
+                with self.assertRaises(ValueError):
+                    worker.regression_samples(fit["train"])
+            with path.open("wb") as stream:
+                np.lib.format.write_array_header_1_0(stream, dict(shape=(1,), descr="|O", fortran_order=False))
+            with self.assertRaises(ValueError):
+                worker.regression_samples(fit["train"])
+
+    def test_validation_uses_6144_first_valid_pixels_for_two_overlapping_tiles(self):
+        import numpy as np
+        from math import sqrt
+        from types import SimpleNamespace
+        import vision_driver as worker
+
+        class Vector(np.ndarray):
+            """CPU adapter for the reductions used by the CUDA validation loop."""
+            def double(self):
+                return self.astype(np.float64)
+
+            def cpu(self):
+                return self
+
+            def isfinite(self):
+                return np.isfinite(self)
+
+            def square(self):
+                return np.square(self)
+
+            def sqrt(self):
+                return np.sqrt(self)
+
+            def std(self, *, correction):
+                return np.asarray(self).std(ddof=correction)
+
+        def values(_model, batch):
+            (features, labels, selected, _), = batch
+            return features[0][selected].view(Vector), labels[selected].view(Vector)
+
+        # Reverse manifest order. The left tile wins the overlap even though it appears last.
+        windows = [dict(id="scene", row=0, col=c) for c in (32, 0)]
+        paths = dict(windows="windows.json", rasters="x.npy", labels="y.npy", mask="mask.npy")
+        (self.inputs / paths["windows"]).write_text(json.dumps(windows))
+        grid = (2, 64, 64)
+        x = np.zeros((2, 1, 64, 64), dtype="<f4")
+        x[0] = 1
+        for role, data in (("rasters", x), ("labels", np.zeros(grid, dtype="<f4")), ("mask", np.ones(grid, dtype="u1"))):
+            np.save(self.inputs / paths[role], data, allow_pickle=False)
+        torch = SimpleNamespace(cat=lambda rows: np.concatenate(rows).view(Vector))
+        with patch.multiple(worker, FIT=self.inputs, size=64, np=np, torch=torch, regression_values=values, create=True):
+            samples = worker.regression_samples(paths)
+            self.assertEqual(sum(item[3] for item in samples), 6144)
+            self.assertEqual([item[3] for item in samples], [2048, 4096])
+            metrics = worker.regression_validation(SimpleNamespace(eval=lambda: None), samples,
+                                                   lambda x, y, reduction: np.square(x-y).sum())
+            self.assertEqual(metrics["val_rmse"], sqrt(1/3))
+            self.assertAlmostEqual(metrics["val_ubrmse"], sqrt(2/9))
+            self.assertEqual(metrics["val_loss"], 1/3)
+
+    def test_regression_rejects_unbound_split_or_modified_window_positions(self):
+        fit = self.regression()
+        for digest in (None, "2" * 64):
+            self.freeze_fit(fit | dict(splitSha256=digest))
+            with self.assertRaisesRegex(gpu.Stop, "SPLIT_MISMATCH"):
+                gpu.prepare(self.job, self.root, self.inputs)
+        self.freeze_fit(fit)
+        (self.root / fit["val"]["windows"]).write_text("[]")
+        with self.assertRaisesRegex(gpu.Stop, "INPUT_CHANGED"):
+            gpu.prepare(self.job, self.root, self.inputs)
+
+    def test_regression_rejects_script_loss_format_and_holdout_substitution_before_launch(self):
+        fit = self.regression()
+        for patch in (dict(amp=False), dict(loss="custom"), dict(script="pass"), dict(precision="fp32"),
+                      dict(backbone="custom"), dict(gradAccumSteps=0), dict(exportFormat="safetensors"),
+                      dict(exportFormat="json"), dict(unit=" m")):
+            with self.assertRaisesRegex(gpu.Stop, "CONFIG"):
+                gpu.prepare(self.job | dict(driver=self.cfg | patch), self.root, self.inputs)
+        for patch in (dict(unit="K"), dict(test={}), dict(assetSha256={}),
+                      dict(val=fit["val"] | dict(labels="holdout/labels.npy"))):
+            self.freeze_fit(fit | patch)
+            with self.assertRaisesRegex(gpu.Stop, "INVALID_INPUT"):
+                gpu.prepare(self.job, self.root, self.inputs)
+        self.freeze_fit(fit)
+        (self.root / fit["train"]["labels"]).write_bytes(b"replacement")
+        with self.assertRaisesRegex(gpu.Stop, "INPUT_CHANGED"):
+            gpu.prepare(self.job, self.root, self.inputs)
+
+    def test_regression_publication_binds_single_graph_and_final_validation(self):
+        self.regression()
+        out = self.inputs
+        metrics = dict(val_rmse=2.1, val_ubrmse=1.1, val_loss=1.3)
+        row = dict(epoch=1, loss=1.4, tile_size=128, batch_size=1, **metrics)
+        (out / "metrics.jsonl").write_text(json.dumps(row) + "\n")
+        (out / "model.onnx").write_bytes(b"graph")
+        result = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, splitSha256=self.cfg["splitSha256"], testVisible=False,
+                      unit="m", opset=17, validation=metrics,
+                      sha256={p.name: sha256(p.read_bytes()).hexdigest() for p in out.iterdir()})
+        (out / "result.json").write_text(json.dumps(result | dict(splitSha256="0" * 64)))
+        with self.assertRaisesRegex(gpu.Stop, "SPLIT_MISMATCH"):
+            gpu.verify_output(out, self.job)
+        for patch in (dict(opset=18), dict(sha256={}), dict(validation=metrics | dict(val_rmse=1)), dict(unit="K")):
+            (out / "result.json").write_text(json.dumps(result | patch))
+            with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):
+                gpu.verify_output(out, self.job)
+        (out / "result.json").write_text(json.dumps(result))
+        extra = out / "model.safetensors"
+        extra.touch()
+        with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):
+            gpu.verify_output(out, self.job)
+        extra.unlink()
+        gpu.verify_output(out, self.job)
+        manifest = (out / "manifest.json").read_bytes()
+        self.assertEqual(json.loads(manifest)["splitSha256"], self.cfg["splitSha256"])
+        self.assertEqual(json.loads((out / "receipt.json").read_text())["output"]["sha256"], sha256(manifest).hexdigest())
+        files = json.loads(manifest)["files"]
+        self.assertEqual(next(f["sha256"] for f in files if f["path"] == "model.onnx"), result["sha256"]["model.onnx"])
 
     def test_missing_wheel_returns_runtime_evidence_before_training(self):
         import runpy
@@ -329,7 +498,7 @@ class VisionAdmission(unittest.TestCase):
                 out = Path(dest)
                 self.cfg["task"] = task
                 entry = dict(epoch=1, loss=.3, mAP=.1, **metrics)
-                record = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, testVisible=False)
+                record = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, splitSha256=self.cfg["splitSha256"], testVisible=False)
 
                 def write():
                     data = json.dumps(entry).encode()
@@ -352,7 +521,7 @@ class VisionAdmission(unittest.TestCase):
         metrics = out / "metrics.jsonl"
         metrics.write_text('{"epoch":1,"loss":0.2,"mAP":0.1}\n')
         self.cfg["exportFormat"] = "json"
-        result = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, testVisible=False,
+        result = dict(driver=self.cfg["id"], uuid=self.identity, steps=1, splitSha256=self.cfg["splitSha256"], testVisible=False,
                       sha256={"metrics.jsonl": sha256(metrics.read_bytes()).hexdigest()})
         (out / "result.json").write_text(json.dumps(result))
         unsafe = out / "model.pkl"

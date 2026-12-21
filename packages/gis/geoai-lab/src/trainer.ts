@@ -5,16 +5,16 @@ import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { driverRegistry } from './driver-registry.ts'
+import { driverRegistry, pixelRegression, pixelRegressionUnit } from './driver-registry.ts'
 
 export { driverRegistry }
-export { evaluatePublishedArtifact } from './evaluation.ts'
+export { evaluatePublishedArtifact, scoreHoldout } from './evaluation.ts'
 
 /** Local build identities independently checked by the Linux supervisor. */
 export const reviewedGpu = {
   image: 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8',
   linear_binary: '423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146',
-  vision: '8a88229977cd1776707653166a206b1ef8bb02811a6439253cb32b7499d92b80',
+  vision: '6406f9299f6817c2c0292fa01b6aa9212ef35afa4965b199ed1dbf43f40d2b1e',
   yolo_detect: '8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508',
   evaluationImage: 'sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3',
   evaluate_yolo: 'deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2',
@@ -37,24 +37,48 @@ const cpu = z.strictObject({
   driver: z.strictObject({ id: z.literal('linear_binary'), trainSha256: digest, epochs }),
 })
 
-function visionDriver<const Id extends Exclude<keyof typeof driverRegistry, 'linear_binary'>>(id: Id) {
+const tileSize = z.literal([64, 128, 256, 512, 640, 768, 1024])
+const batchSize = z.int().min(1).max(16)
+const accumulation = z.int().min(1).max(64)
+
+function visionFields<const Id extends Exclude<keyof typeof driverRegistry, 'linear_binary'>>(id: Id) {
   const { task, framework, backbone } = driverRegistry[id]
-  return z.strictObject({
+  return {
     id: z.literal(id), task: z.literal(task), framework: z.literal(framework), backbone: z.literal(backbone),
-    backend: z.literal('cuda'), uuid, precision: z.enum(['fp16', 'bf16', 'fp32']),
-    batchSize: z.int().min(1).max(16), gradientAccumulation: z.int().min(1).max(64),
-    tileSize: z.literal([64, 128, 256, 512, 640, 768, 1024]), epochs, maxSteps: z.int().min(1).max(100000),
+    backend: z.literal('cuda'), uuid, epochs, maxSteps: z.int().min(1).max(100000),
     seed: z.int().min(0).max(0xffff_ffff), vramBudgetMiB: z.int().min(1).max(2 ** 32),
-    exportFormat: z.enum(['onnx', 'safetensors', 'json']), tileManifest: z.literal('eval/vision-fit.json'),
-    manifestSha256: digest, assetSha256: z.record(asset, digest).refine((map) => {
+    tileManifest: z.literal(pixelRegression.fitManifest),
+    manifestSha256: digest, splitSha256: digest,
+  }
+}
+
+function visionDriver<const Id extends 'yolo11' | 'pytorch_segmentation' | 'pytorch_change_detection'>(id: Id) {
+  return z.strictObject({
+    ...visionFields(id), precision: z.enum(['fp16', 'bf16', 'fp32']),
+    batchSize, gradientAccumulation: accumulation, tileSize,
+    exportFormat: z.enum(['onnx', 'safetensors', 'json']),
+    assetSha256: z.record(asset, digest).refine((map) => {
       const count = Object.keys(map).length
       return count >= 2 && count <= 64
     }),
   })
 }
 
+const regression = z.strictObject({
+  ...visionFields('pytorch_pixel_regression'),
+  unit: pixelRegressionUnit,
+  loss: z.enum(pixelRegression.losses).default(pixelRegression.defaults.loss),
+  tileSize: tileSize.default(pixelRegression.defaults.tileSize),
+  batchSize: batchSize.default(pixelRegression.defaults.batchSize),
+  gradAccumSteps: accumulation.default(pixelRegression.defaults.gradAccumSteps),
+  amp: z.literal(true).default(pixelRegression.defaults.amp),
+  precision: z.enum(['fp16', 'bf16']).default(pixelRegression.defaults.precision),
+  exportFormat: z.literal(pixelRegression.exportFormat).default(pixelRegression.exportFormat),
+  assetSha256: z.record(z.enum(pixelRegression.fitPaths), digest),
+})
+
 const vision = z.discriminatedUnion('id', [
-  visionDriver('yolo11'), visionDriver('pytorch_segmentation'), visionDriver('pytorch_change_detection'),
+  visionDriver('yolo11'), visionDriver('pytorch_segmentation'), visionDriver('pytorch_change_detection'), regression,
 ])
 
 const gpu = z.strictObject({
@@ -155,6 +179,7 @@ export function approvedTrainer(host: {
         return runCpu(parsed.data, directory, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))
       }
       const { status, allocatorFraction, nvmlLimitBytes, nvmlPollMs, cgroupRamBytes, driver, detection, gpuDeviceUuid } = parsed.data
+      const task = driver?.task
       const mode = driver ? 'vision' : detection ? 'yolo_detect' : 'linear_binary'
       if (image !== reviewedGpu.image || trainerSha256 !== reviewedGpu[mode]) {
         throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION')
@@ -173,7 +198,7 @@ export function approvedTrainer(host: {
           probe.heartbeatAt = Date.now()
           if (event.event === 'lease') {
             watch = host.batches.watchTraining({ ...host.monitoring, taskId, directory: event.directory,
-              ...(driver ? { task: driver.task } : {}), vramStopMiB: Math.ceil(event.budget / 2 ** 20) }, {
+              ...(task ? { task } : {}), vramStopMiB: Math.ceil(event.budget / 2 ** 20) }, {
               report: host.report, probe: () => probe,
               job: {
                 running: () => probe.exitCode === undefined,

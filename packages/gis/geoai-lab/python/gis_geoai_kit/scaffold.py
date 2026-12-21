@@ -66,14 +66,16 @@ def read_json(path):
         return json.load(data, object_pairs_hook=no_duplicate_keys, parse_constant=invalid_constant)
 
 
+def encode_document(value):
+    """Encode the exact UTF-8 bytes used for frozen JSON documents and their digests."""
+    return (json.dumps(value, allow_nan=False, sort_keys=True) + "\n").encode()
+
+
 def write_results(output, *, documents, metrics):
     """Validate complete JSON output before exclusively creating result files."""
-    def encode(value):
-        return json.dumps(value, allow_nan=False, sort_keys=True) + "\n"
-
-    encoded = {name: encode(value) for name, value in documents.items()}
-    encoded["metrics.jsonl"] = "".join(encode(dict(step=0, name=name, value=value))
-                                       for name, value in metrics.items())
+    encoded = {name: encode_document(value) for name, value in documents.items()}
+    encoded["metrics.jsonl"] = b"".join(encode_document(dict(step=0, name=name, value=value))
+                                        for name, value in metrics.items())
     for name, data in encoded.items():
-        with (output / name).open("x", encoding="utf-8") as file:
+        with (output / name).open("xb") as file:
             file.write(data)

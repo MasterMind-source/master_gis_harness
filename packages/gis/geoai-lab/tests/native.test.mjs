@@ -121,7 +121,7 @@ Path('/output/metrics.jsonl').write_text('{"step":1,"name":"tiles","value":1}\\n
   const invalid = issue({ ...request, inputs: [{ path: 'assets/link.csv', sha256: sha('inaccessible') }] })
   await deny('symlink input', invalid, /PATH_DENIED/)
   const changed = issue({ ...request, inputs: [{ ...request.inputs[0], sha256: '0'.repeat(64) }] })
-  await deny('changed input', changed, /INPUT_CHANGED/)
+  await deny('changed input', changed, /APPROVAL_DIGEST_MISMATCH/)
   const failed = issue({ ...request, script: "open('/outside', 'w')" })
   await deny('outside write', failed, /PROCESS_FAILED/)
   await deny('replay after failure', failed, /APPROVAL_REQUIRED/)

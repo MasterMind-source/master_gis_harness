@@ -11,6 +11,7 @@ import { publishArtifacts, resolveSandboxBudget, SandboxError, withSandbox } fro
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { experimentSourceSpec, normalizeSource, sourceRequest } from './decoded-source.ts'
+import { pixelRegression } from './driver-registry.ts'
 import { scienceFields, scienceParameters } from './science.ts'
 
 /** Canonical plugin ID. */
@@ -52,6 +53,8 @@ const resources = ['__init__', 'split', 'tiling', 'projection', 'stitch', 'evalu
   .map(module => join(python, 'gis_geoai_kit', module + '.py'))
 const json = (value: object) => JSON.stringify(value) + '\n'
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+const holdoutPaths = new Map<string, string>(
+  pixelRegression.holdoutFiles.map(file => ['eval-holdout-' + file, 'holdout/' + file]))
 
 const reviewSpec = z.strictObject({
   expId: z.string().regex(/^[A-Za-z0-9][\w-]{0,63}$/),
@@ -269,7 +272,7 @@ async function runExperiment(config: Config, request: Review,
       if (name !== 'metrics.jsonl' && !match) throw new SandboxError('OUTPUT_QC_FAILED')
       const data = await readFile(join(job.output, name), { signal })
       if (data.length !== file.bytes || digest(data) !== file.sha256) throw new SandboxError('OUTPUT_CHANGED')
-      products[match ? name.replace('-', '/') : name] = data
+      products[holdoutPaths.get(name) ?? (match ? name.replace('-', '/') : name)] = data
     }
   })
 
