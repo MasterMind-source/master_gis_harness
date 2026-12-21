@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654 or from EPSG:4326 to EPSG:26918 while preserving attributes and geometry structure. Each successful file operation returns a new path, source/output hashes, native Session/call identity and full readback QC. A Host-only service converts small point arrays between EPSG:4326 and EPSG:32654. Local GDAL/OGR, OSR and PROJ are required; successful conversion does not certify survey accuracy.
+Convert valid two-dimensional GeoPackage layers between EPSG:4326 and EPSG:32654 or from EPSG:4326 to EPSG:32618 or EPSG:26918 within UTM zone 18N while preserving attributes and geometry structure. Each successful file operation returns a new path, source/output hashes, native Session/call identity and full readback QC. A Host-only service converts small point arrays between EPSG:4326 and EPSG:32654. Local GDAL/OGR, OSR and PROJ are required; successful conversion does not certify survey accuracy.
 
 ## Table of Contents
 
@@ -57,7 +57,7 @@ The deployment owner must install ABI-compatible Python bindings, GDAL libraries
 
 ### Inputs, results and refusals
 
-`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts reciprocal EPSG:4326/32654 and forward EPSG:4326 to EPSG:26918 within UTM zone 18N. It reads the actual source layer CRS and uses the geographic extent to select the NAD83 operation. The rendered receipt retains the selected operation and PROJ database digest. The canonical execution value also carries the PROJ database metadata rows. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or unstable database revisions; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
+`vector.reproject` retains exactly four required string parameters: `input`, `layer`, `output`, `targetCrs`. The JSON schema does not introduce a target enum. Execution accepts reciprocal EPSG:4326/32654 and forward EPSG:4326 to EPSG:32618 or EPSG:26918 within UTM zone 18N. It reads the actual source layer CRS and uses the geographic extent to select the NAD83 operation. The rendered receipt retains the selected operation and PROJ database digest. The canonical execution value also carries the PROJ database metadata rows. Paths must be Session-relative `.gpkg` files without traversal, URLs, symlinks or unstable database revisions; the output parent must exist and the destination must be new. Layer names start with a letter and contain at most 63 letters, digits or underscores.
 
 Inputs and outputs are limited to 128 MiB. A layer must contain 1–100000 valid nonempty 2D unmeasured Point, LineString, Polygon, MultiPoint, MultiLineString or MultiPolygon features, with at most 4000000 bytes per geometry and 64 MiB of total geometry WKB. Unsupported/list-valued attributes fail rather than silently losing data. Longitude/latitude is traditional x/y in degrees, bounded to [-180,180]/[-90,90]; UTM eastings are [100000,900000] and northings [0,9400000] metres. These are safety bounds, not evidence that the data belongs in the intended zone.
 

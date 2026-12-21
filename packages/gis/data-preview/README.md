@@ -39,7 +39,7 @@ Use the layer picker to change the color ramp, classification and opacity. For v
 
 The Session owner can open and switch approved workspace projects from the project picker. The header shows the active revision and unsaved changes. Use **Save project** to publish the current edits. Expand **Print layouts** to inspect a layout, adjust its items and refresh the preview. When Studio finds a draft after an interruption, the banner shows its revision, update time and edit count. A draft that matches the saved project can be recovered or discarded. A draft from an older saved version can be discarded.
 
-When a newly opened project has neither a rendered canvas nor a layout frame in the project CRS, enter project coordinates under **Set map extent** to render the map.
+When a newly opened project has no rendered canvas or layout frame in the project CRS, Studio uses the saved canvas extent or the full layer extent. Use **Set map extent** to render another range.
 
 `gisDataPreview.preview` accepts an authenticated `workspaceFileScope` lookup rather than a client-supplied root. Both deployment and Session roots constrain reads. The host checks for symlinks from the volume root and compares the full device and file identifiers of the path and open handle. Windows uses the sandbox’s 2 GiB memory limit for preview containers. A bounded in-memory read produces a separate mode-0600 snapshot in a private temporary directory. The snapshot is removed after success, refusal, cancellation or renderer failure. GeoPackage transaction sidecars cause refusal.
 
@@ -49,7 +49,7 @@ The dataset view streams a private snapshot of up to 32 MiB for GeoJSON and 256 
 
 GeoTIFF metadata includes source bounds computed from all four transformed corners when a geotransform is available.
 
-Static thumbnails show the actual byte hash and Session identity. A call identity and recorded QC are displayed only when persisted successful Tool call/result pairs match the Session, call, tool, absolute path and current hash. Missing, oversized, failed or mismatched records remain unverified. QC is displayed as recorded data, never recomputed or endorsed by preview.
+Static thumbnails show the actual source byte hash and Session identity. PNG and JPEG show these facts in the evidence details. A call identity and recorded QC are displayed only when persisted successful Tool call/result pairs match the Session, call, tool, absolute path and current hash. Missing, oversized, failed or mismatched records remain unverified. QC is displayed as recorded data, never recomputed or endorsed by preview.
 
 The Host checks the QGIS revision, layer digest and feature identity again after hashing the project. If either read reports drift, click-back issues no attachment. Render the current project and pick the feature again.
 

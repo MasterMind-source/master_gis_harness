@@ -111,6 +111,7 @@ test('hydrology publishes focused products and refuses damaged directories befor
   const original = await readFile(engine, 'utf8')
   const faults = [
     ['corrupt', "paths['flow_acc.tif'].write_bytes(b'invalid GeoTIFF')", /^QC_FAILED$/],
+    ['datum', "with gdal.Open(str(paths['filled_dem.tif']), gdal.GA_Update) as data:\n        data.SetMetadataItem('VERTICAL_DATUM', 'EGM96')", /^QC_FAILED$/],
     ['missing', "paths['flow_acc.tif'].unlink()", /^QC_FAILED$/],
     ['symlink', "paths['flow_acc.tif'].unlink()\n    paths['flow_acc.tif'].symlink_to(paths['flow_dir.tif'])", /^PATH_DENIED$/],
     ['extra', "(paths['flow_acc.tif'].parent / 'extra.tif').write_bytes(b'extra')", /^QC_FAILED$/],

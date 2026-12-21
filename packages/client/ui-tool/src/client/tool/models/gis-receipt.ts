@@ -75,7 +75,8 @@ export function gisReceiptSummary(result: Receipt): {
     if (finite(value) && !values.has(key)) values.set(key, value)
   }
   const facts = fields.flatMap((key) => {
-    const value = values.get(key)
+    const value = key === 'crs' && typeof output.crsAuthority === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,15}:[0-9]{1,9}$/.test(output.crsAuthority)
+      ? output.crsAuthority : values.get(key)
     return (key === 'crs' ? nonempty(value) : finite(value)) ? [{ label: `field.${key}` as const, value: String(value) }] : []
   }).slice(0, 10)
   const paths = [...new Set([

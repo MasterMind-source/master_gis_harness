@@ -83,7 +83,6 @@ function PreviewPane({
   }, [address, tab.navigation.revision, tab.signal, revision, read, isViewer3d, isDataset, isQgis, isSession, current])
 
   const value = result?.ok ? result.value : null
-  const verified = Boolean(value && value.scienceStatus === 'VERIFIED' && value.source.verified)
 
   return (
     <section data-testid="gis-preview" className={css.root}>
@@ -132,9 +131,6 @@ function PreviewPane({
                   <h3 className={css.fileName}>{value.name}</h3>
                   <div className={css.badgeRow}>
                     <span className={css.badge}>{value.format}{value.dimensions ? ` · ${value.dimensions.join(' × ')}` : ''}</span>
-                    <span className={`${css.badge} ${verified ? css.badgeVerified : css.badgeUnknown}`} data-testid="gis-science-badge">
-                      {verified ? t('scienceVerified') : t('scienceUnknown')}
-                    </span>
                   </div>
                 </div>
                 <details className={css.evidenceDetails}>

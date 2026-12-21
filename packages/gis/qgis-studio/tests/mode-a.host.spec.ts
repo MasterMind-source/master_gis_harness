@@ -385,7 +385,7 @@ it('drives a registered Studio project, preview attachment and owner desktop thr
   expect(grant).toHaveProperty('nonce', expect.any(String))
   const begin = await call('begin') as { projectId: string; leaseGeneration: number }
   const lease = { projectId: begin.projectId, leaseGeneration: begin.leaseGeneration }
-  expect(await remote('mintSelection', { intent })).toEqual({ ok: false })
+  expect(await remote('mintSelection', { intent })).toEqual({ ok: false, code: 'UNAVAILABLE' })
   expect(await call('mode_a_probe')).toMatchObject({ available: true, backend: 'xpra' })
   const desktop = (action: string, changes = {}) =>
     remote('qgisDesktop', { action, ...lease, ...changes }) as Promise<QgisDesktopResult>
@@ -411,7 +411,7 @@ it('drives a registered Studio project, preview attachment and owner desktop thr
   await closed
   expect(await upgrade(headers.origin, unused.ticket, headers)).toBe(403)
   expect(await desktop('mode_a_ticket')).toEqual({ ok: false })
-  expect(await remote('mintSelection', { intent })).toEqual({ ok: false })
+  expect(await remote('mintSelection', { intent })).toEqual({ ok: false, code: 'STALE' })
   expect(await call('close')).toEqual({ mode: 'closed' })
   expect(await call('open', { projectPath })).toMatchObject({ mode: 'mode_b', projectRevision: 3 })
   await call('close')

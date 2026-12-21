@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { auditedProducer, emitReceiptV2, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { clean, tableSchema, verifyRow } from './verify.mjs'
+import { clean, decodeReadback, tableSchema, verifyRow } from './verify.mjs'
 import rows from './w4.json' with {type:'json'}
 
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -123,4 +123,16 @@ test('a declared v1 style requires both native QC and an independently reopened 
   const [record] = await verifyRow({tools:[spec]},input)
   assert(record.passed)
   assert.equal((await verifyRow({tools:[{...spec,receipt:'v2'}]},input))[0].failure,'RECEIPT')
+})
+
+test('readback rejects oversized UTF-8 replies before JSON parsing', () => {
+  const limit = 2 ** 20
+  const empty = '{"text":""}\n'
+  const text = '城'.repeat(Math.floor((limit - Buffer.byteLength(empty)) / 3))
+  const pad = 'a'.repeat(limit - Buffer.byteLength(empty + text))
+  const stdout = JSON.stringify({text:text + pad}) + '\n'
+  assert.equal(Buffer.byteLength(stdout), limit)
+  assert.deepEqual(decodeReadback(stdout), {text:text + pad})
+  assert.throws(() => decodeReadback(stdout + ' '), /READBACK_LIMIT/)
+  assert.throws(() => decodeReadback('[]'), /READBACK_FORMAT/)
 })

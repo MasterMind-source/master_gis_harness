@@ -190,11 +190,11 @@
               trustedRoots:
                 - !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
               gdalVersion: !!js process.env.GIS_GDAL_VERSION ?? '3.11.5'
-              maxFileBytes: 33554432
-              maxCells: 65536
-              maxOutputBytes: 33554432
-              memoryBytes: 1073741824
-              timeoutMs: 120000
+              maxFileBytes: 134217728
+              maxCells: 16777216
+              maxOutputBytes: 134217728
+              memoryBytes: 2147483648
+              timeoutMs: 180000
               grassBinary: !!js process.env.GIS_GRASS_BIN ?? '/usr/bin/grass'
               grassVersion: 8.4.1
             gis-hydro-terrainflow:

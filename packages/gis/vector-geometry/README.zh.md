@@ -32,8 +32,8 @@ kind: package-bundle
 | `python` | 可导入 QGIS 与 osgeo 的获准 Python 绝对路径 | 固定 Python 3.14.5、QGIS 3.44.12、GDAL 3.11.5、GEOS 3.14.1 |
 | `workspaceRoot` | Host 授权的规范绝对目录 | Session cwd 须位于其内；禁止符号链接路径分量 |
 | `maxFileBytes`, `maxOutputBytes` | 独立的正整数源文件/输出预算 | 实测各 16 MiB；各自上限 64 MiB |
-| `maxFeatures`, `maxFields` | 每层正整数限制，包含输出新增字段 | 上限 1,000 要素 / 128 字段 |
-| `maxVertices`, `maxTotalVertices` | 每要素/每图层的源顶点正整数限制 | 上限 100,000 / 200,000 |
+| `maxFeatures`, `maxFields` | 每层正整数限制，包含输出新增字段 | 上限 20,000 要素 / 128 字段 |
+| `maxVertices`, `maxTotalVertices` | 输入与输出的每要素、每图层顶点限制 | 上限 100,000 / 2,000,000 |
 | `maxMemoryBytes` | 子进程虚拟地址空间上限，并非驻留内存 | 最低 1536 MiB；实测/上限 2 GiB；BLAS/OMP 固定单线程 |
 | `timeoutMs` | 整次调用的墙钟截止时间 | 实测 30,000；上限 300,000 |
 
@@ -75,7 +75,7 @@ kind: package-bundle
 <a id="interaction-details"></a>
 ## 交互说明
 
-三个 Tool 使用固定结构化参数及输出 schema。成功渲染为有界 JSON 收据，包含 call/Session/task/run 身份、版本、参数、哈希、QC 和最多 1,000 条逐要素行。`includePerFeature: false` 减少测量响应体积，同时保留输出字段。失败走原生错误结果，不返回成功形状的空值。不修改 system prompt、模型 provider、token 计量或 KV-cache 行为。Tool schema/结果 token 取决于启用 Tool 和返回行数。
+三个 Tool 使用固定结构化参数及输出 schema。成功渲染为有界 JSON 收据，包含 call/Session/task/run 身份、版本、参数、哈希、QC 和最多 1,000 条逐要素明细。请求的明细超过该上限时，`truncated` 为真，汇总、输出和校验仍覆盖全部要素。`includePerFeature: false` 减少测量响应体积，同时保留输出字段。失败走原生错误结果，不返回成功形状的空值。不修改 system prompt、模型 provider、token 计量或 KV-cache 行为。Tool schema/结果 token 取决于启用 Tool 和返回行数。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -94,7 +94,7 @@ kind: package-bundle
 
 </details>
 
-`vector.buffer` 在投影单位为米的坐标参考系中对二维点、线和面建立缓冲区。指定正数 `distance_m`，可选每象限 1 至 64 个 `segments`（别名 `quad_segs`，默认 16）。GeoPackage 保留源属性和要素 ID，设置 `dissolve` 为真时输出一个合并要素。收据提供输入和输出哈希，以及经独立 OGR 读回核验的面积与扩展范围。
+`vector.buffer` 在投影单位为米的坐标参考系中对二维点、线和面建立缓冲区。指定正数 `distance_m`，可选每象限 1 至 64 个 `segments`（别名 `quad_segs`，默认 16）。GeoPackage 保留源属性和要素 ID，设置 `dissolve` 为真时输出一个合并要素。收据提供输出图层名、CRS 定义及可用的权威代码，并附输入输出哈希及独立 OGR 读回核验的面积和扩展范围。
 
 原生工具失败时，DSH 工具结果保留原始拒绝码。GIS 工作台据此引导修正输入，或暂停后续工作并等待复核。
 

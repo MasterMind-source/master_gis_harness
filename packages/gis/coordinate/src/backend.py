@@ -34,10 +34,13 @@ def srs(code):
 
 
 def check_pair(source, target, extent):
-    if source == 'EPSG:4326' and target == 'EPSG:26918' and extent is not None:
+    if source == 'EPSG:4326' and target in ('EPSG:32618', 'EPSG:26918') and extent is not None:
+        west, east, south, north = extent
+        if not -78 <= west <= east <= -72 or not 0 <= south <= north <= 84:
+            fail('RANGE', 'Source coverage is outside UTM zone 18N')
         return
     if source == target or {source, target} != {'EPSG:4326', 'EPSG:32654'}:
-        fail('UNSUPPORTED_CRS', 'Use EPSG:4326/EPSG:32654 or a zone 18N layer from EPSG:4326 to EPSG:26918')
+        fail('UNSUPPORTED_CRS', 'Use EPSG:4326/EPSG:32654 or a zone 18N layer from EPSG:4326 to EPSG:32618 or EPSG:26918')
 
 
 def validate_point(p, code):
@@ -96,9 +99,6 @@ def operation(source, target, database, extent=None):
             fail('OPERATION_UNVERIFIED', 'PROJ database cannot be opened')
         if target == 'EPSG:26918':
             west, east, south, north = extent
-            # Use the source coverage to select the local NAD83 operation.
-            if not -78 <= west <= east <= -72 or not 0 <= south <= north <= 84:
-                fail('RANGE', 'Source coverage is outside UTM zone 18N')
             source_crs = p.proj_create(ctx, source.encode())
             target_crs = p.proj_create(ctx, target.encode())
             factory = p.proj_create_operation_factory_context(ctx, None)
@@ -185,7 +185,7 @@ def load(path, name, limits):
     if layer is None:
         fail('LAYER', 'Explicit layer missing')
     s = layer.GetSpatialRef()
-    if s is None or s.GetAuthorityName(None) != 'EPSG' or s.GetAuthorityCode(None) not in ('4326', '32654', '26918'):
+    if s is None or s.GetAuthorityName(None) != 'EPSG' or s.GetAuthorityCode(None) not in ('4326', '32618', '32654', '26918'):
         fail('CRS', 'Actual source layer must identify supported EPSG CRS')
     code = 'EPSG:' + s.GetAuthorityCode(None)
     if not s.IsSame(srs(code)):
@@ -236,7 +236,8 @@ def vector(q):
         fail('CONFIG', 'Invalid vector budgets')
     source, layer, target = q['input'], q['layer'], q['targetCrs']
     ds, original, code, fields, count = load(source, layer, limits)
-    tr, op, accuracy = operation(code, target, q['database'], original.GetExtent() if target == 'EPSG:26918' else None)
+    extent = original.GetExtent() if target in ('EPSG:32618', 'EPSG:26918') else None
+    tr, op, accuracy = operation(code, target, q['database'], extent)
     if q['mode'] == 'vector':
         # Only the unpublished private copy is writable. Avoid a dangling disk journal on cancellation.
         gdal.SetConfigOption('OGR_SQLITE_JOURNAL', 'MEMORY')

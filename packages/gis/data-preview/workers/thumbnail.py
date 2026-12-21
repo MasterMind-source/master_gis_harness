@@ -65,6 +65,13 @@ try:
    'noData':nodata if nodata is None or math.isfinite(nodata) else str(nodata),
    'range':[low,high],'scienceStatus':'EXPLORATORY_ONLY',
    'display':'first-band-nearest-sampled-finite-range-grayscale','maskType':mask_type}
+  if transform and spatial:
+   xs,ys=zip(*(gdal.ApplyGeoTransform(transform,x,y) for x in (0,width) for y in (0,height)))
+   if all(map(math.isfinite,(*xs,*ys))):
+    result['bbox']=[min(xs),min(ys),max(xs),max(ys)]
+  datum=ds.GetMetadataItem('VERTICAL_DATUM')
+  if datum and len(datum)<=128 and datum.isprintable():
+   result['verticalDatum']=datum
 
  else:
   from osgeo import gdal,ogr

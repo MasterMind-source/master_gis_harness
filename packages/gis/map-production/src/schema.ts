@@ -22,7 +22,7 @@ export const productionParameters = {
   raster: { ...text, description: 'Workspace-relative single-band GeoTIFF in a local projected EPSG CRS in metres, excluding EPSG:3857.' },
   overlay: { type: 'string', description: 'Optional v1 workspace-relative GeoPackage overlay in the raster CRS.' },
   overlayLayer: { type: 'string', description: 'Required with overlay. Use a printable ASCII layer name without |.' },
-  style: { ...text, description: 'Workspace-relative schemaVersion 1 or 2 visual class JSON. Legend labels may include Chinese.' },
+  style: { ...text, description: 'Workspace-relative schemaVersion 1 or 2 visual class JSON. Use locale zh-CN in a v1 style for Chinese legend headings and footer.' },
   title: { ...text, description: 'Printable single-line title up to 80 characters. Both layouts support UTF-8 Chinese with a suitable font. Use plain text without expressions.' },
   output: { ...text, description: 'New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode. Use an ASCII filename for the delivery ZIP.' },
 } as const

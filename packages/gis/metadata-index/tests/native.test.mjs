@@ -43,11 +43,20 @@ async function setup(overrides={}, backendPython=python, producerLimits={}) {
 test('packed native registration, real public raster/vector producers, closed query output and immutable source', async () => {
  const s = await setup(); try {
   assert.deepEqual(s.ctx.tools.schemas().map(t => t.name).sort(), ['dataset.attributes.clean', 'dataset.schema_validate', Plugin.TOOL_ID].sort())
+  execFileSync(python, ['-I', '-B', '-c', `
+from osgeo import gdal
+import sys
+with gdal.Open(sys.argv[1], gdal.GA_Update) as ds:
+    ds.SetMetadataItem('VERTICAL_DATUM', 'EGM2008')
+`, join(s.root, 'a.tif')])
   const hashes = await Promise.all(['a.tif','world.gpkg'].map(async p => digest(await readFile(join(s.root,p)))))
   await s.service.refreshPreview('a.tif',s.exec)
   await s.service.refreshPreview('world.gpkg',s.exec)
   let q = await s.call({}); assert.equal(q.isError,false,JSON.stringify(q)); assert.equal(q.value.total,2)
   const raster = q.value.items.find(i=>i.path==='a.tif'), vector = q.value.items.find(i=>i.path==='world.gpkg')
+  assert.equal(raster.raster.verticalDatum, 'EGM2008')
+  assert.equal(raster.extent.scope, 'reported')
+  assert.deepEqual(raster.extent.value.slice(2).map((value, i) => value - raster.extent.value[i]), [1200, 1200])
   assert.deepEqual(raster.raster.dimensions,[20,20]); assert.equal(raster.raster.bandCount,1); assert.equal(raster.raster.range.scope,'sampled'); assert.deepEqual(raster.raster.range.value,[74,255]); assert.deepEqual(raster.raster.resolution,[60,60]); assert.match(raster.raster.crs,/26711/); assert.equal(raster.sourceHash,hashes[0]); assert.equal(raster.projections[0].producer.callId,null)
   assert.equal(vector.layers[0].featureCount.scope,'exact'); assert.equal(vector.layers[0].featureCount.value,1); assert.equal(vector.layers[0].fields,null)
   await s.service.refreshValidation('world.gpkg','countries',s.exec)

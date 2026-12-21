@@ -95,10 +95,13 @@ class FixedOverlay(unittest.TestCase):
         self.assertFalse((self.root / overrides.get('output', self.args['output'])).exists())
 
     def test_chinese_overlay_title_and_legend_publish_png(self):
+        self.style['locale'] = 'zh-CN'
+        self.write_style()
         receipt = self.run_worker()
         self.assertEqual((receipt['tool'], receipt['callId']), ('map.produce', 'one'))
         self.assertEqual(receipt['map']['title'], self.args['title'])
         self.assertTrue(receipt['map']['overlay'])
+        self.assertEqual(receipt['map']['legendTitle'], '栅格分类')
         self.assertEqual([row['label'] for row in receipt['map']['legend']], ['低风险', '高风险', '无数据'])
         png = self.root / 'map.png'
         self.assertGreater(png.stat().st_size, 0)

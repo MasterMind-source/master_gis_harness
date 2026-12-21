@@ -95,12 +95,14 @@ def drain(receiver, valid, require):
     return accumulation, basins, outlets
 
 
-def write_raster(path, data, kind, nodata, srs, transform, unit=''):
+def write_raster(path, data, kind, nodata, srs, transform, unit='', vertical_datum=None):
     """Write the DEM grid using an explicit driver and a reserved NoData value."""
     rows, cols = data.shape
     with gdal.GetDriverByName('GTiff').Create(str(path), cols, rows, 1, kind, options=['COMPRESS=DEFLATE']) as dataset:
         dataset.SetGeoTransform(transform)
         dataset.SetSpatialRef(srs)
+        if vertical_datum is not None:
+            dataset.SetMetadataItem('VERTICAL_DATUM', vertical_datum)
         band = dataset.GetRasterBand(1)
         band.SetNoDataValue(nodata)
         if unit:
@@ -184,8 +186,11 @@ def execute(source, srs, version, paths, parameters, max_features, require):
             'INVALID_DEM', 'DEM valid cells must contain finite elevations within the supported range')
     filled, parents = fill_depressions(elevations, valid)
     if 'filled_dem.tif' in paths:
+        vertical_datum = source.GetMetadataItem('VERTICAL_DATUM')
+        require(vertical_datum is None or (len(vertical_datum) <= 128 and vertical_datum.isprintable()),
+                'INVALID_DEM', 'DEM vertical datum must be a short printable label')
         write_raster(paths['filled_dem.tif'], np.where(valid, filled, _ELEVATION_NODATA),
-                     gdal.GDT_Float64, _ELEVATION_NODATA, srs, transform, band.GetUnitType())
+                     gdal.GDT_Float64, _ELEVATION_NODATA, srs, transform, band.GetUnitType(), vertical_datum)
         if len(paths) == 1:
             return
     receiver, directions = route(filled, valid, parents, dx, -dy)

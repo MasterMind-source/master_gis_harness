@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-QGIS Studio renders a Session’s saved project as PNG and identifies features at displayed pixels. The layout bridge exchanges QML, SLD and QPT documents with cartography plugins. Preview edits stay in memory. Desktop edits use a private project copy that the Host can commit or discard.
+QGIS Studio renders a Session’s saved project as PNG and identifies features at displayed pixels. The layout bridge exchanges QML, SLD and QPT documents with cartography plugins. A default canvas render uses the valid saved extent in project coordinates or the full layer extent. Preview edits stay in memory. Desktop edits use a private project copy that the Host can commit or discard.
 
 ## Table of Contents
 

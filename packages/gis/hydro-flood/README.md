@@ -26,7 +26,7 @@ The scenario describes terrain connectivity below a declared static water level.
 
 Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.
 
-Use unscaled metre elevations and a named vertical datum that agrees with embedded datum metadata when present. The worker checks every published raster cell against an independent eight-neighbour traversal and the level-minus-elevation depth. The `gis.receipt.v2` facts bind to the SHA-256 of the relative-depth GeoTIFF.
+Use a north-up projected metre grid with square pixels and at most 16,777,216 cells. The terrain profile allows 128 MiB each for input and combined output, 2 GiB of worker memory and 180 seconds per call. Use unscaled metre elevations and a named vertical datum that agrees with embedded datum metadata when present. The worker checks every published raster cell against an independent eight-neighbour traversal and the level-minus-elevation depth. The `gis.receipt.v2` facts bind to the SHA-256 of the relative-depth GeoTIFF.
 
 ## Dev Note
 

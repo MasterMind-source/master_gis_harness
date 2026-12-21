@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -344,6 +345,11 @@ class Studio:
                     png=base64.b64encode(buffer.data()).decode("ascii"))
 
     def default_view(self, _params):
+        saved = self.project.viewSettings().defaultViewExtent()
+        if saved.crs() == self.project.crs() and not saved.isEmpty():
+            extent = bounds(saved)
+            if all(math.isfinite(value) and abs(value) <= 1e12 for value in extent):
+                return dict(width=768, height=512, extent=extent)
         settings = QgsMapSettings()
         settings.setDestinationCrs(self.project.crs())
         settings.setTransformContext(self.project.transformContext())

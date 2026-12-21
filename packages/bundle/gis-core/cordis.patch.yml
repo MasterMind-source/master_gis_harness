@@ -108,14 +108,14 @@
             config:
               python: !!js process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
               workspaceRoot: !!js process.env.GIS_WORKSPACE_ROOT ?? process.cwd()
-              maxFileBytes: 16777216
-              maxOutputBytes: 16777216
-              maxFeatures: 1000
-              maxFields: 64
-              timeoutMs: 30000
-              maxVertices: 10000
-              maxTotalVertices: 100000
-              maxMemoryBytes: 1610612736
+              maxFileBytes: 67108864
+              maxOutputBytes: 67108864
+              maxFeatures: 20000
+              maxFields: 128
+              timeoutMs: 60000
+              maxVertices: 100000
+              maxTotalVertices: 2000000
+              maxMemoryBytes: 2147483648
           - id: gis-vector-overlay
             name: '@deepseek-ai/dsh-gis-vector-overlay'
             config:
@@ -268,7 +268,7 @@
       config:
         labels:
           - name: vector.reproject
-            schemaSha256: 5cc3c56a2de40eb65eb83a2c7827bcc1f2151bb1574b28110583b5b2642cc0ba
+            schemaSha256: 7c2a47e4d47819f0fe3f91075d213e8dd04c2fe93fd454e94a85d0e4db96107d
             domain: vector
             capability: reprojection
             inputKind: geo-package

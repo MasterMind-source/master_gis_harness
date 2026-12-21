@@ -22,7 +22,7 @@ export class SpatialJoinError extends Error {
 function fail(code: string, message: string): never { throw new SpatialJoinError(code, message) }
 /** Explicit deployment paths, all owned by the Host rather than tool JSON. */
 export interface EngineConfig {
-  /** Python executable for the configured worker. */
+  /** Sandbox-approved Python executable inside the worker environment. */
   python: string
   /** Authorized root for Session files. */
   workspaceRoot: string
@@ -201,7 +201,7 @@ export class SpatialJoinEngine {
       const { maxFileBytes, maxOutputBytes } = this.config
       return withSandbox({
         governance: { workload: 'vector_heavy', cpuThreads: 1 },
-        root, worker: helper, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
+        root, worker: helper, python: this.config.python, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
         inputBytes: maxFileBytes * 3, outputBytes: maxOutputBytes, stdoutBytes: 1048576,
         ...(outputValue && { destination: { path: outputValue, directory: false, files: ['result.gpkg'] } }),
       }, signal, async (job) => {
@@ -236,8 +236,8 @@ export class SpatialJoinEngine {
           ...facts,
           callId:exec.callId, sessionId:exec.sessionId, cleanupWarnings,
           inputs:[
-            { path:a.input as string,layer:a.layer as string,sha256:source.sourceSha256 },
-            { path:b.input as string,layer:b.layer as string,sha256:second.sourceSha256 },
+            { path:a.input as string,layer:a.layer as string,sha256:source.sourceSha256, snapshotSha256:source.sha256 },
+            { path:b.input as string,layer:b.layer as string,sha256:second.sourceSha256, snapshotSha256:second.sha256 },
           ],
           output:{ ...facts.output,path:outputValue,sha256:publicationHash }, parameters:args, qc, schemaVersion:1, pluginVersion:'1.0.0',toolVersion:'1.0.0',variant:'qgis',
           execution:{ started,completed:new Date().toISOString(),taskId:process.env.GIS_TASK_ID ?? null,runId:process.env.GIS_TASK_RUN_ID ?? null,state:'completed',exitCode:0 },

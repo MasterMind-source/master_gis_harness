@@ -47,27 +47,27 @@
         },
         "raster": {
           "type": "string",
-          "description": "Workspace-relative single-band GeoTIFF to render."
+          "description": "Workspace-relative single-band GeoTIFF in a local projected EPSG CRS in metres, excluding EPSG:3857."
         },
         "overlay": {
           "type": "string",
-          "description": "Optional v1 workspace-relative GeoPackage overlay."
+          "description": "Optional v1 workspace-relative GeoPackage overlay in the raster CRS."
         },
         "overlayLayer": {
           "type": "string",
-          "description": "Required when overlay is supplied."
+          "description": "Required with overlay. Use a printable ASCII layer name without |."
         },
         "style": {
           "type": "string",
-          "description": "Workspace-relative schemaVersion 1 or 2 visual class JSON."
+          "description": "Workspace-relative schemaVersion 1 or 2 visual class JSON. Use locale zh-CN in a v1 style for Chinese legend headings and footer."
         },
         "title": {
           "type": "string",
-          "description": "Map title, printable ASCII in v1 or Unicode in v2."
+          "description": "Printable single-line title up to 80 characters. Both layouts support UTF-8 Chinese with a suitable font. Use plain text without expressions."
         },
         "output": {
           "type": "string",
-          "description": "New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode."
+          "description": "New .png file. v1 requires an ASCII filename at workspace root. v2 accepts existing workspace subdirectories and Unicode. Use an ASCII filename for the delivery ZIP."
         },
         "composite": {
           "type": "object",

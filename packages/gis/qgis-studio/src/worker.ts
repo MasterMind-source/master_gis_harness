@@ -283,6 +283,17 @@ export class ModeBWorker {
     return this.draw(view, revision, false)
   }
 
+  /** @param revision - Required project revision.
+   * @returns A first frame using the saved canvas extent or the full layer extent. */
+  async renderDefault(revision: number): Promise<RenderedFrame> {
+    return this.drawDefault(revision, false)
+  }
+
+  private async drawDefault(expected: number, internal: boolean): Promise<RenderedFrame> {
+    const { value } = await this.request('defaultView', {}, wire.view, { expected, internal })
+    return this.draw(value, expected, internal)
+  }
+
   private async draw(view: z.input<typeof wire.view>, expected: number, internal: boolean) {
     const result = await this.request('render', wire.view.parse(view), wire.frame, { expected, internal })
     if (result.requestSeq !== this.latestFrame) throw new StudioError('STALE')
@@ -437,10 +448,8 @@ export class ModeBWorker {
       stage: async (file: string, expected: number) => (await this.request(
         'stageSave', { file }, wire.staged, { internal: true, expected },
       )).value,
-      preview: async (view: z.input<typeof wire.view> | undefined, expected: number) => {
-        const resolved = view ?? (await this.request('defaultView', {}, wire.view, { internal: true, expected })).value
-        return this.draw(resolved, expected, true)
-      },
+      preview: (view: z.input<typeof wire.view> | undefined, expected: number) => view
+        ? this.draw(view, expected, true) : this.drawDefault(expected, true),
     }
   }
 

@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
 import { outputSchema } from './schema.ts'
 
+const ceilings = {
+  maxFileBytes: 64 * 1024 * 1024, maxOutputBytes: 64 * 1024 * 1024,
+  maxFeatures: 20_000, maxFields: 128, maxVertices: 100_000, maxTotalVertices: 2_000_000,
+  maxMemoryBytes: 2_147_483_648, timeoutMs: 300_000,
+}
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
 /** Structured local refusal; tool execution preserves native throwing semantics. */
 export class GeometryError extends GisHarnessError {
@@ -55,9 +60,12 @@ export class GeometryEngine {
   /** @param config - validated deployment choices. */
   constructor(private readonly config: EngineConfig) {
     if (!isAbsolute(config.workspaceRoot)) fail('CONFIG', 'Runtime and workspace paths must be absolute')
-    if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1 || config.timeoutMs > 300000) fail('CONFIG', 'timeoutMs must be 1..300000')
-    if (config.maxMemoryBytes < 1610612736) fail('CONFIG', 'QGIS requires at least 1536 MiB virtual-address budget')
-    for (const key of ['maxFileBytes', 'maxOutputBytes', 'maxFeatures', 'maxFields', 'maxVertices', 'maxTotalVertices', 'maxMemoryBytes'] as const) if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > (key === 'maxFields' ? 128 : key === 'maxFeatures' ? 1000 : key === 'maxVertices' ? 100000 : key === 'maxTotalVertices' ? 200000 : key === 'maxMemoryBytes' ? 2147483648 : 64 * 1024 * 1024)) fail('CONFIG', 'Positive budgets within package ceilings required')
+    for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
+      if (!Number.isSafeInteger(config[key]) || config[key] < 1 || config[key] > ceilings[key]) {
+        fail('CONFIG', `Invalid host budget ${key}`)
+      }
+    }
+    if (config.maxMemoryBytes < 1_610_612_736) fail('CONFIG', 'QGIS requires at least 1536 MiB virtual-address budget')
   }
   /** Abort active work and retain provider/resources until its cleanup has settled. */
   async dispose(): Promise<void> {
@@ -147,11 +155,14 @@ export class GeometryEngine {
         const qc = childObject(qcFacts, 'qc')
         if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || (args.dissolve !== true && qc.attributesPreserved !== true) || qc.validGeometry !== true || qc.operationPassed !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
         if (facts.success !== true || facts.tool !== tool) fail('QC', 'Invalid geometry result')
-        childObject(facts, 'engine'); childObject(facts, 'report'); childObject(facts, 'input'); childObject(facts, 'output')
+        const outputFacts = childObject(facts, 'output')
+        if (outputFacts.layer !== layer || childObject(qcFacts, 'output').layer !== layer) fail('QC', 'Output layer disagrees with readback')
+        childObject(facts, 'engine'); childObject(facts, 'report'); childObject(facts, 'input')
         if (Buffer.byteLength(JSON.stringify({ facts, qc, args, callId: exec.callId, sessionId: exec.sessionId, source: source.identity, output: outputValue })) > 983040) fail('OUTPUT_LIMIT', 'Complete receipt exceeds its bounded JSON budget')
         return { success: true, tool, engine: childObject(facts, 'engine'), report: childObject(facts, 'report'), callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
           input: { ...childObject(facts, 'input'), path: input, layer, sha256: source.sourceSha256, identity: source.identity },
-          output: { ...childObject(facts, 'output'), path: outputValue, sha256: result.sha256, identity: { device: result.device, inode: result.inode, byteSize: result.bytes } },
+          output: { ...outputFacts, path: outputValue, sha256: result.sha256,
+            identity: { device: result.device, inode: result.inode, byteSize: result.bytes } },
           parameters: args, qc, plugin: 'gis-vector-geometry', variant: 'qgis-ogr', schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
           execution: { state: 'completed', exitCode: 0, started, completed: new Date().toISOString(),
             taskId: process.env.GIS_TASK_ID ?? null, runId: process.env.GIS_TASK_RUN_ID ?? null },

@@ -28,6 +28,8 @@ export interface GisPreview {
   crs?: string | null
   resolution?: number[] | null
   noData?: number | string | null
+  /** Printable vertical datum label declared by the source GeoTIFF. */
+  verticalDatum?: string
   /** Finite valid nearest-thumbnail sample range, not full-dataset statistics. */
   range?: number[] | null
   scienceStatus?: string

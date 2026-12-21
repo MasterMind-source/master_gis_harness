@@ -29,6 +29,7 @@ it('settles a PNG once, refreshes by revision and cancels obsolete navigation', 
   const ui = render(view('one.png'))
   try {
     await ui.findByTestId('gis-thumbnail')
+    expect(ui.queryByTestId('gis-science-badge')).toBeNull()
     ui.rerender(view('one.png'))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
     expect(read).toHaveBeenCalledTimes(1)

@@ -51,7 +51,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       input: { type: 'string', required: true, description: 'Current Session workspace-relative .gpkg path; no traversal or symlinks. Check configured limits first. Up to 128 MiB, 100000 features and 64 MiB total WKB.' },
       layer: { type: 'string', required: true, description: 'Explicit source layer name: letter followed by at most 62 letters, digits or underscores.' },
       output: { type: 'string', required: true, description: 'New Session-relative .gpkg in an existing directory.' },
-      targetCrs: { type: 'string', required: true, description: 'EPSG:4326 ↔ EPSG:32654, or EPSG:4326 → EPSG:26918.' },
+      targetCrs: { type: 'string', required: true, description: 'EPSG:4326 ↔ EPSG:32654, or EPSG:4326 → EPSG:32618 or EPSG:26918 within UTM zone 18N.' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, (key, field: unknown) =>
       key === 'databaseMetadata' ? undefined : field) }] },

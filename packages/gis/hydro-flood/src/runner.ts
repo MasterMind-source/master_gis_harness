@@ -7,7 +7,7 @@ import { failure, parseReceipt, type CallIdentity, type Receipt, type Request } 
 import { governance } from './v8.ts'
 
 const ceilings = {
-  maxFileBytes: 536_870_912, maxCells: 65_536, maxOutputBytes: 33_554_432,
+  maxFileBytes: 536_870_912, maxCells: 4096 ** 2, maxOutputBytes: 134_217_728,
   memoryBytes: 8_589_934_592, timeoutMs: 180_000,
 }
 

@@ -23,6 +23,7 @@ def create(path):
     with gdal.GetDriverByName('GTiff').Create(str(path), 7, 7, 1, gdal.GDT_Int16) as data:
         data.SetSpatialRef(srs)
         data.SetGeoTransform((0, 10, 0, 70, 0, -10))
+        data.SetMetadataItem('VERTICAL_DATUM', 'EGM2008')
         band = data.GetRasterBand(1)
         band.SetNoDataValue(-9999)
         band.SetScale(0.5)
@@ -41,8 +42,11 @@ def inspect(directory):
             assert data.GetGeoTransform() == (0, 10, 0, 70, 0, -10)
             assert np.array_equal(data.GetRasterBand(1).GetMaskBand().ReadAsArray() > 0, valid)
             if name == 'filled_dem.tif':
+                assert data.GetMetadataItem('VERTICAL_DATUM') == 'EGM2008'
                 assert data.GetRasterBand(1).GetScale() in (None, 1)
                 assert data.GetRasterBand(1).GetUnitType() == 'm'
+            else:
+                assert data.GetMetadataItem('VERTICAL_DATUM') is None
             rasters[name] = data.ReadAsArray()
     filled = rasters['filled_dem.tif']
     direction = rasters['flow_dir.tif']

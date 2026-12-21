@@ -31,7 +31,7 @@ Filter using attribute comparisons with literal values. Supply the exact sort fi
 
 Choose PNG, TIFF, GeoTIFF, PDF, SVG or GeoPDF at 72–600 DPI. GeoTIFF embeds the primary map’s transform and CRS in the full-page image. PDF and SVG preserve vector geometry and text where supported by the renderer. GeoPDF uses ISO georeferencing and must open with GDAL in the requested CRS. An unavailable GeoPDF driver returns a capability error.
 
-The atlas stages and verifies all outputs before publishing the directory. `atlas.json` records each page index and feature ID, and each file’s relative name, format, size and SHA-256. The manifest lists files in request order.
+Use closed GeoPackages with no active transaction sidecars. The atlas verifies the same input bytes during planning and export, then checks all outputs before publishing the directory. `atlas.json` records each page index and feature ID, and each file’s relative name, format, size and SHA-256. The manifest lists files in request order.
 
 ## Dev Note
 

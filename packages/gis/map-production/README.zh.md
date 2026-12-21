@@ -32,7 +32,7 @@ kind: package-bundle
 
 省略 `layoutVersion` 即可将不超过 400 万像元的栅格导出为 1260 × 840 地图。标题须为不超过 80 个字符的单行文字，图例标签最多 40 个字符。两者均可使用可打印的 Unicode 字符，PyQGIS 运行环境须具备覆盖所用字符的字体。请使用不含 QGIS 模板表达式的普通文字。`.png` 文件须位于工作区根目录，文件名须使用 ASCII。可选的 `overlay` 和 `overlayLayer` 指向同坐标系的 GeoPackage 图层，图层名须使用可打印的 ASCII 字符且不能含 `|`。多边形仅绘制轮廓，保留底图颜色。
 
-`schemaVersion: 1` 样式可使用 `upperBounds` 和 `classes`，也可使用 `breaks`、`labels` 和 `colors`。两种格式都要求 `noData`。恰好等于有限上界的值归入较低一级。
+`schemaVersion: 1` 样式可使用 `upperBounds` 和 `classes`，也可使用 `breaks`、`labels` 和 `colors`。两种格式都要求 `noData`。将 `locale` 设为 `zh-CN` 可用中文显示固定图例标题和页脚，默认为 `en`。恰好等于有限上界的值归入较低一级。
 
 在地块制图场景中，从已安装的 map-production 包的 `lib/copy-starter.js` 加载 `copyStarterDataset(workspaceRoot)`。传入应用已授权写入的真实工作区绝对路径。该函数创建 `parcel-map-starter` 并返回其绝对路径。可通过第二个参数指定其他 ASCII 子目录名。目标已有文件、目录或符号链接时会拒绝复制。
 
@@ -48,7 +48,7 @@ kind: package-bundle
 
 ### 统一制图
 
-设置 `cartography: true` 可加载版式和图集流程并启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。
+设置 `cartography: true` 可加载版式和图集流程并启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。请使用已关闭且无活动事务附属文件的 GeoPackage。规划和导出核对相同的输入字节。
 
 使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。分级样式对提供的观测值执行等距、分位数、Jenks 或标准差分类。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
 

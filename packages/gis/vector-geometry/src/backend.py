@@ -19,6 +19,7 @@ gdal.PushErrorHandler('CPLQuietErrorHandler')
 osr.SetPROJEnableNetwork(False)
 for key, value in {'OGR_SQLITE_LOAD_EXTENSIONS': '', 'GDAL_PAM_ENABLED': 'NO', 'OGR_SQLITE_JOURNAL': 'OFF', 'PROJ_NETWORK': 'OFF'}.items():
     gdal.SetConfigOption(key, value)
+RECEIPT_ROWS = 1_000
 GEOMS = {ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon}
 MULTI = {ogr.wkbPoint: ogr.wkbMultiPoint, ogr.wkbLineString: ogr.wkbMultiLineString, ogr.wkbPolygon: ogr.wkbMultiPolygon}
 LINES = {ogr.wkbLineString, ogr.wkbMultiLineString}
@@ -47,7 +48,7 @@ def validate(q):
         fail('SCHEMA', 'Closed geometry operation parameters required')
     if type(q['layer']) is not str or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}', q['layer']) or q['layer'].lower().startswith(('gpkg_', 'sqlite_')):
         fail('LAYER', 'Use an explicit non-reserved simple layer name')
-    ceilings = {'maxFeatures': 1000, 'maxFields': 128, 'maxVertices': 100000, 'maxTotalVertices': 200000, 'maxMemoryBytes': 2147483648, 'timeoutMs': 300000, 'outputLimit': 67108864}
+    ceilings = {'maxFeatures': 20_000, 'maxFields': 128, 'maxVertices': 100000, 'maxTotalVertices': 2_000_000, 'maxMemoryBytes': 2147483648, 'timeoutMs': 300000, 'outputLimit': 67108864}
     for key, ceiling in ceilings.items():
         if type(q[key]) is not int or not 1 <= q[key] <= ceiling:
             fail('LIMIT', 'Positive bounded deployment budgets required')
@@ -244,11 +245,15 @@ def buffer(q):
     dissolved = q['dissolve']
     if dissolved:
         fields = []
-    features = list(layer)
-    total = sum(inspect_geometry(f.GetGeometryRef(), layer.GetGeomType(), q, i)
-                for i, f in enumerate(features, 1))
-    if total > q['maxTotalVertices'] or len(features) != count:
-        fail('LIMIT', 'Source feature or vertex budget exceeded')
+    features = []
+    total = 0
+    for i, feature in enumerate(layer, 1):
+        total += inspect_geometry(feature.GetGeometryRef(), layer.GetGeomType(), q, i)
+        if total > q['maxTotalVertices'] or i > count:
+            fail('LIMIT', 'Source feature or vertex budget exceeded')
+        features.append(feature)
+    if len(features) != count:
+        fail('QC', 'Source feature count disagrees')
 
     def buffers(native):
         records = []
@@ -280,7 +285,10 @@ def buffer(q):
                 for i in range(geom.GetGeometryCount()):
                     collection.AddGeometry(geom.GetGeometryRef(i))
             union = collection.UnionCascaded()
-        return [(None, normalize(union, ogr.wkbMultiPolygon))]
+        result = normalize(union, ogr.wkbMultiPolygon)
+        if inspect_geometry(result, ogr.wkbMultiPolygon, q, 1) > q['maxTotalVertices']:
+            fail('LIMIT', 'Dissolved vertex budget exceeded')
+        return [(None, result)]
 
     if q['mode'] == 'process':
         if os.path.lexists(q['output']):
@@ -301,6 +309,7 @@ def buffer(q):
                 if dest.CreateFeature(new) != 0:
                     fail('PUBLISH', 'Could not write buffer feature')
             dest = None
+        del records
 
     if Path(q['output']).stat().st_size > q['outputLimit']:
         fail('LIMIT', 'Output byte budget exceeded')
@@ -311,12 +320,15 @@ def buffer(q):
             or field_schema(result_fields) != field_schema(fields)):
         fail('QC', 'Buffer readback disagrees on geometry type, feature count, CRS or field schema')
     area = 0.0
+    output_vertices = 0
     for i, (feature, expected) in enumerate(buffers(False), 1):
         actual = result.GetNextFeature() if feature is None else result.GetFeature(feature.GetFID())
         if actual is None or (feature is not None and actual.items() != feature.items()):
             fail('QC', 'Buffer readback feature identity or attributes changed')
         geom = actual.GetGeometryRef()
-        inspect_geometry(geom, ogr.wkbMultiPolygon, q, i)
+        output_vertices += inspect_geometry(geom, ogr.wkbMultiPolygon, q, i)
+        if output_vertices > q['maxTotalVertices']:
+            fail('LIMIT', 'Readback vertex budget exceeded')
         measured = geom.GetArea()
         difference = geom.SymDifference(expected).GetArea()
         if not math.isfinite(measured) or measured <= 0 or not math.isfinite(difference) or difference > measured * 1e-8:
@@ -327,9 +339,13 @@ def buffer(q):
     tolerance = radius * (1 - math.cos(math.pi / (4 * segments))) + max(map(abs, after)) * 1e-14
     if not math.isfinite(area) or any(abs(delta - radius) > tolerance for delta in expansion):
         fail('QC', 'Buffer extent is inconsistent with the distance and arc resolution')
+    output_crs = result.GetSpatialRef()
+    authority, code = output_crs.GetAuthorityName(None), output_crs.GetAuthorityCode(None)
     return {'success': True, 'tool': 'vector.buffer',
             'input': {'count': count, 'crs': srs.ExportToWkt(), 'extent': before},
-            'output': {'count': result_count, 'crs': result.GetSpatialRef().ExportToWkt(), 'extent': after},
+            'output': {'layer': result.GetName(), 'count': result_count,
+                       'crs': output_crs.ExportToWkt(), 'extent': after,
+                       **({'crsAuthority': f'{authority}:{code}'} if authority and code else {})},
             'engine': {**engine(), 'algorithm': 'QgsGeometry.buffer and unaryUnion; OGR Buffer and UnionCascaded readback'},
             'report': {'areaM2': area, 'extentExpansionM': expansion, 'segments': segments, 'dissolved': dissolved},
             'qc': {'readbackPassed': True, 'fieldSchemaMatches': True, 'featureCountMatches': True,
@@ -343,7 +359,7 @@ def process(q):
     output = None
     rows = []
     totals = {}
-    total_vertices = 0
+    total_vertices = output_vertices = 0
     records = []
     for ordinal, f in enumerate(layer, 1):
         if not 0 <= f.GetFID() <= 9007199254740991:
@@ -351,12 +367,15 @@ def process(q):
         g = f.GetGeometryRef()
         before_vertices = inspect_geometry(g, source_type, q, ordinal, q['operation'] != 'repair')
         total_vertices += before_vertices
-        if total_vertices > q['maxTotalVertices']:
+        if ordinal > count or total_vertices > q['maxTotalVertices']:
             fail('LIMIT', 'Layer vertex budget exceeded')
         b = transformed(g, q) if q['mode'] == 'process' else None
         if b is not None:
             b = normalize(b, target_type)
             after_vertices = inspect_geometry(b, target_type, q, ordinal)
+            output_vertices += after_vertices
+            if output_vertices > q['maxTotalVertices']:
+                fail('LIMIT', 'Output vertex budget exceeded')
             if q['operation'] == 'simplify' and after_vertices > before_vertices:
                 fail('QC', 'Simplification increased vertex count')
         records.append((f.Clone(), b, before_vertices))
@@ -402,7 +421,8 @@ def process(q):
         fail('QC', 'Readback layer count, type, count or CRS differs')
     if field_schema(result_fields[:len(fields)]) != field_schema(fields) or [f.GetName() for f in result_fields[len(fields):]] != extra:
         fail('QC', 'Readback attribute schema differs')
-    before_valid = repaired = changed = 0
+    before_valid = repaired = changed = output_vertices = 0
+    report_rows = q['operation'] != 'measure' or q['includePerFeature']
     result.ResetReading()
     for ordinal, (f, _, before_vertices) in enumerate(records, 1):
         other = result.GetNextFeature()
@@ -410,6 +430,9 @@ def process(q):
             fail('QC', 'Readback changed FIDs, attributes or null states')
         a, b = f.GetGeometryRef(), other.GetGeometryRef()
         after_vertices = inspect_geometry(b, target_type, q, ordinal)
+        output_vertices += after_vertices
+        if output_vertices > q['maxTotalVertices']:
+            fail('LIMIT', 'Readback vertex budget exceeded')
         if q['operation'] == 'simplify' and after_vertices > before_vertices:
             fail('QC', 'Readback vertex count increased')
         operation_qc(a, b, q)
@@ -427,7 +450,7 @@ def process(q):
                     fail('QC', 'Independent OGR measurement disagrees with stored value')
                 totals[key] = totals.get(key, 0.0) + actual
             row.update(expected)
-        if q['operation'] != 'measure' or q['includePerFeature']:
+        if report_rows and len(rows) < RECEIPT_ROWS:
             rows.append(row)
     if result.GetNextFeature() is not None or any(not math.isfinite(v) for v in totals.values()):
         fail('QC', 'Readback has extra records or non-finite totals')
@@ -435,7 +458,7 @@ def process(q):
     return {'success': True, 'tool': 'vector.geometry.' + q['operation'],
             'input': {'layer': q['layer'], 'count': count, 'crs': srs.ExportToWkt(), 'axisOrder': 'stored XY, no transformation', 'dimension': 'XY', 'geometryType': ogr.GeometryTypeToName(source_type), 'coordinateUnit': srs.GetLinearUnitsName() if srs.IsProjected() else srs.GetAngularUnitsName()},
             'output': {'layer': q['layer'], 'count': count, 'geometryType': ogr.GeometryTypeToName(target_type)},
-            'engine': engine(), 'report': {'total': count, 'returned': len(rows), 'truncated': False, 'skipped': 0, 'repaired': repaired, 'changed': changed, 'validBefore': before_valid, 'validAfter': count, 'totals': totals, 'units': {k: 'square metre' if k == 'area_m2' else 'metre' for k in totals}, 'perFeature': rows, 'certifiedDeviationUpperBoundMetres': q['tolerance'] if q['operation'] == 'simplify' else None, 'deviationCheck': 'Bidirectional OGR boundary/line difference against inscribed 32-segment tolerance buffers; conservative full-segment containment' if q['operation'] == 'simplify' else None},
+            'engine': engine(), 'report': {'total': count, 'returned': len(rows), 'truncated': report_rows and len(rows) < count, 'skipped': 0, 'repaired': repaired, 'changed': changed, 'validBefore': before_valid, 'validAfter': count, 'totals': totals, 'units': {k: 'square metre' if k == 'area_m2' else 'metre' for k in totals}, 'perFeature': rows, 'certifiedDeviationUpperBoundMetres': q['tolerance'] if q['operation'] == 'simplify' else None, 'deviationCheck': 'Bidirectional OGR boundary/line difference against inscribed 32-segment tolerance buffers; conservative full-segment containment' if q['operation'] == 'simplify' else None},
             'qc': {'readbackPassed': True, 'fieldSchemaMatches': True, 'featureCountMatches': True, 'attributesPreserved': True, 'validGeometry': True, 'operationPassed': True, 'checks': ['Fresh read-only OGR reopen; full FID/schema/null/attribute/CRS/type/validity checks', 'Independent OGR operation oracle; measure exact WKB; simplify boundary tolerance containment; MakeValid type and equality']}}
 
 

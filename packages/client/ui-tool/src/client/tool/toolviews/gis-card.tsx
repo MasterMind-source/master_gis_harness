@@ -79,7 +79,7 @@ function VisualQaMetrics({ qa, t, openFile, cwd }: Pick<ToolCallViewProps, 'cwd'
         <div><dt>{t('qa.selectedRound')}</dt><dd>{selectedRound}</dd></div>
         <div><dt>{t('qa.stop')}</dt><dd>{t(`qa.${qa.stopReason}`)}</dd></div>
       </dl>
-      <div className={css.table}>
+      <div className={css.table} tabIndex={0} role="region" aria-label={t('qa.title')}>
         <table aria-label={t('qa.title')}>
           <thead>
             <tr>

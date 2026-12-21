@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 const pkg = resolve(import.meta.dirname, '..')
 const host = resolve(process.env.FLOOD_HOST ?? join(pkg, '../../..'))
@@ -105,11 +106,11 @@ test('packed static flood scenario in Cordis', { timeout: 180000 }, async t => {
     const invalid = [
       ['over', 'GRID'], ['over', 'GRID'], ['narrow', 'GRID'], ['short', 'GRID'],
       ['multi', 'GRID'], ['oblong', 'GRID'], ['empty', 'NO_DATA'], ['unreferenced', 'CRS'],
-      ['missing', 'NOT_FOUND'], ['broken', 'BACKEND_FAILED'], ['link', 'SYMLINK'],
-      ['../outside', 'PATH'], ['/outside', 'PATH'],
+      ['missing', 'PATH_DENIED'], ['broken', 'BACKEND_FAILED'], ['link', 'PATH_DENIED'],
+      ['../outside', 'PATH_DENIED'], ['/outside', 'PATH_DENIED'],
     ].map(([name, code]) => [name, code, { dem: `${name}.tif` }])
     invalid.push(
-      ['output traversal', 'PATH', { output_dir: '../escape' }],
+      ['output traversal', 'PATH_DENIED', { output_dir: '../escape' }],
       ['overwrite', 'OUTPUT_EXISTS', { output_dir: 'basin' }],
       ['seed CRS', 'GRID_MISMATCH', { seed: { ...seed, crs: 'EPSG:4326' } }],
       ['off centre', 'SEED_AMBIGUOUS', { seed: { ...seed, x: 500010 } }],
@@ -127,7 +128,12 @@ test('packed static flood scenario in Cordis', { timeout: 180000 }, async t => {
         const result = await call(`reject${i}`, changes, raw)
         assert.equal(result.isError, true)
         const error = result.error
-        assert.equal(error.info?.code ?? error.message.split(':')[0], code, JSON.stringify(error))
+        if (code === 'PATH_DENIED' || code === 'OUTPUT_EXISTS') {
+          // The sandbox rejects the snapshot or destination before GRASS starts.
+          assert.equal(error.message, new SandboxError(code).message)
+        } else {
+          assert.equal(error.info?.code ?? error.message.split(':')[0], code, JSON.stringify(error))
+        }
         if (label === 'over') {
           overLimit ??= error
           assert.deepEqual(error, overLimit)

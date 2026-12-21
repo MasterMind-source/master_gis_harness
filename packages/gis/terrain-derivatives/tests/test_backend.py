@@ -82,6 +82,42 @@ class TerrainTests(unittest.TestCase):
                         self.assertEqual(values[2, 255], degrees)
                         self.assertEqual(values[2, 256], degrees)
 
+    def test_float32_horn_neighborhoods_and_azimuth_wrap(self):
+        import numpy as np
+        from osgeo import gdal, osr
+        gdal.UseExceptions()
+        srs = osr.SpatialReference()
+        srs.ImportFromEPSG(32618)
+        transform = (582180, 30, 0, 4574220, 0, -30)
+        samples = [
+            ('slope', [[358.66885, 355.78806, 352.38312], [355.6683, 353.16077, 349.73987],
+                       [352.5716, 349.67932, 345.64578]], 8.400158),
+            ('aspect', [[260.78503, 263.04834, 263.32837], [261.69135, 262.68188, 261.74069],
+                        [265.25, 263.43451, 262.29437]], 4.265198),
+            ('aspect', [[10, 10, 10], [20, 20, 20], [30, 30, 30]], 0),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for i, (operation, values, degrees) in enumerate(samples):
+                with self.subTest(operation=operation, degrees=degrees):
+                    prepared = gdal.GetDriverByName('MEM').Create('', 3, 3, 1, gdal.GDT_Float32)
+                    prepared.SetGeoTransform(transform)
+                    prepared.SetSpatialRef(srs)
+                    prepared.GetRasterBand(1).WriteArray(np.array(values, dtype=np.float32))
+                    path = Path(directory) / f'{i}.tif'
+                    worker.derive(path, prepared, operation)
+                    result = worker.verify_output(path, 3, 3, transform, srs, prepared, operation)
+                    self.assertEqual(result['validCells'], 1)
+                    self.assertAlmostEqual(result['maximumDegrees'], degrees, places=5)
+                    if degrees == 0:
+                        with gdal.Open(str(path), gdal.GA_Update) as out:
+                            out.GetRasterBand(1).WriteArray(np.array([[359.99997]], dtype=np.float32), 1, 1)
+                        # Float32's predecessor of 360 is just beyond the threshold.
+                        with self.assertRaisesRegex(Refusal, 'angles differ'):
+                            worker.verify_output(path, 3, 3, transform, srs, prepared, operation)
+                        with gdal.Open(str(path), gdal.GA_Update) as out:
+                            out.GetRasterBand(1).WriteArray(np.array([[360]], dtype=np.float32), 1, 1)
+                        worker.verify_output(path, 3, 3, transform, srs, prepared, operation)
+
     def test_refuses_in_range_but_wrong_angles(self):
         import numpy as np
         from osgeo import gdal, osr

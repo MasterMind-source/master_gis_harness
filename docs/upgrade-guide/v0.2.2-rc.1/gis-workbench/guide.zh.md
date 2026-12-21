@@ -17,6 +17,8 @@ GIS 目录查询现在用包清单摘要集合的 SHA-256 标识包版本。旧�
 
 GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控提案上限超过五次的配置。GIS 工作流 Remote 返回图与证据视图。硬件和共享租约由 `getHardwareStatus` 返回。工作流回执导出会拒绝未完成的运行。新科研包将哈希证据标记从 `receipt` 改为 `recorded-at-execution`。批处理工作流禁止在复合键、输入槽映射和输出模板中引用凭据列。
 
+`vector.reproject` 和 `map.produce` 的发布声明使用新的模式摘要。保存的计划或发现标签如果固定了旧摘要，须先刷新才能使用更新后的声明。
+
 ## 迁移
 
 1. 从配置的 `cordis.patch.yml` 移除对已删除插件和预设的引用。清除指向旧预设的 `agent-preset-registry.config.selectedDefault`，并移除 SDK 集成对 `download_office()` 和 `deepseek_harness.office` 的调用。
@@ -29,3 +31,4 @@ GIS 工作流拒绝空间声明不完整、资产变更未固定快照和监控�
 8. 运行期间使用 `listStepReceipts` 或 `getStepReceipt`。确认 `verifyRunReceiptChain` 返回成功后再调用 `exportRunReceipts`。
 9. 读取 `ro-crate-metadata.json` 时兼容新旧标记。检查 `hashEvidence`，避免把标为 `measured-at-export` 的文件摘要当作执行时证据。
 10. 在 `params.batch` 中，将 `keyFields`、`sources.*.inputs` 和 `outputs` 改为引用可公开的列。重新验证草稿，再审批新修订。
+11. 若本地覆盖了 `gis-agent-tool-discovery.config.labels`，从随包发布的 `gis-core` 配置刷新 `vector.reproject` 对应的 `schemaSha256`。在保存的计划中重新选择受影响的调用，按当前声明验证并审批新修订后再执行。

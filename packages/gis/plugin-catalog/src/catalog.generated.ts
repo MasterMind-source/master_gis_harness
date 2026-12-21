@@ -38,7 +38,7 @@ export default {
   schema: 1,
   registryGeneration: 3,
   registrySha256: '362f91de9f6263a64b8e2f360ebd1e26940c5c19356f4f61b8413255e6a79a06',
-  packageBaseline: '266b2e3e1a109d6ee11e7a94edb70165d38e4d52b4b662cf1328893207acf018',
+  packageBaseline: '6ef6ce810685b049eb5f2c018b0411dee918145ff5eda3a3500361657d4986e4',
   toolSource: 'static',
   registrationSha256: ['6325c9950eff6660fe1b6580c6b65ec0e9555b417b2cdab3d1e82a57c966a505'],
   entries: [

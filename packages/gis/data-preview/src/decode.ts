@@ -23,7 +23,7 @@ const render = z.discriminatedUnion('format', [
     crs: z.string().max(16384).nullable(), resolution: z.array(z.number().nonnegative()).length(2).nullable(),
     noData: z.union([z.number(), z.enum(['nan', 'inf', '-inf'])]).nullable(),
     range: z.array(z.number()).length(2), scienceStatus: z.literal('EXPLORATORY_ONLY'),
-    display: z.literal('first-band-nearest-sampled-finite-range-grayscale'),
+    display: z.literal('first-band-nearest-sampled-finite-range-grayscale'), verticalDatum: z.string().max(128).optional(),
     maskType: z.enum(['all-valid', 'nodata', 'alpha', 'per-dataset', 'per-band']),
   }),
 ])

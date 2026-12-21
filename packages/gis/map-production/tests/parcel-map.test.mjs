@@ -79,6 +79,8 @@ print(json.dumps(dict(qgisVersion=Qgis.QGIS_VERSION, gdalVersion=gdal.VersionInf
     row('session/session-persistence-jsonl', { root: join(root, 'sessions'), compression: 'none' }),
     row('fs/fs-local', { cwd: workspace }),
     row('sandbox/sandbox-policy', { mode: 'workspace-write', workspaceRoot: workspace }),
+    row('gis/map-atlas', { python, qgisPrefix, qgisVersion: versions.qgisVersion, trustedRoots: [workspace],
+      maxFileBytes: 16 * 2 ** 20, maxOutputBytes: 16 * 2 ** 20, memoryBytes: 2 ** 31, timeoutMs: 30000 }),
   ]
   const resolution = new URL('.', import.meta.url).href
   const profile = join(root, 'cordis.yml')
@@ -122,7 +124,7 @@ print(json.dumps(dict(qgisVersion=Qgis.QGIS_VERSION, gdalVersion=gdal.VersionInf
     })).results[0]
     assert.equal(result.isError, false, `${name}: ${JSON.stringify(result.content)}`)
     assert.equal(result.value.callId, id)
-    assert.equal(result.value.output.sha256, digest(readFileSync(join(workspace, args.output))))
+    assert.equal(result.value.output.sha256, digest(readFileSync(join(workspace, result.value.output.path))))
     append('tool/result', {
       turn: 1, step, message: createToolResultMessage({ callId: id, isError: false, content: result.content }),
     }, true)
@@ -134,7 +136,7 @@ print(json.dumps(dict(qgisVersion=Qgis.QGIS_VERSION, gdalVersion=gdal.VersionInf
     input: 'parcel-map-starter/entrances.gpkg', layer: 'entrances', distance_m: 50, dissolve: false, output: 'buffers.gpkg',
   })
   const intersection = await call('vector.overlay.intersection', {
-    input: buffer.output.path, layer: 'entrances', overlay: 'parcel-map-starter/flood.gpkg',
+    input: buffer.output.path, layer: buffer.output.layer, overlay: 'parcel-map-starter/flood.gpkg',
     overlayLayer: 'flood', output: 'flood-exposure.gpkg',
   })
   assert.equal(intersection.output.count, 2)
@@ -152,6 +154,26 @@ print(json.dumps(dict(qgisVersion=Qgis.QGIS_VERSION, gdalVersion=gdal.VersionInf
     output: 'parcel-delivery.zip',
   })
   assert.equal(zip.version, 'bundle-mixed-v1')
+  const coverage = 'parcel-map-starter/flood.gpkg'
+  const coverageBytes = readFileSync(join(workspace, coverage))
+  const layers = [{ id: 'flood', title: 'Flood zones', source: coverage, layerName: 'flood' }]
+  const atlas = {
+    coverageLayer: 'flood', pageName: '"风险等级"', crs: 'EPSG:32654',
+    page: { width: 110, height: 85, dpi: 96 },
+    main: { x: 5, y: 8, width: 100, height: 70, layers: ['flood'] },
+    index: { x: 75, y: 12, width: 25, height: 20, layers: ['flood'], extent: [499800, 3949800, 500200, 3950200] },
+    scale: { mode: 'margin', percent: 10 }, formats: ['png', 'geopdf'],
+  }
+  mkdirSync(join(workspace, 'runs'))
+  for (const [tool, args] of [
+    ['map.produce_cartography', { atlas, output: 'runs/production' }],
+    ['map.atlas.export', { spec: atlas, output: 'runs/atlas' }],
+  ]) {
+    const result = await call(tool, { layers, ...args })
+    assert.deepEqual(result.manifest.pages.map(page => page.pageName), ['高风险'])
+    assert.equal(result.manifest.pages[0].files[1].file, 'page-001.geo.pdf')
+  }
+  assert.deepEqual(readFileSync(join(workspace, coverage)), coverageBytes)
   append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   await flush()
   execFileSync(python, [

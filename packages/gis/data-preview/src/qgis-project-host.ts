@@ -49,6 +49,7 @@ interface StudioWorker {
     items: QgisLayoutItem[]
   } | { action: 'update_layout_item'; projectRevision: number; item: QgisLayoutItem }>
   render(view: StudioView, revision: number): Promise<QgisFrameKey>
+  renderDefault(revision: number): Promise<QgisFrameKey>
   renderLayout(layoutId: string, revision: number): Promise<{ png: Buffer }>
 }
 
@@ -158,8 +159,7 @@ async function renderedFrame(worker: StudioWorker, { project, layouts }: StudioS
   }
   const layoutFrame = layouts.flatMap(layout => layout.frames).find(frame => frame.crs === project.crs && validExtent(frame.extent))
   const view = requested ?? (layoutFrame && viewFromExtent(layoutFrame.extent))
-  if (!view) return null
-  const drawn = await worker.render(view, project.revision)
+  const drawn = view ? await worker.render(view, project.revision) : await worker.renderDefault(project.revision)
   const refreshed = await worker.preview(project.path, null)
   return drawn.requestSeq === refreshed.requestSeq ? editableFrame(worker, refreshed) : null
 }

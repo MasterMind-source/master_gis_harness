@@ -1,10 +1,10 @@
 /** Hold the host after real worker readback, before the adapter can authorize publication. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export async function gated(setup, timeoutMs = 30000, mode = 'process') {
+export async function gated(setup, timeoutMs = 30000, mode = 'process', field = 'mode') {
   const directory = await mkdtemp(join(tmpdir(), 'gis-host-barrier-'))
   const launcher = join(directory, 'host')
   const previous = process.env.GIS_HOST_PYTHON
@@ -26,10 +26,11 @@ def on_return(frame, event, result):
     if not isinstance(result, dict) or 'stdout' not in result:
         return
     request = frame.f_locals['message']['request']
-    if request.get('mode') != ${JSON.stringify(mode)}:
+    field = ${JSON.stringify(field)}
+    if request.get(field) != ${JSON.stringify(mode)}:
         return
     sys.setprofile(None)
-    (root/'pending').write_text(json.dumps(dict(pid=os.getpid(), mode=request['mode'])))
+    (root/'pending').write_text(json.dumps({'pid': os.getpid(), field: request[field], 'stdout': result['stdout']}))
     (root/'pending').rename(root/'ready')
     while not (root/'release').exists():
         try:
@@ -37,12 +38,20 @@ def on_return(frame, event, result):
         except frame.f_globals["Refusal"]:
             return
         time.sleep(.01)
+    replacement = (root/'release').read_text()
+    if replacement:
+        result['stdout'] = replacement
 sys.setprofile(on_return)
 runpy.run_path(sys.argv[0], run_name='__main__')
 `, { mode: 0o700 })
     process.env.GIS_HOST_PYTHON = launcher
     instance = await setup({ timeoutMs })
-    return { ...instance, cleanup, ready: join(directory, 'ready'), release: () => writeFile(join(directory, 'release'), 'go') }
+    async function release(stdout = '') {
+      const pending = join(directory, 'response')
+      await writeFile(pending, stdout)
+      await rename(pending, join(directory, 'release'))
+    }
+    return { ...instance, cleanup, ready: join(directory, 'ready'), release }
   } catch (error) {
     await cleanup()
     throw error

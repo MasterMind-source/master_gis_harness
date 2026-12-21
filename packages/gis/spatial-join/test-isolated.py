@@ -60,6 +60,9 @@ def main():
                         if any(name not in names for name in required_files):raise RuntimeError('Packed artifact is missing runtime files')
                         artifact=Path(directory)/'artifact';artifact.mkdir();packed.extractall(artifact,filter='data')
                     report['artifact']={'path':str(archive),'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':names}
+                    barrier = artifact / 'sandbox-runner/tests/barrier.mjs'
+                    barrier.parent.mkdir(parents=True)
+                    shutil.copyfile(packages['@deepseek-ai/dsh-gis-sandbox-runner'] / 'tests/barrier.mjs', barrier)
                     executable=artifact/'package'
                     unpacked_hash=hashlib.sha256((executable/'lib/backend.py').read_bytes()).hexdigest()
                     if unpacked_hash != report['backendArtifact']['sourceSha256']:raise RuntimeError('Unpacked lib/backend.py differs from src/backend.py')

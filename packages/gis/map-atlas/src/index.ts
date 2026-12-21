@@ -82,7 +82,8 @@ export function apply(ctx: Context, config: Config): void {
             qgisVersion: runtime.qgisVersion, outputBytes: runtime.maxOutputBytes }
           const requestBytes = Buffer.byteLength(JSON.stringify({ ...request, operation: 'export' }))
           if (requestBytes > 64 * 1024) throw new CartographyError('INVALID_ATLAS', 'The atlas request exceeds 64 KiB.')
-          const sandbox = { root, worker, resources: cartographyLayerResources, inputs: staged.inputs,
+          const planInputs = staged.inputs.map(input => ({ ...input, exactBytes: true }))
+          const sandbox = { root, worker, resources: cartographyLayerResources, inputs: planInputs,
             inputBytes: staged.inputBytes + requestBytes, python: runtime.python,
             memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes }
           const planned = await runCartographyWorker(sandbox, { ...request, operation: 'plan' }, signal, (value, outputs, inputs) => {

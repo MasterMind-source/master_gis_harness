@@ -13,7 +13,7 @@ import numpy as np
 from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from backend import read_dem, Refusal
+from backend import MAX_CELLS, read_dem, Refusal
 from dem import create, GRID
 
 
@@ -72,6 +72,23 @@ class FloodTests(unittest.TestCase):
         self.assertEqual(qc, receipt['qc'])
         manifest = json.loads((self.workspace / 'result/manifest.json').read_text())
         self.assertEqual(manifest['rasters']['relativeDepth'], receipt['outputs']['relativeDepth'])
+
+    def test_refuses_oversize_rotated_south_up_and_missing_datum(self):
+        for datum in (None, '', 'unknown'):
+            with self.assertRaisesRegex(Refusal, 'named vertical datum'):
+                read_dem(self.source, MAX_CELLS, datum)
+        for grid in [(500000, 30, 1, 4500000, 0, -30), (500000, 30, 0, 4500000, 0, 30),
+                     (500000, 30, 0, 4500000, 0, -20)]:
+            with gdal.Open(str(self.source), gdal.GA_Update) as raster:
+                raster.SetGeoTransform(grid)
+            with self.assertRaisesRegex(Refusal, 'north-up square-pixel'):
+                read_dem(self.source, MAX_CELLS, 'EGM2008')
+        with gdal.GetDriverByName('GTiff').Create(str(self.source), 4097, 4096, 1, gdal.GDT_Float32,
+                                                 options=['SPARSE_OK=YES']) as raster:
+            raster.SetGeoTransform(GRID)
+        with self.assertRaisesRegex(Refusal, 'outside the supported domain'):
+            read_dem(self.source, MAX_CELLS, 'EGM2008')
+        self.assertFalse((self.workspace / 'result').exists())
 
     def test_refuses_scaled_elevation_and_conflicting_datum(self):
         with gdal.Open(str(self.source), gdal.GA_Update) as raster:

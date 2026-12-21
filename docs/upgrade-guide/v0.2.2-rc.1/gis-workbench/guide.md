@@ -17,6 +17,8 @@ Preview attribution and project links now require audited producer receipts. Pre
 
 GIS workflows reject incomplete spatial declarations, unpinned asset mutations and monitor limits above five. GIS Workflow Remote reports graph and evidence views. Hardware and shared reservations move to `getHardwareStatus`. Workflow receipt exports now reject partial runs. New RO-Crates replace the `receipt` hash evidence label with `recorded-at-execution`. Batch workflows reject credential columns in composite keys, input slot mappings and output templates.
 
+The published `vector.reproject` and `map.produce` declarations have new schema digests. A saved plan or discovery label that pins either previous digest must be refreshed before it can use the updated declaration.
+
 ## Migration
 
 1. Remove references to the retired plugins and preset rows from your profile’s `cordis.patch.yml`. Clear a retired `agent-preset-registry.config.selectedDefault` and remove calls to `download_office()` and `deepseek_harness.office` from SDK integrations.
@@ -29,3 +31,4 @@ GIS workflows reject incomplete spatial declarations, unpinned asset mutations a
 8. Use `listStepReceipts` or `getStepReceipt` during execution. Confirm `verifyRunReceiptChain` succeeds before calling `exportRunReceipts`.
 9. Accept both labels in `ro-crate-metadata.json` readers. Check `hashEvidence` for `measured-at-export` before relying on a file hash as execution evidence.
 10. In `params.batch`, change `keyFields`, `sources.*.inputs` and `outputs` to reference public columns. Validate the draft again before approving the new revision.
+11. In a local `gis-agent-tool-discovery.config.labels` override, refresh any pinned `schemaSha256` for `vector.reproject` from the shipped `gis-core` configuration. Reselect affected calls in saved plans, validate them against the current declarations and approve the new revision before execution.

@@ -114,7 +114,7 @@ export class CoordinateEngine {
   async reproject(args: ReprojectRequest, exec: ExecutionContext): Promise<ObjectValue> {
     return this.execute(exec, async (root, signal) => {
       if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
-      if (!['EPSG:4326', 'EPSG:32654', 'EPSG:26918'].includes(args.targetCrs)) fail('CRS', 'Use EPSG:4326, EPSG:32654 or EPSG:26918')
+      if (!['EPSG:4326', 'EPSG:32618', 'EPSG:32654', 'EPSG:26918'].includes(args.targetCrs)) fail('CRS', 'Use EPSG:4326, EPSG:32618, EPSG:32654 or EPSG:26918')
       const started = new Date().toISOString()
       const input = this.path(root, args.input)
       const output = this.path(root, args.output)

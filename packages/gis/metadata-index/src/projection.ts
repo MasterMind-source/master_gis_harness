@@ -14,7 +14,7 @@ const preview = z.object({
   bbox: bbox.optional(), dimensions: z.array(count).length(2).optional(), bandCount: count.optional(),
   crs: text.nullable().optional(), range: pair.nullable().optional(), resolution: pair.nullable().optional(),
   noData: z.union([z.number(), z.enum(['nan', 'inf', '-inf'])]).nullable().optional(),
-  scienceStatus: z.string().max(128).optional(),
+  scienceStatus: z.string().max(128).optional(), verticalDatum: z.string().min(1).max(128).optional(),
   source: z.object({ sessionId: z.string().max(256), callId: z.string().max(256).nullable(), qc: z.string().max(8192).nullable() }),
 })
 const validation = z.object({
@@ -52,7 +52,7 @@ export interface Projection {
   format: string
   layers: { name: string; crs: string | null; featureCount: { value: number | null; scope: 'exact' | 'unknown' }; fields: z.infer<typeof field>[] | null; geometryType: string | null }[]
   extent: { value: number[] | null; scope: 'reported' | 'unknown' }
-  raster: { dimensions: number[]; bandCount: number; crs: string | null; resolution: number[] | null; noData: number | string | null; range: { value: number[] | null; scope: 'sampled' | 'unknown'; description: string } } | null
+  raster: { dimensions: number[]; bandCount: number; crs: string | null; resolution: number[] | null; noData: number | string | null; verticalDatum?: string; range: { value: number[] | null; scope: 'sampled' | 'unknown'; description: string } } | null
   missing: string[]
   producer: { plugin: string; version: string | null; backendVersion: string | null; method: string; acquisition: 'direct-host-service'; sessionId: string; callId: string | null; qc: string | null }
   validation: { validationStatus: 'passed' | 'failed'; fieldFindings: number; geometryFindings: number; failedRules: number; kinds: string[] } | null
@@ -75,6 +75,7 @@ export function projectPreview(raw: unknown, path: string, sessionId: string): P
     raster: raster && v.dimensions && v.bandCount ? {
       dimensions: v.dimensions, bandCount: v.bandCount, crs: knownCrs(v.crs),
       resolution: v.resolution ?? null, noData: v.noData ?? null,
+      ...(v.verticalDatum && { verticalDatum: v.verticalDatum }),
       range: { value: v.range ?? null, scope: v.range ? 'sampled' : 'unknown', description: 'Finite first-band nearest-thumbnail sample only; never global statistics.' } } : null,
     missing: [...(v.layers.length ? ['fields', 'geometryType'] : []), ...(!v.bbox ? ['extent'] : []),
       ...((raster && !knownCrs(v.crs)) || v.layers.some(l => !knownCrs(l.crs)) ? ['crs'] : []), ...(raster ? ['rasterDataType', 'geoTransform', 'noDataMeaning'] : [])],

@@ -32,8 +32,8 @@ The native bundle entry in [cordis.patch.yml](cordis.patch.yml) is disabled unti
 | `python` | Absolute approved Python importing QGIS and osgeo | Pinned Python 3.14.5, QGIS 3.44.12, GDAL 3.11.5, GEOS 3.14.1 |
 | `workspaceRoot` | Canonical absolute Host-authorized directory | Session cwd must be inside; no symlink components |
 | `maxFileBytes`, `maxOutputBytes` | Independent positive source/output budgets | 16 MiB tested; 64 MiB ceiling each |
-| `maxFeatures`, `maxFields` | Positive per-layer limits, output fields included | 1,000 features / 128 fields ceiling |
-| `maxVertices`, `maxTotalVertices` | Positive per-feature/per-layer source vertex limits | 100,000 / 200,000 ceilings |
+| `maxFeatures`, `maxFields` | Positive per-layer limits, output fields included | 20,000 features / 128 fields ceiling |
+| `maxVertices`, `maxTotalVertices` | Per-feature and per-layer vertex limits for both input and output | 100,000 / 2,000,000 ceilings |
 | `maxMemoryBytes` | Child virtual-address-space ceiling, not resident memory | 1536 MiB minimum; 2 GiB tested/ceiling; BLAS/OMP threads fixed to one |
 | `timeoutMs` | Whole-call wall deadline | 30,000 tested; 300,000 ceiling |
 
@@ -74,7 +74,7 @@ See [runtime requirements](runtime-requirements.json), the [source executor](src
 
 ## Interaction details
 
-The three tool definitions expose fixed structured parameters and structured output schemas. Successful rendered results contain bounded JSON receipts with call/Session/task/run identities, versions, parameters, hashes, QC and per-feature rows; up to 1,000 rows. `includePerFeature: false` reduces measurement response size while preserving output fields. Failure uses native error results rather than success-shaped empty values. No system prompt, model provider, token-accounting or KV-cache behavior is modified. Tool schema/result tokens depend on enabled tools and returned rows.
+The three tool definitions expose fixed structured parameters and structured output schemas. Successful rendered results contain bounded JSON receipts with call/Session/task/run identities, versions, parameters, hashes, QC and up to 1,000 per-feature rows. When requested details exceed that limit, `truncated` is true. Totals, output and validation still cover every feature. `includePerFeature: false` reduces measurement response size while preserving output fields. Failure uses native error results rather than success-shaped empty values. No system prompt, model provider, token-accounting or KV-cache behavior is modified. Tool schema/result tokens depend on enabled tools and returned rows.
 
 ## Dev Note
 
@@ -92,7 +92,7 @@ The isolated script performs package-only strict TypeScript/declaration compilat
 
 </details>
 
-`vector.buffer` buffers 2D points, lines and polygons in a projected metre CRS. Supply a positive `distance_m` and optionally 1 to 64 `segments` per quadrant (alias `quad_segs`, default 16). The GeoPackage preserves source attributes and feature IDs unless `dissolve` is true, which emits one union feature. The receipt includes input and output hashes, area and expanded extent after independent OGR readback.
+`vector.buffer` buffers 2D points, lines and polygons in a projected metre CRS. Supply a positive `distance_m` and optionally 1 to 64 `segments` per quadrant (alias `quad_segs`, default 16). The GeoPackage preserves source attributes and feature IDs unless `dissolve` is true, which emits one union feature. The receipt includes the output layer name, the CRS definition and its authority code when present, along with input and output hashes, area and expanded extent from independent OGR readback.
 
 Native tool failures expose the original refusal code on DSH tool results. The GIS workbench retry policy uses that code to guide input correction or stop dependent work for review.
 

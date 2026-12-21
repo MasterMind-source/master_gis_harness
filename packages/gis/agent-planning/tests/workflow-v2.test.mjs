@@ -95,6 +95,9 @@ test('compiles workflow JSON and resolves the explicit projected metre output', 
   assert.equal(plan(compiled, 'reproject').workflowContract.toolName, 'vector.reproject')
   assert.ok(Object.isFrozen(plan(compiled, 'reproject').node.params))
   assert.equal(Object.isFrozen(draft.nodes[0].params), false)
+  node(draft, 'reproject').params.targetCrs = 'EPSG:32618'
+  const utm18 = compileGisWorkflowV2(draft)
+  assert.equal(plan(utm18, 'metric-buffer').outputs.output.crs.id, 'EPSG:32618')
 })
 
 test('canonical digests and fingerprints survive reordered JSON and canvas edits', () => {
@@ -342,7 +345,6 @@ test('every generated tool contract resolves under its audited registration', ()
     assert.ok(gisCapability(name), name)
     const actual = lookupWorkflowToolContract(name)
     if (workflowExtensionTool(name) && expected.contractVersion === '0.1.0') {
-      // The generator and checked-in declarations are synchronized in P3-08.
       assert.deepEqual({ ...actual, contractVersion: '0.1.0', inputs: [],
         outputs: actual.outputs.filter(port => port.name === 'result') }, expected)
       assert.equal(actual.contractVersion, '0.2.0')

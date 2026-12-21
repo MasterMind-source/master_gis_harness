@@ -17,7 +17,7 @@ const view = { width: 256, height: 256, extent: [9, 19, 11, 21] as [number, numb
 const pixel = { x: 128, y: 128 }
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 
-async function fixture(withRegistry = false, interactive = false) {
+async function fixture(withRegistry = false, interactive = false, noLayout = false) {
   const workspaceRoot = await mkdtemp(join(tmpdir(), 'studio-test-'))
   const studio = new QgisStudio()
   const registryRoot = withRegistry ? join(workspaceRoot, 'registry') : undefined
@@ -33,7 +33,7 @@ async function fixture(withRegistry = false, interactive = false) {
     if (registryRoot) await unseal(registryRoot)
     await rm(workspaceRoot, { recursive: true, force: true })
   })
-  const fixtureArgs = interactive ? ['--interactive'] : []
+  const fixtureArgs = interactive ? ['--interactive'] : noLayout ? ['--no-layout'] : []
   execFileSync(python, ['-I', '-B', join(import.meta.dirname, 'project.py'), ...fixtureArgs], {
     cwd: workspaceRoot, env: { PATH: '/usr/bin:/bin', HOME: workspaceRoot, TMPDIR: workspaceRoot,
       QT_QPA_PLATFORM: 'offscreen', XDG_CONFIG_HOME: workspaceRoot, XDG_CACHE_HOME: workspaceRoot,
@@ -43,6 +43,16 @@ async function fixture(withRegistry = false, interactive = false) {
   const worker = await studio.open('owner', binding)
   return { studio, worker, binding }
 }
+
+it('renders the saved canvas view for a project without a print layout', async () => {
+  const { worker } = await fixture(false, false, true)
+  const state = await worker.inspect()
+  expect(state.layouts).toEqual([])
+  const frame = await worker.renderDefault(state.project.revision)
+  expect(frame.extent).toEqual([7, 18, 13, 22])
+  expect(frame.png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  expect(frame.projectRevision).toBe(state.project.revision)
+})
 
 it('isolates one persistent Qt process, drops obsolete renders and checks features against live data', async () => {
   const { studio, worker, binding } = await fixture()

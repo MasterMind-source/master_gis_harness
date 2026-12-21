@@ -1,70 +1,46 @@
 /** Exercise both workers through L1_BWRAP with real readback and exclusive publication. */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { atlasFilename } from '../src/spec.ts'
+import { withSandbox } from '../../sandbox-runner/src/index.ts'
 
 const python = '/usr/bin/python3'
 const gis = new URL('../../', import.meta.url)
 const path = name => fileURLToPath(new URL(name, gis))
-const runner = path('sandbox-runner/host/runner.py')
 const resources = ['map-layout/src/print_worker.py', 'map-layout/src/files.py',
   'map-styling/src/safe_xml.py', 'map-labeling/src/labeling.py'].map(path)
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 async function transaction(root, worker, request, inputs, destination) {
-  const child = spawn(python, ['-I', '-B', '-u', runner], {
-    cwd: root, env: { PATH: process.env.PATH }, stdio: ['pipe', 'pipe', 'ignore'],
-  })
-  const settled = new Promise(resolve => child.on('close', resolve))
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
-  async function receive() {
-    const { value, done } = await lines.next()
-    assert.equal(done, false)
-    const reply = JSON.parse(value)
-    assert.equal(reply.error, undefined, JSON.stringify(reply))
-    return reply
-  }
-  function send(value) {
-    child.stdin.write(JSON.stringify(value) + '\n')
-    return receive()
-  }
-  try {
-    await send({ root, worker: path(worker), resources, inputs, destination, python, mode: 'L1_BWRAP', engine: 'docker',
-      cpuThreads: 1, gdalCacheMiB: 64, inputBytes: 8 * 2 ** 20, memoryBytes: 3 * 2 ** 30,
-      outputBytes: 48 * 2 ** 20, stdoutBytes: 64 * 1024 })
-    const ready = await receive()
-    const content = JSON.stringify(request)
-    await writeFile(join(ready.folder, 'input', 'request.json'), content, { flag: 'wx', mode: 0o400 })
-    const generated = { 'request.json': digest(content) }
-    const { stdout, outputs } = await send({ op: 'run', generated, args: [], request: {} })
+  return withSandbox({ root, worker: path(worker), resources, inputs, destination, python,
+    inputBytes: 8 * 2 ** 20, memoryBytes: 3 * 2 ** 30, outputBytes: 48 * 2 ** 20, stdoutBytes: 64 * 1024,
+  }, AbortSignal.timeout(25000), async job => {
+    await job.prepare('request.json', JSON.stringify(request))
+    const { stdout, outputs } = await job.run({})
     const result = JSON.parse(stdout)
     assert.equal(result.error, undefined, JSON.stringify(result))
-    await send({ op: 'run', readback: true, generated, args: [], request: {} })
-    if (destination) {
-      const expected = Object.fromEntries(Object.entries(outputs).map(([name, record]) => [name, record.sha256]))
-      assert.deepEqual(await send({ op: 'validate', expected }), { ready: true })
-      assert.deepEqual(await send({ op: 'commit' }), { done: true })
-    } else {
-      assert.deepEqual(await send({ op: 'close' }), { done: true })
-    }
-    return { result, inputs: ready.inputs, outputs }
-  } finally {
-    child.stdin.end()
-    await settled
-  }
+    await job.readback()
+    return { result, inputs: job.inputs, outputs }
+  })
 }
 
 test('sandbox publishes labeling QML and a pinned multi-page atlas with no staging residue', { timeout: 30000 }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'gis-labeling-atlas-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  await mkdir(join(root, 'runs'))
+  const temporary = await mkdtemp(join(tmpdir(), 'gis-labeling-atlas-'))
+  const root = join(temporary, 'workspace')
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = join(temporary, 'broker.sqlite')
+  t.after(async () => {
+    if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+    else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+    await rm(temporary, { recursive: true, force: true })
+  })
+  await mkdir(join(root, 'runs'), { recursive: true })
   const version = execFileSync(python, ['-I', '-B', '-c', 'from qgis.core import Qgis; print(Qgis.QGIS_VERSION)'],
     { cwd: root, encoding: 'utf8' }).trim()
   const runtime = { qgisPrefix: '/usr', qgisVersion: version, outputBytes: 48 * 2 ** 20 }
@@ -105,9 +81,14 @@ test('sandbox publishes labeling QML and a pinned multi-page atlas with no stagi
   const plan = await transaction(root, 'map-atlas/src/atlas_worker.py', { ...atlas, operation: 'plan' }, inputs)
   assert.deepEqual(plan.result.pages.map(page => page.pageName), ['北京', '上海'])
   const files = plan.result.pages.flatMap(page => atlas.spec.formats.map(format => atlasFilename(page.pageIndex, format)))
-  const product = await transaction(root, 'map-atlas/src/atlas_worker.py', { ...atlas, operation: 'export' },
-    inputs.map(input => ({ ...input, sha256: plan.inputs[input.name].sourceSha256 })),
+  const frozen = inputs.map(input => ({ ...input, sha256: plan.inputs[input.name].sourceSha256 }))
+  const exportAtlas = () => transaction(root, 'map-atlas/src/atlas_worker.py', { ...atlas, operation: 'export' }, frozen,
     { path: 'runs/atlas', directory: true, files: ['atlas.json', ...files] })
+  await writeFile(join(root, 'areas.geojson'), JSON.stringify(source) + '\n')
+  await assert.rejects(exportAtlas(), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.deepEqual(await readdir(join(root, 'runs')), ['labeling'])
+  await writeFile(join(root, 'areas.geojson'), JSON.stringify(source))
+  const product = await exportAtlas()
   const manifest = JSON.parse(product.result.manifest)
   assert.deepEqual(manifest.pages.flatMap(page => page.files.map(file => file.file)), files)
   assert.equal(manifest.pages.length, 2)

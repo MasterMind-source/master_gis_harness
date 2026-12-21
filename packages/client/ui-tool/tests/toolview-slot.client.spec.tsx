@@ -203,6 +203,23 @@ describe('keyed toolview hole through the real machinery', () => {
     }
   })
 
+  it('uses the recorded CRS identifier in the buffer card and keeps WKT in the raw receipt', async () => {
+    const wkt = 'PROJCS["WGS 84 / UTM zone 18N", ...]'
+    const result = JSON.stringify({ success: true, output: { path: 'buffer.gpkg', crs: wkt, crsAuthority: 'EPSG:32618' } })
+    const b = await bench([
+      toolResult(3, 'gis-buffer', 'vector.buffer', '{}', { content: [{ type: 'text', text: result }] }),
+    ], 'zh')
+    try {
+      const card = within(b.runtime.renderRoot().getByRole('region', { name: '矢量处理与空间关联' }))
+      expect(card.getByText('EPSG:32618')).toBeTruthy()
+      expect(card.queryByText(wkt)).toBeNull()
+      fireEvent.click(card.getByRole('button', { name: '原始参数与输出' }))
+      expect(card.getByText(result)).toBeTruthy()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
   it('reports recorded workflow progress from the workflow receipt', async () => {
     const result = JSON.stringify({
       success: true,
@@ -291,6 +308,7 @@ describe('keyed toolview hole through the real machinery', () => {
       expect(card.getByText('最后尝试轮次').nextElementSibling?.textContent).toBe(String(attempts))
       expect(card.getByText('选用轮次').nextElementSibling?.textContent).toBe('1')
       expect(card.getByText(caption)).toBeTruthy()
+      expect(card.getByRole('region', { name: '视觉质检' }).tabIndex).toBe(0)
       const rows = within(card.getByRole('table', { name: '视觉质检' })).getAllByRole('row')
       expect(rows).toHaveLength(attempts + 1)
       expect(within(rows[1]!).getByText('已选用')).toBeTruthy()

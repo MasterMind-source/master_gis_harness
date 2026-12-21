@@ -16,6 +16,7 @@ from publication import publish_bundle
 from runtime import deny_network
 TOOL = 'hydro.flood_scenario'
 PLUGIN = 'gis-hydro-flood'
+MAX_CELLS = 4096 ** 2
 GRASS_VERSION = '8.4.1'
 METHOD = f'GRASS r.lake {GRASS_VERSION}'
 
@@ -51,10 +52,16 @@ def local_tiff(path):
     return dataset
 
 
+def named_datum(value):
+    return declared_text(value) and value.lower() not in ('unknown', 'unspecified', 'none', 'n/a')
+
+
 def read_dem(path, max_cells, vertical_datum=None):
     from osgeo import gdal, osr
     import numpy as np
 
+    require(named_datum(vertical_datum), 'VERTICAL_DATUM_UNRESOLVED', 'Declare a named vertical datum')
+    require(type(max_cells) is int and 0 < max_cells <= MAX_CELLS, 'GRID', 'Invalid DEM cell budget')
     with local_tiff(path) as dataset:
         width, height = dataset.RasterXSize, dataset.RasterYSize
         require(dataset.RasterCount == 1 and width >= 3 and height >= 3 and width * height <= max_cells,
@@ -188,8 +195,8 @@ def execute(job, temp):
     finite(args['target_water_level'], 'LEVEL_UNIT_MISMATCH', 'Water level must be finite')
     vr = args['vertical_reference']
     require(isinstance(vr, dict) and set(vr) == {'vertical_unit', 'vertical_datum', 'horizontal_crs', 'source_ref'}
-            and vr['vertical_unit'] == 'm' and all(declared_text(vr[key]) for key in ('vertical_datum', 'horizontal_crs', 'source_ref'))
-            and vr['vertical_datum'].lower() not in ('unknown', 'unspecified', 'none', 'n/a'),
+            and vr['vertical_unit'] == 'm' and named_datum(vr['vertical_datum'])
+            and all(declared_text(vr[key]) for key in ('horizontal_crs', 'source_ref')),
             'VERTICAL_DATUM_UNRESOLVED', 'Declare a named metre vertical reference and source')
     seed = args['seed']
     require(isinstance(seed, dict) and set(seed) == {'x', 'y', 'crs', 'source_ref'}
@@ -218,7 +225,9 @@ def execute(job, temp):
         require(np.isfinite(expected_depth).all() and np.all(expected_depth > 0),
                 'LEVEL_UNIT_MISMATCH', 'Relative depth exceeds the positive Float32 domain')
         normalized = temp / 'grass-dem.tif'
-        write_tiff(normalized, np.where(valid, arr, np.nan), gt, srs, float('nan'), gdal.GDT_Float64, 'm')
+        arr[~valid] = np.nan
+        write_tiff(normalized, arr, gt, srs, float('nan'), gdal.GDT_Float64, 'm')
+        del arr
         location = temp / 'grassdb' / 'flood-location'
         location.parent.mkdir(parents=True, exist_ok=True)
         timeout = limits['timeoutMs'] / 1000
@@ -235,6 +244,7 @@ def execute(job, temp):
         mask_file, depth_file = temp / 'wet-mask.tif', temp / 'depth.tif'
         write_tiff(mask_file, np.where(valid, wet, 255).astype('uint8'), gt, srs, 255, gdal.GDT_Byte)
         write_tiff(depth_file, np.where(wet, depth, -9999).astype('float32'), gt, srs, -9999, gdal.GDT_Float32, 'm')
+        del depth, grass_valid, wet
         read_mask, mask_valid = read_grid(mask_file, valid.shape, gt, srs, gdal.GDT_Byte, 255, '')
         read_depth, depth_valid = read_grid(depth_file, valid.shape, gt, srs, gdal.GDT_Float32, -9999, 'm')
         require(np.array_equal(mask_valid, valid) and np.all(read_mask[~valid] == 255)

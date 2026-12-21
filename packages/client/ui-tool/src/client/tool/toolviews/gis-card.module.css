@@ -70,7 +70,6 @@
 .table :is(th, td) {
   padding: 4px 8px;
   text-align: start;
-  white-space: nowrap;
   border-block-end: 0.5px solid var(--dsw-alias-border-l2);
 }
 

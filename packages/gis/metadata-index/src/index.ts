@@ -380,8 +380,9 @@ function object<const T extends Record<string, ValueSchemaSpec>>(properties: T) 
 const countSchema = object({ value: { oneOf: [integer, { type: 'null' }] }, scope: { type: 'string', enum: ['exact', 'unknown'] } })
 const layerSchema = object({ name: str, crs: nullableString, featureCount: countSchema, geometryType: nullableString,
   fields: { oneOf: [{ type: 'array', items: object({ name: str, type: str, nullable: { type: 'boolean' } }) }, { type: 'null' }] } })
-const rasterSchema = object({ dimensions: numbers, bandCount: integer, crs: nullableString, resolution: nullableNumbers,
+const rasterBaseSchema = object({ dimensions: numbers, bandCount: integer, crs: nullableString, resolution: nullableNumbers,
   noData: { oneOf: [num, str, { type: 'null' }] }, range: object({ value: nullableNumbers, scope: { type: 'string', enum: ['sampled', 'unknown'] }, description: str }) })
+const rasterSchema = { ...rasterBaseSchema, properties: { ...rasterBaseSchema.properties, verticalDatum: str } }
 const coordinateSchema = object({ name: str, units: nullableString, calendar: nullableString,
   extent: { oneOf: [numbers, { type: 'string', const: 'unknown' }] } })
 const nullableCoordinate = { oneOf: [coordinateSchema, { type: 'null' }] } as const

@@ -32,7 +32,52 @@ async function setup(options = {}) {
 }
 const request = {sourceCrs:'EPSG:4326',targetCrs:'EPSG:32654',axisOrder:'traditional_xy',points:[[141,35],[139.75,35.68]]}
 const inputs = {input:'Point-4326.gpkg',layer:'features',targetCrs:'EPSG:32654',output:'result.gpkg'}
-function fixtures(root) { execFileSync(python,['-I','-B','tests/fixture.py',root],{timeout:30000}) }
+function fixtures(root) { execFileSync(python,['-I','-B',join(import.meta.dirname, 'fixture.py'),root],{timeout:30000}) }
+
+test('native reprojection admits WGS 84 / UTM 18N and refuses layers outside its zone', async t => {
+  const s = await setup()
+  t.after(() => s.cleanup())
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = join(s.root, 'utm-broker.sqlite')
+  t.after(() => {
+    if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+    else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+  })
+  const source = join(s.root, 'monument.gpkg')
+  execFileSync(python, ['-I', '-B', '-c', `
+import sys
+from osgeo import ogr, osr
+ogr.UseExceptions()
+with ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]) as ds:
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    for name, point in [('in_zone', 'POINT (-75 40)'), ('out_of_zone', 'POINT (-80 40)')]:
+        layer = ds.CreateLayer(name, srs, ogr.wkbPoint)
+        feature = ogr.Feature(layer.GetLayerDefn())
+        feature.SetGeometry(ogr.CreateGeometryFromWkt(point))
+        layer.CreateFeature(feature)
+`, source])
+  const args = { input: 'monument.gpkg', layer: 'in_zone', output: 'projected.gpkg', targetCrs: 'EPSG:32618' }
+  const before = await readFile(source)
+  const result = await s.call(args)
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.equal(result.value.output.crs, 'EPSG:32618')
+  assert.equal(result.value.qc.passed, true)
+  assert.match(result.value.engine.operation.pipeline, /\+zone=18\b/)
+  execFileSync(python, ['-I', '-B', '-c', `
+import sys
+from osgeo import gdal
+with gdal.OpenEx(sys.argv[1], gdal.OF_VECTOR, allowed_drivers=['GPKG']) as ds:
+    layer = ds.GetLayerByName('reproject')
+    assert layer.GetSpatialRef().GetAuthorityCode(None) == '32618'
+    feature = layer.GetNextFeature()
+    x, y, _ = feature.GetGeometryRef().GetPoint()
+    assert abs(x - 500000) < .001 and abs(y - 4427757.218738) < .001
+`, join(s.root, args.output)])
+  assert.deepEqual(await readFile(source), before)
+  assert.equal((await s.call({ ...args, layer: 'out_of_zone', output: 'outside.gpkg' })).isError, true)
+  assert.ok(!(await readdir(s.root)).includes('outside.gpkg'))
+})
 
 test('native mount, strict four-string schema, point service, controls, failures, disposal',async () => {
  const s=await setup()

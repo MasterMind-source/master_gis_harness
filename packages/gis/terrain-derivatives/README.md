@@ -28,7 +28,7 @@ Use a self-contained, single-band DEM with stored metre elevations and a north-u
 
 Enable the disabled-by-default bundle with system GDAL/NumPy Python, a measured GDAL version, authorized workspace roots and resource limits. The worker uses Linux and libseccomp. The native receipt links the input and output SHA-256 and reports the grid, angular units and readback checks.
 
-Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
+Confirm metre units before deriving angles. Mask normalization and readback use tiles with a one-cell QC halo. The Horn check uses GDAL’s Float32 gradient precision and compares aspect by angular distance across north. Allow temporary disk for the Float64 grid. The deployment sets byte and cell limits independently.
 
 Optional `horizontal_crs` and `vertical_datum` assertions check the grid CRS and any embedded datum. The worker recomputes angles and the valid mask from Horn neighbourhoods and checks the reopened GeoTIFF. The `gis.receipt.v2` facts bind to its SHA-256.
 

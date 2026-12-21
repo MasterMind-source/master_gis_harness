@@ -6,8 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { fork } from 'node:child_process'
-import { once } from 'node:events'
+import { isolateLiveHost, liveEvidenceRoot } from './live-host.mjs'
 import { bindArtifacts } from './analytics.mjs'
 import { smokeHost } from './smoke-host.mjs'
 import { clean, substitute, tableSchema, usageSchema, verifyRow } from './verify.mjs'
@@ -22,29 +21,18 @@ const response = z.object({
   ])),
 })
 
-async function liveTable(rows, model, maxTokens, subdir) {
-  const { GIS_TEST_PACKS, GIS_E2E_EVIDENCE, GIS_SANDBOX_MODE, PATH, HOME } = process.env
+async function liveTable(openHost, rows, model, maxTokens, root) {
+  const { GIS_TEST_PACKS, GIS_SANDBOX_MODE } = process.env
   const mode = {L1_BWRAP:'native',L1_OCI:'oci'}[GIS_SANDBOX_MODE]
   if (!mode || !model || !Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error('MODEL_CONFIGURATION')
-  const root = resolve(GIS_E2E_EVIDENCE,subdir)
   await mkdir(root,{mode:0o700})
-  const host = fork(new URL('./live-host.mjs',import.meta.url),[root,resolve(GIS_TEST_PACKS),mode,model],{
-    env:{PATH,HOME},execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
-  })
-  const exited = once(host,'exit')
-  async function receive() {
-    const [reply] = await Promise.race([once(host,'message'),exited])
-    if (!reply?.data) throw new Error('HOST')
-    return reply.data
-  }
+  const host = await openHost(root,GIS_TEST_PACKS || '',mode,model)
   try {
-    const auth = await receive()
+    const {auth} = host
     await writeFile(join(root,'auth.json'),JSON.stringify(auth)+'\n')
     const adapter = {provider:'deepseek',model:auth.model,secrets:[],idSource:'ledger',
       async next(payload) {
-        const response = receive()
-        host.send({body:{...payload,max_tokens:maxTokens,temperature:0,thinking:{type:'disabled'}}})
-        return response
+        return host.send({...payload,max_tokens:maxTokens,temperature:0,thinking:{type:'disabled'}})
       }}
     const results = await runTable(rows,adapter,async (_,after)=>{
       const lane = join(root,'table')
@@ -54,9 +42,7 @@ async function liveTable(rows, model, maxTokens, subdir) {
     await writeFile(join(root,'trace.json'),JSON.stringify(results,null,2)+'\n')
     return results
   } finally {
-    if (host.connected) host.send({close:true})
-    const [code] = await exited
-    if (code !== 0) throw new Error('HOST_CLEANUP')
+    await host.close()
   }
 }
 
@@ -166,6 +152,7 @@ async function sessionRun(row, host, adapter, lane, signal) {
     }
     session.append('turn/end',{turn:1,reason:{kind:'completed'}})
   } catch (error) {
+    if (error.code === 'UNVERIFIED') throw error
     failure = ['SECRET','UNEXPECTED_CALL','CALL_ID','STOP_REASON','REQUEST_ID','HOST','REGISTRATION'].includes(error.message)
       ? error.message : error instanceof z.ZodError ? 'RESPONSE' : 'SESSION'
   } finally {
@@ -265,21 +252,25 @@ export const mockModel = {
 if (import.meta.main) {
   try {
     const [mode, table, model, tokens] = process.argv.slice(2)
+    const root = mode === '--live' ? liveEvidenceRoot() : undefined
+    const openHost = isolateLiveHost()
     if (!['--mock','--live'].includes(mode)) throw new Error('MODE')
     const rows = JSON.parse(await readFile(resolve(table),'utf8'))
     const batches = rows.every(r=>['G3','G4','G7'].includes(r.group) && r.isolated) ? tableSchema.parse(rows).map(row=>[row]) : [rows]
-    if (mode==='--live' && batches.length>1) await mkdir(resolve(process.env.GIS_E2E_EVIDENCE),{mode:0o700})
+    if (mode==='--live' && batches.length>1) await mkdir(root,{mode:0o700})
     const results = []
     for (const batch of batches) {
       const report = mode === '--mock' ? await runTable(batch,mockModel,(lane,after)=>smokeHost(lane,after,undefined,batch))
-        : await liveTable(batch,model,Number(tokens),batches.length>1 ? batch[0].id : '')
+        : await liveTable(openHost,batch,model,Number(tokens),batches.length>1 ? join(root,batch[0].id) : root)
       results.push(...report)
       if (report.some(r=>!r.leakFree || r.failure==='HOST')) break
     }
     console.log(JSON.stringify(results,null,2))
     if (results.some(r=>!r.passed)) process.exitCode = 1
-  } catch {
-    console.error('GIS E2E setup or session failed. Check table, deployment and adapter configuration.')
+  } catch (error) {
+    if (error.code === 'UNVERIFIED') console.error(error.message)
+    else if (error.message === 'BUDGET') console.error('GIS E2E budget unavailable. Check the cap and configured prices.')
+    else console.error('GIS E2E setup or session failed. Check table, deployment and adapter configuration.')
     process.exitCode = 1
   }
 }

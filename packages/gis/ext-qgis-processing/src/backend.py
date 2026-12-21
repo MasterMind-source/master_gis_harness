@@ -430,7 +430,7 @@ def summary_readback(path, fields):
     return summary
 
 
-def file_readback(path, spec, source, expected_crs):
+def file_readback(path, spec, source, expected_crs, elevation=False):
     kind = spec['format']
     if kind == 'json':
         return summary_readback(path, spec['fields'])
@@ -442,6 +442,10 @@ def file_readback(path, spec, source, expected_crs):
                     and (target.RasterXSize, target.RasterYSize) == (source.RasterXSize, source.RasterYSize),
                     'QC_FAILED', 'Output raster does not match the DEM grid')
             band = target.GetRasterBand(1)
+            if elevation:
+                require(target.GetMetadataItem('VERTICAL_DATUM') == source.GetMetadataItem('VERTICAL_DATUM')
+                        and band.GetUnitType() == source.GetRasterBand(1).GetUnitType(),
+                        'QC_FAILED', 'Filled DEM vertical datum or elevation unit differs from the source')
             data = band.ReadAsArray()
             mask = band.GetMaskBand().ReadAsArray() != 0
             require(not np.iscomplexobj(data) and np.array_equal(mask, source.GetRasterBand(1).GetMaskBand().ReadAsArray() != 0),
@@ -463,7 +467,7 @@ def file_readback(path, spec, source, expected_crs):
         return metadata
 
 
-def verify_products(directory, outputs, source, srs):
+def verify_products(directory, outputs, source, srs, elevation_path=None):
     """Verify the complete staged file set and bind each readback to its exact bytes."""
     entries = dict((path.name, path) for path in directory.iterdir())
     require(entries.keys() == outputs.keys(), 'QC_FAILED', 'Missing or undeclared output files')
@@ -478,7 +482,7 @@ def verify_products(directory, outputs, source, srs):
         cap = min(remaining, 16 * 1024) if spec['format'] == 'json' else remaining
         require(0 < info.st_size <= cap, 'LIMIT_EXCEEDED', 'Output files are empty or exceed their byte budget')
         try:
-            readback = file_readback(path, spec, source, srs)
+            readback = file_readback(path, spec, source, srs, path == elevation_path)
         except (Refusal, OSError, ValueError, OverflowError, RuntimeError) as error:
             raise Refusal('QC_FAILED', 'Could not verify output ' + name) from error
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as file:
@@ -553,7 +557,7 @@ def run_hydrology(job, spec, parameters, source, source_identity, src, output, s
     from osgeo import gdal
     with gdal.config_option('OGR_CURRENT_DATE', '1970-01-01T00:00:00.000Z'):
         module.execute(source, srs, job['version'], paths, parameters, _MAX_FEATURES, require)
-    files = verify_products(output, outputs, source, srs)
+    files = verify_products(output, outputs, source, srs, paths.get('filled_dem.tif'))
     if 'hydro_summary.json' in outputs:
         verify_hydrology_summary(files, source, srs, parameters)
     with src.open('rb') as file:

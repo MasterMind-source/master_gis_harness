@@ -128,6 +128,10 @@ def verify_output(path, width, height, transform, srs, prepared, operation):
     from osgeo import gdal
     import numpy as np
 
+    def weighted(edge):
+        # GDAL's float32 Horn stencil adds each middle sample twice.
+        return edge[:, 0] + edge[:, 1] + edge[:, 1] + edge[:, 2]
+
     with local_tiff(path) as dataset:
         actual_crs = dataset.GetSpatialRef()
         require((dataset.RasterXSize, dataset.RasterYSize, dataset.RasterCount) == (width, height, 1)
@@ -150,10 +154,10 @@ def verify_output(path, width, height, transform, srs, prepared, operation):
             halo[top-y+1:bottom-y+1, left-x+1:right-x+1] = source.ReadAsArray(left, top, right - left, bottom - top)
             neighborhoods = np.lib.stride_tricks.sliding_window_view(halo, (3, 3))
             complete = np.isfinite(neighborhoods).all(axis=(-2, -1))
-            samples = neighborhoods[complete]
             with np.errstate(over='ignore', invalid='ignore'):
-                dz_east = (samples[:, :, 2] - samples[:, :, 0]) @ np.array([1, 2, 1])
-                dz_south = (samples[:, 2, :] - samples[:, 0, :]) @ np.array([1, 2, 1])
+                samples = neighborhoods[complete].astype(np.float32)
+                dz_east = (weighted(samples[:, :, 2]) - weighted(samples[:, :, 0])).astype(np.float64)
+                dz_south = (weighted(samples[:, 2, :]) - weighted(samples[:, 0, :])).astype(np.float64)
             require(np.isfinite(dz_east).all() and np.isfinite(dz_south).all(), 'QC', 'Horn gradient overflowed')
             if operation == 'slope':
                 expected = np.degrees(np.arctan2(np.hypot(dz_east, dz_south) / 8, transform[1]))

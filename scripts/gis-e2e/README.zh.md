@@ -20,7 +20,13 @@
 
 在 `L1_BWRAP` 下逐行运行 [G7 场景](g7.json)。将 `GIS_G7_INPUTS` 指向[固定样本](g7-inputs.json)中 assets 目录的上级，将 `GIS_G7_WHEELS` 指向匹配器与 COLMAP 的 wheel 目录，将 `GIS_ODM_RUNTIME` 指向含 `code` 和 `usr` 的已批准 ODM 根目录。检查按调用记录核对原生产物与输入摘要。对 COLMAP 还会从 SQLite 数据库核对逐图关键点数、通过验证的影像对数和内点数。
 
-G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。晋升只在测试会话内生效。
+G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
+
+Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
+
+Web 工具任务使用已签名的旗舰测试发行版。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。单独传入任一参数都会失败。开发授权不会开启工具调用。Web 运行器将这些参数作为 `isolateLiveHost()` 返回函数的可选第五个参数，传给[隔离启动器](live-host.mjs)。
+
+证据目录须使用不含隐藏段的新路径。可选的 `--stage-data <srcDir>` 将公开数据缓存复制到工作区中新建的 `data/` 目录。源目录本身可以隐藏。凭据须放在缓存目录之外。暂存时拒绝路径穿越、链接、隐藏条目和已有目标目录。使用 QGIS Processing 时，将 `GIS_QGIS_PROCESSING_SHA256` 设为可信可执行文件的 64 位小写十六进制摘要。可选的 `GIS_SCIENTIFIC_MEMORY_TIER_GIB` 仅接受 `6`。
 
 先运行 `node --import tsx/esm scripts/gis-e2e/g6-negative.mjs grass saga whitebox otb spatial`，再通过上述脚本仅传入 `postgis` 运行同一命令。负测在栅格命令运行或读事务打开时暂存文件并保持现场，检查共用沙箱的超时与取消路径、子进程退出、OCI 退出码 137 与容器销毁、发布事件和清理结果。每行 JSON 记录一次通过的中断检查。数据库探针使用测试查询，范围不含插件级超时错误码。
 
@@ -31,10 +37,32 @@ node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/*.test.mjs
 node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4.json
 ```
 
-获准在 Linux 真实运行后，先构建仓库，将 `GIS_TEST_PACKS` 指向已签名的均衡整合包目录，`GIS_E2E_EVIDENCE` 指向仓库外尚未创建的私有目录。将 `--mock` 换为 `--live`，在末尾追加模型名和提供方要求的单次响应 Token 长度。启动器独立进程验签旗舰包、认证本地工作台，并通过宿主专用代理发送每次 Messages 请求。仅该进程读取 Linux 内存凭据。测试表宿主在同一工作区执行工具，直接调用预览服务。账本不设费用上限。保留工作区、JSONL 会话、请求耗时、调用记录、扫描计数及 SQLite 数据库供独立核验。测试费率仅用于记账。模拟运行使用合成响应并移除临时文件。两种模式均串行运行，失败时返回非零退出码。
+获准在 Linux 真实运行后，先构建仓库，将 `GIS_TEST_PACKS` 指向已签名的均衡整合包目录，`GIS_E2E_EVIDENCE` 指向仓库外尚未创建的私有目录。将 `--mock` 换为 `--live`，在末尾追加模型名和提供方要求的单次响应 Token 长度。启动器独立进程验签旗舰包、认证本地工作台，并通过宿主专用代理发送每次 Messages 请求。运行真实测试表、G8 和延迟激活时，将 `GIS_LAUNCHER_ENV_FILE` 设为证据目录外普通文件的规范绝对路径。仅代理读取密钥。缺少凭据或凭据不可用时，运行停止并报告 `UNVERIFIED`。测试表宿主在同一工作区执行工具，直接调用预览服务。串行测试表的账本默认上限为 8,388,608 个测试单位，可用 `GIS_E2E_BUDGET_CAP` 调低。按货币计费时，同时设置该上限以及每个 Token 的 `GIS_E2E_INPUT_RATE` 和 `GIS_E2E_OUTPUT_RATE`，均以十亿分之一货币单位的整数表示。上限不得超过按较高单价预留四次完整上下文的费用。保留工作区、JSONL 会话、请求耗时、调用记录、扫描计数及 SQLite 数据库供独立核验。测试单位不能用于估算提供方费用。模拟运行使用合成响应并移除临时文件。两种模式均串行运行，失败时返回非零退出码。
+
+## 准备公开场景输入
+
+使用安装了 GDAL、NumPy 及所选场景驱动的 Python 3。S3 需要 NetCDF 和 Parquet 驱动，S4 需要 COG 驱动，S5 需要在 `PATH` 中提供支持 LAS/LAZ 的 `pdal`。
+
+```sh
+python3 -B scripts/gis-e2e/prepare-public-data.py --cache-dir "$GIS_PUBLIC_CACHE" --scenario s2
+python3 -B scripts/gis-e2e/prepare-public-data.py --cache-dir "$GIS_PUBLIC_CACHE" --scenario s2 --validate-only
+```
+
+将 `GIS_PUBLIC_CACHE` 设为本地目录，选择 `s1` 至 `s6` 或 `all`。准备脚本通过免登录的公开 HTTPS 数据源取数。每个完成的场景有独立目录及 `manifest.json`，记录来源 URL、字节数和 SHA-256 摘要。复用已有场景与离线校验均核对同一份清单及 GIS 属性。每个 GeoPackage 只能包含一个图层，名称须匹配 `[A-Za-z][A-Za-z0-9_]{0,62}`。保留前缀 `gpkg_` 和 `sqlite_` 不区分大小写。若图层名含连字符，请重新准备一份缓存。场景出错时报告 `UNVERIFIED`。选择 `all` 时，脚本会继续检查其余场景，最后返回退出码 1。运行 GIS 工作流时暂存所选场景目录。
+
+| 场景 | 公开来源与准备后的输入 |
+| --- | --- |
+| S1 | 将纽约市开放数据的建筑轮廓裁剪至曼哈顿，附中文标签，生成 WGS 84 与 UTM GeoPackage 以及受控的重复和自相交用例。 |
+| S2 | 将 Copernicus GLO-30 裁剪至熊山附近的北向上 30 米方形 UTM 网格，GeoTIFF 标明以米为单位的 EGM2008 高程。 |
+| S3 | NOAA 日度 OISST 的 NetCDF 子集，以及裁剪后的纽约市建筑轮廓 GeoParquet。 |
+| S4 | Earth Search 的 Sentinel-2 L2A 红光、近红外 COG 和 Copernicus 高程，共用 10 米方形 UTM 网格。 |
+| S5 | 将 USGS 3DEP 点裁剪至地形样区并输出 LAZ，同时提供受控的 GNU Gama 一维水准网。 |
+| S6 | 将 NOAA GHCN 站点 CSV 筛选至裁剪后的纽约市行政区面内。 |
 
 ## 添加领域工作流
 
+读回响应上限为 1 MiB。栅格以 512 × 512 窗口扫描，报告有效像元数及无数据值。矢量最多采样 128 个要素，每条 WKT 最多 2,048 字符，采样行占用最多一半响应预算。读回确认遍历了全部要素时才报告总面积。Shapefile 回执须覆盖暂存的附属文件。GeoParquet 和 NetCDF 报告元数据。LAS/LAZ 报告文件头范围和最多 128 个点的分类样本。ZIP 流式校验存储或 DEFLATE 条目，解压数据上限为 8 GiB。
+
 参照 [w4.json](w4.json) 和[可执行结构定义](verify.mjs)。每条多工具工作流需要唯一 ID、提示和三至五个不同的工具名，逐项指定精确参数、预期事实和独立读回字段。`$call0` 表示首次实际调用 ID，其他变量由可信部署提供。模型接收任务、参数与工具说明。最终 JSON 数组必须按工具顺序逐项复述全部 v2 事实，不得舍入或追加断言。仅通过历史 v1 QC 检查无法通过最终验收。`$ref` 指代前序工具生成的工作区引用。用 `preview: true` 要求宿主预览哈希匹配。多个工具共用一次请求时，用量按请求 ID 只汇总一次。
 
-其他部署调用 `runTable(rows, adapter, deploy, signal)`。部署函数接收私有目录和清理回调注册函数，返回包含原生宿主、可写工作区和变量的 `{ctx, root, variables}`。会话及日志保存在该私有目录内。适配器返回含唯一 ID 和实际用量的 Messages 响应。新增文件格式的读回逻辑放在 [readback.py](readback.py)。缺少生产者授权、产物或检查即判该项失败。各测试表夹具覆盖其声明的本地目录子集。
+其他部署调用 `runTable(rows, adapter, deploy, signal)`。部署函数接收私有目录和清理回调注册函数，返回包含原生宿主、可写工作区和变量的 `{ctx, root, variables}`。会话及日志保存在该私有目录内。适配器返回含唯一 ID 和实际用量的 Messages 响应。新增文件格式的读回逻辑放在 [readback.py](readback.py)。`.geo.pdf` 读回检查渲染像元和地理参考仿射变换。矢量样本中存在无效几何时返回 `READBACK_INVALID_GEOMETRY`。缺少生产者授权、产物或检查即判该项失败。各测试表夹具覆盖其声明的本地目录子集。

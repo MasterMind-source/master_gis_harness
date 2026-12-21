@@ -194,7 +194,8 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             throw new CartographyError('INVALID_REQUEST', 'The production request exceeds 64 KiB.')
           }
           const selectedAliases = new Set(layers.filter(row => changes.some(change => change.target === row.id)).map(row => row.alias))
-          const inputs = staged.inputs.map(input => selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
+          // The export pins source bytes. Plan against the same bytes, including for SQLite layers.
+          const inputs = staged.inputs.map(input => args.atlas || selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
           const sandbox = { root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
             python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes }
           const planned = args.atlas ? await runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {

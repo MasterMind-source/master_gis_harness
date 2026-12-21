@@ -145,6 +145,7 @@ export async function readPreview(
       preview.scienceStatus = value.scienceStatus
       preview.display = value.display
       preview.maskType = value.maskType
+      if (value.verticalDatum !== undefined) preview.verticalDatum = value.verticalDatum
     }
     if (value.bbox !== undefined) preview.bbox = value.bbox
     if (value.dimensions !== undefined) preview.dimensions = value.dimensions

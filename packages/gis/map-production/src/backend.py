@@ -9,7 +9,7 @@ from thematic import printable
 
 TOOL = 'map.produce'
 WIDTH, HEIGHT = 1260, 840
-LEGEND_TITLE = 'Raster classes'
+FIXED_TEXT = {'en': ('Raster classes', 'Fixed thematic map production'), 'zh-CN': ('栅格分类', '专题制图')}
 CJK_FAMILIES = ['Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Zen Hei', 'Droid Sans Fallback']
 
 
@@ -37,6 +37,8 @@ def read_style(snapshot):
     if isinstance(value, dict) and value.get('schemaVersion') == 2:
         from thematic import validate_style
         return validate_style(value)
+    locale = value.pop('locale', 'en') if isinstance(value, dict) else 'en'
+    require(isinstance(locale, str) and locale in FIXED_TEXT, 'STYLE', 'Use en or zh-CN as the legend locale')
     if isinstance(value, dict) and set(value) == {'schemaVersion', 'upperBounds', 'classes', 'noData'}:
         classes = value['classes']
         require(isinstance(classes, list) and 2 <= len(classes) <= 4
@@ -65,7 +67,7 @@ def read_style(snapshot):
             'STYLE', 'Use a NoData label with up to 40 printable characters and no expressions, plus a #RRGGBB color')
     require(len({c.lower() for c in colors + [no_data['color']]}) == len(colors) + 1,
             'STYLE', 'Legend colors must be unique')
-    return {'schemaVersion': 1, 'breaks': list(breaks), 'labels': list(labels),
+    return {'schemaVersion': 1, 'locale': locale, 'breaks': list(breaks), 'labels': list(labels),
             'colors': [c.lower() for c in colors], 'noData': {'label': no_data['label'], 'color': no_data['color'].lower()}}
 
 
@@ -128,7 +130,8 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
     from qgis.PyQt.QtGui import QFont, QColor
     from qgis.core import (Qgis, QgsColorRampShader, QgsFillSymbol, QgsLayoutExporter, QgsLayoutItemLabel, QgsLayoutItemLegend,
                            QgsLayoutItemMap, QgsLayoutItemScaleBar, QgsLayoutPoint, QgsLayoutSize, QgsLegendRenderer,
-                           QgsLegendStyle, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRasterShader,
+                           QgsLegendStyle, QgsMapLayerLegendUtils, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRasterShader,
+                           QgsRasterSymbolLegendNode,
                            QgsRectangle, QgsSingleBandPseudoColorRenderer, QgsVectorLayer)
     raster = QgsRasterLayer(str(raster_path), 'Raster', 'gdal')
     require(raster.isValid() and raster.crs().authid().startswith('EPSG:'), 'RASTER', 'QGIS could not open the raster')
@@ -186,21 +189,34 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
 
     label(title, 5, 22, True)
     label(f'CRS: {raster.crs().authid()}', 17, 11)
-    label('Fixed thematic map production', 129, 10)
+    legend_title, footer = FIXED_TEXT[style['locale']]
+    label(footer, 129, 10)
     item = QgsLayoutItemMap(layout)
     layout.addLayoutItem(item)
     item.attemptMove(QgsLayoutPoint(8, 27)); item.attemptResize(QgsLayoutSize(137, 90)); item.setCrs(raster.crs())
     item.setLayers([layer for layer in (overlay, raster) if layer is not None]); item.setKeepLayerSet(True); item.setFrameEnabled(True)
     extent = QgsRectangle(raster.extent()); require(extent.width() > 0 and extent.height() > 0, 'RASTER', 'Raster extent is empty')
     extent.scale(1.08); item.zoomToExtent(extent)
-    legend = QgsLayoutItemLegend(layout); layout.addLayoutItem(legend); legend.setTitle(LEGEND_TITLE); legend.setLinkedMap(item)
+    legend = QgsLayoutItemLegend(layout); layout.addLayoutItem(legend); legend.setTitle(legend_title); legend.setLinkedMap(item)
     legend.setAutoUpdateModel(False); legend.model().rootGroup().removeAllChildren()
-    QgsLegendRenderer.setNodeLegendStyle(legend.model().rootGroup().addLayer(raster), QgsLegendStyle.Hidden)
+    model = legend.model()
+    node = model.rootGroup().addLayer(raster)
+    QgsLegendRenderer.setNodeLegendStyle(node, QgsLegendStyle.Hidden)
+    nodes = model.layerOriginalLegendNodes(node)
+    classes = [i for i, item in enumerate(nodes) if isinstance(item, QgsRasterSymbolLegendNode)]
+    require(len(classes) == len(style['labels']), 'LAYOUT', 'Raster legend does not contain the requested classes')
+    QgsMapLayerLegendUtils.setLegendNodeOrder(node, classes)
+    model.refreshLayerLegend(node)
     legend_style = legend.style(Qgis.LegendComponent.SymbolLabel)
     legend_format = legend_style.textFormat()
     use_covering_font(legend_format, style['labels'] + [style['noData']['label']])
     legend_style.setTextFormat(legend_format)
     legend.setStyle(Qgis.LegendComponent.SymbolLabel, legend_style)
+    title_style = legend.style(Qgis.LegendComponent.Title)
+    title_format = title_style.textFormat()
+    use_covering_font(title_format, [legend_title])
+    title_style.setTextFormat(title_format)
+    legend.setStyle(Qgis.LegendComponent.Title, title_style)
     legend.attemptMove(QgsLayoutPoint(152, 27)); legend.attemptResize(QgsLayoutSize(50, 82)); legend.adjustBoxSize()
     scale = QgsLayoutItemScaleBar(layout); layout.addLayoutItem(scale); scale.setStyle('Single Box'); scale.setLinkedMap(item)
     target = item.extent().width() / 10; require(math.isfinite(target) and target > 0, 'LAYOUT', 'Cannot fit a metric scale bar')
@@ -211,7 +227,7 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
     require(2 < scale.sizeWithUnits().width() < 137, 'LAYOUT', 'Metric scale bar does not fit')
     settings = QgsLayoutExporter.ImageExportSettings(); settings.imageSize = QSize(WIDTH, HEIGHT); settings.generateWorldFile = False; settings.exportMetadata = False
     require(QgsLayoutExporter(layout).exportToImage(str(png_path), settings) == QgsLayoutExporter.Success, 'EXPORT_FAILED', 'PyQGIS did not export the PNG')
-    return {'crs': raster.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': title, 'legendTitle': LEGEND_TITLE,
+    return {'crs': raster.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': title, 'legendTitle': legend_title,
             'legend': [{'label': label, 'color': color} for label, color in zip(style['labels'] + [style['noData']['label']], style['colors'] + [style['noData']['color']])],
             'overlay': overlay is not None, 'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': 2}}
 

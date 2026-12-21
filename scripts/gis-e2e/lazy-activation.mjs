@@ -3,12 +3,12 @@
  * Run lazy-activation.test.mjs for keyless coverage of the compiled profiles and Agent lifecycle.
  */
 import assert from 'node:assert/strict'
-import {execFileSync,fork} from 'node:child_process'
+import {execFileSync} from 'node:child_process'
 import {hash,randomUUID} from 'node:crypto'
-import {once} from 'node:events'
+import {isolateLiveHost,liveEvidenceRoot} from './live-host.mjs'
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join,resolve} from 'node:path'
+import {join} from 'node:path'
 import {runProfile} from '../../apps/cli/lib/profile-boot.js'
 import {loadLayeredEnv} from '../../packages/boot/app-boot/lib/index.js'
 import {SessionId} from '../../packages/core/session/lib/index.js'
@@ -21,7 +21,7 @@ import cases from './g4.json' with {type:'json'}
 const control='gis_set_active_tools'
 const catalog=cases.map(row=>row.tools[0].name).sort()
 const model=process.argv[2]
-const root=resolve(process.env.GIS_E2E_EVIDENCE)
+const root=import.meta.main ? liveEvidenceRoot() : undefined
 const save=(file,value)=>writeFile(join(root,file+'.json'),JSON.stringify(value,null,2)+'\n',{mode:0o600})
 const negative=[
   '写一封会议改期邮件。',
@@ -43,16 +43,9 @@ const boundaries=[
 ]
 const requests=[]
 const trials=[]
-let host,exit,ctx,adapter
-async function receive() {
-  const [message]=await Promise.race([once(host,'message'),exit])
-  assert(message?.data,'Messages proxy unavailable')
-  return message.data
-}
+let host,ctx,adapter
 async function ask(body,mode,turn) {
-  const pending=receive()
-  host.send({body})
-  const reply=await pending
+  const reply=await host.send(body)
   const request={mode,turn,requestId:reply.requestId,messageId:reply.id,usage:reply.usage,
     systemHash:hash('sha256',body.system),schemaHash:hash('sha256',JSON.stringify(body.tools)),response:reply.content}
   requests.push(request)
@@ -198,10 +191,13 @@ async function scenario(id,prompt,expected,kind) {
   } finally {await handle.dispose()}
 }
 async function main() {
+  const openHost=isolateLiveHost()
   assert(model)
   await mkdir(root,{mode:0o700})
   const lane=await mkdtemp(join(tmpdir(),'gis-lazy-'))
   try {
+    host=await openHost(root,'','activation',model)
+    await save('auth',host.auth)
     process.env.DSH_HOME=join(lane,'home')
     process.env.GIS_WORKSPACE_ROOT=join(lane,'workspace')
     await mkdir(process.env.GIS_WORKSPACE_ROOT)
@@ -211,19 +207,14 @@ async function main() {
     await writeFile(grants,JSON.stringify(config))
     const patch=join(lane,'selection.yml')
     await writeFile(patch,execFileSync(process.execPath,['packages/gis/bundle-manifest/compile.mjs','--patch','gis-pack-remote-sensing'],
-      {env:{...process.env,GIS_PACK_CONFIG:grants}}))
+      {env:{PATH:process.env.PATH,GIS_PACK_CONFIG:grants}}))
     const silent=join(lane,'silent.yml')
     await writeFile(silent,JSON.stringify([{id:'web-runtime',config:{openBrowser:false,printUrl:false,surfaceContext:true}}]))
-    ;({ctx}=await runProfile({environment:loadLayeredEnv('dsh'),profile:'gis-core',patchFiles:[patch,silent],
+    ;({ctx}=await runProfile({environment:loadLayeredEnv('dsh',lane),profile:'gis-core',patchFiles:[patch,silent],
       args:['--host','127.0.0.1','--port','0','--no-open']}))
     adapter=new LiveRouting()
     ctx.llm.registerAdapter(['gis-live'],adapter)
     adapter.reference=await referenceSchemas()
-    const {PATH,HOME}=process.env
-    host=fork(new URL('./live-host.mjs',import.meta.url),[root,'','activation',model],
-      {env:{PATH,HOME},execArgv:[],stdio:['ignore','ignore','ignore','ipc']})
-    exit=once(host,'exit')
-    await save('auth',await receive())
     const name=id=>cases.find(r=>r.id===id).tools[0].name
     for (const row of cases) await scenario(row.id,row.prompt,[name(row.id)],'positive')
     for (const [i,text] of negative.entries()) await scenario('negative-'+i,text,[],'negative')
@@ -251,9 +242,8 @@ async function main() {
     assert.equal(emptyHashes.size,1)
   } finally {
     try {await ctx?.fiber.dispose()} finally {
-      await rm(lane,{recursive:true,force:true})
-      if (host?.connected) host.send({close:true})
-      if (exit) assert.equal((await exit)[0],0)
+      try { await rm(lane,{recursive:true,force:true}) }
+      finally { await host?.close() }
     }
   }
 }

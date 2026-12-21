@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs'
-import {join,resolve} from 'node:path'
+import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {setImmediate} from 'node:timers/promises'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -18,15 +18,22 @@ import {nativeHost} from '../gis-data-contracts/native-host.mjs'
 import {BatchQueue} from '../../packages/schedule/schedule/src/batch-queue.ts'
 import {freezeWorkflow} from '../../packages/schedule/schedule/src/frozen-workflow.ts'
 import {conversation,repeatFacts,save,sha} from './g8-host.mjs'
+import {isolateLiveHost,liveEvidenceRoot} from './live-host.mjs'
 
-const root = resolve(process.env.GIS_E2E_EVIDENCE)
-const workspace = join(root,'samples')
-const state = join(root,'state')
-const read = file=>JSON.parse(readFileSync(join(root,file+'.json')))
-const store = (file,value)=>save(join(root,file+'.json'),value)
 const sessionId = 'batch-inspection'
 const files = ['a.csv','b.csv','c.csv']
-async function consume(resume) {
+const prompt = 'Call workspace_reference once for a.csv to prepare a read-only batch. Return no commentary.'
+
+function evidence(root) {
+  return {
+    root,workspace:join(root,'samples'),state:join(root,'state'),
+    read:file=>JSON.parse(readFileSync(join(root,file+'.json'))),
+    store:(file,value)=>save(join(root,file+'.json'),value),
+  }
+}
+
+async function consume({root,workspace,state,read,store},reply) {
+  const resume = reply === undefined
   const after = []
   const ctx = await nativeHost({after:fn=>after.push(fn)},workspace)
   try {
@@ -75,25 +82,13 @@ async function consume(resume) {
     after.push(()=>queue.close())
     if (!resume) {
       const original = files[0]
-      const prompt = 'Call workspace_reference once for a.csv to prepare a read-only batch. Return no commentary.'
-      const draft = join(root,'draft')
-      mkdirSync(draft)
-      let reply
-      await conversation(draft,async send=>{
-        reply = await send({messages:[{role:'user',content:prompt}],tools:[{name:'workspace_reference',description:'Reference a workspace file',
-          input_schema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false}}]})
-      })
-      const [block] = reply.content
-      assert.equal(block.name,'workspace_reference')
-      assert.deepEqual(block.input,{path:original})
-      const {call,result} = await execute({id:block.id,tool:'workspace.reference',arguments:JSON.stringify(block.input)})
+      const {call,result} = await execute({id:reply.id,tool:'workspace.reference',arguments:JSON.stringify(reply.input)})
       const turn = {turn:1,step:1}
       agent.session.append('turn/start',{turn:1})
       agent.session.append('step/start',turn)
       agent.session.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text:prompt}]}),{surfaceOp:'append'})
       const time = Date.now()
-      agent.session.append('assistant/message',{...turn,requestId:reply.requestId,
-        usage:{inputTokens:reply.usage.input_tokens,outputTokens:reply.usage.output_tokens,cacheReadTokens:reply.usage.cache_read_input_tokens,cacheWriteTokens:reply.usage.cache_creation_input_tokens},
+      agent.session.append('assistant/message',{...turn,requestId:reply.requestId,usage:reply.usage,
         stream:[{type:'tool-call-chunks',time0:time,index:0,id:call.id,name:call.name,dt:[],args:[call.arguments]},
           {type:'chunk',time,chunk:{type:'finish',reason:{kind:'tool-calls'}}}],
         message:createAssistantMessage({source:{provider:'deepseek',model:reply.model},content:[call]})},{surfaceOp:'append'})
@@ -128,16 +123,30 @@ async function consume(resume) {
     store('recovered',{pid:process.pid,batch,audit,calls,cancel,confirmed})
   } finally { for (const fn of after.reverse()) await fn() }
 }
-async function certify() {
-  mkdirSync(root,{mode:0o700})
+async function runBatch(paths,send,spawnWorker) {
+  const {root,workspace,state,read,store} = paths
+  const {requestId,model,usage,content:[block]} = await send({messages:[{role:'user',content:prompt}],tools:[{name:'workspace_reference',description:'Reference a workspace file',
+    input_schema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false}}]})
+  assert.equal(block.name,'workspace_reference')
+  assert.deepEqual(block.input,{path:files[0]})
   mkdirSync(workspace)
   files.forEach((file,i)=>writeFileSync(join(workspace,file),'x,y\n'+'1,2\n'.repeat(i+1)))
-  const worker = fork(import.meta.filename,['consume'])
+  const worker = spawnWorker(import.meta.filename,['consume',root],{env:{},execArgv:['--import','tsx/esm']})
   const exit = once(worker,'exit')
-  assert.equal((await Promise.race([once(worker,'message'),exit]))[0],'interrupt')
-  worker.kill('SIGKILL')
-  assert.deepEqual(await exit,[null,'SIGKILL'])
-  await consume(true)
+  let termination
+  try {
+    const interrupted = Promise.race([once(worker,'message'),exit])
+    worker.send({requestId,model,id:block.id,input:block.input,usage:{
+      inputTokens:usage.input_tokens,outputTokens:usage.output_tokens,
+      cacheReadTokens:usage.cache_read_input_tokens ?? 0,cacheWriteTokens:usage.cache_creation_input_tokens ?? 0,
+    }})
+    assert.equal((await interrupted)[0],'interrupt')
+  } finally {
+    worker.kill('SIGKILL')
+    termination = await exit
+  }
+  assert.deepEqual(termination,[null,'SIGKILL'])
+  await consume(paths)
   const before = read('interrupted')
   const after = read('recovered')
   assert.notEqual(before.pid,after.pid)
@@ -156,7 +165,24 @@ async function certify() {
   assert.equal(db.prepare('pragma integrity_check').get().integrity_check,'ok')
   db.close()
   const facts = {succeeded:after.audit.succeeded,resumed:after.calls.length,failed:after.audit.failed,cancelled:1}
-  await conversation(root,async send=>store('facts',{outputs,lease,signal:'SIGKILL',...await repeatFacts(send,facts)}))
+  store('facts',{outputs,lease,signal:'SIGKILL',...await repeatFacts(send,facts)})
 }
-if (process.argv[2]==='consume') await consume(false)
-else await certify()
+
+/**
+ * Keep one proxy and ledger alive across worker termination and recovery.
+ * @param root - Fresh private evidence path.
+ * @param openHost - Isolated proxy launcher.
+ * @param spawnWorker - IPC worker launcher.
+ * @returns Completion after evidence scanning and proxy shutdown.
+ */
+export async function certify(root,openHost=isolateLiveHost(),spawnWorker=fork) {
+  mkdirSync(root,{mode:0o700})
+  await conversation(root,send=>runBatch(evidence(root),send,spawnWorker),openHost)
+}
+
+if (import.meta.main) {
+  if (process.argv[2]==='consume' && process.send) {
+    const [reply] = await once(process,'message')
+    await consume(evidence(process.argv[3]),reply)
+  } else await certify(liveEvidenceRoot())
+}

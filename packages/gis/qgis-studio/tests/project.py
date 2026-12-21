@@ -5,14 +5,15 @@ from pathlib import Path
 
 from qgis.core import (
     Qgis, QgsApplication, QgsLayoutItemLabel, QgsLayoutItemLegend, QgsLayoutItemMap, QgsLayoutItemScaleBar,
-    QgsLayoutPoint, QgsLayoutSize, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRectangle, QgsVectorLayer,
+    QgsLayoutPoint, QgsLayoutSize, QgsPrintLayout, QgsProject, QgsRasterLayer, QgsRectangle, QgsReferencedRectangle, QgsVectorLayer,
 )
 
 app = QgsApplication([], False, str(Path.cwd() / "profile"))
 app.initQgis()
 project = QgsProject.instance()
 interactive = "--interactive" in sys.argv
-source_dir = Path(sys.argv[1] if len(sys.argv) > 1 and not interactive else ".")
+no_layout = "--no-layout" in sys.argv
+source_dir = Path(sys.argv[1] if len(sys.argv) > 1 and not interactive and not no_layout else ".")
 source = (source_dir / "points.geojson").resolve()
 features = [dict(type="Feature", id=42, properties={"name": "here"}, geometry=dict(type="Point", coordinates=[10, 20]))]
 if interactive:
@@ -63,7 +64,10 @@ if interactive:
         element.attemptMove(QgsLayoutPoint(x, y))
         element.attemptResize(QgsLayoutSize(80, 20))
     del element, label, legend, scale_bar, raster
-assert project.layoutManager().addLayout(layout)
+if no_layout:
+    project.viewSettings().setDefaultViewExtent(QgsReferencedRectangle(QgsRectangle(7, 18, 13, 22), project.crs()))
+else:
+    assert project.layoutManager().addLayout(layout)
 assert project.write(str(Path("map.qgz").absolute()))
 del item, layout, layer
 project.clear()

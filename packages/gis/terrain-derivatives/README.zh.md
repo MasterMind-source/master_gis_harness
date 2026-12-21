@@ -29,7 +29,7 @@ kind: package-bundle
 
 启用时需配置 Linux 系统 Python、GDAL、NumPy、libseccomp、实测 GDAL 版本及资源限制。工具回执记录输入和输出 SHA-256、网格、角度单位及回读检查。
 
-确认水平和高程单位均为米。掩膜分块归一，读回时带一圈相邻像元。为中间双精度栅格预留磁盘空间，部署分别设置字节和像元预算。
+确认水平和高程单位均为米。掩膜分块归一，读回时带一圈相邻像元。Horn 核验使用 GDAL 的 Float32 梯度精度，在正北两侧按环绕角距比较坡向。为中间双精度栅格预留磁盘空间，部署分别设置字节和像元预算。
 
 可选的 `horizontal_crs` 和 `vertical_datum` 用于核对栅格坐标系及内嵌垂直基准。Worker 独立复算 Horn 邻域的角度和有效掩膜，并回读 GeoTIFF 核对。`gis.receipt.v2` 核验事实绑定到文件的 SHA-256。
 

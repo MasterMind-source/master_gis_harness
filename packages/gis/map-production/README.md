@@ -31,7 +31,7 @@ Pass `raster`, `style`, `title` and an unused `output` path in the workspace. Us
 
 Omit `layoutVersion` for a 1260 × 840 map of up to four million source pixels. Use a single-line title of up to 80 characters and legend labels of up to 40 characters. Both accept printable Unicode and require covering fonts in the PyQGIS runtime. Use literal text without QGIS template expressions. Use a root-level ASCII `.png` filename. Optional `overlay` and `overlayLayer` identify a same-CRS GeoPackage layer with a printable ASCII name without `|`. Polygon outlines preserve raster colors.
 
-A `schemaVersion: 1` style pairs `upperBounds` with `classes`, or supplies `breaks`, `labels` and `colors`. Both forms require `noData`. Each finite upper bound belongs to the lower class.
+A `schemaVersion: 1` style pairs `upperBounds` with `classes`, or supplies `breaks`, `labels` and `colors`. Both forms require `noData`. Set `locale` to `zh-CN` for the fixed legend heading and footer in Chinese. The default is `en`. Each finite upper bound belongs to the lower class.
 
 For the parcel-map scenario, load `copyStarterDataset(workspaceRoot)` from the installed map-production package's `lib/copy-starter.js`. Pass the absolute path of a real workspace your application has authorized for writes. The helper creates `parcel-map-starter` and returns its absolute path. An optional second argument selects another ASCII child name. Existing files, directories and symbolic links are refused.
 
@@ -47,7 +47,7 @@ Use a north-up, unrotated raster with at most eight million pixels. NoData is tr
 
 ### Unified cartography
 
-Enable `cartography: true` to load the layout and atlas pipeline and add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities.
+Enable `cartography: true` to load the layout and atlas pipeline and add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities. Use closed GeoPackages with no active transaction sidecars. Planning and export verify the same input bytes.
 
 Use `styles` for vector and raster renderers and optional QML on individual layer bindings. Graduated styles classify supplied observations using equal intervals, quantiles, Jenks or standard deviation. Declarative styles export reusable QML and a shared SLD. Point SVGs resolve through the asset registry at `registryRoot` or the built-in catalog. Supply `assetSnapshotDigest` to reproduce a registry selection. A workflow's pinned digest also applies to interactive symbol selection within that workflow.
 

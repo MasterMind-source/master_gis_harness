@@ -97,6 +97,7 @@
           "unitPolicy": "meter",
           "crsFromParam": "targetCrs",
           "crsChoices": [
+            "EPSG:32618",
             "EPSG:32654",
             "EPSG:26918"
           ]

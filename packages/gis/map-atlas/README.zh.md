@@ -33,7 +33,7 @@ kind: package-bundle
 
 在 72–600 DPI 下选择 PNG、TIFF、GeoTIFF、PDF、SVG 或 GeoPDF。GeoTIFF 在整页影像中嵌入主图的变换和坐标系。PDF 和 SVG 保留渲染器支持的矢量几何和文本。GeoPDF 使用 ISO 地理参考，且 GDAL 必须能以请求的坐标系打开。GeoPDF 驱动不可用时返回能力错误。
 
-工具暂存并核验所有输出后发布目录。`atlas.json` 记录每页的页序号和要素 ID，以及各文件的相对文件名、格式、字节数和 SHA-256。清单按请求顺序列出文件。
+请使用已关闭且无活动事务附属文件的 GeoPackage。工具在规划和导出时核对相同的输入字节，并在发布目录前检查所有输出。`atlas.json` 记录每页的页序号和要素 ID，以及各文件的相对文件名、格式、字节数和 SHA-256。清单按请求顺序列出文件。
 
 <a id="dev-note"></a>
 ## 开发备注

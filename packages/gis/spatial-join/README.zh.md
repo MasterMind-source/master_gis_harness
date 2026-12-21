@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-可选插件 `gis-vector-spatial-join` 的 QGIS 变体版本为 1.0.0，通过宿主本地子进程提供 `spatial.relate`。历史工具保持原状。
+可选插件 `gis-vector-spatial-join` 的 QGIS 变体版本为 1.0.0，通过 GIS 沙箱提供 `spatial.relate`。历史工具保持原状。
 
 会话收据保留生产工具与插件标识、版本、模式版本、成功标记、会话与调用 ID 和输出摘要。交付时使用原调用 ID 和输出路径。两个 ID 均限 128 个字符，禁止控制字符。
 
@@ -24,7 +24,7 @@ kind: package-bundle
 <a id="configuration-and-deployment"></a>
 ## 配置与部署
 
-在 Cordis Loader 中先挂载工具、原生执行器和本地子进程，再显式配置解释器和工作区根目录。每份文件上限为 128 MiB，每轮候选和匹配对各一百万，输入每侧及输出最多十万行，字段最多 128 个，超时最多 300 秒。调用方只能收紧配额。
+在 Cordis Loader 中先挂载工具、原生执行器和本地子进程，再将 `python` 设为沙箱允许且装有 QGIS、osgeo 和 Qt 的工作进程解释器，例如 `/usr/bin/python3`。不支持的路径会返回 `CONFIG`。将 `workspaceRoot` 设为规范化的授权目录。每份文件上限为 128 MiB，每轮候选和匹配对各一百万，输入每侧及输出最多十万行，字段最多 128 个，超时最多 300 秒。调用方只能收紧配额。
 
 宿主从卷根目录逐级核验路径，在 Windows 上保留盘符并使用带 QGIS、osgeo 和 Qt 的 Linux OCI 工作进程。直接测试时设置 `QT_QPA_PLATFORM=offscreen`，原生引擎自行配置。平台与分发限制见[部署说明](deployment.json)。
 
@@ -32,7 +32,7 @@ kind: package-bundle
 
 两个输入声明的坐标系 WKT 必须完全一致。收到 `CRS_MISMATCH` 时，请先将两个输入重投影到同一坐标系，再运行空间连接。字段标识符可含中文，首字符须为字母，每个名称连同前缀或自动生成的后缀不得超过 63 个 UTF-8 字节。图层名和 `b_prefix` 须使用 ASCII。交付时请为 GeoPackage 和 ZIP 选用 ASCII 文件名。
 
-完整回执含元数据限 192 KiB，发布前核对请求和两轮质检。成功返回哈希、版本、字段、计数和 OGR 回读信息。若收到 OUTCOME_UNKNOWN，先停止后续操作，复核保留的路径、所有权和哈希后再重试。
+完整回执含元数据限 192 KiB，发布前核对请求和两轮质检。成功返回哈希、版本、字段、计数和 OGR 回读信息。每个输入的 `sha256` 标识工作区文件，`snapshotSha256` 对应输出记录引用的暂存快照摘要。若收到 `PUBLICATION_UNKNOWN`、`OUTCOME_UNKNOWN` 或 `CLEANUP_FAILED`，先停止后续操作，复核保留的路径、所有权和哈希后再重试。发布确认失败时保留已发布文件。清理时拒绝删除被替换的暂存目录。
 
 <a id="verification"></a>
 ## 验证

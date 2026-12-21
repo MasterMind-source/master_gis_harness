@@ -1471,7 +1471,7 @@ export default {
         crsPolicy: 'projected',
         unitPolicy: 'meter',
         crsFromParam: 'targetCrs',
-        crsChoices: ['EPSG:32654', 'EPSG:26918'],
+        crsChoices: ['EPSG:32618', 'EPSG:32654', 'EPSG:26918'],
       },
     ],
     sideEffects: 'workspace_write',

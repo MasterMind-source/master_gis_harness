@@ -52,7 +52,7 @@ export const outputSchema = { type:'object',additionalProperties:false,propertie
   ...backendSchema.properties,
   pluginVersion:{ type:'string',const:'1.0.0',required:true },toolVersion:{ type:'string',const:'1.0.0',required:true },schemaVersion:{ type:'integer',const:1,required:true },
   output:{ type:'object',required:true,additionalProperties:false,properties:{ ...backendSchema.properties.output.properties,path:{ type:'string',required:true },sha256:{ type:'string',required:true } } },
-  inputs:{ type:'array',required:true,items:{ type:'object',additionalProperties:false,properties:{ path:{ type:'string',required:true },layer:{ type:'string',required:true },sha256:{ type:'string',required:true } } } },
+  inputs:{ type:'array',required:true,items:{ type:'object',additionalProperties:false,properties:{ path:{ type:'string',required:true },layer:{ type:'string',required:true },sha256:{ type:'string',required:true },snapshotSha256:{ type:'string' } } } },
   parameters:{ type:'object',required:true,additionalProperties:false,properties:parameters },cleanupWarnings:{ type:'array',required:true,items:{ type:'string' } },
   callId:{ type:'string',required:true },sessionId:{ type:'string',required:true },
   execution:{ type:'object',required:true,additionalProperties:false,properties:{ started:{ type:'string',required:true },completed:{ type:'string',required:true },taskId:{ oneOf:[{ type:'string' },{ type:'null' }],required:true },runId:{ oneOf:[{ type:'string' },{ type:'null' }],required:true },state:{ type:'string',const:'completed',required:true },exitCode:{ type:'integer',const:0,required:true } } },

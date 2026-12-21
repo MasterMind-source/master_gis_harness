@@ -1,10 +1,9 @@
 /** Exercise operator services with signed local packs. Only plain measurements go to Messages. */
 import assert from 'node:assert/strict'
-import {execFileSync,fork} from 'node:child_process'
-import {once} from 'node:events'
+import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {mkdirSync,writeFileSync} from 'node:fs'
-import {join,resolve} from 'node:path'
+import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Catalog from '@deepseek-ai/dsh-gis-plugin-catalog'
@@ -12,7 +11,7 @@ import Manifest from '@deepseek-ai/dsh-gis-bundle-manifest'
 import {compileProfiles} from '../../packages/gis/bundle-manifest/compile.mjs'
 import catalogDirectory from '../../packages/gis/plugin-catalog/src/catalog.generated.ts'
 import {nativeHost} from '../gis-data-contracts/native-host.mjs'
-import {prepareTestRelease} from './live-host.mjs'
+import {isolateLiveHost,liveEvidenceRoot} from './live-host.mjs'
 import {clean} from './verify.mjs'
 
 export const sha = data => createHash('sha256').update(data).digest('hex')
@@ -22,31 +21,20 @@ export function save(file,value) {
   writeFileSync(file,text,{mode:0o600})
 }
 
-export async function conversation(root,run) {
-  const {PATH,HOME,GIS_TEST_PACKS} = process.env
-  const child = fork(new URL('./live-host.mjs',import.meta.url),[root,GIS_TEST_PACKS,'activation','deepseek-flash'],
-    {env:{PATH,HOME},execArgv:[],stdio:['ignore','ignore','ignore','ipc']})
-  const exit = once(child,'exit')
-  async function receive() {
-    const [reply] = await Promise.race([once(child,'message'),exit])
-    assert(reply?.data,'Messages host failed')
-    return reply.data
-  }
+export async function conversation(root,run,openHost=isolateLiveHost()) {
+  const host = await openHost(root,'','activation','deepseek-flash')
   const transcript = []
   try {
-    save(join(root,'auth.json'),await receive())
+    save(join(root,'auth.json'),host.auth)
     await run(async body=>{
       assert(clean(JSON.stringify(body),[]))
-      const reply = receive()
-      child.send({body:{...body,max_tokens:4096,temperature:0,thinking:{type:'disabled'}}})
-      const data = await reply
+      const data = await host.send({...body,max_tokens:4096,temperature:0,thinking:{type:'disabled'}})
       transcript.push({body:structuredClone(body),data})
       save(join(root,'conversation.json'),transcript)
       return data
     })
   } finally {
-    if (child.connected) child.send({close:true})
-    assert.deepEqual(await exit,[0,null])
+    await host.close()
   }
 }
 
@@ -61,15 +49,11 @@ export async function repeatFacts(send,facts,messages=[]) {
 
 async function switchPacks(root,directory) {
   mkdirSync(root,{mode:0o700})
-  const release = await prepareTestRelease(resolve(import.meta.dirname,'../..'), directory)
-  let app
-  const id = 'switch'
+  const openHost = isolateLiveHost()
+  const host = await openHost(root,directory,'switch','deepseek-flash')
   const after = []
   const stages = []
   try {
-    save(join(root,'policy.json'),{directory:release.directory,
-      concurrency:1,rates:{'deepseek-flash':{context:1048576,input:1,output:2}}})
-    app = await release.testLauncher(root,true)
     const inherited = new Set(['gis-data-preview', ...compileProfiles()['gis-core'].patch
       .flatMap(row=>row.insert ?? []).map(row=>row.id)])
     const ctx = await nativeHost({after:fn=>after.push(fn)},root)
@@ -87,9 +71,8 @@ async function switchPacks(root,directory) {
     save(join(root,'catalog.json'),aggregate)
     for (const pack of ['gis-pack-vector-data', 'gis-pack-cartography-pro', 'gis-pack-cartography', 'gis-pack-qgis']) {
       const action = stages.length?'update':'create'
-      await app.dispatch({action,id,mode:'native',packs:[pack]})
-      const overlay = await app.dispatch({action:'verify',id})
-      const selected = JSON.parse(execFileSync(process.execPath,['packages/gis/bundle-manifest/compile.mjs','--compose',pack]))
+      const overlay = await host.send({action,pack})
+      const selected = JSON.parse(execFileSync(process.execPath,['packages/gis/bundle-manifest/compile.mjs','--compose',pack],{env:{PATH:process.env.PATH}}))
       const entries = []
       for (const key of selected.plugins) {
         const entry = await catalog.getCatalogEntry(key)
@@ -116,14 +99,8 @@ async function switchPacks(root,directory) {
       for (const plugin of selected.plugins.filter(p=>!inherited.has(p))) {
         assert(overlay.patch.includes(plugin),plugin)
       }
-      const ready = await app.dispatch({action:'start',id})
-      const auth = await fetch(ready.url+'/?token='+encodeURIComponent(ready.token),{redirect:'manual'})
-      assert.equal(auth.status,303)
-      await auth.body?.cancel()
-      await assert.rejects(app.dispatch({action:'update',id,mode:'native',packs:[pack]}),/INSTANCE_BUSY/)
-      await app.dispatch({action:'stop',id})
-      await assert.rejects(fetch(ready.url,{signal:AbortSignal.timeout(2000)}))
-      stages.push({pack,action,selected,check,denied,auth:auth.status,port:Number(new URL(ready.url).port),
+      const {auth,port} = await host.send({action:'start',pack})
+      stages.push({pack,action,selected,check,denied,auth,port,
         release:overlay.digest,patch:sha(overlay.patch)})
       save(join(root,'stages.json'),stages)
     }
@@ -140,12 +117,11 @@ async function switchPacks(root,directory) {
     try {
       for (const fn of after.reverse()) await fn()
     } finally {
-      await app?.close()
-      release.cleanup()
+      await host.close()
     }
   }
   const facts = {catalog:catalogDirectory.entries.length,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
-  await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)))
+  await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)),openHost)
 }
 
-if (import.meta.main) await switchPacks(resolve(process.env.GIS_E2E_EVIDENCE),resolve(process.env.GIS_TEST_PACKS))
+if (import.meta.main) await switchPacks(liveEvidenceRoot(),process.env.GIS_TEST_PACKS || '')
