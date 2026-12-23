@@ -234,6 +234,19 @@ test('Linux native probes Python, GDAL, bwrap, keyring, version and disk indepen
   assert.equal(doctor('oci', '/', 10, probes('linux', { 'osgeo.gdal': null, '/usr/bin/bwrap': null })).ready, true)
 })
 
+test('memory authorization waives only the Linux keyring prerequisite', () => {
+  const linux = probes('linux', { gdbus: null })
+  assert.equal(doctor('native', '/', 10, linux).ready, false)
+  linux.calls.length = 0
+  const memory = doctor('native', '/', 10, linux, true)
+  assert.ok(memory.ready)
+  assert.ok(!memory.checks.some(row => row.name === 'keyring'))
+  assert.ok(!linux.calls.includes('gdbus'))
+  assert.equal(doctor('native', '/', 4096, linux, true).ready, false)
+  const mac = probes('darwin', { security: null })
+  assert.ok(doctor('oci', '/', 10, mac, true).checks.some(row => row.name === 'keyring' && row.required && !row.ok))
+})
+
 for (const prefix of ['/run/desktop/mnt/host/d/', '/mnt/d/']) {
   test('only matching instance /app mounts are removed under ' + prefix, () => {
     const ours = 'gis-task-' + 'a'.repeat(32)

@@ -1,5 +1,6 @@
 /** Host-only workflow calls under the Agent's exclusive between-turn lease. */
 import { createHash, randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -53,7 +54,7 @@ export interface WorkflowNodeResult extends WorkflowEvidence {
   value: ToolExecutionSuccess['value']
   /** Scoped measurements carry explicit comparison dimensions in the checkpoint facts digest. */
   verifiedFacts: (WorkflowEvidence['verifiedFacts'][number] & ({ dataset: string; split: string } | { dataset?: never; split?: never }))[]
-  /** Verified extension ports derived from the signed invocation result. */
+  /** Ports derived from verified invocation results and approved destinations. */
   outputPorts?: Record<string, ToolExecutionSuccess['value']>
   /** Readback from the native Processing verifier, tied to the approved extension and output files. */
   qgisProcessing?: {
@@ -235,6 +236,9 @@ function toolArguments(toolName: string, params: Record<string, ToolExecutionSuc
     return JSON.stringify({ target: params.targetGeneration ?? params.targetDigest })
   }
   const args = { ...params, ...bindings }
+  if (toolName === 'gis_format_decode' && bindings.input_path !== undefined) {
+    return JSON.stringify({ ...args, input_path: referencePath(bindings.input_path) })
+  }
   if (toolName === 'map.statistics.chart' && Object.hasOwn(args, 'sourcePath')) {
     const { source, sourcePath, ...rest } = args
     if (!source || typeof source !== 'object' || Array.isArray(source)) throw new WorkflowExecutionError('INVALID_BINDINGS')
@@ -562,7 +566,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     }
     const code = value && typeof value === 'object' && !Array.isArray(value) ? batchResultCode(toolName, value) : undefined
     if (code !== undefined && isWorkflowHardFault(code)) throw new WorkflowExecutionError(code)
-    const factContext = { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest }
+    const cwd = agent.session.header.cwd
+    const reprojectOutput = toolName === 'vector.reproject' && cwd !== undefined && typeof params.output === 'string'
+      ? { absolutePath: resolve(cwd, params.output), relativePath: params.output } : undefined
+    const factContext = { toolName, sessionId: agent.session.id, callId, assetSnapshotDigest, ...(reprojectOutput && { reprojectOutput }) }
     const nativeReadback = await readNativeEvidence(ctx, agent, value, factContext, pluginId, invocation.budget.maxRamMiB, signal)
     signal.throwIfAborted()
     const evidence = extractVerifiedFacts(reply.result, { ...factContext, ...(nativeReadback && { nativeReadback }) })
@@ -572,7 +579,10 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
       const metrics = await interpolationFacts(ctx, agent, value, params.outputDir, invocation.budget.maxRamMiB, signal)
       return { callId, nodeFingerprint, value, ...image, ...evidence, verifiedFacts: [...evidence.verifiedFacts, ...metrics] }
     }
-    return { callId, nodeFingerprint, value, ...image, ...evidence }
+    const projected = reprojectOutput && evidence.artifacts.find(file => file.path === reprojectOutput.relativePath)
+    const outputPorts = projected && { output: { path: projected.path, sha256: projected.sha256,
+      ...(projected.crs !== undefined && { crs: projected.crs }), ...(projected.layer !== undefined && { layer: projected.layer }) } }
+    return { callId, nodeFingerprint, value, ...image, ...evidence, ...(outputPorts && { outputPorts }) }
   } finally {
     resolved.dispose()
   }

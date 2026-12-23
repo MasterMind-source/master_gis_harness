@@ -35,6 +35,10 @@ To admit recipe packs, mount with `assetRegistryRoot` set to the canonical regis
 
 For [signed Processing extensions](../../../examples/v9-extensions/qgis-custom-processing/README.md), the sandbox runner verifies snapshots and revocations. Configure `extensionStoreRoot` and an independent Ed25519 public PEM at `extensionPublicKeyPath`, both outside the writable workspace. Set `GIS_SANDBOX_MODE=L1_OCI`. Select `qgis_script` or `qgis_model` as `algorithmId` and supply the active `extension_id` and exact `snapshot_id`. The host checks the signed inventory and audits the selected file before launch. The offline worker loads only that file from the read-only payload. A second worker verifies the output with OGR before publication. The receipt binds `extension_id`, `snapshot_id`, `manifest_sha256`, `artifact_kind` and `artifact_sha256` to the output metadata.
 
+A disabled selection rejects execution with `EXTENSION_NOT_ACTIVE`. A revoked selection reports `EXTENSION_REVOKED` even when disabled. The host retains signed snapshot metadata for historical audit in both cases.
+
+Before installation, the Host can [trial a candidate offline](../agent-plugin-creation/README.md) with exactly the fixed `adapter.py` and one `.py` script or `.model3` model. A temporary Ed25519 grant binds the private staging directory, manifest and revocation checkpoint. The trial uses the same artifact audit and independent OGR readback in offline OCI. It publishes no files and activates no snapshot.
+
 Both kinds accept one projected GeoPackage layer in metres and a new GeoPackage path. The UTF-8 artifact limit is 256 KiB. Scripts use one `QgsProcessingAlgorithm` class with `INPUT`, `DISTANCE` (0.001–100000 metres) and `OUTPUT`. Models take no extra parameters. Export a single chain of up to 16 native children with one source and one sink. Remove the QGIS doctype before review. See the [audit rules](src/audit.py) for permitted imports, methods, child algorithms and bindings.
 
 The structured receipt includes source and result identities, the snapshot and recipe hashes, and output readback checks. Refusals return through the native tool error path.

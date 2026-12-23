@@ -24,9 +24,9 @@ GPU_IMAGE = "sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28
 LINEAR_SHA = "423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146"
 YOLO_SHA = "8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508"
 EVAL_IMAGE = "sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3"
-STATIC_EVAL_SHA = "eda996cab37170f4023c38b700591d4c4a819f059886288cd7db34de5b13ca84"
+STATIC_EVAL_SHA = "513b574a10337bd4968d6ed75025cc20cc5212936b1d524e20b1b44790bde9b6"
 EVAL_SHA = "deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2"
-VISION_SHA = "6406f9299f6817c2c0292fa01b6aa9212ef35afa4965b199ed1dbf43f40d2b1e"
+VISION_SHA = "57123f4e2b6333c26c86c14d4b2cffbf04f8d1f3e992bf6cd803231871d3a69b"
 VISION = {
     "pytorch_pixel_regression": ("continuous_regression", "pytorch", "small_fcn_v1"),
     "yolo11": ("object_detection", "ultralytics", "yolo11n"),
@@ -347,15 +347,20 @@ def verify_vision(output, job):
     result = json.loads((output / "result.json").read_bytes())
     rows = [json.loads(line) for line in (output / "metrics.jsonl").read_bytes().splitlines()]
     rates, counts, losses = {
-        "continuous_regression": (set(), {"batch_size", "tile_size"}, {"val_rmse", "val_ubrmse", "val_loss"}),
+        "continuous_regression": (set(), {"batch_size", "tile_size"}, {"val_rmse", "val_ubrmse", "val_loss", "mae"}),
         "object_detection": ({"mAP50", "mAP50_95", "recall"}, {"batch_size"}, {"box_loss", "cls_loss", "dfl_loss"}),
         "semantic_segmentation": ({"miou", "dice", "foreground_fraction"}, {"batch_size", "tile_size"}, set()),
         "change_detection": ({"f1", "iou", "false_alarm_rate", "no_change_fraction"}, set(), set()),
     }[cfg["task"]]
+    signed_scores = set()
     if cfg["task"] == "continuous_regression":
+        if cfg["loss"] == "huber":
+            losses.add("huber")
+        if rows and isinstance(rows[0], dict) and "r2" in rows[0]:
+            signed_scores.add("r2")
         if (cfg["exportFormat"] != "onnx" or result.get("opset") != 17 or result.get("unit") != cfg["unit"] or
                 type(result.get("steps")) is not int or not rows or not isinstance(rows[-1], dict) or
-                result.get("validation") != {key: rows[-1].get(key) for key in losses}):
+                result.get("validation") != {key: rows[-1].get(key) for key in losses | signed_scores}):
             raise Stop("OUTPUT_QC_FAILED")
     else:
         rates.add("mAP")
@@ -365,9 +370,11 @@ def verify_vision(output, job):
     if (result["sha256"] != {a["path"]: a["sha256"] for a in artifacts if a["path"] != "result.json"} or
             result["driver"] != cfg["id"] or result["uuid"] != cfg["uuid"] or result["testVisible"] is not False or
             not 1 <= result["steps"] <= cfg["maxSteps"] or not 1 <= len(rows) <= cfg["epochs"] or
-            any(row.keys() != {"epoch"} | rates | counts | losses or type(row["epoch"]) is not int or row["epoch"] != i or
+            any(row.keys() != {"epoch"} | rates | counts | losses | signed_scores or type(row["epoch"]) is not int or row["epoch"] != i or
                 any(type(row[key]) not in (int, float) or not 0 <= row[key] <= 1 for key in rates) or
                 any(type(row[key]) not in (int, float) or not isfinite(row[key]) or row[key] < 0 for key in losses) or
+                any(type(row[key]) not in (int, float) or not isfinite(row[key]) or row[key] > 1 for key in signed_scores) or
+                ("huber" in row and row["huber"] != row["val_loss"]) or
                 any(type(row[key]) is not int or row[key] != cfg["batchSize" if key == "batch_size" else "tileSize"]
                     for key in counts) or
                 ("mAP50_95" in row and row["mAP50_95"] != row["mAP"]) for i, row in enumerate(rows, 1))):
@@ -437,23 +444,51 @@ def verify_output(output, job):
             raise Stop("OUTPUT_QC_FAILED")
 
 
-def evaluate_yolo(model, model_sha256, test, test_sha256, confidence):
+def evaluate_yolo(model, model_sha256, test, test_sha256, confidence, *, scene_id=None,
+                  ram=2 * 1024 * MIB, cancelled=None):
     """Use independently retained publication and test hashes, never a digest supplied by a test scene."""
-    if (model.name != "best.onnx" or type(confidence) not in (int, float) or not 0.001 <= confidence <= 1):
+    if (model.name != ("model.onnx" if scene_id is not None else "best.onnx") or
+            type(confidence) not in (int, float) or not 0.001 <= confidence <= 1):
         raise Stop("CONFIG")
     with tempfile.TemporaryDirectory(prefix="gis-eval-") as stage, ExitStack() as stack:
         root = Path(stage)
         weights = root / "best.onnx"
-        data = copy_file(Directory(stack, model.parent, model.parent), model.name, weights, 32 * MIB)
+        directory = Directory(stack, model.parent, test.parent if scene_id is not None else model.parent)
+        data = copy_file(directory, model.name, weights, 32 * MIB)
+        directory.check()
         if sha256(data).hexdigest() != model_sha256:
             raise Stop("INPUT_CHANGED")
         snapshot_tiles(test, root / "test", test_sha256, test=True)
+        if scene_id is not None:
+            from static_eval import load_json
+
+            scene_path = root / "test/scene.json"
+            scene = load_json(scene_path.read_bytes())
+            if not isinstance(scene, dict) or scene.get("id") != scene_id:
+                raise Stop("SPLIT_MISMATCH")
+            for tile in scene["tiles"]:
+                if not isinstance(tile, dict):
+                    raise Stop("INVALID_ARTIFACT")
+                if "padding" in tile:
+                    if "padding_trbl" in tile:
+                        raise Stop("INVALID_ARTIFACT")
+                    left, top, right, bottom = tile.pop("padding")
+                    tile["padding_trbl"] = [top, right, bottom, left]
+            scene_path.write_text(json.dumps(scene, allow_nan=False))
         name = "gis-eval-" + uuid.uuid4().hex
-        args = [*limits(2 * 1024 * MIB), f"--volume={root}/test:/test:ro,Z",
+        args = [*limits(ram), f"--volume={root}/test:/test:ro,Z",
                 f"--volume={weights}:/best.onnx:ro,Z", EVAL_IMAGE, EVAL_SHA, model_sha256, str(confidence)]
         try:
-            data = subprocess.check_output(["docker", "run", "--name", name, *args],
-                                           stderr=subprocess.DEVNULL, timeout=600)
+            if cancelled is None:
+                data = subprocess.check_output(["docker", "run", "--name", name, *args],
+                                               stderr=subprocess.DEVNULL, timeout=600)
+            else:
+                if cancelled():
+                    raise Stop("CANCELLED")
+                docker("create", "--name", name, *args)
+                if cancelled():
+                    raise Stop("CANCELLED")
+                data = static_container_output(name, cancelled, timeout=600)
             if len(data) > 64 * MIB:
                 raise Stop("OUTPUT_QC_FAILED")
             result = json.loads(data)
@@ -464,10 +499,12 @@ def evaluate_yolo(model, model_sha256, test, test_sha256, confidence):
             raise Stop("TIMEOUT") from exc
         except subprocess.CalledProcessError as exc:
             raise Stop("PROCESS_FAILED") from exc
+        except OSError as exc:
+            raise Stop("BACKEND_UNAVAILABLE") from exc
         except (ValueError, KeyError, TypeError) as exc:
             raise Stop("OUTPUT_QC_FAILED") from exc
         finally:
-            docker("rm", "-fv", name)
+            remove_evaluator(name)
 
 
 def supervise(job, notify, control, monitor=Nvidia):
@@ -639,8 +676,16 @@ def supervise(job, notify, control, monitor=Nvidia):
             parent.commit(output, dest.name)
 
 
-def static_container_output(name, cancelled):
-    deadline = time.monotonic() + 120
+def remove_evaluator(name):
+    try:
+        if docker("ps", "-aq", "--filter", f"name=^/{name}$"):
+            docker("rm", "-fv", name)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Stop("CLEANUP_FAILED") from exc
+
+
+def static_container_output(name, cancelled, timeout=120):
+    deadline = time.monotonic() + timeout
     with subprocess.Popen(["docker", "start", "-a", name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         try:
             while not cancelled():
@@ -737,7 +782,7 @@ except (ArithmeticError, EOFError, ValueError, TypeError, RecursionError):
 def holdout_request(records, task, objective, unit, holdout, manifest):
     """Bind fixed asset roles to flat private copies. Only metadata crosses as JSON."""
     table = task == "tabular_spatial_ml"
-    if not table and task not in ("semantic_segmentation", "change_detection", "continuous_regression"):
+    if not table and task not in ("object_detection", "semantic_segmentation", "change_detection", "continuous_regression"):
         raise Stop("CONFIG")
     if (not isinstance(holdout, dict) or not isinstance(unit, str) or not 1 <= len(unit) <= 64 or
             unit != unit.strip() or not unit.isprintable()):
@@ -764,7 +809,8 @@ def holdout_request(records, task, objective, unit, holdout, manifest):
         if path.suffix != ".json":
             raise Stop("UNSUPPORTED_ARTIFACT")
         records.append((path, manifest_sha, "manifest", MIB))
-        roles = {"split", "rasters", "labels", "mask", "windows"}
+        roles = ({"split", "test"} if task == "object_detection" else
+                 {"split", "rasters", "labels", "mask", "windows"})
     if "split" not in holdout:
         raise Stop("SPLIT_MISMATCH")
     if holdout.keys() != roles:
@@ -772,6 +818,11 @@ def holdout_request(records, task, objective, unit, holdout, manifest):
     hashes, formats = {}, {}
     for role in sorted(roles):
         path, expected = evaluation_reference(holdout[role])
+        if role == "test":
+            if path != Path("test") or model.name != "model.onnx":
+                raise Stop("UNSUPPORTED_ARTIFACT")
+            hashes[role] = expected
+            continue
         metadata = role in ("split", "windows", "metrics")
         allowed = (".json",) if metadata else (".npy", ".json") if table else (".npy",)
         if path.suffix not in allowed or any(path == item[0] for item in records):
@@ -804,7 +855,9 @@ def check_holdout(result, request):
         delta = result.get("spatialLeakageDelta")
         if type(delta) not in (int, float) or not isfinite(delta):
             raise Stop("OUTPUT_QC_FAILED")
-    if any(type(value) not in (int, float) or not isfinite(value) for value in metrics.values()):
+    pixels = request["task"] == "continuous_regression"
+    if any(type(value) not in (int, float) or not isfinite(value)
+           for name, value in metrics.items() if not (pixels and name == "r2" and value is None)):
         raise Stop("OUTPUT_QC_FAILED")
     if request.get("objective") == "regression" or request["task"] == "continuous_regression":
         keys.add("pearsonRStatus")
@@ -814,6 +867,14 @@ def check_holdout(result, request):
             expected.add("pearsonR")
         elif status not in ("zero_variance_target", "zero_variance_prediction", "insufficient_samples"):
             raise Stop("OUTPUT_QC_FAILED")
+        if pixels:
+            expected.update(("mae", "r2"))
+            keys.add("provider")
+            r2 = metrics.get("r2")
+            if (result.get("provider") != ["CPUExecutionProvider"] or metrics.get("mae", -1) < 0 or
+                    (r2 is None) != (status in ("zero_variance_target", "insufficient_samples")) or
+                    (r2 is not None and r2 > 1)):
+                raise Stop("OUTPUT_QC_FAILED")
         if ((count == 1) != (status == "insufficient_samples") or metrics.keys() != expected or
                 min(metrics["rmse"], metrics["ubrmse"]) < 0 or abs(metrics.get("pearsonR", 0)) > 1):
             raise Stop("OUTPUT_QC_FAILED")
@@ -848,8 +909,37 @@ def check_confusion(confusion, count, accuracy):
         raise Stop("OUTPUT_QC_FAILED")
 
 
+def score_yolo(root, model, request, inputs, confidence, ram, cancelled):
+    """Bind the single-scene evaluator to the same receipt and geographic split as pixel scoring."""
+    static_reader()
+    import static_eval as worker
+
+    try:
+        manifest = worker.load_json((inputs / "manifest").read_bytes())
+        split = worker.training_split(request, None, {"manifest": manifest})
+        worker.require(manifest["driver"].get("id") == "yolo11")
+        ids = worker.test_ids(worker.load_json((inputs / "split").read_bytes()), False)
+        worker.require(len(ids) == 1, "INVALID_SPLIT")
+        result = evaluate_yolo(root / model, request["modelSha256"], root / "test", request["holdoutSha256"]["test"],
+                               confidence, scene_id=ids.pop(), ram=ram, cancelled=cancelled)
+    except worker.Invalid as exc:
+        raise Stop(str(exc)) from exc
+    except (KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise Stop("INVALID_ARTIFACT") from exc
+    try:
+        fields = {key: request[key] for key in ("task", "format", "unit", "manifestSha256", "modelSha256", "holdoutSha256")}
+        if result["provider"] != ["CPUExecutionProvider"]:
+            raise Stop("OUTPUT_QC_FAILED")
+        return dict(fields, evaluationMode="holdout_scored", splitSha256=split, status=result["status"],
+                    provider=result["provider"], confidence=confidence, matched=result["matched"], missed=result["missed"],
+                    metrics=dict(mAP50=result["mAP@0.50"], mAP50_95=result["mAP@0.50:0.95"],
+                                 centerP95Px=result["center_px"]["P95"]))
+    except (KeyError, TypeError) as exc:
+        raise Stop("OUTPUT_QC_FAILED") from exc
+
+
 def evaluate_static(root, model, metrics=None, *, operation="staticCheck", task=None, objective=None,
-                    unit=None, holdout=None, manifest=None, ram=2 * 1024 * MIB, cancelled=lambda: False):
+                    unit=None, holdout=None, manifest=None, confidence=None, ram=2 * 1024 * MIB, cancelled=lambda: False):
     """Verify retained artifact digests and run the reviewed reader in the pinned CPU image."""
     root = Path(root)
     if not root.is_absolute():
@@ -865,6 +955,9 @@ def evaluate_static(root, model, metrics=None, *, operation="staticCheck", task=
     metrics_sha = request = None
     if operation == "scoreHoldout" and metrics is None:
         request = holdout_request(records, task, objective, unit, holdout, manifest)
+        if task == "object_detection":
+            # evaluate_yolo verifies and stages the graph under the image's fixed filename.
+            records = records[1:]
     elif operation != "staticCheck" or any(value is not None for value in (task, objective, unit, holdout, manifest)):
         raise Stop("CONFIG")
     elif metrics is not None:
@@ -884,7 +977,9 @@ def evaluate_static(root, model, metrics=None, *, operation="staticCheck", task=
                 data = copy_file(directory, path.name, inputs / name, limit)
                 directory.check()
                 if sha256(data).hexdigest() != expected:
-                    raise Stop("INPUT_CHANGED")
+                    raise Stop("SPLIT_MISMATCH" if name == "split" else "INPUT_CHANGED")
+            if task == "object_detection":
+                return score_yolo(root, model_path, request, inputs, confidence, ram, cancelled)
         except OSError as exc:
             raise Stop("PATH_DENIED") from exc
         worker.write_bytes(static_reader())
@@ -930,11 +1025,7 @@ def evaluate_static(root, model, metrics=None, *, operation="staticCheck", task=
         except (AttributeError, TypeError, ValueError, OverflowError) as exc:
             raise Stop("OUTPUT_QC_FAILED") from exc
         finally:
-            try:
-                if docker("ps", "-aq", "--filter", f"name=^/{name}$"):
-                    docker("rm", "-fv", name)
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise Stop("CLEANUP_FAILED") from exc
+            remove_evaluator(name)
 
 
 def static_eval_main():
@@ -960,6 +1051,8 @@ def static_eval_main():
                 required.add("objective")
             else:
                 optional.add("manifest")
+                if request.get("task") == "object_detection":
+                    required.add("confidence")
         else:
             optional.add("metrics")
         if not required <= request.keys() <= required | optional:

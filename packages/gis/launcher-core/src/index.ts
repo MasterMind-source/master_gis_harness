@@ -199,7 +199,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
       }
       case 'probe': return probe(msg.model, msg.live === true)
       case 'gis-doctor': {
-        const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes)
+        const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes, undefined, memory)
         let refreshFailed = false
         for (const [id, host] of running) {
           if (stopping.has(id)) continue
@@ -227,16 +227,19 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
       case 'verify':
       case 'start': {
         const settings = store.get(id)
+        const dir = store.path(id)
+        const deployment = join(dir, 'pack-config.json')
+        const packConfigPath = lstatSync(deployment, { throwIfNoEntry: false }) ? deployment : undefined
         const release = config.release()
         const authorize = msg.authorizeGeoaiDev === true
-        if (msg.action === 'verify') return compose(release, settings.packs, authorize, domain)
+        if (msg.action === 'verify') return compose(release, settings.packs, authorize, domain, packConfigPath, dir)
         if (settings.mode === 'native' && process.platform !== 'linux') throw new Refusal('USE_OCI')
         const defaultModel = await checkModels(config, credential)
         const proxy = await startProxy()
         const session = proxy.issue(id)
         try {
           const host = supervise({
-            dir: store.path(id), release, authorize, domain, config: settings, defaultModel, minBytes: config.minBytes,
+            dir, release, authorize, domain, packConfigPath, memory, config: settings, defaultModel, minBytes: config.minBytes,
             url: proxy.url, session, graceMs: 5000, readyMs: 60_000,
           })
           const live = { ...host, token: session.token }

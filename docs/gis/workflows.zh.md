@@ -1,5 +1,5 @@
 ---
-description: "索引科学数据、校验 CSV 批处理、比较已核验的工作流运行，并归档可复现的研究成果。"
+description: "读取科学数据、比较批处理运行，并打包经过复核的科研成果。"
 ---
 
 # 科学数据、批处理汇总与科研复现
@@ -12,20 +12,9 @@ description: "索引科学数据、校验 CSV 批处理、比较已核验的工�
 
 <a id="what-problems-it-solves"></a>
 
-## 能解决什么问题
+## ① 这篇能帮你做什么
 
-索引 NetCDF、HDF5、Zarr 和 GeoParquet 元数据，并在禁用网络的本地 OCI 沙箱中解码选定的数据。同一离线运行时也能解码云优化 GeoTIFF（COG）的波段或概览层。处理数据前，先根据索引选择变量、时间切片和空间输入。
-
-按样本键展开 CSV 清单，再用 `kind: "reduce"` 节点按确定顺序汇总已核验的结果。图表运行时有适用字体时，可绘制带中日韩（CJK）标签的统计图。你还可以比较同一会话内两次运行的已核验指标，为科学解码按需申请受控的 6 GiB 内存档，并把运行证据与轻量产物归档为 RO-Crate 1.1 ZIP。
-
-**目录**
-
-- [能解决什么问题](#what-problems-it-solves)
-- [准备数据并启用能力](#prepare-data-and-activate-capabilities)
-- [直接这样跟 AI 说](#ask-the-ai-directly)
-- [界面操作与运行确认](#use-the-workbench-and-confirm-the-run)
-- [成果核验与科学边界](#verify-deliverables-and-scientific-limits)
-- [常见报错与快速恢复](#recover-from-common-errors)
+把一整年的降水格网保存成随时能打开复查的文件，也可以对多个流域做同样的计算，看看提高阈值后哪些数字会变。最后把成果和处理记录一起交给同事复核。
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
@@ -33,45 +22,39 @@ description: "索引科学数据、校验 CSV 批处理、比较已核验的工�
 
 <a id="运行表驱动批处理"></a>
 
-## 准备数据并启用能力
+## ② 装哪个包、准备什么真实数据
 
-1. 打开已授权的工作区或其中的可见子目录。使用相对工作区的路径，各级名称均不得以点开头。已授权的 `.zarr` 存储内允许使用 `.zgroup`、`.zarray`、`.zattrs` 和 `.zmetadata` 元数据文件。保持存储及其成员完整，确保可以访问全部成员，并避免使用链接文件。
-2. 科学解码需要可信宿主部署。运维人员必须在用 `dsh --profile gis-core` 启动前，将 `GIS_IO_RUNTIME_MANIFEST` 设为实测运行时清单的绝对路径。[配置文件](../../packages/gis/bundle-manifest/profiles.json)将其传给 `gis-io-convert` 的 `runtimeManifest`，缺少该变量时禁用此插件。桌面选包无法提供清单，[supervisor.ts](../../packages/gis/launcher-core/src/supervisor.ts) 不会从桌面 Launcher 转发该变量。
-3. 在 GIS 配置中启用元数据索引和科学 OCI 配置。请宿主使用本地 `gis-oci-sci:v9` 镜像，对每个受支持的文件或 Zarr 根目录调用 `refreshScientific`。`gis_metadata_index.query` 工具读取已有记录。对于符合预览预算的 COG，宿主可用 `refreshPreview` 索引其 GeoTIFF 预览。解码时使用 `gis_format_decode` 并指定 `format: cog`。[科学数据索引](../../packages/gis/metadata-index/README.zh.md)
-4. 用 `gis_format_decode` 进行内置科学解码，包括 GeoParquet。如果需要对 NetCDF 或 HDF5 应用 QA 位掩膜，请宿主审核并启用 `lib/` 中已签名的 `cf-qa-scientific-codec`。需要时空校验时，按同样的审核流程启用已签名的 `spatiotemporal-validation` 算子，再调用 `gis_extension_run_operator`。在工作流中使用扩展时，固定已批准的扩展快照。[扩展审批](operations.zh.md#approve-and-activate-extensions) · [科学解码](../../packages/gis/io-convert/README.zh.md)
-5. 如需启用 6 GiB 科学解码档，请在启动宿主或桌面 Launcher 前设置 `GIS_SCIENTIFIC_MEMORY_TIER_GIB=6`。`scientific-memory-6gib` 档需要在 `L1_OCI` 中使用 `sci`，并将工作流的 `maxRamMiB` 设为至少 6144。使用标准档时，取消设置该变量。科学元数据检查有自己的内存预算。
+选用 `gis-pack-foundation.dspack` 导入科学数据、打开工作流画布和导出交付包。需要本地 Python 算子或自定义读取器时，在单独授权的开发实例中加装 `gis-pack-geoai-dev.dspack`。需要签名的 QGIS Processing 脚本或模型时加装 `gis-pack-qgis.dspack`。请操作员登记输入文件、批准输出位置并准备离线科学计算环境。[选择并核验能力包](operations.zh.md#activate-domain-tools)
 
-每张 CSV 表的列名须非空且唯一，每条记录的单元格数须相同。含逗号、引号或换行的单元格用双引号包裹，内部双引号写成两个双引号。声明选用列的类型，并把工作区路径绑定到对应的输入端口。每个数据源中一个样本键对应一行。关联多张表时，各数据源使用相同的键字段、类型和值。为每个样本指定不同的输出位置。
-
-```csv
-dataset,split,slot,path
-station-survey,all-sites,1,science/stations-north.parquet
-station-survey,all-sites,2,science/stations-south.parquet
-```
-
-宿主会拒绝格式错误的表、缺失字段、重复或无法配对的样本键、无效路径、冲突的输出位置，以及在键、输入绑定或输出模板中使用的凭据列。按工作区列表配对时，必须完成授权范围内的全部扫描。文件摘要由宿主测量。[批处理清单与图编译器](../../packages/gis/agent-planning/README.zh.md#compile-a-workflow)
+| 任务 | 准备的数据 |
+| --- | --- |
+| 读出全年降水格网 | 使用 NOAA GPCP 覆盖北美东北部的 2024 年月度和日度 NetCDF 子集，保留原始日期、坐标和降水单位。把同一份月格网分别制成本地 HDF5、无分片的 Zarr v3 和无过滤器的 Zarr v2 副本。 |
+| 完整保存地理统计表 | 使用由纽约市公开行政区边界和 GPCP 统计生成的 GeoParquet。另可用 NOAA GHCN-Daily 气象站日观测和站点元数据 CSV 做站点对照，分别记录站点数据和格网产品的来源及单位。 |
+| 对比川西四个流域 | 准备岷江子流域 GeoPackage、哥白尼高程栅格和带质量标记的四份流域 HDF5 子集。CSV 每个流域一行，填唯一标识、输入文件和输出位置。比较两个阈值时使用同样的四个流域和质量规则。 |
 
 <a id="ask-the-ai-directly"></a>
 
-## 直接这样跟 AI 说
+## ③ 直接这样跟助手说
 
-将提示词复制到 AI（人工智能）对话中，替换为你的研究路径、字段和运行名称。如果当前配置无法调用提示词所需的宿主操作，请联系实例操作人员执行。
+以下摘自真实 `deepseek-flash` 对话，中文版保留原话，英文版是原话的译文。
 
-### 索引科学数据目录
+### 读出并保存降水格网和纽约五区数据
 
-> 找出 `science/` 下可见的 NetCDF 文件、Zarr 根目录和 GeoParquet 文件。请宿主对每个受支持的数据源调用 `refreshScientific`，再用 `gis_metadata_index.query` 汇总记录。列出数组的变量、维度、坐标范围、时间单位和日历。对 GeoParquet，报告主几何列、CRS、边界、要素数和字段。标明未知项，保持所有数据源只读。
+> 请查一下工作区已登记的资料，把五份降水格网按原来的时间和网格分别读出并保存，格网都要保留全年的各期。纽约五区那份按原文件的格式另存，保留全部字段和边界。完成后给我一张六行小表，每行只写成果文件名和时间期数，纽约那行写区数。
 
-### 起草批处理与图表
+![五份降水格网导出文件和纽约五区 GeoParquet 成果](../assets/manual/scientific-data-import.png)
 
-> 用 `samples.csv` 起草 `gis-workflow.v2.json` 工作流。按 `dataset`、`split` 和 `slot` 配对，把 `path` 绑定到 `input_path`，给每个样本指定新的输出目录。按样本运行 `gis_format_decode`，指定 `format: geoparquet`，用 `kind: "reduce"` 节点收集已核验的 `value` 结果。使用 `numeric-summary`，设置 `strategyVersion: 2` 和 `valueField: "row_count"`。将其 `chart` 输出连到 `map.statistics.chart` 的 `chart` 输入，标题用「样本要素数」，横纵轴标签用「样本」和「要素数（个）」，将 PNG 输出到 `runs/` 下的新路径。用 `gis.workflow.validate` 校验。通过后，用 `gis.workflow.create` 准备一次运行。向我展示样本数、发现的冲突和输出位置，等我批准后再运行。
+### 先试一次两步工作流
 
-### 比较两次运行并导出 CSV
+> 请把纽约五区的统计原表做成两步的复查流程。先按原格式完整另存，再把这份新表重新读取并另存成第二份。两份都保留全部字段和五区边界。请把两步接起来，把当前工作台登记的资料清单也固定在审核里，然后在聊天里发出确认。我点允许后，请提交整趟运行，告诉我已经提交就好，我会在工作流页面等它跑完。
 
-> 找出本会话中已完成的两次季节或参数运行，把第一次作为基线。核对记录中的数据集、数据划分、单位、指标定义和公式版本。只比较同组的已核验值，说明哪些组不可比。引导我在工作流页签下载宿主生成的 `workflow-comparison.csv`。
+### 对比两次运行并找到交付包
 
-### 归档已完成的运行
+> 请回顾一下川西四个流域在九百米和一千五百米下的对比，哪些数字变了？也请确认工程包和带溯源信息的交付包都是什么，告诉我文件放在哪里。
 
-> 为我选定的已完成运行准备 RO-Crate 1.1 ZIP。请宿主操作人员用 `exportResearchRoCrate` 处理已核验的收据和批处理摘要。归档图表和小型表格，记录图、参数和汇总结果，并用已记录的数据标识引用大型数据集。检查归档限制，在核验发布后提供 ZIP 路径和 SHA-256。
+![Flash 读回川西流域对比及两个交付包](../assets/manual/batch-research-delivery.png)
+
+![已完成的批处理运行、对比表和两个交付包](../assets/showcase/batch-run-comparison.webp)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
 
@@ -79,44 +62,33 @@ station-survey,all-sites,2,science/stations-south.parquet
 
 <a id="运行已审批的图"></a>
 
+<a id="verify-deliverables-and-scientific-limits"></a>
+
+## ④ 怎么看懂卡片、审批弹窗并验收成果靠谱
+
+1. **打开解码后的文件。** NetCDF、HDF5 和两个版本的 Zarr 都导出了 GeoTIFF 时间序列。每份月度副本有 12 个波段，格网为 5 × 7。日度 NetCDF 有 366 个波段，格网为 13 × 16，全年共 429 个缺失像元。检查日期顺序、坐标、单位和缺值掩膜。GeoParquet 导出保留了五区的几何和所有源字段，包括边界框。
+2. **点「允许一次」前读审批卡。** 核对工作流图（DAG）中的步骤及依赖、参数、已登记的输入和资源预算。审批为这四项分别绑定一个校验摘要。也要核对保存的修订版。任何已绑定的内容发生变化，都要重新审批。
+3. **在「工作流」打开已完成的运行。** 扇出就是逐行处理 CSV，汇总则读取经过核验的产物。对比数字前先看成功、复用、跳过和失败的条数。川西实测中，平均保留像元数从 900 米时的 115,109.25 降至 1,500 米时的 91,062.50。这一指标统计通过质量与阈值筛选的有限值像元。选用单位、指标定义和样本分组一致的运行做对比。
+4. **打开两个 ZIP，核对其清单。** 工程包包含已核验的栅格和结果文件。RO-Crate 1.1 包含表格、工作流回执，以及串起处理过程与文件的元数据。将 `ro-crate-metadata.json` 及其引用的文件与运行记录对照。实测中，操作员准备草稿并从核验过的记录导出交付包。Flash 发起基线审批，随后读回对比与归档结果。
+5. **先审核自定义扩展，再启用。** 用一小份获准的数据离线试跑确切的 Python 算子、自定义格式读取器（codec），或 QGIS 脚本及模型。检查产出和试跑回执，再由操作员批准、本地签名并挂载同一版。实测中，Python 算子产出 0 至 1 的分数，读取器保留 243 个站点及其从 DEM 采样的高程，QGIS 产出 64 个缓冲面和 64 个中心点。[QGIS 审核与审批](qgis-studio.zh.md)
+
+<a id="recover-from-common-errors"></a>
+
 <a id="approval-revisions-and-recovery"></a>
 
 <a id="审批修订与恢复"></a>
 
-## 界面操作与运行确认
+## ⑤ 遇到意外怎么用大白话追问纠偏
 
-1. **核对清单。** 在 **工作流** 中选择运行，点击 **打开画布**。在 **CSV 草稿清单** 中检查声明的列类型、样本键、输入槽位和引用路径，点击 **校验** 检查草稿。即使宿主已校验结构，画布仍将其标记为 **未核验的本地预览**。画布高亮宿主诊断涉及的行或单元格，另外标记公式样式的单元格，并将其作为文本显示。
-2. **保存并批准。** 编辑并校验草稿后，点击 **保存修订**。宿主会重新读取引用的输入并测量当前文件标识，然后保存。在 **待批准的运行摘要** 或 `gis.workflow.approve` 触发的审批卡中，核对工作流图（`graphDigest`）、参数（`paramsDigest`）、资产快照（`assetSnapshotDigest`）和资源预算（`budgetDigest`）。同时核对 `revision` 和 `leaseGeneration`。宿主要求六项值都匹配。任一值变化时，先核对当前运行，再点击 **批准**。
-3. **跟踪批处理。** 点击 **运行**。扇出按样本串行处理。节点列表用 `fanOutProgress` 显示成功、复用、跳过和失败的样本数，有运行中、待处理或已中止的样本时也会显示。通过 `reduce` 节点查看等待、就绪、汇总中、完成或停止的状态。打开图表前核对完成数、跳过数、统计值和覆盖范围标记。
-4. **比较已核验的运行。** 展开 **跨运行对比**，选择当前会话中的至少两次运行，选择 **基线**，再点击 **生成对比**。查看数值和差值表，对照标为 **不可比** 的组后再解释差异。点击 **下载 CSV** 保存 `workflow-comparison.csv`。宿主给每个单元格加上引号，并在公式样式或含控制字符的文本前加上字面单引号，防止电子表格执行。使用 LiveShare 时，仅会话所有者可对比和导出。
+CSV 草稿出现 `DUPLICATE_BATCH_KEY` 时，打开标出的行，改正重复的标识并保存复核过的版本。实测标出第 2、3 行，保存为第 2 版，再用更新后的输入申请审批。草稿修好后，在当前会话指出刚保存的运行，再用这段实测追问。
 
-![工作流画布中的科学解码、汇总、图表节点与 CSV 草稿预览](../assets/manual/manual-scientific-csv-draft.png)
+> 请找到刚保存的这一版，把这次需要我确认的内容发出来。我点同意后先帮我把它留在随时可以开始的状态，我想自己在界面上启动，顺便试一下做到一半暂停再接着做。
 
-![同一会话的运行对比表显示基线、已核验值和差值](../assets/manual/manual-demo-batch-cross-run.webp)
+同一次实测中，操作员在「工作流」点击「暂停」，再点「继续」。结果为 2 条新完成、2 条复用，复用项的时间戳和回执保持一致。续跑后可以按这类计数复核。另一次运行的可选图表步骤被拒绝时，仍可核查已完成的样本成果，整次运行显示失败。
 
-<a id="verify-deliverables-and-scientific-limits"></a>
+<a id="honest-boundaries-and-advanced-tips"></a>
 
-## 成果核验与科学边界
+## ⑥ 客观边界与进阶提示
 
-| 核验项 | 如何核验 |
-| --- | --- |
-| 索引元数据 | `refreshScientific` 在限额内读取 NetCDF classic 或 NetCDF-4、HDF5 及 Zarr v2 或 v3 的头部和坐标。超出坐标读取预算的范围可能为 `unknown`。对于 `.geoparquet` 或 `.parquet`，宿主检查 GeoParquet 几何元数据，在限额内读取文件尾部以获取表结构、要素数、CRS 和记录的边界，无需扫描要素行。 |
-| 内容标识 | 索引记录基于文件状态的发现证据，`sourceHash: null`。工作流审批在 SQLite 写事务之外流式计算 SHA-256，按顺序用 Zarr 成员的路径、字节数和哈希为每个存储计算一个根摘要。默认 512 MiB 上限适用于该批次所有不同输入的总量。如需提高上限，宿主须调高 `content.maxBytes` 并显式启用 `content.allowLargeFiles`。 |
-| 汇总与图表 | `numeric-summary` 接受 −10¹⁰⁰ 至 10¹⁰⁰ 的有限数值，输出按键排列的表，以及含计数、最小值、最大值和均值的摘要。版本 2 增加中位数。其 `chart-data` 采用按键排序的前 10,000 个已完成样本绘制箱线图，超出时标记截断。摘要使用全部已完成样本。分享图表前检查数据覆盖范围和中日韩标签的渲染。 |
-| 跳过与结果不确定 | 发布前仅可跳过已明确批准的业务错误码 `BUSINESS_DATA_EMPTY`、`BUSINESS_VALIDATION_FAILED`、`BUSINESS_NO_VALID_PIXELS` 和 `BUSINESS_RULE_REJECTED`。宿主须允许该错误码，汇总节点也须接受。样本全部跳过时，批处理默认停止。批准 `allowAllSkipped: true` 后，允许输出空汇总，统计值为 null，且无图表数据。系统和安全故障会停止调度。无法确认的非幂等结果会以 `UNVERIFIED_RESULT` 停止。 |
-| 科学内存 | 申请 `ram_mib > 4096` 时，资源代理须没有未结清的租约，并在该租约结清前阻止任何新申请。6 GiB OCI 档需要完整的 6144 MiB。Linux 准入取宿主 `MemAvailable` 和进程所在 cgroup 及其祖先的剩余容量中的最小值，为宿主预留 1 GiB。余量不足会报告 `RAM_HEADROOM`。申请被拒后任务停止，不会自动降档。 |
-| RO-Crate 1.1 | 预检限制为每份生成的元数据文档、批处理摘要文件或内联汇总 512 KiB，整个 ZIP 最多 64 个成员（含生成文件）、总计 32 MiB，每个成员最多 8 MiB。核对 `ro-crate-metadata.json`、`receipts/dag-receipts.json`、图表与表格产物，以及外部数据集标识。保留被引用的数据供重跑。归档字节核验确认文件完整性。科学有效性需根据研究设计和质量检查另行判断。[科研导出](../../packages/gis/delivery-export/README.zh.md) |
-
-<a id="recover-from-common-errors"></a>
-
-## 常见报错与快速恢复
-
-| 看到的问题 | 如何恢复 |
-| --- | --- |
-| 隐藏路径触发 `GIS_METADATA_INDEX:PATH` | 把数据集移到已授权的可见工作区路径，再刷新索引。保留 Zarr 存储内允许的元数据文件。 |
-| CSV 冲突、公式样式文本或校验后文件被修改 | 修正高亮的键、列、路径或输出位置，再次校验。确认公式样式的文本是否符合预期。保存修订，让宿主重新测量当前文件，再审批更新后的摘要。如果测量期间文件发生变化导致保存失败，待文件稳定后重试。 |
-| 6 GiB 档出现 `RAM_HEADROOM` | 释放内存或提高适用的 cgroup 上限后重试。如需切回标准档，取消设置 `GIS_SCIENTIFIC_MEMORY_TIER_GIB` 并重启宿主。桌面用户必须完全退出整个 Launcher，再从更新后的环境重新启动。常驻 Core 在启动时继承该设置，仅重启单个实例无法刷新。运行前核对预算，宿主不会自动切换档位。 |
-| `ALL_REDUCE_ITEMS_SKIPPED` | 核对跳过的错误码并修正输入，确保至少一个样本成功。只有空结果有意义且已移除依赖它的图表渲染时，才允许全部跳过。 |
-| RO-Crate 因体积或文件数超限被拒绝 | 查看报出的限制。在用于导出的运行中减少需要归档的图表、表格或报告，或把研究拆成较小的运行。大体积输入保留为外部引用。使用尚未占用的 ZIP 路径重试导出。 |
-| 跨运行对比显示 `incompatible` | 核对数据集、数据划分、单位、定义和 `formulaVersion`。如需计算组间差值，统一研究输入与指标口径后重跑。 |
-| 批处理暂停或中断 | 在 **工作流** 中检查已保存的运行，条件满足时点击 **继续**。已完成样本的审批输入摘要和已核验的执行证据仍匹配时，宿主复用该样本。如果原路径已有产物，为变更的样本指定新位置。如果宿主报告 `UNVERIFIED_RESULT`，先核对待确认的发布状态。[工作流宿主](../../packages/schedule/schedule/README.zh.md) |
+- 科学数据读取器处理受支持的直角或仿射网格及数值数据。HDF5 要自包含，避开外部链接、虚拟数据集和外部过滤器插件。使用本地、无分片的 Zarr v2 或 v3，采用受支持的数值分块。打开整个存储目录，保留元数据和所有分块。解码限制分块数、解压字节数和压缩比。[支持的布局及限制](../../packages/gis/io-convert/README.zh.md)
+- Ed25519 签名分别在发布、开发测试和本地创作三个独立信任域中核验，使用对应域固定的密钥。试跑审批绑定已审核的文件内容，部署时会再次核验签名。系统禁止任意 GPU 脚本。开发访问授权和每次执行审批分别确认。[本地扩展审批](../../packages/gis/agent-plugin-creation/README.zh.md)

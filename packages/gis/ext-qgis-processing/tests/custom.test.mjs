@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  confirmAndMountExtension, runExtensionTrial, verifyTrialReceipt, verifyExtensionSnapshot,
   ExtensionSnapshotStore, RevocationStore, extensionRevocationPath, initializeExtensionSigningKey, inspectExtensionPayload,
 } from '@deepseek-ai/dsh-gis-agent-plugin-creation'
-import { apply } from '../src/index.ts'
+import { apply, prepareCustomTrial } from '../src/index.ts'
 
 const library = join(import.meta.dirname, '../../../../lib/qgis')
 const sha = data => createHash('sha256').update(data).digest('hex')
@@ -78,21 +79,25 @@ async function fixture(t) {
     return { ...snapshot, args, path: join(snapshot.payloadDirectory, contract.artifact), digest: sha(text) }
   }
   const revoke = snapshotId => revocations.revoke({ by: 'snapshotId', value: snapshotId, trustDomain }, authority.privateKey)
-  return { workspaceRoot, store, publish, invoke, revoke }
+  return { root, workspaceRoot, store, publish, invoke, revoke }
 }
 
-for (const kind of ['script', 'model']) {
-  test('offline signed Processing ' + kind + ' publishes an independently verified GeoPackage', async t => {
-    const { workspaceRoot, publish, invoke } = await fixture(t)
-    const { args, digest, snapshotDirectory } = await publish(kind)
-    execFileSync(python, ['-I', '-B', '-c', `
+function createInput(path) {
+  execFileSync(python, ['-I', '-B', '-c', `
 import runpy, sys
 from osgeo import osr
 osr.UseExceptions()
 srs = osr.SpatialReference()
 srs.ImportFromEPSG(3857)
 runpy.run_path(sys.argv[1])['create_vector'](sys.argv[2], srs)
-`, join(import.meta.dirname, 'worker-smoke.py'), join(workspaceRoot, args.input)])
+`, join(import.meta.dirname, 'worker-smoke.py'), path])
+}
+
+for (const kind of ['script', 'model']) {
+  test('offline signed Processing ' + kind + ' publishes an independently verified GeoPackage', async t => {
+    const { workspaceRoot, publish, invoke } = await fixture(t)
+    const { args, digest, snapshotDirectory } = await publish(kind)
+    createInput(join(workspaceRoot, args.input))
     const result = await invoke(args)
     assert.equal(result.extension_id, args.extension_id)
     assert.equal(result.snapshot_id, args.snapshot_id)
@@ -174,6 +179,25 @@ test('a live revocation blocks a signed snapshot while its selection is still ac
   assert.deepEqual(await readdir(workspaceRoot), [])
 })
 
+test('revocation takes precedence for a deactivated Processing snapshot', async t => {
+  const { workspaceRoot, store, publish, revoke, invoke } = await fixture(t)
+  const { args } = await publish('model')
+  await store.setEnabled(args.extension_id, false)
+  await assert.rejects(invoke(args), { code: 'EXTENSION_NOT_ACTIVE' })
+  const historical = { mode: 'historical-audit' }
+  const disabled = await store.inspectSnapshot(args.snapshot_id, historical)
+  assert.equal(disabled.revoked, false)
+
+  revoke(args.snapshot_id)
+  await assert.rejects(store.setEnabled(args.extension_id, true), { code: 'REVOKED' })
+  await assert.rejects(invoke(args), { code: 'EXTENSION_REVOKED' })
+  const { checkpoint, ...revoked } = await store.inspectSnapshot(args.snapshot_id, historical)
+  const { checkpoint: previous, ...metadata } = disabled
+  assert.equal(checkpoint.sequence, previous.sequence + 1)
+  assert.deepEqual(revoked, { ...metadata, revoked: true })
+  assert.deepEqual(await readdir(workspaceRoot), [])
+})
+
 test('signed unsafe Python and unsafe model children or XML fail without opening the input', async t => {
   const { workspaceRoot, publish, invoke } = await fixture(t)
   for (const token of ['subprocess', 'socket', 'pickle', 'importlib', 'ctypes', 'requests', 'http', 'urllib', 'os']) {
@@ -198,4 +222,98 @@ test('signed unsafe Python and unsafe model children or XML fail without opening
     await assert.rejects(invoke(args), { code: 'EXTENSION_AUDIT_FAILED' })
   }
   assert.deepEqual(await readdir(workspaceRoot), [])
+})
+
+async function trialFixture(t, kind) {
+  const { root, workspaceRoot, invoke } = await fixture(t)
+  const sample = join(workspaceRoot, 'input.gpkg')
+  createInput(sample)
+  const example = join(library, 'parcel-' + kind)
+  const descriptor = JSON.parse(await readFile(join(example, 'descriptor.json'), 'utf8'))
+  const source = join(workspaceRoot, 'candidate')
+  await cp(join(example, 'payload'), source, { recursive: true })
+  const request = {
+    source, descriptor, params: kind === 'script' ? { DISTANCE: 10 } : {},
+    inputs: { 'source.gpkg': await readFile(sample) },
+    qgis: { layer: 'polygons', executable, executableSha256: sha(await readFile(executable)), backendVersion: '3.44.12-Solothurn' },
+  }
+  return { request, invoke, root, workspaceRoot }
+}
+
+for (const kind of ['script', 'model']) {
+  test('private offline Processing trial verifies ' + kind + ' before separate human approval and signing', async t => {
+    const { request, invoke, root, workspaceRoot } = await trialFixture(t, kind)
+    const { source, descriptor } = request
+    const trial = await runExtensionTrial(request)
+    assert.equal(trial.passed, true, JSON.stringify(trial))
+    assert.equal(trial.sandbox.backend, 'L1_OCI')
+    assert.equal(trial.sandbox.network, 'none')
+    const { value } = trial.readback.result
+    assert.equal(value.artifact_kind, descriptor.contract.kind)
+    assert.equal(value.manifest_sha256, trial.manifest_sha256)
+    assert.equal(value.artifact_sha256, sha(await readFile(join(source, descriptor.contract.artifact))))
+    assert.equal(value.input.sha256, sha(request.inputs['source.gpkg']))
+    assert.equal(value.output.featureCount, 2)
+    assert.equal(value.output.geometryType, kind === 'script' ? 'Polygon' : 'Point')
+    assert.ok(value.qc.checks.includes('file_readback'))
+    assert.equal(trial.readback.outputs[0].sha256, value.output.sha256)
+    const { payload_sha256 } = await inspectExtensionPayload(source)
+    assert.ok(verifyTrialReceipt(trial, descriptor, payload_sha256))
+    await assert.rejects(invoke({ algorithmId: descriptor.contract.kind, extension_id: descriptor.extension_id,
+      snapshot_id: value.snapshot_id, input: 'input.gpkg', output: 'result.gpkg', layer: 'polygons',
+      parameters: request.params }), { code: 'EXTENSION_NOT_ACTIVE' })
+    const release = { source, descriptor, trial, approval: { confirmed: true, approvedBy: 'reviewer' },
+      storeRoot: join(root, 'reviewed'), keyDirectory: join(root, 'signer') }
+    await assert.rejects(confirmAndMountExtension({ ...release, approval: { confirmed: false } }), { code: 'APPROVAL_REQUIRED' })
+    await assert.rejects(confirmAndMountExtension({ ...release, trial: structuredClone(trial) }), { code: 'AUDIT_REQUIRED' })
+    await assert.rejects(readdir(release.storeRoot), { code: 'ENOENT' })
+    await assert.rejects(readdir(release.keyDirectory), { code: 'ENOENT' })
+    assert.deepEqual((await readdir(workspaceRoot)).sort(), ['candidate', 'input.gpkg'])
+    const { snapshot, publicKey } = await confirmAndMountExtension(release)
+    await chmod(snapshot.snapshotDirectory, 0o700)
+    await chmod(snapshot.payloadDirectory, 0o700)
+    assert.equal(snapshot.manifest.descriptor.approval.review_digest, trial.trial_digest)
+    assert.notEqual(snapshot.manifest.descriptor.snapshot_id, value.snapshot_id)
+    assert.deepEqual(await verifyExtensionSnapshot(snapshot.snapshotDirectory, publicKey.pem), snapshot.manifest)
+    for (const domain of ['release', 'dev-test']) {
+      await assert.rejects(verifyExtensionSnapshot(snapshot.snapshotDirectory, publicKey.pem, domain), { code: 'KEY_INVALID' })
+    }
+    const signature = join(snapshot.snapshotDirectory, 'signature.json')
+    await chmod(signature, 0o600)
+    await writeFile(signature, (await readFile(signature, 'utf8')).replace(/"signature":"[0-9a-f]+"/, '"signature":"' + '0'.repeat(128) + '"'))
+    await assert.rejects(verifyExtensionSnapshot(snapshot.snapshotDirectory, publicKey.pem), { code: 'SIGNATURE_INVALID' })
+    await writeFile(join(source, descriptor.contract.artifact), 'changed')
+    await assert.rejects(confirmAndMountExtension(release), { code: 'AUDIT_REQUIRED' })
+  })
+}
+
+test('Processing trials reject missing authorization, non-OCI execution, altered adapters and unsafe models', async t => {
+  const { request, root } = await trialFixture(t, 'model')
+  const { publicKey } = generateKeyPairSync('ed25519')
+  const snapshot_id = '1'.repeat(64)
+  const forged = {
+    snapshotDirectory: join(root, '.stage-forged', snapshot_id), snapshot_id, manifest_sha256: '2'.repeat(64),
+    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), trialAuthorization: '0'.repeat(128),
+    trust: { trustDomain: 'local-authoring', keyFingerprint: sha(publicKey.export({ type: 'spki', format: 'der' })),
+      revocationCheckpoint: {} },
+  }
+  await assert.rejects(prepareCustomTrial(forged, { ...request.qgis, extension_id: request.descriptor.extension_id,
+    algorithmId: 'qgis_model', parameters: {}, sha256: sha(request.inputs['source.gpkg']) }, t.signal),
+  { code: 'CAPABILITY_NOT_APPROVED' })
+  async function denied(change, code) {
+    const trial = await runExtensionTrial({ ...request, ...change })
+    assert.equal(trial.executed, false, JSON.stringify(trial))
+    assert.equal(trial.error.code, code)
+    assert.equal(verifyTrialReceipt(trial, request.descriptor, trial.payload_sha256), false)
+  }
+  await denied({ qgis: undefined }, 'INVALID_MANIFEST')
+  await denied({ inputs: { '../source.gpkg': 'bad' } }, 'INVALID_MANIFEST')
+  process.env.GIS_SANDBOX_MODE = 'L1_BWRAP'
+  await denied({}, 'BACKEND_UNAVAILABLE')
+  process.env.GIS_SANDBOX_MODE = 'L1_OCI'
+  const model = join(request.source, request.descriptor.contract.artifact)
+  await writeFile(model, (await readFile(model, 'utf8')).replace('native:centroids"', 'native:package"'))
+  await denied({}, 'EXTENSION_AUDIT_FAILED')
+  await writeFile(join(request.source, 'adapter.py'), 'def run(request): return {"value": {}, "files": []}')
+  await denied({}, 'CAPABILITY_NOT_APPROVED')
 })

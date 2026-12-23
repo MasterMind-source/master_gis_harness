@@ -6,6 +6,8 @@ English | [中文](README.zh.md)
 
 [Core tools](g1.json) and [workspace, project and geometry checks](v6.json) use the same runner. For the resources row set `GIS_MAP_INPUTS` to a directory containing the original `maki-8.2.0.tgz` and `2024_Gaz_state_national.zip`. The plugins check their pinned digests. Missing inputs fail the row. Run each live row in a separate evidence directory to isolate sessions and cleanup.
 
+For live tables and G8 launches that start a GIS Host, set `GIS_RESOURCE_BROKER_DB` to one absolute SQLite path in a private, user-owned directory outside the evidence and workspaces. Every launch in the batch shares this path. Start a new batch with an empty ledger on a host reserved for the test batch, since separate ledgers do not account for each other's reservations.
+
 Each [G2 case](g2.json) sets `isolated: true` and requires one v2 tool call in a separate Session. Run the statistical and temporal rows with `L1_OCI`. Run the three network rows together with `L1_BWRAP` and set `GIS_NETWORK_RUNTIME` to the extracted, hash-checked NetworkX 3.6.1 wheel directory. Preserve table order within each deployment. Preparation supplies the training references, fitting supplies the validation manifest and graph construction supplies the routing inputs. A failed prerequisite provides no references. For in-memory weights and temporal queries the runner exports the persisted result and checks its bytes.
 
 Run the [G3 remote sensing cases](g3.json) with `L1_BWRAP`. Set `GIS_G3_INPUTS` to the trusted parent of the [pinned sample directories](g3-inputs.json). Keep originals under `inputs/originals/` and the approved crops and declarations under `inputs/assets/`. Each row gets a separate workspace. The runner streams input hashes, checks disk receipts against the Session and reopens every declared file. A live run of the full table stores each row under its case ID. Detection covers fixed-scale template matching only.
@@ -20,11 +22,11 @@ Run each [G6 row](g6.json) as a separate one-element table, in order. Point `GIS
 
 Run each [G7 case](g7.json) separately with `L1_BWRAP`. Set `GIS_G7_INPUTS` to the parent of the [pinned](g7-inputs.json) assets directory, `GIS_G7_WHEELS` to the solver and COLMAP wheel directory and `GIS_ODM_RUNTIME` to the approved ODM root containing `code` and `usr`. The checks compare native outputs and input hashes with the recorded call. For COLMAP the reader also compares per-image keypoints, verified pairs and inliers with the SQLite database.
 
-For G8 set `GIS_TEST_PACKS` to the signed test packs and `GIS_E2E_EVIDENCE` to a fresh path per run. Run `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` for pack switching. Run the sibling scripts `g8-web.mjs`, `g8-batch.mjs` and `g8-author.mjs` separately for Chromium selection, interrupted batch recovery and a sandboxed trial. These use live model calls. The batch supervisor sends the draft and recovery summary through one proxy under a single budget cap. The worker starts with an empty environment and receives its draft over IPC. Promotion lasts only for the test session.
+For G8 set `GIS_TEST_PACKS` to the signed test packs and `GIS_E2E_EVIDENCE` to a fresh path per run. Run `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` for pack switching. Run the sibling scripts `g8-web.mjs`, `g8-batch.mjs` and `g8-author.mjs` separately for Chromium selection, interrupted batch recovery and a sandboxed trial. These use live model calls. For an explicit Web pack, pass `--pack <id> --authorize-memory`. The runner refuses to start the isolated proxy if the memory grant is missing. The batch supervisor sends the draft and recovery summary through one proxy under a single budget cap. The worker starts with an empty environment and receives its draft over IPC. Promotion lasts only for the test session.
 
 The Web smoke checks a station selection with model tools off. For a natural-language task, set `GIS_E2E_PROMPT` and run `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`. Refer to inputs as `data/<filename>`. The run requires a model tool call and a matching successful result in a later request. Check the output files separately. Without a prompt, the task asks for the station file size and SHA-256 digest.
 
-Web tool runs use the signed flagship test release. Pass both `--include-dev --authorize-geoai-dev` to select and authorize the separate GeoAI and plugin authoring release for one launch. Either flag alone fails. The grant does not enable tool calls. The Web runner forwards these flags to the [isolated launcher](live-host.mjs) as the optional fifth argument to the function returned by `isolateLiveHost()`.
+Web tool runs use the signed flagship test release by default. Set `TMPDIR` to an existing scratch directory with room for the signed test release and its install, separate from the evidence and workspace. Pass both `--include-dev --authorize-geoai-dev` to select and authorize the separate GeoAI and plugin authoring release for one launch. Either flag alone fails. The grant does not enable tool calls. The Web runner forwards these flags to the [isolated launcher](live-host.mjs) as the optional fifth argument to the function returned by `isolateLiveHost()`.
 
 Use a fresh evidence path with no hidden components. Optional `--stage-data <srcDir>` copies a public cache into a new `data/` directory inside the workspace. The source root may be hidden. Keep credentials outside the cache. Staging refuses traversal, links, hidden entries and existing destinations. For QGIS Processing set `GIS_QGIS_PROCESSING_SHA256` to the trusted executable digest in 64 lowercase hexadecimal digits. The optional `GIS_SCIENTIFIC_MEMORY_TIER_GIB` accepts only `6`.
 
@@ -32,8 +34,11 @@ Run `node --import tsx/esm scripts/gis-e2e/g6-negative.mjs grass saga whitebox o
 
 Use Node 24.9+ from this checkout with the installed workspace dependencies. Set `GIS_SANDBOX_MODE` to `L1_BWRAP` or `L1_OCI`. The native fixture needs the approved `GIS_GAMA_BINARY` and `GIS_REGRESSION_RUNTIME` (the site-packages directory from the pinned regression wheels). OCI uses the local CPU v7 image.
 
+Build the workspace before testing lazy activation. Run that suite with plain Node so the 3D viewer loads its bundled script and license from `lib/`. The other suites use `tsx` to resolve workspace source imports.
+
 ```sh
-node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/*.test.mjs
+node --test scripts/gis-e2e/lazy-activation.test.mjs
+find scripts/gis-e2e -maxdepth 1 -name '*.test.mjs' ! -name 'lazy-activation.test.mjs' -exec node --import tsx/esm --test --test-concurrency=1 {} +
 node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4.json
 ```
 

@@ -135,6 +135,59 @@ class Detection(unittest.TestCase):
             self.assertFalse(any(a.startswith("--device") for a in args))
             self.assertEqual(args[-4:], [gpu.EVAL_IMAGE, gpu.EVAL_SHA, expected, "0.1"])
 
+    def test_yolo_holdout_binds_training_and_scene_before_cpu_inference(self):
+        def ref(name, data):
+            raw = json.dumps(data).encode()
+            (self.root / name).write_bytes(raw)
+            return dict(path=name, sha256=sha256(raw).hexdigest())
+
+        rows = [dict(id=str(i), block=[i, 0]) for i in range(4)]
+        split = ref("split.json", dict(train=rows[:2], val=rows[2:3], test=rows[3:]))
+        test = self.root / "test"
+        scene = dict(id="3", tiles=[dict(file="image.png", padding=[3, 5, 7, 9])])
+        ref("test/scene.json", scene)
+        model = ref("model.onnx", "fixture")
+        driver = dict(id="yolo11", task="object_detection", exportFormat="onnx", splitSha256=split["sha256"])
+        manifest = dict(driver=driver, files=[model], splitSha256=split["sha256"])
+        holdout = dict(split=split, test=dict(path="test", sha256=digest(test)))
+        request = dict(operation="scoreHoldout", root=self.root, task=driver["task"], unit="1", confidence=.1,
+                       model=model, holdout=holdout, manifest=ref("manifest.json", manifest), ram=512 * gpu.MIB)
+        for changed in (dict(manifest, splitSha256="0"*64), dict(manifest, driver=dict(driver, splitSha256="0"*64))):
+            with self.assertRaisesRegex(gpu.Stop, "SPLIT_MISMATCH"):
+                gpu.evaluate_static(**dict(request, manifest=ref("swapped.json", changed)))
+        ref("test/scene.json", dict(scene, id="0"))
+        with self.assertRaisesRegex(gpu.Stop, "INPUT_CHANGED"):
+            gpu.evaluate_static(**request)
+        with self.assertRaisesRegex(gpu.Stop, "SPLIT_MISMATCH"):
+            gpu.evaluate_static(**dict(request, holdout=dict(holdout, test=dict(path="test", sha256=digest(test)))))
+        ref("test/scene.json", scene)
+        self.docker.assert_not_called()
+
+        with patch.object(gpu, "docker") as docker, self.assertRaisesRegex(gpu.Stop, "CANCELLED"):
+            gpu.evaluate_static(**request, cancelled=lambda: docker.called)
+        self.assertEqual(docker.call_args.args[:2], ("rm", "-fv"))
+
+        def readback(name, cancelled, timeout):
+            args = docker.call_args.args
+            self.assertIn(f"--memory={request['ram']}", args)
+            self.assertEqual(args[-4:], (gpu.EVAL_IMAGE, gpu.EVAL_SHA, model["sha256"], "0.1"))
+            tiles, graph = [Path(a.split("=", 1)[1].split(":")[0]) for a in args if a.startswith("--volume=")]
+            self.assertEqual(graph.name, "best.onnx")
+            self.assertEqual(graph.read_bytes(), (self.root / "model.onnx").read_bytes())
+            self.assertEqual(json.loads((tiles / "scene.json").read_bytes())["tiles"],
+                             [dict(file="image.png", padding_trbl=[5, 7, 9, 3])])
+            return json.dumps({"mAP@0.50": 0, "mAP@0.50:0.95": 0, "center_px": {"P95": None},
+                               "provider": ["CPUExecutionProvider"], "modelSha256": model["sha256"],
+                               "status": "BLOCKED", "matched": 0, "missed": 1, "detections": []})
+
+        with patch.object(gpu, "docker") as docker, patch.object(gpu, "static_container_output", side_effect=readback):
+            score = gpu.evaluate_static(**request)
+        self.assertEqual(score["status"], "BLOCKED")
+        self.assertEqual(score["splitSha256"], split["sha256"])
+        self.assertEqual(score["holdoutSha256"]["test"], digest(test))
+        self.assertEqual(score["metrics"], dict(mAP50=0, mAP50_95=0, centerP95Px=None))
+        self.assertNotIn("detections", score)
+
 
 class ImageVerification(unittest.TestCase):
     def test_device_selection_and_vram_units(self):
@@ -222,9 +275,36 @@ class VisionAdmission(unittest.TestCase):
         mounts, cmd = gpu.prepare(self.job, self.root, self.inputs)
         self.assertEqual(mounts, ["--entrypoint=/opt/python/bin/python3.12", f"--volume={self.inputs}:/fit:ro,Z"])
         self.assertEqual(cmd, ["-IB", "/fit/driver.py"])
-        self.assertIn(gpu.VISION_SHA, (runner.parent / "geoai-lab/src/trainer.ts").read_text())
+        self.assertIn(f"vision: '{gpu.VISION_SHA}'", (runner.parent / "geoai-lab/src/trainer.ts").read_text())
         self.assertEqual(sha256((self.inputs / "driver.py").read_bytes()).hexdigest(), gpu.VISION_SHA)
         self.assertEqual({p.name for p in self.inputs.iterdir()}, {"assets", "fit.json", "driver.py", "params.json"})
+
+    def test_onnx_export_and_cpu_readback_use_the_same_task_output(self):
+        import numpy as np
+        import runpy
+        from unittest.mock import MagicMock
+
+        export = runpy.run_path(str(runner / "host/vision_driver.py"))["export_model"]
+        tensor = np.zeros((1, 1, 1, 1), dtype=np.float32)
+        model, sample, torch, ort, utils, graph = (MagicMock() for _ in range(6))
+        model.state_dict.return_value = {"weight": MagicMock()}
+        model.return_value.numpy.return_value = tensor
+        sample.numpy.return_value = tensor
+        graph._export_onnx.return_value = (b"graph", {}, False, None)
+        utils._model_to_graph.return_value = (graph, {}, None)
+        session = ort.InferenceSession.return_value
+        session.run.return_value = [tensor]
+        for driver in gpu.VISION:
+            detection = driver == "yolo11"
+            with (self.subTest(driver=driver), patch.dict(sys.modules, {
+                    "torch.onnx._internal.torchscript_exporter": MagicMock(utils=utils)}),
+                  patch.dict(export.__globals__, np=np, torch=torch, ort=ort, OUT=self.inputs, size=1,
+                             fmt="onnx", cfg=dict(id=driver), detection=detection)):
+                export(model, sample)
+                output = ["boxes" if detection else "scores"]
+                utils._model_to_graph.assert_called_with(model, (sample,), input_names=["images"], output_names=output)
+                session.run.assert_called_with(output, {"images": tensor})
+                self.assertEqual((self.inputs / "model.onnx").read_bytes(), b"graph")
 
     def test_unknown_scripts_unsafe_options_and_uuid_substitution_never_start(self):
         for override in [dict(script="pass"), dict(isolationTier="hw_mig"), dict(mode="python"),
@@ -331,6 +411,9 @@ class VisionAdmission(unittest.TestCase):
             def square(self):
                 return np.square(self)
 
+            def abs(self):
+                return np.abs(self)
+
             def sqrt(self):
                 return np.sqrt(self)
 
@@ -360,6 +443,8 @@ class VisionAdmission(unittest.TestCase):
             self.assertEqual(metrics["val_rmse"], sqrt(1/3))
             self.assertAlmostEqual(metrics["val_ubrmse"], sqrt(2/9))
             self.assertEqual(metrics["val_loss"], 1/3)
+            self.assertEqual(metrics["mae"], 1/3)
+            self.assertNotIn("r2", metrics)
 
     def test_regression_rejects_unbound_split_or_modified_window_positions(self):
         fit = self.regression()
@@ -392,7 +477,7 @@ class VisionAdmission(unittest.TestCase):
     def test_regression_publication_binds_single_graph_and_final_validation(self):
         self.regression()
         out = self.inputs
-        metrics = dict(val_rmse=2.1, val_ubrmse=1.1, val_loss=1.3)
+        metrics = dict(val_rmse=2.1, val_ubrmse=1.1, val_loss=1.3, mae=1.8, r2=-2.0, huber=1.3)
         row = dict(epoch=1, loss=1.4, tile_size=128, batch_size=1, **metrics)
         (out / "metrics.jsonl").write_text(json.dumps(row) + "\n")
         (out / "model.onnx").write_bytes(b"graph")

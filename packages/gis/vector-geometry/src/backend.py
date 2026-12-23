@@ -446,7 +446,9 @@ def process(q):
             expected = measures(a, q['measures'])
             for key, value in expected.items():
                 actual = other.GetField(key)
-                if type(actual) not in (int, float) or not math.isfinite(actual) or not math.isclose(actual, value, rel_tol=1e-12, abs_tol=1e-9):
+                # QGIS and OGR accumulate polygon area differently at large projected offsets.
+                abs_tol = 1e-6 if key == 'area_m2' else 1e-9
+                if type(actual) not in (int, float) or not math.isfinite(actual) or not math.isclose(actual, value, rel_tol=1e-12, abs_tol=abs_tol):
                     fail('QC', 'Independent OGR measurement disagrees with stored value')
                 totals[key] = totals.get(key, 0.0) + actual
             row.update(expected)

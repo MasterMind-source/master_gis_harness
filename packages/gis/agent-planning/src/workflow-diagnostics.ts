@@ -31,7 +31,7 @@ const instructions = new Map<string, readonly [string, string]>([
   ['INVALID_BATCH_CSV', ['The CSV table could not be read.', 'Check for a header with unique names, matching column counts and correctly quoted fields.']],
   ['MISSING_BATCH_FIELD', ['A required column or cell is missing.', 'Add the declared column to the header and fill it in for each row.']],
   ['INVALID_BATCH_FIELD', ['A batch value does not match its declaration.', 'Check the declared column type, required values and workspace-relative paths.']],
-  ['INVALID_BATCH', ['The batch manifest does not match the expected format.', 'Check the key fields, source columns, input mappings and output templates.']],
+  ['INVALID_BATCH', ['The batch manifest does not match the expected format.', 'Put params.batch on the collection input node. Set keyFields to a list of columns and sources to an object keyed by source name. Each source needs a column-to-type map, an input-to-column map and inline CSV text or object rows. Set outputs to a map from output slots to path templates.']],
   ['TYPE_MISMATCH', ['The declared types do not match.', 'Use the same types for key columns across sources and check that connected workflow ports accept the same data type.']],
   ['INVALID_OUTPUT_TEMPLATE', ['An output template could not be resolved.', 'Use a declared column for each placeholder and qualify ambiguous column names with their source.']],
   ['INVALID_OUTPUT_PATH', ['A rendered output path is invalid.', 'Use a workspace-relative output path and check the characters contributed by each placeholder.']],

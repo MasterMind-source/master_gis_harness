@@ -3,38 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/workflows.md
 /:
-  en: e2997ddbc8e5427e
-  zh: 495cf9cb6435f666
+  en: 00dcb2e86013c01c
+  zh: 1a13eeeb2fc66e2d
 /scientific-data-batch-aggregation-and-research-reproducibility:
   en: c9c4f62b9cc33f13
   zh: 326838bbf56334ba
-/scientific-data-batch-aggregation-and-research-reproducibility/what-problems-it-solves:
-  en: 8da9584c6394f5e2
-  zh: c9c7e317d91c410d
-/scientific-data-batch-aggregation-and-research-reproducibility/prepare-data-and-activate-capabilities:
-  en: ecced9e88582a881
-  zh: d403e88faff72350
-/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly:
-  en: d2b54a1a7197a562
-  zh: 189b1e61d8322ae3
-/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/index-a-scientific-directory:
-  en: 75496975b722439e
-  zh: d7c65df3240c15ac
-/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/draft-a-batch-and-chart:
-  en: fd05ba9e6ce3996e
-  zh: 2149f0eb0ca5533e
-/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/compare-two-runs-and-export-csv:
-  en: fe6679acda381426
-  zh: fd3a01c39ad70a9f
-/scientific-data-batch-aggregation-and-research-reproducibility/ask-the-ai-directly/archive-a-completed-run:
-  en: f59a53a56e10682e
-  zh: b78ffb91f6ca789e
-/scientific-data-batch-aggregation-and-research-reproducibility/use-the-workbench-and-confirm-the-run:
-  en: f66cea207b43cfd5
-  zh: e163d66019307843
-/scientific-data-batch-aggregation-and-research-reproducibility/verify-deliverables-and-scientific-limits:
-  en: 2ef360e8a0a3f52c
-  zh: 7a578033d074af22
-/scientific-data-batch-aggregation-and-research-reproducibility/recover-from-common-errors:
-  en: 70d9fb8f8657e9a0
-  zh: b5a4df1f412b955b
+/scientific-data-batch-aggregation-and-research-reproducibility/what-this-guide-helps-you-do:
+  en: eb9f385789cc2b31
+  zh: f255ae0250f34ab2
+/scientific-data-batch-aggregation-and-research-reproducibility/which-pack-to-install-and-what-real-data-to-prepare:
+  en: 84ad4baee69657a5
+  zh: 01780300c5207976
+/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly:
+  en: 909ff550b1fc430f
+  zh: b72094f951d8ba1f
+/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/read-and-save-the-rainfall-and-borough-data:
+  en: f2ca308dc2ff0fa8
+  zh: d2b9aa7b67fac098
+/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/try-a-two-step-workflow:
+  en: 57e7e36f8d9b40fd
+  zh: 5977d20dac3ffcd2
+/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/compare-two-runs-and-find-the-archives:
+  en: a87adb77da1ae3a8
+  zh: db5fea6baa4e357d
+/scientific-data-batch-aggregation-and-research-reproducibility/how-to-read-cards-approve-runs-and-verify-outputs:
+  en: f8ac7f45386f3961
+  zh: a20c92fb9580248a
+/scientific-data-batch-aggregation-and-research-reproducibility/how-to-recover-in-plain-language:
+  en: 163c76ae9539b5e7
+  zh: dc9f873e63f92aa3
+/scientific-data-batch-aggregation-and-research-reproducibility/honest-boundaries-and-advanced-tips:
+  en: abec188f0485a2cd
+  zh: 80efd762616a1d70

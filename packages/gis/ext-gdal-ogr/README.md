@@ -23,7 +23,7 @@ Inspect, translate, reproject, derive terrain rasters, clip or contour local dat
 
 `gis_ext_gdal_ogr.run` supports these legacy calls.
 
-- `gdal.info.raster` reads a local raster descriptor.
+- `gdal.info.raster` reads a local raster descriptor. Pass only `algorithm_id` and `input`. Even with an explicit recipe, omit `format` and `output`.
 - `gdal.translate.raster` writes a new GeoTIFF and optionally selects bands.
 - `gdal.warp.raster` writes a new GeoTIFF after an explicit EPSG target and resampling choice.
 - `ogr.translate.vector` copies one named local vector layer into a new GeoPackage.

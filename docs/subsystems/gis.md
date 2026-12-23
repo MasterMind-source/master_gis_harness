@@ -486,12 +486,12 @@ Owns Agent tool mounts, native bundle selection and approved extension execution
 createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount
 
 /**
- * Read the private viewer service without searching inherited or sibling contexts.
+ * Resolve an isolated service from the Agent's own admitted mount.
  * @param agent - Exact Agent that owns the selection.
  * @param name - Isolated service requested by the Host.
  * @returns The live service, or undefined without admission, including during revocation and teardown.
  */
-serviceFor(agent: AdmissionAgent, name: 'gisViewerDelivery'): object | undefined
+serviceFor(agent: AdmissionAgent, name: GisIsolatedService): object | undefined
 
 /**
  * Read one active selection map and authenticate every enabled snapshot before returning matches.

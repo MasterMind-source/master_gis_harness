@@ -1852,8 +1852,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The exclusive controller. A second owner is rejected until cleanup completes.',
       },
       {
-        signature: 'serviceFor(agent: AdmissionAgent, name: \'gisViewerDelivery\'): object | undefined',
-        description: 'Read the private viewer service without searching inherited or sibling contexts.',
+        signature: 'serviceFor(agent: AdmissionAgent, name: GisIsolatedService): object | undefined',
+        description: 'Resolve an isolated service from the Agent\'s own admitted mount.',
         parameters: [{ name: 'agent', description: 'Exact Agent that owns the selection.' }, { name: 'name', description: 'Isolated service requested by the Host.' }],
         returns: 'The live service, or undefined without admission, including during revocation and teardown.',
       },
@@ -7396,7 +7396,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GisAgentMount',
-    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    serviceFor(name: \'gisViewerDelivery\'): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    serviceFor(name: GisIsolatedService): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
   },
   {
     name: 'GisAgentMountOptions',
@@ -7409,6 +7409,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GisCatalogSource',
     declaration: 'export type GisCatalogSource = keyof typeof catalogSourceSummary;',
+  },
+  {
+    name: 'GisIsolatedService',
+    declaration: 'export type GisIsolatedService = \'gisViewerDelivery\' | \'gisGeoaiReview\';',
   },
   {
     name: 'GisPluginCatalog',

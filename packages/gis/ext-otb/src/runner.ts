@@ -276,10 +276,12 @@ export class OtbRunner {
   }
 
   private async isolate(cwd: string, signal: AbortSignal, probe: boolean, result?: string) {
+    const recipeHashes = this.config.recipeBackendHashes
     const stdout = await runStaged({ deployment: { kind: 'otb', root: this.config.backendRoot },
       root: cwd, worker, stdoutBytes: 8192, output: cwd, outputBytes: maxOutputBytes,
       ...(result && { reserved: result }), probe,
-      ...(probe && this.config.recipeBackendHashes && { args: ['--probe', JSON.stringify(this.config.recipeBackendHashes)] }) }, signal)
+      ...(probe && recipeHashes && Object.keys(recipeHashes).length > 0
+        && { args: ['--probe', JSON.stringify(recipeHashes)] }) }, signal)
     return { code: 0, stdout }
   }
 

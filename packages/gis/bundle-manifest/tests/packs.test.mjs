@@ -136,6 +136,22 @@ test('raster budgets reach the terrain profile and both launcher platforms', () 
   }
 })
 
+test('the change-detection launcher configures raster algebra in the Session workspace', () => {
+  const selection = compose(packs, ['gis-pack-scenario-change-detection'])
+  const bridge = bridgeFor(launcherPatch(selection, {}, 'linux'))
+  assert.ok(bridge.deferredTools.includes('raster.algebra'))
+  assert.deepEqual(bridge.thematicActivation.pluginConfigs['gis-raster-algebra'], {
+    python: { expression: "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'" },
+    trustedRoots: [{ expression: 'process.env.GIS_WORKSPACE_ROOT ?? process.cwd()' }],
+    maxFileBytes: 512 * 2 ** 20,
+    maxCells: 100_000_000,
+    memoryBytes: 2 ** 30,
+    memoryTierGiB: 1,
+    maxTempBytes: 256 * 2 ** 20,
+    timeoutMs: 120_000,
+  })
+})
+
 test('GeoAI planning tools and on-demand guides have bounded profile and pack admission', () => {
   const geoai = extensions.extensions.filter(row => row.stage === 3)
   const developer = compose(packs, [dev], true)
@@ -189,6 +205,42 @@ test('Stage 1 asset, hardware and Workflow plugins mount at Host scope with foun
   const override = launcherPatch(selected, { [asset]: config }).find(row => row.id === asset)
   assert.equal(override.disabled, false)
   assert.equal(override.config.expression, 'JSON.parse(' + JSON.stringify(JSON.stringify(config)) + ')')
+})
+
+test('Web launch overlays admit runtime settings only for selected plugins with their required fields', () => {
+  const selection = compose(packs, ['gis-pack-3d-pointcloud', rs])
+  const workspaceRoot = '/var/lib/gis/workspace'
+  const configs = {
+    'gis-3d-conversion': { workspaceRoot, datasets: [], frames: [], surfaces: [] },
+    'gis-rs-spectral': { workspaceRoot, memoryTierGiB: 1, assets: [] },
+    'gis-3d-web': { workspaceRoot, inputs: [] },
+    'gis-io-convert': { workspaceRoot, runtimeManifest: '/var/lib/gis/runtime.json' },
+    'gis-asset-registry': { importRoot: '/var/lib/gis/imports' },
+  }
+  const builtIn = launcherPatch(selection)
+  const gates = bridgeFor(builtIn).thematicActivation.isRevoked.expression
+  assert.match(gates, /!process.env.GIS_3D_DATASETS \|\| !process.env.GIS_3D_FRAMES \|\| !process.env.GIS_3D_SURFACES/u)
+  assert.match(gates, /!process.env.GIS_RS_APPROVED_ASSETS/u)
+  assert.match(gates, /!process.env.GIS_3D_WEB_INPUTS/u)
+  const io = patch => patch.find(row => row.id === 'preset-gis-core').config.plugins.find(row => row.id === 'gis-io-convert')
+  assert.match(io(builtIn).disabled.expression, /!process.env.GIS_IO_RUNTIME_MANIFEST/u)
+
+  const patch = launcherPatch(selection, configs)
+  const thematic = bridgeFor(patch).thematicActivation
+  assert.equal(thematic.isRevoked, undefined)
+  assert.equal(io(patch).disabled, undefined)
+  const literal = config => 'JSON.parse(' + JSON.stringify(JSON.stringify(config)) + ')'
+  for (const id of ['gis-3d-conversion', 'gis-rs-spectral', 'gis-3d-web']) {
+    assert.equal(thematic.pluginConfigs[id].expression, literal(configs[id]))
+  }
+  assert.equal(io(patch).config.expression, literal(configs['gis-io-convert']))
+  assert.equal(patch.find(row => row.id === 'gis-asset-registry').config.expression, literal(configs['gis-asset-registry']))
+  for (const id of Object.keys(configs)) {
+    assert.throws(() => launcherPatch(selection, { [id]: { workspaceRoot } }), /Missing Web runtime configuration/u)
+  }
+  assert.throws(() => launcherPatch(compose(packs, [rs]), { 'gis-3d-web': configs['gis-3d-web'] }), /Unselected/u)
+  assert.throws(() => launcherPatch(selection, { '3d-web': configs['gis-3d-web'] }), /Unselected/u)
+  assert.throws(() => launcherPatch(selection, []), /Invalid pack configuration/u)
 })
 
 test('flagship and every micro-preset exclude free execution and development grants', () => {

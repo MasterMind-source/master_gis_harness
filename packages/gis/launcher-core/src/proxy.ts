@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { record, Refusal, units } from './common.ts'
 import { requireCredential } from './credentials.ts'
-import { Ledger, type Rate } from './ledger.ts'
+import { Ledger, type Rate, type RequestMetadata } from './ledger.ts'
 import { relay } from './messages.ts'
 import { upstream } from './transport.ts'
 
@@ -13,16 +13,52 @@ type Options = {
   rates: Record<string, Rate>
   concurrency: number
   credential: (model: string) => Promise<string | undefined>
-  transport?: typeof upstream
+  transport?: (...args: [...Parameters<typeof upstream>, metadata: RequestMetadata & { readonly requestId: string }])
+  => ReturnType<typeof upstream>
 }
 
 function digest(value: string) { return createHash('sha256').update(value).digest() }
+const identifier = /^[a-zA-Z0-9_-]{1,128}$/u
+
+function contentOf(value: unknown): unknown[] {
+  return value && typeof value === 'object' && 'content' in value && Array.isArray(value.content) ? value.content : []
+}
+
+function inlineImages(messages: unknown[]) {
+  let inlineImageCount = 0
+  let inlineImageBytes = 0
+  function count(block: unknown) {
+    if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'image' || !('source' in block)) return
+    const { source } = block
+    if (!source || typeof source !== 'object' || !('type' in source) || source.type !== 'base64'
+      || !('data' in source) || typeof source.data !== 'string' || source.data.length === 0) return
+    inlineImageCount++
+    inlineImageBytes += Buffer.byteLength(source.data)
+  }
+  for (const message of messages) {
+    for (const block of contentOf(message)) {
+      if (block && typeof block === 'object' && 'type' in block && block.type === 'tool_result') {
+        for (const result of contentOf(block)) count(result)
+      } else count(block)
+    }
+  }
+  return { inlineImageCount, inlineImageBytes }
+}
+
+function sessionIdOf(req: IncomingMessage, session: Session) {
+  if (session.deadline !== undefined || req.headersDistinct['x-deepseek-harness-compact']) return null
+  const ids = req.headersDistinct['x-deepseek-harness-session-id']
+  if (!ids) return null
+  const [id] = ids
+  if (ids.length !== 1 || !id || !identifier.test(id)) throw new Refusal('INVALID_SESSION_ID')
+  return id
+}
 
 async function parse(req: IncomingMessage, rates: Options['rates']) {
   if (req.method !== 'POST' || req.url !== '/v1/messages') throw new Refusal('ROUTE', 404)
   const ids = [...req.headersDistinct['x-deepseek-harness-request-id'] ?? [], ...req.headersDistinct['x-request-id'] ?? []]
-  const id = ids[0]
-  if (ids.length !== 1 || !id || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) throw new Refusal('REQUEST_ID_REQUIRED')
+  const requestId = ids[0]
+  if (ids.length !== 1 || !requestId || !identifier.test(requestId)) throw new Refusal('REQUEST_ID_REQUIRED')
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of req) {
@@ -39,7 +75,8 @@ async function parse(req: IncomingMessage, rates: Options['rates']) {
   if (!rate) throw new Refusal('INVALID_MESSAGE')
   if (units(payload.max_tokens, 1) > rate.context) throw new Refusal('CONTEXT_EXCEEDED')
   const beta = req.headers['anthropic-beta'] === 'mid-conversation-tool-changes-2026-07-01'
-  return { id, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta }
+  return { requestId, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta,
+    images: inlineImages(payload.messages) }
 }
 
 /** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
@@ -58,25 +95,27 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
   async function handle(session: Session, req: IncomingMessage, res: ServerResponse) {
     const call = await parse(req, options.rates)
     if (res.destroyed || session.lifetime.signal.aborted) return
-    const { id, rate, model } = call
+    const { requestId, rate, model } = call
+    res.setHeader('x-request-id', requestId)
+    const metadata = Object.freeze({ requestId, sessionId: sessionIdOf(req, session), ...call.images })
     const abort = new AbortController()
     res.once('close', () => { abort.abort() })
     const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
     const secret = await requireCredential(options.credential, model)
     signal.throwIfAborted()
-    ledger.reserve(id, session.instance, model, rate)
+    ledger.reserve(requestId, session.instance, model, rate, metadata)
     let source: IncomingMessage | undefined
     let reply
     try {
-      source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta)
+      source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta, metadata)
       reply = await relay(source, res, secret, call.stream, signal)
     } catch {
-      ledger.finish(id, rate)
+      ledger.finish(requestId, rate)
       throw new Refusal('UPSTREAM_UNKNOWN', 502)
     } finally {
       source?.destroy()
     }
-    ledger.finish(id, rate, reply.usage)
+    ledger.finish(requestId, rate, reply.usage)
     res.end(reply.tail)
   }
 

@@ -18,6 +18,8 @@ export interface WorkflowFactContext {
   assetSnapshotDigest?: string
   /** Bytes obtained through the Session filesystem for a native result's separate readback. */
   nativeReadback?: Uint8Array
+  /** Approved reprojection destination in native and Session-relative form. */
+  reprojectOutput?: { absolutePath: string; relativePath: string }
 }
 
 const artifact = z.object({
@@ -142,6 +144,7 @@ function validReceipt(row: Fields, context: WorkflowFactContext): row is Fields 
 
 /**
  * Recompute v2 cards and structured measurements, including workbench cards over native values.
+ * Reprojection cards may omit PROJ metadata rows. The workflow checks the reported file against its approved destination.
  * @param toolResult - Both projections of one settled tool invocation.
  * @param context - Expected tool and live Session invocation identifiers.
  * @returns Deterministic evidence or an explicit unverified diagnostic.
@@ -172,7 +175,14 @@ export function extractVerifiedFacts(toolResult: { content?: unknown; value?: un
     const card = cardOf(row)
     if (card || row.tool === context.toolName) {
       for (const [key, value] of Object.entries(row)) {
-        if (key !== 'verifiedFacts' && key !== 'deliveryCard' && key !== 'receiptVersion') claim('readback:' + key, value)
+        if (key === 'verifiedFacts' || key === 'deliveryCard' || key === 'receiptVersion') continue
+        if (key === 'engine' && context.toolName === 'vector.reproject' && record(value) && record(value.operation)) {
+          const { databaseMetadata, ...operation } = value.operation
+          claim('readback:engine.operation.databaseMetadata', databaseMetadata)
+          claim('readback:engine', { ...value, operation })
+        } else {
+          claim('readback:' + key, value)
+        }
       }
     }
     const execution = record(row.execution) ? row.execution : {}
@@ -209,8 +219,11 @@ export function extractVerifiedFacts(toolResult: { content?: unknown; value?: un
       else if (!prior.sources.includes(source)) prior.sources.push(source)
     }
     for (const item of checked.artifacts) {
-      const result = artifact.safeParse(item)
-      if (!result.success) {
+      const destination = context.toolName === 'vector.reproject' ? context.reprojectOutput : undefined
+      const fileClaim = destination && record(item) && item.path === destination.absolutePath
+        ? { ...item, path: destination.relativePath } : item
+      const result = artifact.safeParse(fileClaim)
+      if (!result.success || (destination && result.data.path !== destination.relativePath)) {
         invalid = true
         continue
       }

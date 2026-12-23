@@ -1,5 +1,5 @@
 ---
-description: "分析多时相 Sentinel-2 影像，按空间分区训练 GeoAI 模型，并对冻结的留出数据执行离线评估。"
+description: "规划川西遥感实验、核对 GPU 训练过程，并查看独立的空间留出评估。"
 ---
 
 # 多源遥感与 GeoAI 建模评测
@@ -12,22 +12,9 @@ description: "分析多时相 Sentinel-2 影像，按空间分区训练 GeoAI �
 
 <a id="what-problems-it-solves"></a>
 
-## 能解决什么问题
+## ① 这篇能帮你做什么
 
-比较两个日期的 Sentinel-2 多光谱影像。用 `raster.spectral_index` 计算 NDVI 和 McFeeters NDWI，再用 `raster.change_detect` 生成带符号的 NDVI 差值图和按阈值划分的变化类别图。将影像与数字高程模型（DEM）或其他标签配对，即可开展监督学习。
-
-按地理空间分块划分数据，避免相邻或重叠的像元在训练集、验证集和测试集之间造成数据泄漏。经过审查的 CUDA 驱动包括用于目标检测的 `yolo11`、用于语义分割的 `pytorch_segmentation`、用于双时相变化检测的 `pytorch_change_detection`，以及用于高程等连续像元目标的 `pytorch_pixel_regression`。空间表格分类或回归可用 `geoai.scaffold_tabular` 准备，在 CPU 上执行。
-
-用离线 CPU 评估器在独立的地理留出集上评估选定模型。评估器使用冻结的模型和由摘要绑定的输入，全程无需加载 pickle。
-
-**目录**
-
-- [能解决什么问题](#what-problems-it-solves)
-- [准备数据并启用能力](#prepare-data-and-activate-capabilities)
-- [直接这样跟 AI 说](#ask-the-ai-directly)
-- [使用工作台并确认运行](#use-the-workbench-and-confirm-the-run)
-- [核验成果与科学边界](#verify-deliverables-and-scientific-limits)
-- [常见报错与快速恢复](#recover-from-common-errors)
+用两期卫星影像查看水面变化，或规划桥梁识别、地表覆盖分类和高程估算。留出一整片区域做最后测试，看看模型在训练从未见过的地方表现怎样。也可以用同样的思路在 CPU 上检验表格样点的水体分类和坡度预测。
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
@@ -39,56 +26,47 @@ description: "分析多时相 Sentinel-2 影像，按空间分区训练 GeoAI �
 
 <a id="准备数据与训练"></a>
 
-## 准备数据并启用能力
+## ② 装哪个包、准备什么真实数据
 
-1. 将两期云优化 GeoTIFF（COG）影像、DEM 或其他标签及有效性掩膜放入 `assets/geoai/` 等可见的工作区目录。使用工作区相对路径，各级目录和文件名均避免以点开头。记录日期、波段标识、NoData、目标量的单位以及各输入的坐标参考系（CRS）和仿射变换。确认 DEM 和标签覆盖影像，并在同一个以米为单位的投影坐标系中与影像地理对齐。准备回归数据时保留各自的原始网格，使插值限定在各空间块内。
-2. 桌面 Launcher 的**变化检测**预设会选中 `gis-pack-remote-sensing` 和 `gis-pack-terrain-hydro`。选包不授予资产使用权限。[packs.ts](../../packages/gis/launcher-core/src/packs.ts) 的编译环境不含 `GIS_PACK_CONFIG`，[supervisor.ts](../../packages/gis/launcher-core/src/supervisor.ts) 也不会转发 `GIS_RS_APPROVED_ASSETS` 等任意桌面环境变量。
-3. 计算光谱指数前，运维人员必须在可信宿主环境中设置 `GIS_RS_APPROVED_ASSETS`，再用 `dsh --profile gis-remote-sensing` 启动。用 JSON 数组登记每份获批的 Float32 物理反射率栅格及其波段声明各自的路径和 SHA-256。该[配置](../../packages/gis/bundle-manifest/profiles.json)包含 `gis-rs-spectral`，不含 `gis-rs-change`。[光谱指数](../../packages/gis/rs-spectral/README.zh.md)
-4. 检测变化前，在已构建的可信源码目录中，将 `GIS_PACK_CONFIG` 指向含 `gis-rs-change` 完整配置的私有 JSON 文件。设置 `workspaceRoot`，并在 `pairs` 中登记同一网格上的两期 NDVI 栅格、共用掩膜及注明日期的声明文件各自的路径和 SHA-256 摘要。将 `node packages/gis/bundle-manifest/compile.mjs --patch gis-pack-remote-sensing` 的输出保存为私有 Cordis 覆盖文件。保留光谱资产白名单设置，用 `dsh --profile gis-core --patch <file>` 启动。[宿主覆盖配置](../../packages/gis/bundle-manifest/README.zh.md#business-profile-compiler) · [变化检测](../../packages/gis/rs-change/README.zh.md)
-5. 训练和评估使用暂存时指定 `--include-dev` 的独立可信开发发行版。同时需要开发和遥感能力时，选择 `gis-pack-geoai-dev` 和遥感包。开发包与旗舰全工作台包 `gis-pack-workbench-all` 分开。每个开发会话都需要明确授权。使用 Launcher 命令行时，验签和启动各传一次 `--authorize-geoai-dev`。桌面启动器会分别请求授权。[启动器配置](operations.zh.md#choose-and-verify-packs)
-6. 离线工作前，请宿主操作人员准备固定版本的本地训练镜像 `gis-oci-gpu` 和 CPU 评估镜像 `gis-oci-eval`。调用 `geoai.plan_hardware` 并设置 `workload: reviewed-gpu`，检查沙箱能否运行 CUDA，再结合设备的实时状态核对建议的显存预算。[GeoAI Lab 参考](../../packages/gis/geoai-lab/README.zh.md)
-7. 在配有 8 GB 显存的 RTX 级设备上，只运行一个训练进程，并将其他计算任务移出该 GPU。训练前在 GPU 宿主机执行以下命令，记录所选 GPU 空闲时的显存占用和计算进程列表。在获准的预算中，为 CUDA 上下文和内存分配留出余量。
+影像处理用 `gis-pack-remote-sensing.dspack`。变化检测场景可选 `gis-pack-scenario-change-detection.dspack`，它还会选入地形包。训练和评估要将 `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 分开选用。请操作员用 `--include-dev` 准备受信任的发行包，在命令行核验和启动时分别传入 `--authorize-geoai-dev`，或在桌面启动器中分别确认核验和启动。
 
-```bash
-nvidia-smi
-```
+- **影像与标签。** 准备四川岷江走廊两期哥白尼 Sentinel-2 L2A 影像，保留对齐的波段和共同的有效像元掩膜。按任务选用 OpenStreetMap 桥梁框、ESA WorldCover 林地和永久水体标签、Landsat 水面变化参考图或以米计的哥白尼 DEM。记录日期和标签来源。实测的第二期 Landsat 参考图比对应的 Sentinel-2 影像晚 3 天。
+- **表格。** 核验过的川西表格有 778 个样点，包含高程、距水系距离和两期植被指数。水体标签来自 WorldCover，坡度代理值由 DEM 得出，单位为度。用坐标按地区给样点分组，分组信息不进入模型预测变量。
+- **硬件。** 视觉训练需要兼容 CUDA 的 NVIDIA GPU、经过批准的本地 GPU 运行环境，以及足够的显存和系统内存。实测使用一块 8 GB RTX 4060 Laptop GPU，每次运行一个进程。表格训练和独立评分在相应的获准离线环境中使用 CPU。[运行环境要求](../../packages/gis/sandbox-runner/README.zh.md)
 
 <a id="ask-the-ai-directly"></a>
 
-## 直接这样跟 AI 说
+## ③ 直接这样跟助手说
 
-把提示词复制到对话中，替换示例路径和单位。需要宿主执行的步骤，由你审查方案后请实例操作人员执行。
+以下摘自真实 `deepseek-flash` 回合，中文版保留原话，英文版是原话的译文。
 
-### Sentinel-2 指数和变化检测
+### 问清机器能做什么
 
-> 使用 `assets/geoai/` 中两期 Sentinel-2 数据。核对波段映射，将数据转换成物理反射率，并用掩膜剔除云与 NoData。请操作人员登记获准的输入及波段声明，再逐期调用 `raster.spectral_index` 计算 NDVI（B04 红光、B08 近红外）和 McFeeters NDWI（B03 绿光、B08 近红外，`NDWI_MCFEETERS` 搭配 `mcfeeters-1996-v1`）。把两期 NDVI 与比较掩膜对齐到同一网格，请操作人员登记影像配对。先给我看建议的带符号阈值，再用 `raster.change_detect` 输出后期减前期的 NDVI 差值和变化类别栅格。列出有效与排除的像元数及成果路径。
+> 请用地学训练的规划功能和实际硬件盘点，查这台机器的显卡型号、设备编号、显存和可用内存。小块影像训练先按至少四吉字节空闲显存来规划，顺便说说这张小表格用处理器怎么安排，为什么要按地区整块留出。只做规划，请简短说明。
 
-### 按空间隔离训练数据
+### 规划桥梁识别或水面变化试验
 
-像元回归准备脚本读取 `assets/vision.json` 中声明的数值 NPY 文件。为每个影像和标签数组提供各自北向朝上的仿射变换，并将二值有效性掩膜对齐到原始标签网格。
+> 我在四川岷江沿线做桥梁普查，手里有十米分辨率的哨兵二号卫星影像和二十三个开源地图标出的桥梁框。请先启用工作台里按需加载的视觉实验规划功能，再用它生成一份单类目标检测的训练草案和数据准备脚本，只做规划，别试运行、转换文件或另写程序。打算按地区分开训练、验证和最后盲测，隔开至少八百米。请简短说说用什么模型、怎么切图和验收。
 
-> 对 `assets/geoai/` 中的影像和 DEM 使用 `geoai.scaffold_vision`，设置 `task: continuous_regression` 和 `unit: m`。展示至少四个含有效像元的空间块，确保训练集、验证集和测试集互不重叠。冻结统一的投影网格、块大小、缓冲距离和随机种子。在原始网格上先分块划分，再重采样和切片。在各块内对连续波段和标签做双线性重采样，对有效性掩膜做最近邻重采样。使用 `geoai.run_python` 前，先展示确切的 CPU 准备脚本和输入摘要供我审批。训练清单排除测试文件。
+![YOLO11 的 80 轮训练与验证指标，旁边是规划对话](../assets/manual/object-detection-training.png)
 
-### 在 8 GB RTX GPU 上训练连续像元回归
+> 我手头有四川岷江走廊前后两期的哨兵二号影像，还有用陆地卫星做的水面变化参考图。我想找出哪些地方的水面变了。能不能先用工作台里按需加载的视觉实验功能，帮我生成一份双时相变化检测的训练草案和数据准备脚本？我打算用西边训练，中间验证，东边整片留作盲测。请说说怎么把两张图对齐切成边长二百五十六像素的小块、怎么照顾显存，以及水面变化很少时该看哪些指标。先出方案，暂时别跑训练。
 
-> 检查 `nvidia-smi` 基线，为 `pytorch_pixel_regression` 拟定通过审查的单进程 CUDA 方案。配置 `small_fcn_v1`、`tileSize: 256`、`batchSize: 1`、`gradAccumSteps: 4`、`amp: true`、`precision: fp16` 和 `loss: huber`。沿用准备数据时的目标单位，将 `vramBudgetMiB` 控制在当前可用余量内。展示 GPU UUID、预算、训练与验证文件及其记录的摘要，以及 `eval/vision-fit.json` 的 SHA-256，供我审批。请操作人员用 `approvedTrainer` 启动，训练时不挂载测试集，并导出一份自包含的 opset 17 ONNX 模型。
+![变化检测方案、40 轮训练监控和独立留出评估讨论](../assets/showcase/change-detection-training.webp)
 
-### 离线 CPU 留出评估
+### 规划地类分割和高程回归
 
-> 列出冻结的模型、训练清单、独立地理留出数据和各自的 SHA-256 摘要。核验留出划分与训练的 `splitSha256` 一致。经我审批后，请操作人员在离线 `gis-oci-eval` 镜像中用 `CPUExecutionProvider` 运行 `scoreHoldout`，全程零 pickle。报告 `uniqueValidPixels`、RMSE、带符号偏差、去偏 RMSE，以及 Pearson R 或其 `pearsonRStatus`。评估器返回 `SPLIT_MISMATCH` 时停止。
+> 我想用四川岷江走廊的哨兵二号卫星影像，把林地和永久水体逐像元分出来，标签用已经对齐的全球土地覆盖图，其他地类和无效像元先忽略。请先启用工作台里按需加载的视觉实验规划功能，再用它生成分割训练草案和数据准备脚本。计划把西边留作训练、中间做验证、东边完全留作盲测。先只出方案，不用跑程序。请用大白话说说怎么切图、怎么用小显存训练，以及怎么判断盲测结果靠不靠谱。
+
+> 我手头有四川岷江一带的哨兵二号影像，还有对齐的哥白尼高程图。我想从影像估算每个像元的海拔，结果要是以米为单位的连续数值。请先用工作台现有的视觉实验功能生成一份训练草案和数据准备脚手架。小块边长二百五十六像素，每次只训一块，西边训练，中间验证，东边整片留到最后盲测。先做草案并简短说说怎么避开相邻地块串到两边，暂时别跑训练，也不用找或生成别的数据。
+
+### 用大白话读回表格结果
+
+> 请用通俗的话解读这次用表格数据做的水体分类和坡度预测。说说留出来检验的点是怎么隔开的、两项结果各有多可靠，以及用坡度预测时要留心什么。
+
+![独立的表格留出结果和 Flash 解读](../assets/manual/spatial-holdout-results.png)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
-
-## 使用工作台并确认运行
-
-Web 工作台截图的右侧是 NDVI 栅格预览，对话区显示连续像元回归训练和离线留出评估摘要。
-
-![NDVI 预览旁的对话区显示像元回归训练和离线留出评估摘要](../assets/manual/manual-geoai-spectral-eval.png)
-
-1. 在桌面启动器中选择 **GeoAI 开发 · 需授权**，阅读开发授权提示，分别确认验签和启动。每次确认仅对当次操作有效。
-2. 在中文 Web 客户端查看 **GIS 能力引导**，确认可用工具及缺失能力，并在 **GeoAI 实验与评估** 卡片查看规划或 CPU 实验结果。需要核对具体字段时，展开 **原始参数与输出**，并检查其中列出的成果路径。
-3. GPU 训练和 CPU 留出评估每次启动前都要明确审批。核对确切的输入、摘要和输出位置。训练还需核对驱动及显存预算，评估还需核对冻结的模型计算图和测试资产。审批后由宿主操作人员调用训练器或评估器。开发授权只用于启用开发包。
-4. 在 Web GIS 预览区展开 **训练监控**（Training monitor）。浏览器支持目录访问时，使用 **打开实验目录**（Open experiment）实时刷新，也可以用 **选择文件**（Select files）打开 `metrics.jsonl` 快照。检测日志显示 `mAP`。连续像元回归日志可显示 `val_rmse`、`val_ubrmse` 和 `val_loss`，面板也能读取日志中已有的 `rmse`、`mae`、`l1`、`mse` 和 `huber`。在评估报告中查看独立留出得分。
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
@@ -96,27 +74,33 @@ Web 工作台截图的右侧是 NDVI 栅格预览，对话区显示连续像元�
 
 <a id="解读离线评估"></a>
 
-## 核验成果与科学边界
+## ④ 怎么看懂卡片、审批弹窗并验收成果靠谱
 
-在预览区打开指数、差值和变化类别 GeoTIFF。核对影像日期顺序、共用网格和比较掩膜。检查无效像元数，并对照两期影像检查按阈值划出的区域。云、阴影和季节变化也可能引起光谱差异。
+1. **看硬件与实验方案。** 核对显卡编号、实时空闲显存、系统内存、切片尺寸、批大小、输入和输出位置。在重采样或切片之前锁定空间划分。川西影像实测中，训练环境只挂载训练和验证数据。先审批单个训练进程使用的确切输入摘要、训练驱动和显存预算，由主机操作员按租约启动，再单独审批 CPU 评分。
+2. **在 Web GIS 预览里打开「训练监控」。** 浏览器支持访问目录时，用「打开实验目录」实时刷新，也可以用「选择文件」加载 `metrics.jsonl` 快照。看曲线了解训练过程，再用独立报告判断模型在另一片区域的表现。
+3. **打开 CPU 留出报告。** 将已发布的 ONNX 模型和清单与训练回执核对，再按记录的摘要核对冻结的空间划分与测试文件。视觉评估在离线 CPU 上用 ONNX Runtime 执行，不用 pickle 或 NumPy 对象数组。像元任务对每个有效源像元只计一次。表格实测使用可读的模型系数和独立空间留出样本。
 
-- **检查划分隔离。** 保留至少四个含有效像元的空间块，在重采样和切片前冻结划分，并确认训练报告中的 `testVisible=false`。用开发数据选定模型。对空间表格建模，在同一训练集上做配对的随机和空间交叉验证（CV）。`spatialLeakageDelta` 为正表示随机交叉验证的结果更乐观，分类表现为更高的宏平均 F1，回归表现为更低的 RMSE。
-- **冻结像元模型和留出集。** 留存一份自包含的 opset 17 `published/model.onnx`、对应的 `published/manifest.json` 以及训练回执中的清单摘要。保留数据准备记录 `eval/vision-holdout.json` 及其绑定的测试资产 `split.json`、`rasters.npy`、`labels.npy`、`mask.npy` 和 `windows.json`。静态检查用于核验成果结构。用带标签的留出集衡量预测表现。
-- **核验离线评分。** 对像元回归、分割及变化掩膜，`scoreHoldout` 在 `gis-oci-eval` 中用 `CPUExecutionProvider` 运行 ONNX。评估器拒绝 pickle 和 NumPy 对象数组，并核对每个文件的摘要。确认 `evaluationMode: holdout_scored`，且 `splitSha256` 同时等于原始冻结划分文件的 SHA-256 和训练清单中的划分摘要。评分按 `(id, row, col)` 对有效原始像元去重，跳过填充区与无效标签，并按场景、窗口行、窗口列和清单顺序保留首个有效预测。有效标签冲突时停止评分。仅提供权重会返回 `VISION_GRAPH_REQUIRED`。
-- **结合任务解释指标。** 像元回归报告的 RMSE、带符号偏差（预测值减标签值）和去偏 RMSE 均与目标量的单位一致。Pearson R 无量纲。多个样本的目标值恒定时，`pearsonRStatus` 为 `zero_variance_target`，结果省略相关系数数值。地理目标检测需使用带标签的测试场景，对回投后的预测评分。分割和变化掩膜使用平均交并比与 F1。
-- **检查 GPU 资源释放。** 工作进程退出后，确认 NVIDIA 管理库（NVML）在同一 GPU UUID 上报告 `computePids=[]`，且显存占用回落到实测基线上方 16 MiB 以内。检查失败或无法检查时，GPU 将被隔离，直到重新核对通过。[运行时资源配置](../../packages/gis/sandbox-runner/README.zh.md)
+| 实验 | 在监控或报告里看什么 | 独立留出结果 |
+| --- | --- | --- |
+| YOLO11 桥梁检测 | 80 轮训练的损失、重叠阈值 0.50 和 0.50–0.95 下的 mAP、召回率 | 按事先确定的置信度阈值，报出的 6 处全部误报，两座桥全漏，两个 mAP 都是 0。 |
+| 地表覆盖分割 | 40 轮训练的损失、平均交并比、Dice 和前景占比 | 所有有效像元都被判成林地，准确率因此达到 94.67%，水体召回率为 0。 |
+| 双时相水面变化检测 | 40 轮训练的损失、F1、交并比和误报率 | 230,599 个有效像元中有 8 个参考变化像元，模型全部判为稳定，变化类 F1、交并比和召回率均为 0。 |
+| 连续像元回归 | 40 轮训练的验证 RMSE、无偏 RMSE 和损失 | 255,224 个有效像元的 RMSE 为 921.93 米，平均偏差为 −900.32 米，R² 为 −20.46。 |
+| CPU 表格建模 | 分区样本数、分类混淆矩阵和以度为单位的回归误差 | 采用 2 千米分块和 100 米隔离带，留出 114 个样点。水体分类宏平均 F1 为 0.985，坡度 RMSE 为 9.32°，R² 为 0.43。 |
 
 <a id="recover-from-common-errors"></a>
 
-## 常见报错与快速恢复
+## ⑤ 遇到意外怎么用大白话追问纠偏
 
-根据报告的情况，检查需要更正的输入或重新取得的授权。
+**空间划分被拒绝。** 对同一个训练好的模型换用另一份划分时，CPU 评估器返回 `SPLIT_MISMATCH`，没有给出分数。恢复原始的确切划分及配套的留出数据。若要改分块大小、隔离带、随机种子或参考格网，先锁定新划分，再重新训练和评分。Flash 实测讨论了这次拒绝，用的是下面这段追问。
 
-| 现象 | 恢复方法 |
-| --- | --- |
-| 开发能力缺失或被拒绝 | 使用暂存时指定 `--include-dev` 的可信开发发行版。将 `gis-pack-geoai-dev` 与旗舰包分开选择，命令行每次验签和启动都传入 `--authorize-geoai-dev`，或在桌面启动器中逐次确认。 |
-| 更改划分参数或网格后出现 `SPLIT_MISMATCH` | 恢复与本次训练绑定的原始划分及配套资产。若要更改块大小、缓冲距离、随机种子或参考网格，先重新划分并训练，再评分。 |
-| `VISION_GRAPH_REQUIRED` | 使用已发布的 ONNX 计算图及其由回执绑定的清单。手头只有权重时，请从经过审查的训练运行获取 ONNX 导出文件。 |
-| `GPU_BUSY` 或 CUDA 显存不足 | 等待占用进程退出并核对空闲显存基线。任务结算后，在 8 GB GPU 上以单进程、256 × 256 切片、批大小 1、梯度累积 4 和 FP16 AMP 重试。若仍超出可用显存，审查更小的切片尺寸并重新准备训练数据。 |
-| 离线 OCI 镜像缺失 | 用 [`gis-doctor`](../../scripts/gis-doctor/README.zh.md) 检查宿主机的 OCI 运行时。请操作人员从可信离线介质核验并导入固定的 `gis-oci-gpu` 或 `gis-oci-eval` 镜像。 |
-| 随机交叉验证远好于空间交叉验证 | 将差距视为数据泄漏警报。检查样本是否过近、覆盖范围是否重叠，以及分块或缓冲区是否过小。修正划分后在开发数据上重做配对比较。测试分区留到最后评分。 |
+> 东边盲测有255224个有效像元。平均绝对误差是900.3239米，均方根误差是921.9336米，决定系数是负20.4568。后来我拿另一份地块划分表去评同一个模型，系统说这份划分和训练时锁定的不一致，直接拒绝了，没给任何分数。请帮我用大白话解释这三个数说明了什么，以及为什么换一份划分就要停下来。如果地块混到了训练那边，盲测会出什么问题？下次要怎样才能公平地重测？
+
+**开发包被拒绝。** 未获开发授权的启动实测返回 `DEVELOPER_GRANT_REQUIRED`。请操作员使用受信任的开发发行包，分别授权该包的核验和启动。启动授权开放开发工具的访问权限，训练和评分还需分别审批。
+
+<a id="honest-boundaries-and-advanced-tips"></a>
+
+## ⑥ 客观边界与进阶提示
+
+- 即使有开发授权，旗舰包也会拒绝与 `gis-pack-geoai-dev.dspack` 同时使用。实测中，Flash 负责规划和解读，主机操作员启动了获批的 CPU 拟合、四种固定 GPU 训练和独立评分，没有运行任意 GPU 脚本。训练退出后，核查同一块显卡上已无计算进程，显存不超过基线以上 16 MiB。遥测失败或不可用时，系统会隔离该显卡。
+- 训练完成和评分成功说明运行顺利。能否实地使用，要看独立测试的误差、漏检与各类样本数。实测的视觉模型不足以用于正式桥梁普查、水面变化制图或高程制图。表格结果适用于这次采样地理范围及代理标签。最终留出区留到最后评估，迁移效果用新的独立区域验证。

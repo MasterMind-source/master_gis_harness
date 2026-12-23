@@ -40,7 +40,7 @@ A duplicate bundle name or Loader entry identity makes the inventory ambiguous. 
 
 ## Session tool admission
 
-The Host can call `serviceFor(agent, 'gisViewerDelivery')` while the Agent’s viewer tool and its dependencies remain active. Revocation closes access immediately, even while earlier calls drain.
+The trusted Host can use `serviceFor` to resolve `gisViewerDelivery` or `gisGeoaiReview` while the owning Agent’s tool and dependencies remain admitted. A GeoAI CPU request still requires the reviewer’s one-use grant for the exact script, input digests and sandbox settings. Revocation closes the service lookup immediately, even while earlier calls drain.
 
 Call `gateSessionTool(agent, name)` for each Agent that needs confirmation-based access to an existing unconditional global tool. The handle starts revoked. `confirm(signal)` admits future steps, `revoke()` invalidates pending calls, and `restore()` restores inherited access. A second confirmation invalidates the prior registration. Native scope ownership binds the admission to the Agent.
 

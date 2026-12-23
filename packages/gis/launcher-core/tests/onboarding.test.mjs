@@ -1,7 +1,8 @@
 /** Offline onboarding, policy lifetime and billable probes through the real launcher listener. */
 import assert from 'node:assert/strict'
 import childProcess, { spawnSync } from 'node:child_process'
-import fs, { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync,
+  writeFileSync } from 'node:fs'
 import { Server } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -10,6 +11,7 @@ import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { load } from 'js-yaml'
 import { testLauncher } from '../src/index.ts'
+import { prepare } from '../src/packs.ts'
 import { installed } from './release-fixture.mjs'
 
 const key = 'fixture-private-credential'
@@ -152,7 +154,7 @@ test('policy edits require a complete restart and a lower cap includes settled a
   } finally { await restarted.close() }
 })
 
-async function workbench(t, fields) {
+async function workbench(t, fields, memory = false) {
   const { root, provider, calls } = setup(t)
   const { release } = installed(t, `
     import { writeFileSync } from 'node:fs'
@@ -164,7 +166,7 @@ async function workbench(t, fields) {
     console.log('dsh web: http://127.0.0.1:3210/?token=fixture')
     process.stdin.ref()
   `)
-  const app = await testLauncher(root, false, provider)
+  const app = await testLauncher(root, memory, provider)
   await app.dispatch({ action: 'configure', policy: { ...policy, ...release, ...fields } })
   async function start(id) {
     await app.dispatch({ action: 'create', id, mode: 'native', packs: ['gis-pack-vector-data'] })
@@ -184,7 +186,8 @@ test('first chat uses the single probed model from the signed workbench launch p
       const rows = load(readFileSync(patch, 'utf8'))
       const selection = rows.find(row => row.id === 'agent-default-model').config
       assert.deepEqual(selection, { provider: 'deepseek-official', model })
-      assert.deepEqual(rows.find(row => row.id === 'llm-deepseek').config, { apiKeyEnv: 'GIS_SESSION_TOKEN' })
+      assert.deepEqual(rows.find(row => row.id === 'llm-deepseek').config,
+        { apiKeyEnv: 'GIS_SESSION_TOKEN', visionMode: 'inline-only' })
       const chat = { model: selection.model, max_tokens: 5, messages: [{ role: 'user', content: 'Map' }] }
       const response = await app.messages('map', 'first', JSON.stringify(chat), AbortSignal.timeout(5000))
       assert.equal(response.status, 200)
@@ -193,15 +196,68 @@ test('first chat uses the single probed model from the signed workbench launch p
     } finally { await app.close() }
   })
 
+test('only the instance private deployment file supplies configuration to the signed compiler',
+  { skip: process.platform !== 'linux' }, async t => {
+    const { root, provider } = setup(t)
+    const signed = installed(t, `
+      import assert from 'node:assert/strict'
+      import { readFileSync, writeFileSync } from 'node:fs'
+      assert.equal(process.env.GIS_PACK_CONFIG, undefined)
+      writeFileSync('launch.yml', readFileSync(process.argv[process.argv.indexOf('--patch') + 1]))
+      console.log('dsh web: http://127.0.0.1:3210/?token=fixture')
+      process.stdin.ref()
+    `)
+    const { release, domain } = signed
+    const app = await testLauncher(realpathSync(root), false, provider)
+    try {
+      await app.dispatch({ action: 'configure', policy: { ...policy, ...release } })
+      const packs = ['gis-pack-vector-data']
+      await app.dispatch({ action: 'create', id: 'map', mode: 'native', packs })
+      const dir = join(realpathSync(root), 'instances', 'map')
+      const deploy = join(dir, 'pack-config.json')
+      const untrusted = join(dir, 'workspace', 'pack-config.json')
+      writeFileSync(untrusted, 'invalid JSON', { mode: 0o600 })
+      const previous = process.env.GIS_PACK_CONFIG
+      process.env.GIS_PACK_CONFIG = untrusted
+      t.after(() => {
+        if (previous === undefined) delete process.env.GIS_PACK_CONFIG
+        else process.env.GIS_PACK_CONFIG = previous
+      })
+      const verify = () => app.dispatch({ action: 'verify', id: 'map', packConfigPath: untrusted })
+      assert.equal(load((await verify()).patch)[0].config, undefined)
+      assert.throws(() => prepare(release, packs, false, domain, untrusted, dir), /UNSAFE_PACK_CONFIG/u)
+
+      symlinkSync(untrusted, deploy)
+      await assert.rejects(verify(), /UNSAFE_PACK_CONFIG/u)
+      rmSync(deploy)
+      linkSync(untrusted, deploy)
+      await assert.rejects(verify(), /UNSAFE_PACK_CONFIG/u)
+      rmSync(deploy)
+      const config = { workspaceRoot: join(dir, 'workspace') }
+      writeFileSync(deploy, JSON.stringify({ 'gis-spatial-db': config }), { mode: 0o600 })
+      chmodSync(deploy, 0o644)
+      await assert.rejects(verify(), /UNSAFE_PACK_CONFIG/u)
+      chmodSync(deploy, 0o600)
+      const preview = await verify()
+      assert.equal(prepare(release, packs, false, domain, deploy, dir).overlay.patch, preview.patch)
+      assert.deepEqual(load(preview.patch)[0].config, config)
+      await app.dispatch({ action: 'start', id: 'map', packConfigPath: untrusted })
+      const patch = load(readFileSync(join(dir, 'workspace', 'launch.yml'), 'utf8'))
+      assert.deepEqual(patch[0].config, config)
+      await app.dispatch({ action: 'stop', id: 'map' })
+    } finally { await app.close() }
+  })
+
 test('startup and explicit rechecks apply the same disk policy and replace only live snapshots',
   { skip: process.platform !== 'linux' }, async t => {
     const minBytes = 4 * 2 ** 30
-    const { app, start } = await workbench(t, { minBytes })
+    const { app, start } = await workbench(t, { minBytes }, true)
     let free = 2 * 2 ** 30
     const disk = t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }))
     const run = childProcess.spawnSync
     const commands = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
-      if (['which', 'gdbus', '/usr/bin/python3', '/usr/bin/bwrap'].includes(command) && options?.timeout === 5000) {
+      if (command === 'gdbus') return { status: 1, stdout: '' }
+      if (['which', '/usr/bin/python3', '/usr/bin/bwrap'].includes(command) && options?.timeout === 5000) {
         return { status: 0, stdout: 'ok' }
       }
       return run(command, args, options)
@@ -216,6 +272,7 @@ test('startup and explicit rechecks apply the same disk policy and replace only 
       const low = await check()
       assert.equal(low.minBytes, minBytes)
       assert.equal(low.ready, false)
+      assert.ok(!low.checks.some(row => row.name === 'keyring'))
       const stale = { ...read(snapshot), observedAt: Date.now() - 16 * 60_000 }
       writeFileSync(snapshot, JSON.stringify(stale))
       const previous = statSync(snapshot)

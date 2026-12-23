@@ -39,7 +39,7 @@ kind: package-bundle
 <a id="configure-and-call"></a>
 ## 配置与调用
 
-将 `backendRoot` 设为可写 Session 工作区之外、已核准的规范绝对路径。按 `lib/backend-files.json` 中的相对路径和 SHA-256 部署 OTB 启动器、应用、库和 PROJ 数据。注册前校验所挂载文件与应用帮助，调用时重新校验文件。
+将 `backendRoot` 设为可写 Session 工作区之外、已核准的规范绝对路径。按 `lib/backend-files.json` 中的相对路径和 SHA-256 部署 OTB 启动器、应用、库和 PROJ 数据。仅用 Sobel 时可省略 `recipeBackendHashes` 或留空。注册前校验所挂载文件与应用帮助，调用时重新校验文件。
 
 创建可写 `workspaceRoot` 和其中的 `runs` 目录。用 `datasets` 登记每份授权输入的相对 `path`、SHA-256 和 `source`。传入 `applicationId=EdgeExtraction`、已登记的 `input`、新目录名 `outputDir`、取 32 或 64 的 `memoryMb` 及 `nodataPolicy=STRICT_VALID_NEIGHBOURHOOD`。
 

@@ -1,6 +1,7 @@
 /** Compile pack selections only from authenticated, installed releases. */
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
+import { lstatSync, realpathSync, type Stats } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { hostEnv, record, Refusal } from './common.ts'
 import { openRelease, type Domain } from './release.ts'
 
@@ -56,14 +57,35 @@ export function packOptions(release: Release, domain: Domain = 'release'): PackO
 
 type LaunchOverlay = { patch: string; digest: string }
 
+function privateConfig(path: string, root: string | undefined) {
+  function owned(info: Stats) {
+    return (!process.getuid || info.uid === process.getuid())
+      && (process.platform === 'win32' || (info.mode & 0o077) === 0)
+  }
+  try {
+    if (root && dirname(path) === root && realpathSync(root) === root) {
+      const dir = lstatSync(root)
+      const file = lstatSync(path)
+      if (dir.isDirectory() && owned(dir) && file.isFile() && owned(file)
+        && file.nlink === 1 && realpathSync(path) === path) return path
+    }
+  } catch {
+    throw new Refusal('UNSAFE_PACK_CONFIG')
+  }
+  throw new Refusal('UNSAFE_PACK_CONFIG')
+}
+
 /** Compile the launch patch and bind it to the executable paths from the same verified version.
  * @param release - Installed version.
  * @param choices - Selected pack identifiers.
  * @param authorize - Developer grant for this launch only.
  * @param domain - Trusted entry selection.
+ * @param packConfigPath - Optional host-managed private JSON file directly in the instance root.
+ * @param instanceRoot - Trusted canonical instance root, required with a deployment file.
  * @returns Patch, manifest digest and verified runtime directory.
  */
-export function prepare(release: Release, choices: string[], authorize: boolean, domain: Domain): {
+export function prepare(release: Release, choices: string[], authorize: boolean, domain: Domain,
+  packConfigPath?: string, instanceRoot?: string): {
   overlay: LaunchOverlay
   verified: ReturnType<typeof openRelease>
 } {
@@ -73,9 +95,11 @@ export function prepare(release: Release, choices: string[], authorize: boolean,
   const verified = installed(release, domain)
   const { runtime, digest, index } = verified
   if (choices.some(id => !Object.hasOwn(index, id))) throw new Refusal('PACK_SET_INVALID')
+  const configPath = packConfigPath === undefined ? undefined : privateConfig(packConfigPath, instanceRoot)
   try {
     const patch = execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler),
-      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], { ...opts, cwd: runtime, env: hostEnv() })
+      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []],
+    { ...opts, cwd: runtime, env: { ...hostEnv(), GIS_PACK_CONFIG: configPath } })
     return { overlay: { patch, digest }, verified }
   } catch {
     throw new Refusal('CHECK_SBOM_AND_COMPILER')
@@ -87,8 +111,11 @@ export function prepare(release: Release, choices: string[], authorize: boolean,
  * @param choices - Selected pack identifiers.
  * @param authorize - Developer grant for this invocation.
  * @param domain - Explicit test callers may opt into the fixture build.
+ * @param packConfigPath - Optional host-managed private JSON file directly in the instance root.
+ * @param instanceRoot - Trusted canonical instance root, required with a deployment file.
  * @returns YAML patch and signed manifest digest.
  */
-export function compose(release: Release, choices: string[], authorize: boolean, domain: Domain = 'release'): LaunchOverlay {
-  return prepare(release, choices, authorize, domain).overlay
+export function compose(release: Release, choices: string[], authorize: boolean, domain: Domain = 'release',
+  packConfigPath?: string, instanceRoot?: string): LaunchOverlay {
+  return prepare(release, choices, authorize, domain, packConfigPath, instanceRoot).overlay
 }

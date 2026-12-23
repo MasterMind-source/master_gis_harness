@@ -1,13 +1,41 @@
 /** Linux-only cache and release checks with no provider traffic. */
 import assert from 'node:assert/strict'
-import {link, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
+import {chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from 'node:fs/promises'
+import {homedir, tmpdir} from 'node:os'
 import {join, sep} from 'node:path'
 import test from 'node:test'
 import {launcherPatch} from '../../packages/gis/bundle-manifest/compile.mjs'
 import {compilePacks, compose} from '../../packages/gis/bundle-manifest/packs.mjs'
 import profiles from '../../packages/gis/bundle-manifest/profiles.json' with {type:'json'}
-import {liveOptions,stageData} from './live-host.mjs'
+import {accounting,deploymentEnv,isolateLiveHost,liveOptions,stageData,writePackConfig} from './live-host.mjs'
+
+test('GIS Host rejects missing, shared, linked and workspace-local broker paths',async t=>{
+  const root = await mkdtemp(join(tmpdir(),'gis-broker-path-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const session = join(root,'session')
+  const shared = join(root,'shared')
+  await mkdir(session,{mode:0o700})
+  await mkdir(shared)
+  await chmod(shared,0o755)
+  const broker = join(root,'broker.sqlite')
+  const linked = join(root,'linked.sqlite')
+  await symlink(broker,linked)
+  await symlink(linked,broker+'-wal')
+  const invalid = {code:'E2E_BROKER_PATH'}
+  for (const path of [undefined,'relative.sqlite',join(shared,'broker.sqlite'),linked,broker,
+    join(homedir(),'.local','state','dsh-gis','resource-broker.sqlite'),join(session,'broker.sqlite')]) {
+    assert.throws(()=>deploymentEnv({GIS_RESOURCE_BROKER_DB:path},session),invalid)
+  }
+  await rm(broker+'-wal')
+  assert.deepEqual(deploymentEnv({GIS_RESOURCE_BROKER_DB:broker},session),{GIS_RESOURCE_BROKER_DB:broker})
+})
+
+test('explicit Web pack startup refuses to fork without a memory grant',async()=>{
+  const open = isolateLiveHost({})
+  const args = ['--pack','foundation']
+  await assert.rejects(open('unused','','web','deepseek-flash',args),{code:'MEMORY_GRANT_REQUIRED'})
+  assert.equal(liveOptions([...args,'--authorize-memory']).authorizeMemory,true)
+})
 
 test('only the separate developer release and explicit launch grant admit authoring',()=>{
   const regular = liveOptions()
@@ -30,6 +58,40 @@ test('only the separate developer release and explicit launch grant admit author
     assert.equal(policy.config.authoring === true,options.includeDev)
     assert.equal(patch.some(row=>row.insert?.some(p=>p.id==='gis-agent-plugin-creation')),options.includeDev)
   }
+})
+
+test('every declared pack name resolves, and the developer grant admits only its three partners',()=>{
+  const grant = ['--include-dev','--authorize-geoai-dev']
+  const packs = compilePacks(profiles.deferredRemote)
+  assert.equal(Object.keys(packs).length,20)
+  for (const id of Object.keys(packs)) {
+    const args = id === 'gis-pack-geoai-dev' ? grant : []
+    const choice = liveOptions([...args,'--pack',id+'.dspack'])
+    assert.equal(choice.explicitPack,true)
+    assert.deepEqual(choice.packs,[id])
+  }
+  for (const id of ['terrain-hydro','remote-sensing','qgis']) {
+    const choice = liveOptions([...grant,'--pack',id])
+    assert.deepEqual(choice.packs,['gis-pack-'+id,'gis-pack-geoai-dev'])
+    compose(packs,choice.packs,choice.authorizeGeoaiDev)
+  }
+  for (const args of [
+    [...grant,'--pack','workbench-all'],[...grant,'--pack','geoai-dev','--pack','workbench-all'],
+    [...grant,'--pack','vector-data'],[...grant,'--pack','qgis','--pack','terrain-hydro'],
+    ['--pack','geoai-dev'],['--pack','../qgis.dspack'],['--pack','unknown'],['--pack','qgis','--pack','qgis'],
+  ]) assert.throws(()=>liveOptions(args),/PACK_SET_INVALID/)
+})
+
+test('empty and null caps are unlimited while default, zero and priced finite caps retain their meaning',()=>{
+  const priced = {GIS_E2E_INPUT_RATE:'5',GIS_E2E_OUTPUT_RATE:'10'}
+  assert.equal(accounting({}).budgetCap,8388608)
+  for (const cap of ['',null]) {
+    assert.equal(accounting({GIS_E2E_BUDGET_CAP:cap}).budgetCap,null)
+    assert.equal(accounting({...priced,GIS_E2E_BUDGET_CAP:cap}).budgetCap,null)
+  }
+  for (const cap of ['0','100']) assert.equal(accounting({...priced,GIS_E2E_BUDGET_CAP:cap}).budgetCap,Number(cap))
+  assert.throws(()=>accounting(priced),/BUDGET/)
+  for (const cap of [' ','-1','01','1.5','8388609']) assert.throws(()=>accounting({GIS_E2E_BUDGET_CAP:cap}),/BUDGET/)
 })
 
 async function fixture(t) {
@@ -95,4 +157,66 @@ test('staging refuses file, directory and ancestor links on either side',async t
   await symlink(root,join(ws,'data'))
   await assert.rejects(stageData(src,ws),{code:'EEXIST'})
   assert.equal(await readFile(outside,'utf8'),'private')
+})
+
+test('Zarr metadata leaves copy inside a validated tree under assets',async t=>{
+  const {src,ws} = await fixture(t)
+  const leaves = ['.zarray','.zgroup','.zattrs','.zmetadata','zarr.json']
+  const dataset = join(src,'rain.zarr','daily')
+  await mkdir(dataset,{recursive:true})
+  for (const leaf of leaves) await writeFile(join(dataset,leaf),leaf)
+  const flags = liveOptions(['--stage-data',src,'--stage-layout','assets'])
+  const dest = await stageData(flags.stageData,ws,undefined,flags.stageLayout)
+  assert.equal(dest,join(ws,'assets'))
+  for (const leaf of leaves) assert.equal(await readFile(join(dest,'rain.zarr','daily',leaf),'utf8'),leaf)
+})
+
+test('the Zarr exception rejects outside metadata, links, hidden parents and long relative paths',async t=>{
+  const {src,ws} = await fixture(t)
+  const dataset = join(src,'rain.zarr')
+  await mkdir(dataset)
+  const outside = join(src,'.zgroup')
+  await writeFile(outside,'{}')
+  await assert.rejects(stageData(src,ws),/PATH/)
+  const leaf = join(dataset,'.zattrs')
+  await symlink(outside,leaf)
+  await rm(outside)
+  await assert.rejects(stageData(src,ws),/PATH/)
+  await rm(leaf)
+  await mkdir(leaf)
+  await assert.rejects(stageData(src,ws),/PATH/)
+  await rm(leaf,{recursive:true})
+  const hidden = join(dataset,'.hidden')
+  await mkdir(hidden)
+  await writeFile(join(hidden,'.zarray'),'{}')
+  await assert.rejects(stageData(src,ws),/PATH/)
+  await rm(hidden,{recursive:true})
+  const long = join(dataset,'a'.repeat(245),'b'.repeat(245))
+  await mkdir(long,{recursive:true})
+  await writeFile(join(long,'.zmetadata'),'{}')
+  await assert.rejects(stageData(src,ws),/PATH/)
+  await assert.rejects(stat(join(ws,'data')),{code:'ENOENT'})
+})
+
+test('pack deployment is created exclusively inside a private canonical instance',async t=>{
+  const {root,ws} = await fixture(t)
+  const outside = join(root,'outside.json')
+  await writeFile(outside,'public')
+  for (const input of [outside,JSON.stringify(outside),'null','[]']) {
+    assert.throws(()=>liveOptions(['--pack-config',input]),/UNSAFE_PACK_CONFIG/)
+  }
+  const config = liveOptions(['--pack-config','{"gis-pointcloud-io":{"foo":true}}']).packConfig
+  const instance = join(ws,'instance')
+  await mkdir(instance,{mode:0o700})
+  const alias = join(ws,'alias')
+  await symlink(instance,alias)
+  await assert.rejects(writePackConfig(alias,config),/UNSAFE_PACK_CONFIG/)
+  const target = join(instance,'pack-config.json')
+  await symlink(outside,target)
+  await assert.rejects(writePackConfig(instance,config),{code:'EEXIST'})
+  assert.equal(await readFile(outside,'utf8'),'public')
+  await rm(target)
+  assert.equal(await writePackConfig(instance,config),target)
+  assert.equal((await stat(target)).mode & 0o777,0o600)
+  assert.deepEqual(JSON.parse(await readFile(target,'utf8')),config)
 })

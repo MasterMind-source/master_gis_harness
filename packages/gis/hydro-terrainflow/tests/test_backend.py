@@ -1,6 +1,11 @@
 """Run against the built package or the local source tree."""
+import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 root = Path(__file__).resolve().parents[1]
@@ -10,6 +15,24 @@ from files import Refusal
 
 
 class FlowTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('pysheds'), 'PySheds backend required')
+    def test_worker_disables_jit_before_loading_pysheds(self):
+        worker_path = Path(worker.__file__).resolve()
+        from osgeo import gdal
+        with tempfile.TemporaryDirectory() as scratch:
+            job = Path(scratch) / 'job.json'
+            job.write_text(json.dumps({
+                'limits': {'memoryBytes': 2 ** 31, 'maxOutputBytes': 65536, 'maxFileBytes': 65536},
+                'pyshedsVersion': '0.5', 'gdalVersion': gdal.VersionInfo('RELEASE_NAME'),
+                'tool': worker.TOOL, 'args': {},
+            }))
+            env = {**os.environ, 'NUMBA_DISABLE_JIT': '0', 'OPENBLAS_NUM_THREADS': '1',
+                   'OMP_NUM_THREADS': '1', 'NUMEXPR_NUM_THREADS': '1', 'NUMBA_NUM_THREADS': '1',
+                   'NUMBA_CACHE_DIR': scratch}
+            completed = subprocess.run([sys.executable, '-IB', str(worker_path), '--job', str(job)],
+                                       cwd=scratch, env=env, check=True, capture_output=True, timeout=30)
+        self.assertEqual(json.loads(completed.stdout)['code'], 'INPUT', completed.stdout)
+
     def test_flagged_perimeter_excludes_nodata_and_counts_interior(self):
         import numpy as np
         flags = np.zeros((224, 224), dtype='uint8')

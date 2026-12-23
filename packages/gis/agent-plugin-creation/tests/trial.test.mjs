@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  auditExtension, inspectExtensionPayload, runExtensionTrial, trialPlugin, verifyTrialReceipt,
+  auditExtension, confirmAndMountExtension, inspectExtensionPayload, runExtensionTrial, trialPlugin, verifyExtensionSnapshot, verifyTrialReceipt,
 } from '../src/index.ts'
 import { sha } from '../src/integrity.ts'
 
@@ -65,7 +65,7 @@ async function fixture(t, body = script) {
     contract: { output_schema: { type: 'object', properties: { total: { type: 'integer' } }, required: ['total'] } },
     image_profile: 'cpu', created_at: '2026-12-20T01:00:00Z',
   }
-  return { entry, temp, request: { source, descriptor, params: { delta: 2 }, inputs: { 'sample.txt': '40' } } }
+  return { root, entry, temp, request: { source, descriptor, params: { delta: 2 }, inputs: { 'sample.txt': '40' } } }
 }
 
 test('AST audit rejects aliases, reflection, environment and forbidden imports across the complete payload', async t => {
@@ -257,5 +257,57 @@ test('live process failure and invalid or undeclared output never authorize sign
     assert.equal(result.error.phase, phase)
     assert.equal(result.sandbox.exitCode, phase === 'readback' ? 0 : null)
     assert.equal(verifyTrialReceipt(result, request.descriptor, result.payload_sha256), false)
+  }
+})
+
+test('survey text decode uses the staged source, verifies output bytes and binds selectors to the proof', async t => {
+  const { root, entry, request } = await fixture(t, `from pathlib import Path
+
+def decode(request):
+    spec = request['decode']
+    assert spec['format'] == 'survey' and spec['crs'] == 'EPSG:3857'
+    assert request['inputs'] == {'source': spec['input_path']} == {'source': '/input/source.txt'}
+    assert spec['max_chunks'] > 0 and spec['max_decompressed_bytes'] == 4096
+    point, x, y = Path(spec['input_path']).read_text().split(',')
+    Path(request['output_dir'], 'point.csv').write_text(f'{point},{x},{y}')
+    return {'value': {'total': int(x) + int(y)}, 'files': ['point.csv']}
+`)
+  request.descriptor.kind = 'codec'
+  request.descriptor.entrypoint.callable = 'decode'
+  request.descriptor.capability_tags = ['survey']
+  request.inputs = { 'survey.txt': 'P1,25,17' }
+  request.decode = { format: 'survey', crs: 'EPSG:3857', max_decompressed_bytes: 4096 }
+  const trial = await runExtensionTrial(request)
+  assert.equal(trial.passed, true, JSON.stringify(trial))
+  assert.equal(trial.sandbox.network, 'none')
+  assert.deepEqual(trial.readback.result, { value: { total: 42 }, files: ['point.csv'] })
+  assert.equal(trial.readback.outputs[0].sha256, sha('P1,25,17'))
+  const { payload_sha256 } = await inspectExtensionPayload(request.source)
+  assert.ok(verifyTrialReceipt(trial, request.descriptor, payload_sha256))
+  const { snapshot, publicKey } = await confirmAndMountExtension({
+    source: request.source, descriptor: request.descriptor, trial, approval: { confirmed: true, approvedBy: 'reviewer' },
+    storeRoot: join(root, 'reviewed'), keyDirectory: join(root, 'signer'),
+  })
+  await chmod(snapshot.snapshotDirectory, 0o700)
+  await chmod(snapshot.payloadDirectory, 0o700)
+  await chmod(join(snapshot.payloadDirectory, 'sample'), 0o700)
+  const signed = await verifyExtensionSnapshot(snapshot.snapshotDirectory, publicKey.pem)
+  assert.equal(signed.descriptor.approval.review_digest, trial.trial_digest)
+  const changed = await runExtensionTrial({ ...request, decode: { ...request.decode, max_chunks: 2 } })
+  assert.ok(changed.passed)
+  assert.notEqual(trial.request_sha256, changed.request_sha256)
+  for (const patch of [{ input_path: '/etc/passwd' }, { format: 'unknown' }, { max_decompressed_bytes: 2 ** 30 }]) {
+    const denied = await runExtensionTrial({ ...request, decode: { ...request.decode, ...patch } })
+    assert.equal(denied.executed, false)
+    assert.equal(denied.error.code, 'INVALID_MANIFEST')
+  }
+  for (const [code, phase] of [
+    ['import socket\ndef decode(r): pass', 'audit'],
+    ['def decode(r): return {"value":{"total":"bad"},"files":[]}', 'readback'],
+  ]) {
+    await writeFile(entry, code)
+    const denied = await runExtensionTrial(request)
+    assert.equal(denied.error.phase, phase)
+    assert.equal(verifyTrialReceipt(denied, request.descriptor, denied.payload_sha256), false)
   }
 })

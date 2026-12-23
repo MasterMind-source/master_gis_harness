@@ -290,7 +290,7 @@ it.each([
     val_loss: 2 * scale, val_rmse: 4 * scale, val_ubrmse: .01 * scale,
     ...(i === factors.length - 1 ? last : {}),
   }))
-  writeFileSync(f.file, rows.map(row => JSON.stringify(row)).join('\n'))
+  writeFileSync(f.file, rows.map(row => JSON.stringify({ ...row, mae: 2, r2: -0.5, huber: row.val_loss })).join('\n'))
   const task = 'continuous_regression'
   open(f.advisor).watch({ ...f.options, task }, f.source)
   expect(f.stop).not.toHaveBeenCalled()

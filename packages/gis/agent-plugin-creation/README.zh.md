@@ -63,7 +63,11 @@ kind: package-bundle
 
 `auditExtension(source, descriptor)` 校验候选，并通过隔离的宿主 Python AST 解析器检查所有 Python 源文件。元数据无效或文件不安全时拒绝处理。`StaticAuditResult.findings` 记录规则、严重性、相对路径、从 1 开始的行号及说明。试跑会对按摘要复制的私有副本重新审计，通过后使用新生成的内存 Ed25519 密钥为副本签名。运行器验签后仅将载荷只读挂载到 `/extension`。Linux 下 `cpu` 默认使用离线 bwrap，`sci` 使用固定摘要的本地 `gis-oci-sci:v9` 镜像并禁用网络。
 
-算子和编解码器均使用 `extensionWorker` 和固定快照，将 `extensionInvocation(descriptor, params, names)` 传给 `job.run`。Python 模块按 `entrypoint.callable` 指定的名称定义一个无装饰器的同步函数，唯一参数是字典，包含值为 `gis.extension.invoke.v1` 的 `protocol`、`kind`、`params`、将文件名映射到 `/input` 下绝对路径的 `inputs`，以及值为 `/output` 的 `output_dir`。写完文件后返回形如 `{"value":{"total":42},"files":["total.txt"]}` 的对象，仅返回 JSON 时使用空文件列表。运行器保留 `result.json`。清理前调用 `readExtensionResult(job, outputs, descriptor)` 核验 JSON、完整文件清单和独立回读的字节。
+试跑测绘文本编解码器时，在 `inputs` 中提供一个样本，并传入 `decode: { format: 'survey', crs: 'EPSG:3857' }`。`format` 须匹配候选的能力标签，`crs` 可省略。宿主将 `decode.input_path` 和 `inputs.source` 设为同一个沙盒路径，拒绝调用方指定输入路径。`max_decompressed_bytes` 上限为 16 MiB，`max_chunks` 上限为 65,536。省略 `decode` 时保留原始样本名称。
+
+试跑 [QGIS Processing 扩展](../ext-qgis-processing/README.zh.md)时，启用可选的 QGIS 包，设置 `GIS_SANDBOX_MODE=L1_OCI`，仅在 `inputs['source.gpkg']` 中提供样本字节。在 `qgis` 中传入 `layer` 和宿主固定的 `executable`、`executableSha256`、`backendVersion`。脚本通过 `params.DISTANCE` 指定距离，模型传空参数对象。回执在 `readback.result.value` 中保留 OGR 核验结果。
+
+通用 Python 算子和编解码器使用 `extensionWorker` 和固定快照，将 `extensionInvocation(descriptor, params, names)` 传给 `job.run`。Python 模块按 `entrypoint.callable` 指定的名称定义一个无装饰器的同步函数，唯一参数是字典，包含值为 `gis.extension.invoke.v1` 的 `protocol`、`kind`、`params`、将文件名映射到 `/input` 下绝对路径的 `inputs`，以及值为 `/output` 的 `output_dir`。写完文件后返回形如 `{"value":{"total":42},"files":["total.txt"]}` 的对象，仅返回 JSON 时使用空文件列表。运行器保留 `result.json`。清理前调用 `readExtensionResult(job, outputs, descriptor)` 核验 JSON、完整文件清单和独立回读的字节。
 
 宿主保留原始 `TrialReceipt`，在人工确认前重新计算载荷摘要并调用 `verifyTrialReceipt(trial, descriptor, payload_sha256)`。`trial_digest` 绑定元数据、样本、载荷、临时清单、审计、执行和回读。回执序列化后须重新试跑。失败时宿主须停止后续操作，检查 `error.phase` 和 `error.code`，尤其要核实清理结果不确定的情况。退出时清理试跑暂存目录。试跑不发布快照，不改动 `active.json`，也不访问永久签名密钥。
 

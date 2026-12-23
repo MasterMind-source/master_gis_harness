@@ -61,9 +61,10 @@ function engineFix(os: NodeJS.Platform, engine: 'docker' | 'podman', installed: 
  * @param root - Existing instance volume.
  * @param minBytes - Deployment disk requirement.
  * @param host - Injectable probe adapter.
+ * @param memory - Explicit Linux opt-in to credentials held in memory.
  * @returns Required readiness, optional degradation and host-specific commands. Instance snapshots retain only readiness.
  */
-export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local): Diagnosis {
+export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false): Diagnosis {
   const { os, arch, node } = host
   const windows = os === 'win32'
   const mac = os === 'darwin'
@@ -81,16 +82,18 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
   check('disk', freeBytes >= minBytes, 'Free space on the instance volume before launch.',
     { 'Inspect available space': windows ? 'Get-Volume' : 'df -h' })
   const available = (cmd: string, ...args: string[]) => host.run(cmd, ...args) !== null
-  const keyring = windows ? available('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-    "if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'gis-launcher-core\\deepseek.xml'))) {exit 1}")
-    || host.run('cmdkey.exe', '/list:' + windowsTarget)?.split(/\r?\n/u).some(line => line.trimEnd().endsWith('LegacyGeneric:target=' + windowsTarget)) === true
-    : mac ? available('security', 'default-keychain') : available('which', 'secret-tool')
-      && available('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', '--object-path',
-        '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.ReadAlias', 'default')
-  check('keyring', keyring, windows ? 'Use an interactive login and add gis-launcher-core/deepseek in Windows Credential Manager or provision the current user DPAPI credential with PowerShell.'
-    : mac ? 'Unlock the login Keychain.' : 'Install libsecret tools and unlock the desktop keyring, or authorize headless memory access.',
-  windows ? { 'Credential Manager': 'control.exe /name Microsoft.CredentialManager' } : mac ? { Keychain: 'security unlock-keychain' }
-    : linuxInstall('libsecret', 'libsecret-tools'))
+  if (!linux || !memory) {
+    const keyring = windows ? available('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+      "if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'gis-launcher-core\\deepseek.xml'))) {exit 1}")
+      || host.run('cmdkey.exe', '/list:' + windowsTarget)?.split(/\r?\n/u).some(line => line.trimEnd().endsWith('LegacyGeneric:target=' + windowsTarget)) === true
+      : mac ? available('security', 'default-keychain') : available('which', 'secret-tool')
+        && available('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', '--object-path',
+          '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.ReadAlias', 'default')
+    check('keyring', keyring, windows ? 'Use an interactive login and add gis-launcher-core/deepseek in Windows Credential Manager or provision the current user DPAPI credential with PowerShell.'
+      : mac ? 'Unlock the login Keychain.' : 'Install libsecret tools and unlock the desktop keyring, or authorize headless memory access.',
+    windows ? { 'Credential Manager': 'control.exe /name Microsoft.CredentialManager' } : mac ? { Keychain: 'security unlock-keychain' }
+      : linuxInstall('libsecret', 'libsecret-tools'))
+  }
   check('python', available(windows ? 'python.exe' : linux ? '/usr/bin/python3' : 'python3',
     '-I', '-B', '-c', 'import sqlite3,sys; sys.exit(sys.version_info < (3,13))'),
   'Install host Python 3.13+ with SQLite for W2 verification and sandbox control.', windows

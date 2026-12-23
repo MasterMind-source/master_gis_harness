@@ -16,12 +16,38 @@ import { workflowExtensionTool, workflowToolContractSchema } from '../src/workfl
 import generated from '../src/workflow-contracts.generated.ts'
 import cartography from '../src/workflow-cartography.json' with { type: 'json' }
 import { gisCapability, gisResourceBudget } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
+import { apply as registerWorkflowTools } from '../src/workflow-dag.ts'
 
 const fixture = new URL('./fixtures/gis-workflow.v2.json', import.meta.url)
 const workflow = () => JSON.parse(readFileSync(fixture, 'utf8'))
 const node = (graph, id) => graph.nodes.find(node => node.nodeId === id)
 const edge = (graph, id) => graph.edges.find(edge => edge.edgeId === id)
 const plan = (compiled, id) => compiled.nodePlans.find(plan => plan.node.nodeId === id)
+
+test('workflow tools show the version, graph fields and scientific data ports', () => {
+  const definitions = new Map()
+  registerWorkflowTools({
+    gisWorkflowDagTools: {}, effect: register => register(),
+    tools: { register: definition => definitions.set(definition.name, projectToolSchema(definition, true)) },
+  })
+  const draft = gisWorkflowV2Schema.parse(workflow())
+  for (const action of ['create', 'validate', 'propose_revision']) {
+    const { description } = definitions.get('gis.workflow.' + action).parameters.properties.workflow
+    assert(description.includes(`schemaVersion to "${draft.schemaVersion}"`))
+    for (const field of [...Object.keys(draft), ...Object.keys(draft.budget), ...Object.keys(draft.edges[0])]) {
+      assert.match(description, new RegExp(`\\b${field}\\b`, 'u'))
+    }
+    for (const [name, args] of [['gis_format_decode', { format: 'geoparquet' }], ['map.statistics.chart', {}]]) {
+      const { inputs, outputs } = lookupWorkflowToolContract(name, args)
+      assert(description.includes(name))
+      for (const port of [...inputs, ...outputs].filter(({ name }) => ['input_path', 'value', 'artifact_ref', 'chart', 'outputs'].includes(name))) {
+        assert.match(description, new RegExp(`\\b${port.name}\\b`, 'u'))
+      }
+    }
+  }
+})
+
 const refuses = (graph, code, details, options) => {
   assert.throws(() => compileGisWorkflowV2(graph, options), (error) => {
     assert.ok(error instanceof WorkflowValidationError)

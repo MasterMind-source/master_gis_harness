@@ -70,4 +70,4 @@ kind: package-bundle
 
 - 首版提供上述 PLY 范围的格式转换。OBJ、GLB、CityJSON、框架变换、CRS 与垂直基准变换、修复及显式接受损失均需单独验收。几何读回通过后，科学与实体有效性保持 `UNVERIFIED`。在锁定的运行环境中设置 `DSH_GIS_MODEL_BACKEND_READY=1` 可启用无密钥重放。 [SDK 重放](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)
 
-在 `surfaces` 中登记地表 ID、GeoTIFF 相对路径、SHA-256 和米制高程参考即可启用 `three_d.convert_surface`。该工具接受北向、单波段、投影单位为米的 DEM 或 DSM，包括点云生成的栅格。工具按几何预算和 4 MiB 限制抽稀网格，对跨越缺测采样的网格单元留空。独立的无纹理 GLB 使用局部 Z 轴向上的米制坐标，发布到 `assets/<output_dir>/`。收据将文件哈希和计数关联到源坐标参考系、高程参考和原点。预览器使用这些字段进行部署授权。
+在 `surfaces` 中登记地表 ID、GeoTIFF 相对路径、SHA-256 和米制高程参考即可启用 `three_d.convert_surface`。调用时将登记 ID 填入 `dataset_ref`，将文件的 SHA-256 填入 `revision`。该工具接受北向、单波段、投影单位为米的 DEM 或 DSM，包括点云生成的栅格。工具按几何预算和 4 MiB 限制抽稀网格，对跨越缺测采样的网格单元留空。独立的无纹理 GLB 使用局部 Z 轴向上的米制坐标，发布到 `assets/<output_dir>/`。收据将文件哈希和计数关联到源坐标参考系、高程参考和原点。预览器使用这些字段进行部署授权。

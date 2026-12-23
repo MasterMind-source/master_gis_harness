@@ -35,9 +35,9 @@ kind: package-bundle
 <a id="spatial-workflows"></a>
 ## 空间工作流程
 
-选择 GeoAI 开发包并单独授权后即可使用规划工具。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。训练器仅接受受审 GPU 驱动，拒绝用户脚本。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
+使用 `--include-dev --authorize-geoai-dev` 授权后，Web 聊天中的模型可检查硬件并请求表格和视觉方案。宿主通过 `approveOnce` 逐次批准受审 CPU 脚本，核对建议参数和冻结输入后调用 `approvedTrainer(host).run(config, experimentId, signal)` 进行视觉训练，再单独调用 `scoreHoldout`。只有宿主能调用 `./trainer` 的训练和评分入口。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。训练器仅接受受审 GPU 驱动，拒绝用户脚本。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
 
-`geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供受审驱动的参数。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。目标检测、分割和变化检测任务每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。这三个驱动支持导出 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
+`geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供受审驱动的参数。审核设置 `cpuPrep.sandbox` 默认选择科学计算镜像，并包含请求中指定的内存和暂存限额。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。目标检测、分割和变化检测任务每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。这三个驱动支持导出 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
 
 像元回归使用 `task` 值 `continuous_regression`，须声明目标物理单位 `unit`。每景提供 `id`、正北朝上的参考网格（`affine`、`width`、`height`）、有序的 `rasters` 和一个 `labels` 网格。每个栅格及标签分别指定 NPY 的 `path`、GDAL `affine` 和可选的 `nodata`。可选的二值 `mask` 与标签网格对齐。使用统一的米制投影坐标系，至少保留四个有效空间块。CPU 脚本先排除跨块的原始像元，再在各块内独立插值。
 
@@ -62,7 +62,7 @@ kind: package-bundle
 
 CUDA 视觉训练固定 `reviewedGpu.image` 和 `reviewedGpu.vision`，按[监控策略和示例](tests/vision-smoke.mjs)配置。将脚手架的 `id`、`task`、`framework`、`backbone`、`backend`、物理 GPU 的 `uuid`、`precision`、`batchSize`、`tileSize`、`seed`、`vramBudgetMiB`、`tileManifest` 和 `exportFormat` 放入 `driver`。补充 `epochs`、优化器更新次数上限 `maxSteps`、记录 `eval/vision-fit.json` SHA-256 的 `manifestSha256`及清单中的 `splitSha256`。用 `assetSha256` 提供所有训练和验证资产的摘要，像元回归还需包含 `eval/val-windows.json`。文件按相对路径放入实验目录。监护器拒绝额外路径，只挂载私有副本。显存软预算不能超过 `nvmlLimitBytes`，实际额度以实时空闲显存为上限。
 
-`pytorch_pixel_regression` 使用固定的 `backbone` 值 `small_fcn_v1`、目标单位 `unit` 和带掩膜的损失函数（默认 `huber`，可选 `l1` 或 `mse`）。建议从 256 × 256 切片、`batchSize` 为 1、`gradAccumSteps` 为 4 和 FP16 自动混合精度（AMP）开始。必须启用 AMP，使用 BF16 需要设备支持。六个 `eval/{train,val}-{rasters,labels,mask}.npy` 文件分别保存有限的 float32 特征 [N,C,H,W]、float32 标签和 uint8 二值掩膜 [N,H,W]。训练器跳过空窗口，每次更新时各有效像元等权。训练集和验证集都必须有有效标签。验证和留出评分按 ID、行、列及窗口顺序，为每个源像元取首次有效预测。重叠处的有效标签必须一致。监控器在完整趋势窗口内检查 `val_rmse`、`val_ubrmse` 和 `val_loss`。任一指标相对上升达到 `minGain` 时提示发散，三项指标均未达到该改善幅度时提示停滞。
+`pytorch_pixel_regression` 使用固定的 `backbone` 值 `small_fcn_v1`、目标单位 `unit` 和带掩膜的损失函数（默认 `huber`，可选 `l1` 或 `mse`）。建议从 256 × 256 切片、`batchSize` 为 1、`gradAccumSteps` 为 4 和 FP16 自动混合精度（AMP）开始。必须启用 AMP，使用 BF16 需要设备支持。六个 `eval/{train,val}-{rasters,labels,mask}.npy` 文件分别保存有限的 float32 特征 [N,C,H,W]、float32 标签和 uint8 二值掩膜 [N,H,W]。训练器跳过空窗口，每次更新时各有效像元等权。训练集和验证集都必须有有效标签。验证和留出评分按 ID、行、列及窗口顺序，为每个源像元取首次有效预测。重叠处的有效标签必须一致。监控器在完整趋势窗口内检查 `val_rmse`、`val_ubrmse` 和 `val_loss`。任一指标相对上升达到 `minGain` 时提示发散，三项指标均未达到该改善幅度时提示停滞。每轮同时记录验证 MAE、目标有变异时的 R²，以及选用 Huber 损失时的验证 Huber 值。
 
 目标检测、分割和变化检测设置 `gradientAccumulation`，每期影像使用一个或三个通道，工作进程将无符号 8 位样本缩放到 [0, 1]。`yolo11` 使用类别为 `0` 的多边形。`pytorch_segmentation` 和 `pytorch_change_detection` 使用二值掩膜，忽略 -1。变化检测要求两期影像对齐。这两类任务的验证平均精度按前景分数分 256 档计算，检测任务计算 IoU 阈值 0.50 至 0.95 的框 mAP。模型从随机权重开始训练。缺依赖时返回 `BACKEND_UNAVAILABLE`，错误原因中包含运行时证据。
 
@@ -72,11 +72,13 @@ CUDA 视觉训练固定 `reviewedGpu.image` 和 `reviewedGpu.vision`，按[监�
 
 静态检查从 `./trainer` 调用 `evaluatePublishedArtifact`，传入任务、可信根目录、模型及可选表格指标的 SHA-256 引用。`static_only` 报告涵盖结构、数值有限性和可用的回读结果，无法据此判断预测精度。
 
-模型选定后，从 `./trainer` 调用 `scoreHoldout`，提供可信根目录 `root`、模型引用 `model`（`path` 和 `sha256`）、`task`、`unit` 和 `holdout`。像元回归应保留 CPU 准备阶段已核验的 `eval/vision-holdout.json`。该清单提供后三个字段，并绑定同一根目录下的 `holdout/split.json` 及同目录的 `rasters.npy`、`labels.npy`、`mask.npy`、`windows.json`。所有视觉任务都要传入 ONNX 摘要，并单独提供指向 `published/manifest.json` 的 `manifest` 引用，摘要取自训练回执。清单将计算图摘要与 `splitSha256` 绑定。离线 CPU 评估器逐一核验摘要，每个重叠有效像元只计一次。仅提供权重时返回 `VISION_GRAPH_REQUIRED`。
+模型选定后，从 `./trainer` 调用 `scoreHoldout`，提供可信根目录 `root`、模型引用 `model`（`path` 和 `sha256`）、`task`、`unit` 和 `holdout`。像元回归应保留 CPU 准备阶段已核验的 `eval/vision-holdout.json`。该清单提供后三个字段，并绑定同一根目录下的 `holdout/split.json` 及同目录的 `rasters.npy`、`labels.npy`、`mask.npy`、`windows.json`。所有视觉任务都要传入 ONNX 摘要，并单独提供指向 `published/manifest.json` 的 `manifest` 引用，摘要取自训练回执。清单将计算图摘要与 `splitSha256` 绑定。离线 CPU 评估器逐一核验摘要，每个重叠有效像元只计一次。仅提供权重时返回 `VISION_GRAPH_REQUIRED`。连续像元评分另外报告 MAE、R² 和 CPU 推理提供方。目标值恒定或只有一个有效像元时，R² 为空。
 
 表格评分需提供 JSON 模型、`objective`、原始 `eval/tabular-splits.json` 文件，以及按 `split.test` 排列的留出特征与标签。特征列顺序须与模型一致。提供配对交叉验证指标可获得 `spatialLeakageDelta`。分类使用单位 `1`。模型和开发集指标都记录 `splitSha256`。训练划分摘要缺失或不匹配时，表格和视觉评分均返回 `SPLIT_MISMATCH`。`holdout_scored` 报告将评分与模型及全部提交的测试文件摘要绑定。
 
-检测任务在宿主和请求中固定 `reviewedGpu.image` 与 `reviewedGpu.yolo_detect` 对应的镜像和训练器摘要。在 0700 的 UUID v4 目录准备独立的 `train/`、`val/` 平铺目录。每个目录最多 256 张方形 RGB PNG，合计上限 512 MiB。文件主名限 1–96 位 ASCII 字母、数字、下划线或短横线。每图配同名 `.txt`，每行写 `0 cx cy w h`，坐标按填充后尺寸归一化，空窗保留空文件。按文件名字典序拼接文件名、NUL、文件 SHA-256 小写十六进制值和 LF，再计算整体 SHA-256。冻结各分区摘要并在宿主独立保存。
+使用 `yolo11` 时，向 `scoreHoldout` 提供任务 `object_detection`、单位 `1`、在验证集上选定的 `confidence`（0.001–1）、`published/model.onnx` 和训练回执绑定的清单。`holdout` 中的 `split` 引用原始 `holdout/split.json`，`test` 引用独立冻结的平铺目录 `test`，目录摘要算法和场景格式见下文。准备边长为 128、256、512、640 或 1024 像素的 RGB PNG 方形瓦片。`scene.json` 的 `id` 必须等于测试集唯一的场景 ID。窗口可提供准备清单中按左上右下排列的 `padding` 或 `padding_trbl`，二选一。CPU 评估器使用 `images` 输入和 `boxes` 输出。评分保留两项 mAP、中心误差 P95（像素）、匹配和漏检数及原始 `PASS` 或 `BLOCKED` 结论。
+
+使用独立的固定检测入口时，在宿主和请求中固定 `reviewedGpu.image` 与 `reviewedGpu.yolo_detect` 对应的镜像和训练器摘要。在 0700 的 UUID v4 目录准备独立的 `train/`、`val/` 平铺目录。每个目录最多 256 张方形 RGB PNG，合计上限 512 MiB。文件主名限 1–96 位 ASCII 字母、数字、下划线或短横线。每图配同名 `.txt`，每行写 `0 cx cy w h`，坐标按填充后尺寸归一化，空窗保留空文件。按文件名字典序拼接文件名、NUL、文件 SHA-256 小写十六进制值和 LF，再计算整体 SHA-256。冻结各分区摘要并在宿主独立保存。
 
 设置 `detection` 的 `size`（128、256、512、640 或 1024）、`epochs`（1–500）、`confidence`（0.001–1）、`trainSha256`、`valSha256` 和 `pretrained`。默认实验显式传 `false`，从内置 YAML 初始化。复用骨干时传受审 YOLO11n 状态字典的 SHA-256。宿主根目录下的 `pretrained/yolo11n.safetensors` 必须匹配同目录唯一 `.json` 文件中的 `sha256`、HTTPS 来源 `url` 和 `license` 记录。运维独立核准的记录数组位于 GPU 运行时根目录的 `backbones.json`。禁用下载及 pickle。
 

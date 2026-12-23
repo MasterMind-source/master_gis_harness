@@ -88,7 +88,8 @@ export const workerReply = z.discriminatedUnion('status', [
 
 /** Convert an approved projected-metre elevation grid to a bounded static GLB. */
 export const surfaceParameters = {
-  dataset_ref: text, revision: text,
+  dataset_ref: { ...text, description: 'Deployment-registered surface ID.' },
+  revision: { ...text, description: 'The approved GeoTIFF file SHA-256.' },
   output_dir: { ...text, description: 'Unused directory name under the Session assets directory.' },
 } as const satisfies ParameterSchemaSpec
 

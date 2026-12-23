@@ -1,13 +1,27 @@
 /** Ephemeral trial authority. No access to the signing keystore or active snapshot store. */
 import { generateKeyPairSync } from 'node:crypto'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
+import { z } from 'zod'
+import type { prepareCustomTrial } from '@deepseek-ai/dsh-gis-ext-qgis-processing'
 import { SandboxError, usesOci, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { validateExtensionCandidate, withCandidate, type StaticAuditResult } from './extension-audit.ts'
 import { signExtensionManifest, type ExtensionCandidate } from './extension-manifest.ts'
-import { extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation, type ExtensionReadback } from './extension-worker.ts'
+import { extensionInvocation, extensionWorker, readExtensionResult, verifyExtensionValue,
+  type ExtensionInvocation, type ExtensionReadback } from './extension-worker.ts'
 import { canonical, digest, ReleaseError, seal, sha } from './integrity.ts'
 import { RevocationStore } from './revocation.ts'
 import { writeNew } from './snapshot-fs.ts'
+
+const trialBytes = 16 * 2 ** 20
+const textDecode = z.strictObject({
+  format: z.string().regex(/^[a-z][a-z0-9_.+-]{0,127}$/u).refine(tag => !['netcdf', 'hdf5', 'zarr'].includes(tag)),
+  crs: z.string().regex(/^[A-Z][A-Z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u).optional(),
+  max_decompressed_bytes: z.int().positive().max(trialBytes).default(trialBytes),
+  max_chunks: z.int().positive().max(65_536).default(4096),
+})
+const processing = z.strictObject({
+  layer: z.string(), executable: z.string(), executableSha256: z.string(), backendVersion: z.string(),
+})
 
 /** Only Host-supplied sample bytes enter /input. No candidate paths are resolved on the Host. */
 export interface ExtensionTrialRequest {
@@ -15,6 +29,10 @@ export interface ExtensionTrialRequest {
   descriptor: ExtensionCandidate
   params: ExtensionInvocation['request']['params']
   inputs?: Readonly<Record<string, string | Buffer>>
+  /** One text sample. The Host supplies the staged input_path and inputs.source. */
+  decode?: z.input<typeof textDecode>
+  /** Required for Processing operators with one source.gpkg sample in offline OCI. */
+  qgis?: z.input<typeof processing>
   signal?: AbortSignal
 }
 
@@ -92,18 +110,43 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
   const evidence: Partial<TrialEvidence> = {}
   let executed = false
   let started = 0
+  let qgis: (z.output<typeof processing> & { algorithmId: string; sha256: string }) | undefined
   try {
     const descriptor = validateExtensionCandidate(request.descriptor)
-    const inputBytes = 16 * 2 ** 20
     const samples = Object.entries(request.inputs ?? {})
-    if (samples.length > 128 || samples.reduce((n, [, data]) => n + Buffer.byteLength(data), 0) > inputBytes)
+    if (samples.length > 128 || samples.reduce((n, [, data]) => n + Buffer.byteLength(data), 0) > trialBytes)
       throw new ReleaseError('INVALID_PAYLOAD')
     const inputs = samples.map(([name, data]) => ({ name, data: Buffer.from(data) }))
     const invocation = extensionInvocation(descriptor, request.params, inputs.map(file => file.name))
-    if (Buffer.byteLength(canonical(invocation)) > 2 ** 20) throw new ReleaseError('INVALID_MANIFEST')
+    const hashes = inputs.map(({ name, data }) => ({ name, sha256: sha(data) }))
+    const [sample] = inputs
+    let message = invocation
+    let outputBytes = trialBytes
+    if (request.decode !== undefined) {
+      const decode = textDecode.safeParse(request.decode)
+      if (!decode.success || descriptor.kind !== 'codec' || !descriptor.capability_tags.includes(decode.data.format)
+        || !sample || inputs.length !== 1) throw new ReleaseError('INVALID_MANIFEST')
+      const suffix = extname(sample.name)
+      sample.name = 'source' + (/^\.[A-Za-z0-9]{1,16}$/u.test(suffix) ? suffix : '')
+      const input_path = '/input/' + sample.name
+      const body = { ...invocation.request, inputs: { source: input_path }, decode: { ...decode.data, input_path } }
+      message = { ...invocation, request: body }
+      outputBytes = decode.data.max_decompressed_bytes
+    }
+    const kind = descriptor.contract.kind
+    const isProcessing = kind === 'qgis_script' || kind === 'qgis_model'
+    if (isProcessing || request.qgis !== undefined) {
+      const options = processing.safeParse(request.qgis)
+      const [source] = hashes
+      if (!isProcessing || !options.success || descriptor.kind !== 'operator' || descriptor.image_profile !== 'cpu'
+        || inputs.length !== 1 || source?.name !== 'source.gpkg') throw new ReleaseError('INVALID_MANIFEST')
+      qgis = { ...options.data, algorithmId: kind, sha256: source.sha256 }
+    }
+    if (Buffer.byteLength(canonical(qgis ? { invocation, qgis } : message)) > 2 ** 20)
+      throw new ReleaseError('INVALID_MANIFEST')
     evidence.protocol = invocation.request.protocol
     evidence.descriptor_sha256 = digest(descriptor)
-    evidence.request_sha256 = digest({ invocation, inputs: inputs.map(({ name, data }) => ({ name, sha256: sha(data) })) })
+    evidence.request_sha256 = digest({ invocation: message, qgis, inputs: hashes })
     const timeout = AbortSignal.timeout(60_000)
     const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout
     signal.throwIfAborted()
@@ -127,14 +170,22 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
         snapshotDirectory, snapshot_id: manifest.descriptor.snapshot_id, manifest_sha256,
         publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
         trust: {
-          trustDomain: 'local-authoring', keyFingerprint: signature.key_fingerprint,
+          trustDomain: 'local-authoring' as const, keyFingerprint: signature.key_fingerprint,
           revocationPublicKeyPem: authority.export({ type: 'spki', format: 'pem' }).toString(),
           revocationCheckpoint: checkpoint,
         },
         trialAuthorization: seal({ schema: 'gis.extension.trial.v1', root, manifest_sha256, checkpoint }, privateKey),
       }
+      let custom: Awaited<ReturnType<typeof prepareCustomTrial>> | undefined
+      if (qgis) {
+        const { prepareCustomTrial } = await import('@deepseek-ai/dsh-gis-ext-qgis-processing')
+        custom = await prepareCustomTrial(extensionSnapshot, {
+          ...qgis, extension_id: descriptor.extension_id, parameters: invocation.request.params,
+        }, signal)
+      }
       const image = descriptor.image_profile === 'sci' ? 'sci' : 'gis-oci-cpu'
       const oci = usesOci(image)
+      if (custom && !oci) throw new SandboxError('BACKEND_UNAVAILABLE')
       const sandbox: TrialSandbox = {
         backend: oci ? 'L1_OCI' : 'L1_BWRAP',
         image: image === 'sci' ? 'gis-oci-sci:v9' : oci ? 'gis-oci-cpu:v7' : 'cpu',
@@ -144,16 +195,29 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
       phase = 'sandbox'
       started = performance.now()
       const readback = await withSandbox({
-        root, worker: extensionWorker, image, inputs: [], inputBytes,
-        outputBytes: 16 * 2 ** 20, stdoutBytes: 8192, governance: { cpuThreads: 1, gdalCacheMiB: 16 },
-        extensionSnapshot,
+        root, image, inputs: [], inputBytes: trialBytes, outputBytes, extensionSnapshot,
+        worker: custom?.worker ?? extensionWorker, ...(custom && { resources: custom.resources }),
+        stdoutBytes: custom ? 65536 : 8192, governance: { cpuThreads: 1, gdalCacheMiB: 16 },
       }, signal, async (job) => {
         for (const { name, data } of inputs) await job.prepare(name, data)
-        const { outputs } = await job.run(invocation)
-        executed = true
-        sandbox.exitCode = 0
-        phase = 'readback'
-        const checked = await readExtensionResult(job, outputs, descriptor)
+        function computed() {
+          executed = true
+          sandbox.exitCode = 0
+          phase = 'readback'
+        }
+        let checked: ExtensionReadback
+        if (custom) {
+          const { receipt: value, outputs } = await custom.run(job, computed)
+          verifyExtensionValue(descriptor, value)
+          const file = outputs['result.gpkg']
+          if (!file?.bytes) throw new SandboxError('OUTPUT_QC_FAILED')
+          checked = { verified: true, result: { value, files: ['result.gpkg'] },
+            outputs: [{ path: 'result.gpkg', size_bytes: file.bytes, sha256: file.sha256 }] }
+        } else {
+          const { outputs } = await job.run(message)
+          computed()
+          checked = await readExtensionResult(job, outputs, descriptor)
+        }
         phase = 'cleanup'
         return checked
       })
@@ -167,8 +231,10 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
   } catch (error) {
     if (evidence.sandbox) evidence.sandbox.durationMs = Math.round(performance.now() - started)
     const code = error instanceof SandboxError || error instanceof ReleaseError ? error.code
-      : error instanceof DOMException ? error.name : 'TRIAL_FAILED'
-    if (code === 'AUDIT_UNAVAILABLE') phase = 'audit'
+      : error instanceof DOMException ? error.name
+        : qgis && error instanceof Error && 'code' in error && typeof error.code === 'string' && /^[A-Z_]{1,40}$/u.test(error.code)
+          ? error.code : 'TRIAL_FAILED'
+    if (code === 'AUDIT_UNAVAILABLE' || code === 'EXTENSION_AUDIT_FAILED') phase = 'audit'
     if (code === 'CLEANUP_FAILED' || code === 'OUTCOME_UNKNOWN') phase = 'cleanup'
     if (code === 'PROCESS_FAILED') executed = true
     return receipt({ ...evidence, executed, passed: false, error: { phase, code } })

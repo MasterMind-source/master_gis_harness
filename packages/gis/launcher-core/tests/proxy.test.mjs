@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,6 +33,7 @@ async function rig(t, options = {}) {
   const hits = []
   const server = createServer((req, res) => {
     req.resume()
+    options.readHeaders?.(req.headers)
     hits.push(req.url)
     if (options.respond) options.respond(res)
     else res.end(JSON.stringify(reply))
@@ -42,8 +43,9 @@ async function rig(t, options = {}) {
   const proxy = await listen(db, {
     credential: options.credential ?? (async () => key),
     rates: { flash: rate }, concurrency: options.limit ?? 32,
-    transport(body, secret, signal) {
+    transport(body, secret, signal, _beta, metadata) {
       assert.equal(secret, key)
+      options.readMetadata?.(metadata)
       return new Promise((resolve, reject) => {
         const req = request({ host: '127.0.0.1', port: server.address().port, path: '/messages',
           method: 'POST', agent: false, signal }, resolve)
@@ -64,15 +66,16 @@ async function rig(t, options = {}) {
     db.close()
   }
   cleanup.push(close)
-  async function send(id, token = a.token, { route = '/v1/messages', stream = false, extra = {} } = {}) {
+  async function send(id, token = a.token, { route = '/v1/messages', stream = false, extra = {},
+    messages = [], idHeader = 'x-deepseek-harness-request-id' } = {}) {
     const response = await fetch(proxy.url + route, {
       method: 'POST', headers: { ...(token && { authorization: 'Bearer ' + token }),
-        'x-deepseek-harness-request-id': id, ...extra },
-      body: JSON.stringify({ model: 'flash', max_tokens: 25, stream, messages: [] }),
+        [idHeader]: id, ...extra },
+      body: JSON.stringify({ model: 'flash', max_tokens: 25, stream, messages }),
     })
     const text = await response.text()
     assert.ok(!text.includes(key) && !text.includes(a.token))
-    return { status: response.status, text }
+    return { status: response.status, text, requestId: response.headers.get('x-request-id') }
   }
   return { path, db, hits, a, b, send, close, proxy }
 }
@@ -227,7 +230,68 @@ test('only one writer, private database and WAL, uncapped objective counters', a
     assert.deepEqual({ ...row, createdAt: 0 }, {
       createdAt: 0, requestId: 'id0', instanceId: 'first', model: 'flash', reserved: 200, status: 'settled',
       promptTokens: 4, completionTokens: 2, totalTokens: 6, estimatedCost: 8,
+      sessionId: null, inlineImageCount: 0, inlineImageBytes: 0,
     })
+  } finally { read.close() }
+})
+
+test('loopback correlation records image totals, withholds headers and leaves compact and probe sessions unlinked', async t => {
+  const location = directory(t)
+  const legacy = new Ledger(location.path)
+  legacy.reserve('legacy', 'first', 'flash', rate)
+  legacy.close()
+  const old = new DatabaseSync(join(location.path, 'usage.sqlite'))
+  try {
+    old.exec(`ALTER TABLE requests DROP COLUMN sessionId;
+      ALTER TABLE requests DROP COLUMN inlineImageCount;
+      ALTER TABLE requests DROP COLUMN inlineImageBytes;`)
+  } finally { old.close() }
+
+  const seen = []
+  const outbound = []
+  const { path, send, close, proxy, a } = await rig(t, { location,
+    readMetadata: value => seen.push(value), readHeaders: value => outbound.push(value) })
+  const extra = { 'x-deepseek-harness-session-id': 'work-session' }
+  const prose = 'private-request-text-fixture'
+  const base64 = Buffer.from('private-image-fixture').toString('base64')
+  const image = { type: 'image', source: { type: 'base64', data: base64 } }
+  const messages = [{ role: 'user', content: [{ type: 'text', text: prose }, image,
+    { type: 'tool_result', content: [image] }, { type: 'image', source: { type: 'file', file_id: 'fixture' } }] }]
+  const business = await send('turn-1', undefined, { idHeader: 'x-request-id', extra, messages })
+  assert.equal(business.status, 200)
+  assert.equal(business.requestId, 'turn-1')
+  const compact = await send('compact-1', undefined, { extra: { ...extra, 'x-deepseek-harness-compact': '1' } })
+  assert.equal(compact.status, 200)
+  assert.equal(compact.requestId, 'compact-1')
+  const grant = proxy.issue('@probe', 5000)
+  assert.equal((await send('probe-1', grant.token, { extra })).status, 200)
+  const invalid = await send('bad-session', undefined, { extra: { 'x-deepseek-harness-session-id': 'invalid/id' } })
+  assert.equal(invalid.status, 400)
+  assert.equal(JSON.parse(invalid.text).error, 'INVALID_SESSION_ID')
+  assert.equal((await send('two-ids', undefined, { extra: { 'x-request-id': 'other' } })).status, 400)
+  const totals = { inlineImageCount: 2, inlineImageBytes: 2 * base64.length }
+  assert.deepEqual(seen, [
+    { requestId: 'turn-1', sessionId: 'work-session', ...totals },
+    { requestId: 'compact-1', sessionId: null, inlineImageCount: 0, inlineImageBytes: 0 },
+    { requestId: 'probe-1', sessionId: null, inlineImageCount: 0, inlineImageBytes: 0 },
+  ])
+  assert.ok(seen.every(Object.isFrozen))
+  assert.equal(outbound.length, 3)
+  for (const headers of outbound) {
+    for (const name of ['x-request-id', 'x-deepseek-harness-request-id', 'x-deepseek-harness-session-id',
+      'x-deepseek-harness-compact', 'authorization']) assert.equal(headers[name], undefined)
+  }
+  for (const file of ['usage.sqlite', 'usage.sqlite-wal']) {
+    const bytes = readFileSync(join(path, file))
+    for (const value of [prose, base64, key, a.token]) assert.ok(!bytes.includes(value))
+  }
+  await close()
+  const read = new DatabaseSync(join(path, 'usage.sqlite'), { readOnly: true })
+  try {
+    const rows = read.prepare('SELECT requestId,sessionId,inlineImageCount,inlineImageBytes FROM requests ORDER BY rowid').all()
+    assert.deepEqual(rows.map(row => ({ ...row })), [
+      { requestId: 'legacy', sessionId: null, inlineImageCount: null, inlineImageBytes: null }, ...seen,
+    ])
   } finally { read.close() }
 })
 

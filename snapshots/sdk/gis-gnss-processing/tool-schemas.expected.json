@@ -18,7 +18,7 @@
     },
     {
       "name": "gnss.inspect_observation",
-      "description": "Inspect an approved RINEX 2.11 GPS observation file. Returns epoch coverage, missing observations, sampling intervals and loss-of-lock indicators with a receipt.",
+      "description": "Inspect an approved RINEX 2.11 GPS observation file for epoch coverage, missing observations, sampling intervals and loss-of-lock indicators. Results are saved automatically under runs/gnss-*. Use the returned inspectionRef and receiptRef.",
       "parameters": {
         "type": "object",
         "properties": {

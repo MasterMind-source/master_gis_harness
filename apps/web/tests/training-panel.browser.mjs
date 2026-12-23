@@ -55,9 +55,13 @@ try {
     await page.locator('.gis-training-heading').click()
     await page.locator('.gis-training-row button').first().click()
     await page.locator('.gis-axis span:last-child').first().getByText('3', { exact: true }).waitFor({ timeout: 4000 })
-    const epoch = JSON.parse(Buffer.from(data[0][1], 'base64').toString().trim().split('\n').at(-1)).epoch
+    const last = JSON.parse(Buffer.from(data[0][1], 'base64').toString().trim().split('\n').at(-1))
+    const { epoch } = last
     await page.locator('.gis-axis span:last-child').first().getByText(String(epoch), { exact: true }).waitFor({ timeout: 5000 })
-    assert.equal(await page.locator('polyline').count(), 2)
+    const curves = Object.keys(last).filter(key => !['epoch', 'timestamp', 'vram_mib', 'batch_size', 'tile_size'].includes(key)
+      && (key !== 'mAP' || last.mAP50_95 === undefined))
+    assert.equal(await page.locator('polyline').count(), curves.length)
+    for (const key of curves) assert.equal(await page.locator('.gis-' + key + ' polyline').count(), 1)
     const boxes = await page.locator('rect').count()
     assert.ok(boxes > 1)
     assert.ok(await page.locator('.gis-sample img').evaluate(img => img.naturalWidth > 0))

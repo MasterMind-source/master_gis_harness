@@ -121,7 +121,7 @@ GeoParquet 解码读取 `.parquet` 和 `.geoparquet` 文件的 `geo` 元数据�
 
 为 `extensions.storeRoot` 和 `extensions.publicKeyPath` 配置绝对路径。未配置的字段分别使用 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH`。将固定的 Ed25519 公钥存放在扩展存储目录之外。调用读取当前 `active.json`，传入冻结的 `snapshot_id` 时则直接读取对应快照。可使用 `expected_manifest_sha256` 固定已签名清单的 SHA-256。工具在执行前验证签名和载荷哈希。
 
-如需用已批准的 codec 覆盖科学格式的内置解码，请显式选择。使用 `codec_extension_id`（别名 `extension_id`）或已签名的精确 `capability_tag` 选择 codec。按标签查找时默认使用格式标签。多个匹配会返回 `AMBIGUOUS_CODEC`，并要求提供 ID 或快照。如果没有显式格式或已识别的后缀，可使用能力标签作为格式。如果只提供 codec ID 或快照，且 codec 只有一个能力标签，则可用该标签作为格式。依照已签名的 schema，在 `params`（别名 `codec_params`）中传入 codec 参数。
+如需用已批准的 codec 覆盖科学格式的内置解码，请显式选择。使用 `codec_extension_id`（别名 `extension_id`）或已签名的精确 `capability_tag` 选择 codec。按标签查找时默认使用格式标签。多个匹配会返回 `AMBIGUOUS_CODEC`，并要求提供 ID 或快照。如果没有显式格式或已识别的后缀，可使用能力标签作为格式。如果只提供 codec ID 或快照，且 codec 只有一个能力标签，则可用该标签作为格式。依照已签名的 schema，在 `params`（别名 `codec_params`）中传入 codec 参数。参数不符合约定时，`INVALID_CODEC_PARAMS` 会在 codec 执行前列出有限数量的必填字段及其声明的基本类型。
 
 使用 `output_dir` 发布产物和 `result.json`，或使用 `output_path` 发布单个产物。父目录必须已存在。发布为原子操作，且保留已有目标。省略两个字段时，工具返回解码值和产物摘要。codec 结果还包含格式、扩展 ID、快照 ID、清单 SHA-256、镜像配置和沙箱回读证据。
 

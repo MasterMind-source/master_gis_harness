@@ -3,38 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/geoai.md
 /:
-  en: fd7a2daa0cb6a8cd
-  zh: c20c58f7dbd85bad
+  en: 9e460afb18771677
+  zh: 37c4a5b22fad86b0
 /multi-source-remote-sensing-and-geoai-modeling-and-evaluation:
   en: 8a83d8848b0229a5
   zh: 05e095e6f5067e87
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-problems-it-solves:
-  en: 1dc60cb99f6f7258
-  zh: d8b345c163163ee7
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/prepare-data-and-activate-capabilities:
-  en: 54e73af1b929fb9e
-  zh: 18860fefe20d8ec8
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly:
-  en: fdfb5f0e8942a81b
-  zh: da5149b198e3138c
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/sentinel-2-indices-and-change:
-  en: 9f5640909a1fc362
-  zh: 6061813b28860503
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/spatially-separated-training-data:
-  en: 4443ddebbb7ec656
-  zh: 9fb92832acaa7e14
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/continuous-pixel-regression-on-an-8-gb-rtx-gpu:
-  en: 55a39bead3456e10
-  zh: 80e67ebedc03c939
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/ask-the-ai-directly/offline-cpu-holdout-evaluation:
-  en: bc55e41f14eb6217
-  zh: e82329894e8db1fd
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/use-the-workbench-and-confirm-the-run:
-  en: e0e16046d3957106
-  zh: 4d873c412a15be23
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/verify-deliverables-and-scientific-limits:
-  en: 967960a38a17b484
-  zh: 3e0d7ebe480a8ad9
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/recover-from-common-errors:
-  en: e749fca75fbf5074
-  zh: 29937ba131e75ef2
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-this-guide-helps-you-do:
+  en: 1f62648dce27b1f7
+  zh: c1e1b16d500d7af0
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/which-pack-to-install-and-what-real-data-to-prepare:
+  en: e21d0fe59d9f08e0
+  zh: 77bffd2967b60bbf
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly:
+  en: b9ae86b61e4c45ce
+  zh: 3d5f3118dc17d55c
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/ask-what-the-machine-can-handle:
+  en: 05bf184263b2d502
+  zh: e16023b32f28f296
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/plan-a-bridge-detector-or-a-water-change-experiment:
+  en: c7ae5a52ed18da68
+  zh: 5b5e594806b7467e
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/plan-land-cover-segmentation-and-elevation-regression:
+  en: 4e46471b602c962f
+  zh: 8c2b91d45015b52d
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/ask-for-a-plain-language-readback-of-tabular-results:
+  en: 6ae57283ec2a9ebd
+  zh: af7638274f145634
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/how-to-read-cards-approve-runs-and-verify-outputs:
+  en: 123451843a2c06ae
+  zh: efe48487dafb900b
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/how-to-recover-in-plain-language:
+  en: bf9fc1ca78757e33
+  zh: 6d368305ede3b8ce
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/honest-boundaries-and-advanced-tips:
+  en: a52e36c206f35c08
+  zh: e6468c08279285e1

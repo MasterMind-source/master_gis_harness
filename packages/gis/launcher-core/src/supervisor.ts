@@ -19,6 +19,8 @@ type Launch = {
   release: Release
   domain: Domain
   authorize: boolean
+  packConfigPath?: string | undefined
+  memory?: boolean
   config: ReturnType<typeof settings>
   defaultModel: string
   minBytes: number
@@ -99,7 +101,8 @@ export function supervise(launch: Launch): {
 } {
   const { config, session } = launch
   const deployment = deploymentEnv()
-  const { overlay, verified } = prepare(launch.release, config.packs, launch.authorize, launch.domain)
+  const { overlay, verified } = prepare(launch.release, config.packs, launch.authorize, launch.domain,
+    launch.packConfigPath, launch.dir)
   privateDir(launch.dir)
   const dir = realpathSync(launch.dir)
   const { workspace, home, logs, assets, imports } = instancePaths(dir)
@@ -122,7 +125,7 @@ export function supervise(launch: Launch): {
   const args = ['--no-global-search-paths', '--import', bridge, bin, '--profile', profile, '--patch', patch,
     '--host', '127.0.0.1', '--port', '0', '--no-open']
   function report() {
-    const diagnosis = doctor(config.mode, dir, launch.minBytes)
+    const diagnosis = doctor(config.mode, dir, launch.minBytes, undefined, launch.memory)
     const ready = diagnosis.ready && (config.mode === 'native'
       || diagnosis.engines.some(row => row.engine === config.engine && row.ready))
     return { schemaVersion: 1, observedAt: Date.now(), profiles: [{ name: profile, ready }] }
@@ -132,8 +135,9 @@ export function supervise(launch: Launch): {
   const child = (() => {
     try {
       writeFileSync(snapshot, JSON.stringify(report()) + '\n', { mode: 0o600, flag: 'wx' })
-      writeFileSync(patch, overlay.patch + modelPatch + '- id: llm-deepseek\n  config:\n    apiKeyEnv: GIS_SESSION_TOKEN\n',
-        { mode: 0o600, flag: 'wx' })
+      writeFileSync(patch, overlay.patch + modelPatch
+        + '- id: llm-deepseek\n  config:\n    apiKeyEnv: GIS_SESSION_TOKEN\n    visionMode: inline-only\n',
+      { mode: 0o600, flag: 'wx' })
       return spawn(process.execPath, args, { env, cwd: workspace, windowsHide: true,
         detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] })
     } catch (error) {

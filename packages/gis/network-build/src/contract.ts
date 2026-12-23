@@ -50,9 +50,6 @@ export const parameters = {
   turns: {
     type: 'object', additionalProperties: false, required: true,
     properties: {
-      ...receiptFields,
-      tool: { ...string, const: toolName }, plugin: { ...string, const: 'gis-network-build' }, pluginVersion: string,
-      sessionId: string, callId: string, manifest_path: string,
       status: { ...string, enum: ['EXPLICIT_NONE_DECLARED', 'UNKNOWN'] },
       input: { type: 'null', required: true },
       layer: { type: 'null', required: true },
@@ -67,9 +64,13 @@ export const parameters = {
 
 export type BuildArgs = InferArgs<typeof parameters>
 
+/** Successful graph construction and its artifact-bound receipt. */
 export const output = {
   type: 'object', additionalProperties: false,
   properties: {
+    ...receiptFields,
+    tool: { ...string, const: toolName }, plugin: { ...string, const: 'gis-network-build' }, pluginVersion: string,
+    sessionId: string, callId: string, manifest_path: string,
     status: { ...string, const: 'SUCCEEDED' },
     graph: {
       type: 'object', additionalProperties: false, required: true,

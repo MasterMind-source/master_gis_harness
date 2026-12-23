@@ -33,6 +33,8 @@ def run_pdal(binary, args, *, stdin=None, timeout=120):
     if p.returncode: refuse("PROCESS_FAILED", (p.stderr or p.stdout or "PDAL failed")[-2000:])
     return p.stdout
 def info(binary, path):
+    fmt = path.suffix.lower()[1:]
+    if fmt not in FORMATS: refuse("FORMAT_UNSUPPORTED", "Use a LAS or LAZ point-cloud file")
     raw = run_pdal(binary, ["info", "--all", str(path)])
     try: data = json.loads(raw)
     except json.JSONDecodeError: refuse("FORMAT_UNSUPPORTED", "PDAL did not return JSON metadata")
@@ -40,9 +42,8 @@ def info(binary, path):
     count = int(meta.get("count", 0)); bounds = [meta.get("minx"), meta.get("miny"), meta.get("maxx"), meta.get("maxy")]
     if count < 0 or len(bounds) != 4 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in bounds): refuse("FORMAT_UNSUPPORTED", "Point-cloud extent is missing or nonfinite")
     crs = meta.get("spatialreference") or ((meta.get("srs") or {}).get("wkt"))
-    suffix = path.suffix.lower(); fmt = suffix[1:] if suffix[1:] in FORMATS else ""
     reader = str(data.get("reader") or meta.get("reader") or "").lower()
-    if fmt not in FORMATS or reader not in {"readers.las", "readers.laszip", "readers.copc"}: refuse("FORMAT_UNSUPPORTED", "Only LAS/LAZ readers are enabled")
+    if reader not in {"readers.las", "readers.laszip", "readers.copc"}: refuse("FORMAT_UNSUPPORTED", "Only LAS/LAZ readers are enabled")
     return {"path": str(path), "sha256": digest(path), "size_bytes": path.stat().st_size, "format": fmt, "point_count": count, "bounds": bounds, "crs": crs, "scale_offset": [meta.get("scale_x"), meta.get("scale_y"), meta.get("scale_z"), meta.get("offset_x"), meta.get("offset_y"), meta.get("offset_z")]}
 def validate(req, limits):
     if not isinstance(req, dict) or set(req) - {"operation", "input", "output_dir", "target_format", "bounds", "bounds_crs", "tile_size", "origin", "max_points_per_tile"}: refuse("INVALID_ARGUMENT", "Unknown pointcloud.io property")

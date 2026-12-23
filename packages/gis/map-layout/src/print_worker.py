@@ -61,7 +61,7 @@ def validate_spec(spec, layer_ids):
         rect(row)
         if name in ("title", "metadata"):
             require(printable(row["text"]) and finite(row["fontSize"], 5, 48),
-                    "INVALID_LAYOUT", "Use printable label text and a 5–48 point font.")
+                    "INVALID_LAYOUT", "Use one printable line of title or metadata text and a 5–48 point font.")
         if name == "legend":
             require(printable(row["title"], 80), "INVALID_LAYOUT", "Provide a printable legend title.")
     frames = spec["frames"]

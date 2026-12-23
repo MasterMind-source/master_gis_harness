@@ -43,7 +43,7 @@ Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态�
 <a id="session-tool-admission"></a>
 ## 会话工具准入
 
-查看器工具及其依赖仍处于激活状态时，宿主可通过 `serviceFor(agent, 'gisViewerDelivery')` 查询该 Agent 的私有服务。撤销授权立即关闭访问，即使先前的调用仍在执行。
+Agent 的工具及其依赖仍获准使用时，可信宿主可通过 `serviceFor` 查询该 Agent 的 `gisViewerDelivery` 或 `gisGeoaiReview` 私有服务。GeoAI CPU 请求仍须取得与具体脚本、输入摘要和沙箱设置绑定的一次性审批。撤销授权立即关闭服务查询，即使先前的调用仍在执行。
 
 对每个需要确认后才能访问现有无条件全局工具的 Agent 调用 `gateSessionTool(agent, name)`。句柄初始拒绝访问。`confirm(signal)` 允许后续步骤访问，`revoke()` 使尚未执行的调用失效，`restore()` 恢复继承访问。再次确认会使上一次注册失效。原生作用域将准入绑定到当前 Agent。
 

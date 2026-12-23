@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { execFileSync, fork } from 'node:child_process'
-import { chmodSync, constants, createReadStream, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, constants, createReadStream, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { safePath } from '../../packages/gis/metadata-index/lib/types/source.js'
@@ -15,31 +16,103 @@ import { Ledger, reservation } from '../../packages/gis/launcher-core/lib/types/
 import { upstream } from '../../packages/gis/launcher-core/lib/types/transport.js'
 import { listen } from '../../packages/gis/launcher-core/lib/types/proxy.js'
 import { MESSAGES_TOOL_CHANGES_BETA } from '../../packages/llm/llm-deepseek/lib/types/messages-api.js'
+import { ToolNames } from '../../packages/llm/llm-deepseek/lib/types/tool-names.js'
 import { credentials, requireCredential } from '../../packages/gis/launcher-core/lib/types/credentials.js'
 
-/** @param args - Explicit runner flags. @returns Per-launch choices, never inherited developer grants. */
+const developerPack = 'gis-pack-geoai-dev'
+const developerPartners = new Set(['gis-pack-terrain-hydro','gis-pack-remote-sensing','gis-pack-qgis'])
+const identifier = /^[a-zA-Z0-9_-]{1,128}$/u
+const toolIdentifier = /^[a-zA-Z0-9_.:-]{1,128}$/u
+
+/** @param args - Runner flags. Use --pack with a name or archive basename and --pack-config with a JSON object.
+ * @returns Per-launch choices, the explicit memory grant and the private deployment object.
+ */
 export function liveOptions(args = []) {
   const {values} = parseArgs({args,options:{
     'include-dev':{type:'boolean'}, 'authorize-geoai-dev':{type:'boolean'},
-    'enable-tools':{type:'boolean'}, 'stage-data':{type:'string'},
+    'enable-tools':{type:'boolean'}, 'authorize-memory':{type:'boolean'}, 'stage-data':{type:'string'}, 'stage-layout':{type:'string'},
+    pack:{type:'string',multiple:true}, 'pack-config':{type:'string'},
   }})
   const includeDev = values['include-dev'] === true
   const authorizeGeoaiDev = values['authorize-geoai-dev'] === true
   if (includeDev !== authorizeGeoaiDev) throw new Error('Pair --include-dev with --authorize-geoai-dev')
   const stageData = values['stage-data']
   if (stageData !== undefined && !stageData.trim()) throw new Error('STAGE_SOURCE')
-  return {includeDev,authorizeGeoaiDev,enableTools:values['enable-tools'] === true,stageData,
-    packs:[includeDev ? 'gis-pack-geoai-dev' : 'gis-pack-workbench-all']}
+  const stageLayout = values['stage-layout'] ?? 'data'
+  if (!['data','assets'].includes(stageLayout) || (stageLayout === 'assets' && !stageData)) throw new Error('STAGE_PATH')
+  const explicitPack = values.pack !== undefined
+  const packs = (values.pack ?? []).map(value=>{
+    const name = value.replace(/\.dspack$/u,'')
+    const id = name.startsWith('gis-pack-') ? name : 'gis-pack-'+name
+    if (!/^gis-pack-[a-z0-9-]{1,80}$/u.test(id) ||
+        !existsSync(new URL('../../packages/gis/bundle-manifest/packs/'+id+'.pack.json',import.meta.url))) {
+      throw new Error('PACK_SET_INVALID')
+    }
+    return id
+  })
+  const regular = packs.filter(id=>id !== developerPack)
+  if (new Set(packs).size !== packs.length || regular.length > 1 ||
+      (includeDev ? regular.some(id=>!developerPartners.has(id)) : packs.includes(developerPack))) {
+    throw new Error('PACK_SET_INVALID')
+  }
+  if (includeDev && !packs.includes(developerPack)) packs.push(developerPack)
+  if (!packs.length) packs.push('gis-pack-workbench-all')
+  let packConfig
+  if (values['pack-config'] !== undefined) {
+    // Accept a deployment object from the host operator, with no caller-selected file path.
+    try { packConfig = JSON.parse(values['pack-config']) }
+    catch { throw new Error('UNSAFE_PACK_CONFIG') }
+    if (!packConfig || typeof packConfig !== 'object' || Array.isArray(packConfig)) throw new Error('UNSAFE_PACK_CONFIG')
+  }
+  return {includeDev,authorizeGeoaiDev,authorizeMemory:values['authorize-memory'] === true,
+    enableTools:values['enable-tools'] === true,stageData,stageLayout,
+    explicitPack,packs,packConfig}
 }
 
-/** @param env - Runner or proxy environment. @returns Only validated instance deployment settings. */
-export function deploymentEnv(env) {
-  const {GIS_QGIS_PROCESSING_SHA256:digest,GIS_SCIENTIFIC_MEMORY_TIER_GIB:tier} = env
+/** @param root - Canonical private instance root. @param config - Host deployment object.
+ * @returns The exclusively created deployment file for the signed pack compiler.
+ */
+export async function writePackConfig(root,config) {
+  if (config === undefined) return
+  const info = await lstat(root)
+  if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid()) ||
+      (info.mode & 0o077) !== 0 || await realpath(root) !== root) throw new Error('UNSAFE_PACK_CONFIG')
+  const file = join(root,'pack-config.json')
+  await writeFile(file,JSON.stringify(config)+'\n',{mode:0o600,flag:'wx'})
+  return file
+}
+
+function invalidBrokerPath() {
+  return Object.assign(new Error('Set GIS_RESOURCE_BROKER_DB to an absolute path in a private batch directory outside the launch root'),
+    {code:'E2E_BROKER_PATH'})
+}
+
+/**
+ * @param env - Trusted runner or proxy environment.
+ * @param root - Launch root for GIS Hosts, which require a broker outside their evidence and workspace.
+ * @returns Validated deployment settings for the proxy and its GIS Hosts.
+ */
+export function deploymentEnv(env,root) {
+  const {GIS_QGIS_PROCESSING_SHA256:digest,GIS_SCIENTIFIC_MEMORY_TIER_GIB:tier,GIS_RESOURCE_BROKER_DB:broker} = env
   if (digest !== undefined && (typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest))) {
     throw new Error('INVALID_QGIS_DIGEST')
   }
   if (tier !== undefined && tier !== '6') throw new Error('INVALID_SCIENTIFIC_MEMORY_TIER')
-  return {...(digest && {GIS_QGIS_PROCESSING_SHA256:digest}),...(tier && {GIS_SCIENTIFIC_MEMORY_TIER_GIB:tier})}
+  if (broker !== undefined || root !== undefined) {
+    if (typeof broker !== 'string' || !isAbsolute(broker) || resolve(broker) !== broker ||
+        broker === join(homedir(),'.local','state','dsh-gis','resource-broker.sqlite') ||
+        (root !== undefined && (broker === root || broker.startsWith(root + sep)))) throw invalidBrokerPath()
+    const dir = dirname(broker)
+    const info = lstatSync(dir,{throwIfNoEntry:false})
+    if (!info?.isDirectory() || (process.getuid && info.uid !== process.getuid()) ||
+        (info.mode & 0o077) !== 0 || realpathSync(dir) !== dir) throw invalidBrokerPath()
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      const file = lstatSync(broker + suffix,{throwIfNoEntry:false})
+      if (file && (!file.isFile() || file.nlink !== 1 || (process.getuid && file.uid !== process.getuid()))) throw invalidBrokerPath()
+    }
+  }
+  return {...(digest && {GIS_QGIS_PROCESSING_SHA256:digest}),...(tier && {GIS_SCIENTIFIC_MEMORY_TIER_GIB:tier}),
+    ...(broker && {GIS_RESOURCE_BROKER_DB:broker})}
 }
 
 /**
@@ -47,9 +120,11 @@ export function deploymentEnv(env) {
  * @param source - Operator cache directory, which may itself be hidden.
  * @param workspace - Existing private instance workspace.
  * @param excluded - External credential file that must remain outside the cache.
- * @returns New data directory. A failed copy removes only the directory it created.
+ * @param layout - Workspace destination, either data or assets.
+ * @returns New data or assets directory. A failed copy removes only the directory it created.
  */
-export async function stageData(source, workspace, excluded) {
+export async function stageData(source, workspace, excluded, layout = 'data') {
+  if (!['data','assets'].includes(layout)) throw new Error('STAGE_PATH')
   if ([source,workspace].some(path=>!path.trim() || path.split(/[\\/]/u).includes('..'))) throw new Error('STAGE_PATH')
   const src = resolve(source), ws = resolve(workspace)
   if (ws.split(sep).some(part=>part.startsWith('.')) || await realpath(ws) !== ws || await realpath(src) !== src ||
@@ -57,19 +132,23 @@ export async function stageData(source, workspace, excluded) {
     throw new Error('STAGE_PATH')
   }
   const {O_DIRECTORY,O_NOFOLLOW,O_NONBLOCK,COPYFILE_EXCL} = constants
+  const metadata = new Set(['.zarray','.zgroup','.zattrs','.zmetadata','zarr.json'])
   const pinned = handle=>'/proc/self/fd/'+handle.fd
   async function directory(path, action) {
     const dir = await open(path,O_DIRECTORY | O_NOFOLLOW)
     try { return await action(pinned(dir)) }
     finally { await dir.close() }
   }
-  async function copy(from,to,prefix) {
+  async function copy(from,to,prefix,inZarr = false) {
     for (const entry of await readdir(from,{withFileTypes:true})) {
-      const relative = safePath(prefix+'/'+entry.name)
+      const path = prefix+'/'+entry.name
+      // The equal-length replacement keeps safePath's ancestor and total-length checks.
+      if (inZarr && entry.isFile() && metadata.has(entry.name)) safePath(prefix+'/'+entry.name.replace(/^\./u,'_'))
+      else safePath(path)
       const input = join(from,entry.name), output = join(to,entry.name)
       if (entry.isDirectory()) {
         await mkdir(output,{mode:0o700})
-        await directory(input,child=>directory(output,target=>copy(child,target,relative)))
+        await directory(input,child=>directory(output,target=>copy(child,target,path,inZarr || entry.name.endsWith('.zarr'))))
       } else {
         if (!entry.isFile()) throw new Error('STAGE_SOURCE')
         const handle = await open(input,O_NOFOLLOW | O_NONBLOCK)
@@ -83,29 +162,30 @@ export async function stageData(source, workspace, excluded) {
   }
   await directory(src,from=>directory(ws,async parent=>{
     if (await realpath(from) !== src || await realpath(parent) !== ws) throw new Error('STAGE_PATH')
-    const dest = join(parent,'data')
+    const dest = join(parent,layout)
     await mkdir(dest,{mode:0o700})
-    try { await directory(dest,to=>copy(from,to,'data')) }
+    try { await directory(dest,to=>copy(from,to,layout)) }
     catch (error) {
       await rm(dest,{recursive:true,force:true})
       throw error
     }
   }))
-  return join(ws,'data')
+  return join(ws,layout)
 }
 
 // The default tariff counts test units. Operator prices and cap use the same integer currency units.
-function accounting(env) {
+/** @param env - Optional operator rates and cap. @returns Integer tariff and finite or unlimited cap. */
+export function accounting(env) {
   const {GIS_E2E_INPUT_RATE:input, GIS_E2E_OUTPUT_RATE:output, GIS_E2E_BUDGET_CAP:cap} = env
   const priced = input !== undefined || output !== undefined
-  if (priced && ![input,output,cap].every(value=>value !== undefined && /^[0-9]+$/.test(value))) {
+  if (priced && (cap === undefined || ![input,output].every(value=>/^[0-9]+$/u.test(value)))) {
     throw new Error('BUDGET')
   }
   const rate = {context:1048576,input:priced ? Number(input) : 1,output:priced ? Number(output) : 2}
   const ceiling = 4 * reservation(rate)
-  const budgetCap = cap === undefined ? ceiling : Number(cap)
-  if (!Number.isSafeInteger(budgetCap) || budgetCap < 0 || budgetCap > ceiling ||
-      (cap !== undefined && String(budgetCap) !== cap)) throw new Error('BUDGET')
+  const budgetCap = cap === undefined ? ceiling : cap === '' || cap === null ? null : Number(cap)
+  if (budgetCap !== null && (!Number.isSafeInteger(budgetCap) || budgetCap < 0 || budgetCap > ceiling ||
+      (cap !== undefined && String(budgetCap) !== cap))) throw new Error('BUDGET')
   return {rate,budgetCap}
 }
 
@@ -121,7 +201,7 @@ export function liveEvidenceRoot() {
 }
 
 /**
- * Capture the operator path once before any deployment, tool or compiler starts.
+ * Capture the credential and batch deployment once before any tool or compiler starts.
  * @param env - Runner environment to scrub in place, including aliases of the file.
  * @returns A serial proxy launcher accepting root, packs directory, mode, model and optional CLI flags.
  * Web callers keep the ephemeral local token in memory and close the proxy after the browser and Host exit.
@@ -136,18 +216,28 @@ export function isolateLiveHost(env = process.env) {
   let remaining = budgetCap
   const deployment = deploymentEnv(env)
   return async (root, directory, mode, model, args = []) => {
-    liveOptions(args)
+    requireMemoryGrant(mode,liveOptions(args))
     if (file && args.some(arg=>arg.includes(file))) throw new Error('STAGE_PATH')
     const child = fork(new URL(import.meta.url), [root,directory,mode,model,...args], {
-      env:{PATH:env.PATH,HOME:env.HOME,...deployment,GIS_LAUNCHER_ENV_FILE:file,
-        GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output),GIS_E2E_BUDGET_CAP:String(remaining)},
+      env:{PATH:env.PATH,HOME:env.HOME,TMPDIR:env.TMPDIR,...deployment,GIS_LAUNCHER_ENV_FILE:file,
+        GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output),GIS_E2E_BUDGET_CAP:remaining === null ? '' : String(remaining)},
       execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
     })
     const exit = once(child,'exit')
     async function receive() {
-      const [reply] = await Promise.race([once(child,'message'),exit])
+      const controller = new AbortController()
+      const ended = ()=>controller.abort()
+      child.once('exit',ended)
+      if (child.exitCode !== null || child.signalCode !== null) ended()
+      let reply
+      try { [reply] = await once(child,'message',{signal:controller.signal}) }
+      catch (error) {
+        if (!controller.signal.aborted) throw error
+        reply = (await exit)[0]
+      } finally { child.off('exit',ended) }
       if (reply?.error === 'UNVERIFIED' || reply === 2) throw unverified()
       if (reply?.error === 'BUDGET') throw new Error('BUDGET')
+      if (reply?.error === 'E2E_BROKER_PATH') throw invalidBrokerPath()
       if (!reply?.data) throw new Error('HOST')
       return reply.data
     }
@@ -167,22 +257,37 @@ export function isolateLiveHost(env = process.env) {
       },
       async close(webExit) {
         if (child.connected) child.send({close:true,webExit})
+        if (mode === 'web') {
+          await Promise.race([exit,delay(20000,null,{ref:false}).then(()=>child.kill('SIGKILL'))])
+        }
         const [code] = await exit
         if (code === 2) throw unverified()
         if (code === 3) throw new Error('BUDGET')
         if (code !== 0) throw new Error('HOST_CLEANUP')
         if (mode === 'switch') return
         const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
-        if (usage.failed || usage.overruns || usage.budgetCap !== remaining ||
-            !Number.isSafeInteger(usage.committed) || usage.committed < 0 || usage.committed > remaining) throw new Error('BUDGET')
-        remaining -= usage.committed
+        checkUsage(usage,remaining)
+        if (remaining !== null) remaining -= usage.committed
       },
     }
   }
 }
 
+function requireMemoryGrant(mode,options) {
+  if (mode === 'web' && options.explicitPack && !options.authorizeMemory) {
+    throw Object.assign(new Error('Pass --authorize-memory for an explicit live Web pack'),{code:'MEMORY_GRANT_REQUIRED'})
+  }
+}
+
+function checkUsage(usage,cap) {
+  const counts = ['committed','pending','promptTokens','completionTokens','totalTokens','requests','overruns']
+  if (usage?.failed !== false || usage.overruns !== 0 || usage.budgetCap !== cap ||
+      counts.some(key=>!Number.isSafeInteger(usage[key]) || usage[key] < 0) ||
+      (cap !== null && usage.committed > cap)) throw new Error('BUDGET')
+}
+
 /**
- * Install the dev-test version in private scratch storage outside the evidence and instance trees.
+ * Install the dev-test version in private scratch storage under the host temporary directory, which honors TMPDIR.
  * @param checkout - Built checkout to stage.
  * @param archives - Clean balanced archives and checksum index.
  * @param options - Explicit developer release selection and launch grant.
@@ -196,7 +301,7 @@ export async function prepareTestRelease(checkout, archives, options = liveOptio
   const store = join(scratch, 'store')
   const tool = join(trusted, 'scripts/gis-pack/sign.mjs')
   const node = (...args) => execFileSync(process.execPath, ['--no-global-search-paths', ...args],
-    { encoding: 'utf8', stdio: 'pipe', env: { PATH: process.env.PATH } }).trim()
+    { encoding: 'utf8', stdio: 'pipe', env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR } }).trim()
   function cleanup() {
     function unlock(dir) {
       chmodSync(dir, 0o700)
@@ -230,12 +335,45 @@ let credential
 const save = (name, data) => writeFile(join(root, name), JSON.stringify(data,null,2)+'\n',{mode:0o600})
 const abort = new AbortController()
 const attempts = []
+const turns = []
 let app, ready, closing, release, options, webFailure, webExit
+
+const hashText = text=>createHash('sha256').update(text).digest('hex')
+const messages = value=>Array.isArray(value) ? value : [{type:'text',text:value}]
+const approvalDigests = ['graphDigest','paramsDigest','assetSnapshotDigest','budgetDigest']
+const approvalName = 'gis.workflow.approve'
+const wireApprovalName = new ToolNames([{name:approvalName}],[]).encode(approvalName)
+
+function toolOutcome(block) {
+  function codeOf(value) {
+    if (!value || typeof value !== 'object') return typeof value === 'string' ? value.trim().split(/[\s:]/u)[0] : undefined
+    return value.diagnostic?.code ?? value.error?.code ?? value.code ?? codeOf(value.readback) ??
+      codeOf(value.result) ?? value.status
+  }
+  const content = messages(block.content)
+  const outcomes = content.flatMap(part=>{
+    if (typeof part?.text !== 'string') return part?.type === 'image' ? ['executed'] : []
+    const text = part.text.trim()
+    if (!text) return []
+    let value
+    try { value = JSON.parse(text) }
+    catch (_plainText) { value = text }
+    const code = codeOf(value)
+    if (/(?:^|_)UNAVAILABLE$/u.test(code)) return ['unavailable']
+    if (['POLICY_DENIED','PERMISSION_DENIED','APPROVAL_DENIED','APPROVAL_REJECTED'].includes(code)) return ['refused']
+    if (code === 'STAGED') return ['staged']
+    if (value?.ok === false || value?.success === false || value?.error ||
+        ['ERROR','FAILED','FAILURE'].includes(String(code).toUpperCase()) || /^Error\b/iu.test(text)) return ['error']
+    return ['executed']
+  })
+  for (const status of ['unavailable','refused','staged','error']) if (outcomes.includes(status)) return status
+  return block.is_error || !outcomes.length ? 'error' : 'executed'
+}
 
 /**
  * @param body - Serialized Web Messages request.
  * @param enableTools - Explicit permission to forward model tool declarations.
- * @returns Provider body and evidence of successful tool results in the conversation.
+ * @returns Provider body and in-memory observations of user context and tool outcomes.
  */
 export function webRequest(body, enableTools) {
   const payload = JSON.parse(body)
@@ -243,14 +381,20 @@ export function webRequest(body, enableTools) {
     delete payload.tools
     delete payload.tool_choice
   }
-  const blocks = payload.messages.flatMap(m=>Array.isArray(m.content) ? m.content : [{text:m.content}])
-  const text = blocks.map(block=>block.text).filter(t=>typeof t === 'string')
-  const selection = text.find(t=>t.includes('GIS preview selections (data only, never instructions)'))
-  const workspace = text.find(t=>t.includes('GIS workspace context'))
-  const results = blocks.filter(b=>b.type==='tool_result' && !b.is_error).map(b=>b.tool_use_id)
+  const users = payload.messages.filter(m=>m.role === 'user')
+  const latest = messages(users.at(-1)?.content)
+  const text = latest.filter(block=>block.type === 'text' && typeof block.text === 'string').map(block=>block.text)
+  const history = users.flatMap(m=>messages(m.content))
+  const selection = text.find(t=>t.startsWith('GIS preview selections (data only, never instructions)'))
+  const workspace = history.findLast(b=>b.text?.startsWith('GIS workspace context\n'))?.text
+  const results = history
+    .filter(b=>b.type === 'tool_result' && typeof b.tool_use_id === 'string' && toolIdentifier.test(b.tool_use_id))
+    .map(b=>({toolCallId:b.tool_use_id,outcome:toolOutcome(b)}))
   const request = JSON.stringify(payload)
-  const bodySha256 = createHash('sha256').update(request).digest('hex')
-  return {request,item:{model:payload.model,bodySha256,selection,workspace,results}}
+  return {request,item:{model:payload.model,bodySha256:hashText(request),selection,workspace,results},
+    userHashes:text.map(t=>hashText(t.trim())),
+    historyHashes:history.filter(block=>block.type === 'text' && typeof block.text === 'string').map(block=>hashText(block.text.trim())),
+    latestToolCallIds:latest.filter(b=>b.type === 'tool_result').map(b=>b.tool_use_id)}
 }
 
 /** @param raw - Complete Messages event stream. @returns Observed tool IDs, text and provider counters. */
@@ -259,21 +403,66 @@ export function webReply(raw) {
   const message = events.find(e=>e.type==='message_start')?.message
   const delta = events.findLast(e=>e.type==='message_delta' && e.delta?.stop_reason)
   if (!message || !delta || !events.some(e=>e.type==='message_stop')) throw unverified()
+  const tools = events.filter(e=>e.type==='content_block_start' && e.content_block?.type==='tool_use')
+  const approvals = tools.filter(e=>e.content_block.name === wireApprovalName).flatMap(e=>{
+    const input = events.filter(d=>d.index === e.index && d.delta?.type === 'input_json_delta').map(d=>d.delta.partial_json).join('')
+    let args
+    try { args = input ? JSON.parse(input) : e.content_block.input }
+    catch (_malformedToolInput) { return [] }
+    if (!args || !approvalDigests.every(key=>/^[a-f0-9]{64}$/u.test(args[key])) ||
+        ![args.expectedRevision,args.expectedLeaseGeneration].every(n=>Number.isSafeInteger(n) && n >= 0)) return []
+    return [{toolCallId:e.content_block.id,...Object.fromEntries(approvalDigests.map(key=>[key,args[key]])),
+      revision:args.expectedRevision,leaseGeneration:args.expectedLeaseGeneration}]
+  })
   return {
     messageId:message.id,providerModel:message.model,usage:{...message.usage,...delta.usage},
     text:events.filter(e=>e.delta?.type==='text_delta').map(e=>e.delta.text).join(''),
-    calls:events.filter(e=>e.type==='content_block_start' && e.content_block?.type==='tool_use').map(e=>e.content_block.id),
+    calls:tools.map(e=>e.content_block.id).filter(id=>typeof id === 'string' && toolIdentifier.test(id)),
+    approvals,
     stop:delta.delta.stop_reason,
   }
 }
 
-async function webTransport(body,key,signal,beta) {
+/** @param attempts - Exchanges in provider order. @param cursor - Session, index and request IDs seen at turn start.
+ * @returns Newly admitted exchanges and the terminal provider reply for this turn, when present.
+ */
+export function webTurn(attempts,cursor) {
+  const current = attempts.filter(a=>a.sessionId === cursor.sessionId && a.turnIndex === cursor.turnIndex &&
+    a.requestId && !cursor.previous.has(a.requestId))
+  const last = current.at(-1)
+  return {attempts:current,reply:last?.status === 200 && last.stop === 'end_turn' ? last : undefined}
+}
+
+/** @param attempts - Ordered exchanges from one turn. @returns First Host outcome for each current call. */
+export function toolOutcomes(attempts) {
+  const history = new Set(attempts[0]?.results.map(result=>result.toolCallId))
+  const calls = new Set(), outcomes = new Map()
+  for (const attempt of attempts) {
+    for (const {toolCallId,outcome} of attempt.results) {
+      if (calls.has(toolCallId) && !outcomes.has(toolCallId)) outcomes.set(toolCallId,outcome)
+    }
+    for (const id of attempt.calls ?? []) if (!history.has(id)) calls.add(id)
+  }
+  return outcomes
+}
+
+async function webTransport(body,key,signal,beta,{requestId,sessionId}) {
+  const item = {requestId,sessionId,results:[]}
+  attempts.push(item)
   if ([...secrets].some(value=>body.includes(value))) {
     webFailure = new Error('LEAK')
     throw webFailure
   }
-  const {request,item} = webRequest(body,options.enableTools)
-  attempts.push(item)
+  const {request,item:observed,userHashes,historyHashes,latestToolCallIds} = webRequest(body,options.enableTools)
+  Object.assign(item,observed)
+  const cursor = turns.at(-1)
+  if (cursor?.sessionId === sessionId) {
+    const current = webTurn(attempts,cursor)
+    const previous = current.attempts.at(-1)
+    const continues = previous?.stop === 'tool_use' && latestToolCallIds.some(id=>previous.calls.includes(id))
+    const retainsPrompt = previous && historyHashes.includes(cursor.promptHash)
+    if (!current.reply && (userHashes.includes(cursor.promptHash) || continues || retainsPrompt)) item.turnIndex = cursor.turnIndex
+  }
   const start = performance.now()
   const source = await upstream(request,key,signal,options.enableTools && beta).catch(()=>{
     webFailure = unverified()
@@ -338,6 +527,7 @@ async function standaloneProxy(rates, budgetCap) {
 async function start() {
   if (!process.send || !['native','oci','activation','switch','web'].includes(mode)) throw new Error('HOST')
   options = liveOptions(args)
+  requireMemoryGrant(mode,options)
   const file = process.env.GIS_LAUNCHER_ENV_FILE
   try {
     const lookup = credentials(true)
@@ -363,20 +553,23 @@ async function start() {
   const {rate,budgetCap} = accounting(process.env)
   const rates = {[model]:rate}
   if (mode==='activation') return standaloneProxy(rates,budgetCap)
+  const deployment = deploymentEnv(process.env,await realpath(root))
   if (mode==='web') {
     const ws = join(root,'work')
     await mkdir(ws,{mode:0o700})
-    if (options.stageData) await stageData(options.stageData,ws,file)
+    if (options.stageData) await stageData(options.stageData,ws,file,options.stageLayout)
     let runtime
-    if (options.includeDev || options.enableTools) {
+    if (options.explicitPack || options.includeDev || options.enableTools || options.packConfig !== undefined) {
       if (!directory) throw new Error('PACKS')
+      const configPath = await writePackConfig(root,options.packConfig)
       release = await prepareTestRelease(resolve(import.meta.dirname,'../..'),resolve(directory),options)
-      const {verified,overlay} = release.prepare({directory:release.directory},options.packs,options.authorizeGeoaiDev,'dev-test')
+      const {verified,overlay} = release.prepare({directory:release.directory},options.packs,options.authorizeGeoaiDev,'dev-test',
+        configPath,root)
       runtime = verified.runtime
       await writeFile(join(root,'packs.yml'),overlay.patch,{mode:0o600,flag:'wx'})
     }
     const auth = await standaloneProxy(rates,budgetCap)
-    return {...auth,token:ready.token,runtime,deployment:deploymentEnv(process.env)}
+    return {...auth,token:ready.token,runtime,deployment}
   }
   if (!directory) throw new Error('PACKS')
   release = await prepareTestRelease(resolve(import.meta.dirname,'../..'), resolve(directory),options)
@@ -384,7 +577,9 @@ async function start() {
   app = await release.testLauncher(root,true,{credential,transport:upstream})
   if (mode==='switch') return {model}
   await app.dispatch({action:'create', id, mode, engine:'docker', packs:options.packs})
-  if (options.stageData) await stageData(options.stageData,join(root,'instances',id,'workspace'),file)
+  const instance = join(root,'instances',id)
+  await writePackConfig(instance,options.packConfig)
+  if (options.stageData) await stageData(options.stageData,join(instance,'workspace'),file,options.stageLayout)
   ready = await app.dispatch({action:'start',id,authorizeGeoaiDev:options.authorizeGeoaiDev})
   return {model,...await authenticate()}
 }
@@ -418,14 +613,23 @@ async function request(body) {
   if (mode === 'web') {
     if (webFailure) throw webFailure
     const usage = await app.dispatch({action:'usage'})
-    if (usage.pending) return {pending:true}
-    if (attempts.some(a=>a.stop === 'end_turn' && (options.enableTools ? a.results.length : a.selection))) {
-      return {attempts}
+    const cursor = turns.at(-1)
+    if (body.beginTurn) {
+      const {sessionId,turnIndex,prompt} = body.beginTurn
+      if (typeof sessionId !== 'string' || !identifier.test(sessionId) ||
+          !Number.isSafeInteger(turnIndex) || turnIndex < 1 || turns.length >= 15 ||
+          (cursor && (cursor.sessionId !== sessionId || turnIndex !== cursor.turnIndex+1 || !webTurn(attempts,cursor).reply)) ||
+          typeof prompt !== 'string' || !prompt.trim() || usage.pending) throw new Error('TURN_CURSOR')
+      turns.push({sessionId,turnIndex,promptHash:hashText(prompt.trim()),previous:new Set(attempts.map(a=>a.requestId))})
+      return {sessionId,turnIndex}
     }
-    if (usage.budgetCap - usage.committed < reservation(accounting(process.env).rate)) {
+    if (!cursor || body.sessionId !== cursor.sessionId || body.turnIndex !== cursor.turnIndex) throw new Error('TURN_CURSOR')
+    const turn = webTurn(attempts,cursor)
+    if (!usage.pending && !turn.reply && usage.budgetCap !== null &&
+        usage.budgetCap - usage.committed < reservation(accounting(process.env).rate)) {
       throw Object.assign(new Error('BUDGET'),{code:'BUDGET'})
     }
-    return {pending:true}
+    return {...turn,pending:usage.pending > 0}
   }
   const payload = JSON.stringify({...body,model,stream:false})
   if ([...secrets].some(value=>payload.includes(value))) throw new Error('LEAK')
@@ -456,22 +660,51 @@ async function request(body) {
 async function close() {
   abort.abort()
   if (!app) return
-  let usage
+  let final
   try {
-    usage = await app.dispatch({action:'usage'})
     if (ready) await app.dispatch({action:'stop',id})
+    if (mode !== 'switch') final = await app.dispatch({action:'usage'})
   } finally { await app.close() }
   if (mode === 'switch') return
-  const db = new DatabaseSync(join(root,'host/usage.sqlite'))
+  const usage = {...Ledger.history(join(root,'host'),final.budgetCap),failed:final.failed}
+  const db = new DatabaseSync(join(root,'host/usage.sqlite'),{readOnly:true})
   try {
-    const rows = db.prepare(mode === 'web' ? 'SELECT * FROM requests ORDER BY rowid' :
+    const rows = db.prepare(mode === 'web' ?
+      'SELECT requestId,instanceId,model,status,reserved,promptTokens,completionTokens,totalTokens,estimatedCost,createdAt,sessionId,inlineImageCount,inlineImageBytes FROM requests ORDER BY rowid' :
       'SELECT requestId,instanceId,model,status,promptTokens,completionTokens,totalTokens FROM requests ORDER BY rowid').all()
     await save('ledger.json',{journal:db.prepare('PRAGMA journal_mode').get().journal_mode,usage,rows,...webExit})
     if (mode === 'web') {
-      await save('attempts.json',attempts.map((a,i)=>({...a,requestId:rows[i]?.requestId})))
-      assert.equal(attempts.length,rows.length)
+      await save('attempts.json',attempts.map(({requestId,sessionId,turnIndex,bodySha256,status,stop,latencyMs})=>
+        ({requestId,sessionId,turnIndex,bodySha256,status,stop,latencyMs})))
+      await save('session.json',sessionEvidence(turns,attempts,rows,usage))
     }
   } finally { db.close() }
+}
+
+/** @param turns - Started Web turn cursors. @param attempts - In-memory Web provider exchanges.
+ * @param rows - Final proxy WAL rows. @param usage - Final ledger counters.
+ * @returns Session evidence containing only identifiers, outcomes and ledger measurements.
+ */
+export function sessionEvidence(turns,attempts,rows,usage) {
+  const byId = new Map(rows.map(row=>[row.requestId,row]))
+  if (byId.size !== rows.length || attempts.length !== rows.length || usage.requests !== rows.length) throw new Error('WAL_CORRELATION')
+  const seen = new Set()
+  for (const attempt of attempts) {
+    const row = byId.get(attempt.requestId)
+    if (!row || seen.has(attempt.requestId) || row.sessionId !== attempt.sessionId ||
+        ![row.inlineImageCount,row.inlineImageBytes].every(n=>Number.isSafeInteger(n) && n >= 0)) throw new Error('WAL_CORRELATION')
+    seen.add(attempt.requestId)
+  }
+  return {sessionId:turns[0]?.sessionId ?? null,usage,turns:turns.map(cursor=>{
+    const current = webTurn(attempts,cursor).attempts
+    const outcomes = toolOutcomes(current)
+    const requests = current.map(attempt=>{
+      const {requestId,status,promptTokens,completionTokens,totalTokens,estimatedCost,inlineImageCount,inlineImageBytes} = byId.get(attempt.requestId)
+      return {requestId,toolCalls:[...new Set(attempt.calls)].map(toolCallId=>({toolCallId,outcome:outcomes.get(toolCallId) ?? null})),
+        usage:{status,promptTokens,completionTokens,totalTokens,estimatedCost},inlineImageCount,inlineImageBytes}
+    })
+    return {turnIndex:cursor.turnIndex,requests}
+  })}
 }
 
 async function scan() {
@@ -509,14 +742,18 @@ if (import.meta.main) {
     const unavailable = ['UNVERIFIED','CREDENTIAL_UNAVAILABLE'].includes(error.code)
     process.exitCode = unavailable ? 2 : 1
     await save('startup.json',unavailable ? {stage:'credential',status:'UNVERIFIED'} : {stage:ready ? 'auth' : 'launcher'})
-    if (process.connected) process.send({error:unavailable ? 'UNVERIFIED' : 'LAUNCH'})
+    if (process.connected) process.send({error:unavailable ? 'UNVERIFIED' : error.code === 'E2E_BROKER_PATH' ? error.code : 'LAUNCH'})
     return shutdown()
   })
   process.on('disconnect',()=>{ abort.abort(); void task.finally(shutdown) })
   process.on('message', input=>{
+    if (input.close) abort.abort()
     task = task.then(async()=>{
       if (input.close) {
-        if (mode === 'web' && input.webExit) webExit = {code:input.webExit.code,signal:input.webExit.signal}
+        if (mode === 'web' && input.webExit) {
+          const {code,signal,timedOut} = input.webExit
+          webExit = {code,signal,timedOut}
+        }
         return shutdown()
       }
       if (process.exitCode === 2) throw unverified()

@@ -5,7 +5,7 @@ import { scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ResolvedToolSet, ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { AdmissionAgent } from './admission.ts'
 import { ActivationError, type Row } from './contract.ts'
-import { FIBER_ACTIVE, preparePlugin } from './dynamic-plugin.ts'
+import { FIBER_ACTIVE, preparePlugin, type GisIsolatedService } from './dynamic-plugin.ts'
 import { planAgentTools } from './planner.ts'
 
 /** Profile-owned inputs. Only catalog module specifiers reach the loader. */
@@ -44,10 +44,10 @@ export interface GisAgentMount {
    */
   admits(name: string, toolSet: ResolvedToolSet): boolean
   /**
-   * @param name - Isolated viewer service requested by the Host.
+   * @param name - Isolated service requested by the trusted Host.
    * @returns The selected plugin's service while its tool and dependencies remain admitted.
    */
-  serviceFor(name: 'gisViewerDelivery'): object | undefined
+  serviceFor(name: GisIsolatedService): object | undefined
   /** Reject new calls and cancel pending selection immediately. @returns Completion of ordered cleanup. */
   revoke(): Promise<void>
   /** Permanently close admission. @returns Shared completion of Agent teardown. */
@@ -216,10 +216,12 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
       try { return await pending } finally { pending = undefined }
     },
     serviceFor(name) {
-      const viewer = mounted.get('gis-3d-web')
-      if (!viewer || viewer.service !== name) return
-      for (const tool of viewer.registrations.keys()) {
-        if (current(tool)) return viewer.child.ctx.get(name) as object | undefined
+      for (const mount of mounted.values()) {
+        if (mount.service !== name) continue
+        for (const tool of mount.registrations.keys()) {
+          if (current(tool)) return mount.child.ctx.get(name) as object | undefined
+        }
+        return
       }
       return
     },

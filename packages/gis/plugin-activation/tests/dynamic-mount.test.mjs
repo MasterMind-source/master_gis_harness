@@ -53,7 +53,7 @@ async function fixture(t, graph = { [base]: [], [target]: [base] }) {
     },
   }
   const open = (options = {}, owner = agent) => activation.createAgentMount(owner, { ...policy, ...options })
-  return { ctx, agent, other, scope, events, open, policy }
+  return { ctx, agent, other, scope, events, open, policy, activation }
 }
 
 test('a child registration is Agent-local, step-pinned and drained before reverse dependency disposal', async t => {
@@ -193,7 +193,7 @@ test('revoke during import cancels the transaction before plugin startup', async
 })
 
 test('private viewer, review and terrain recovery bindings survive another Agent unloading', async t => {
-  const { ctx, agent, scope, other, open } = await fixture(t, { [viewer]: [], [lab]: [], [terrain]: [] })
+  const { ctx, agent, scope, other, open, activation } = await fixture(t, { [viewer]: [], [lab]: [], [terrain]: [] })
   const loads = []
   const recovered = []
   let controllers = 0
@@ -209,8 +209,9 @@ test('private viewer, review and terrain recovery bindings survive another Agent
   const visible = name => Object.getOwnPropertySymbols(ctx.reflect.store)
     .map(key => ctx.reflect.store[key]).filter(impl => impl.name === name)
   const before = Object.getOwnPropertySymbols(ctx.reflect.store).length
+  let developerGrant = true
   const options = {
-    hasSeparateAuthorization: entry => entry.id === lab,
+    hasSeparateAuthorization: entry => developerGrant && entry.id === lab,
     async load(specifier, entry) {
       loads.push(specifier)
       if (entry.id === viewer) {
@@ -233,11 +234,18 @@ test('private viewer, review and terrain recovery bindings survive another Agent
   const first = open(options)
   const second = open(options, other)
   const names = [viewer, lab, terrain].map(tool)
+  assert.equal(activation.serviceFor(agent, 'gisGeoaiReview'), undefined)
   await first.stage(names)
+  const firstReviewer = activation.serviceFor(agent, 'gisGeoaiReview')
+  assert.equal(typeof firstReviewer?.approveOnce, 'function')
+  assert.equal(activation.serviceFor(other, 'gisGeoaiReview'), undefined)
   const firstStep = await resolveStep(ctx, agent)
   await first.stage(names)
   assert.equal(loads.length, 3)
   await second.stage(names)
+  const secondReviewer = activation.serviceFor(other, 'gisGeoaiReview')
+  assert.equal(typeof secondReviewer?.approveOnce, 'function')
+  assert.notEqual(firstReviewer, secondReviewer)
   assert.equal(loads.length, 6)
   for (const name of names) {
     assert.equal(ctx.tools.get(name), undefined)
@@ -252,10 +260,17 @@ test('private viewer, review and terrain recovery bindings survive another Agent
     assert.deepEqual(services.map(service => scopeOf(service.ctx)), [agent, other])
   }
   assert.equal(controllers, 2)
+  developerGrant = false
+  assert.equal(activation.serviceFor(agent, 'gisGeoaiReview'), undefined)
+  assert.equal(activation.serviceFor(other, 'gisGeoaiReview'), undefined)
+  assert.equal(activation.serviceFor(agent, 'gisViewerDelivery')?.agent, agent)
+  developerGrant = true
   assert.deepEqual(recovered, [agent.id, other.id])
   await ctx.serial(scopeTarget(other, other), 'agent/created', { agent: other })
   assert.deepEqual(recovered, [agent.id, other.id])
   await scope.dispose()
+  assert.equal(activation.serviceFor(agent, 'gisGeoaiReview'), undefined)
+  assert.equal(activation.serviceFor(other, 'gisGeoaiReview'), secondReviewer)
   assert.equal(controllers, 1)
   assert.deepEqual(recovered, [agent.id, other.id])
   for (const name of names) {

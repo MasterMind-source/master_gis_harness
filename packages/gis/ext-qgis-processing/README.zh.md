@@ -37,6 +37,10 @@ kind: package-bundle
 
 使用[已签名的 Processing 扩展](../../../examples/v9-extensions/qgis-custom-processing/README.zh.md)时，沙盒运行器负责核验快照和撤销状态。在可写工作区外配置 `extensionStoreRoot` 和独立的 Ed25519 公钥 PEM 文件 `extensionPublicKeyPath`，设置 `GIS_SANDBOX_MODE=L1_OCI`。将 `algorithmId` 设为 `qgis_script` 或 `qgis_model`，提供已启用的 `extension_id` 和精确的 `snapshot_id`。宿主在启动前核验签名清单并审计选定的文件。离线工作进程仅从只读载荷中加载该文件，另一个工作进程在发布前通过 OGR 核验输出。回执将 `extension_id`、`snapshot_id`、`manifest_sha256`、`artifact_kind` 和 `artifact_sha256` 与输出元数据关联。
 
+停用的选定快照以 `EXTENSION_NOT_ACTIVE` 拒绝执行。已撤销的选定快照即使处于停用状态，也返回 `EXTENSION_REVOKED`。两种情况下，宿主都保留签名快照的元数据供历史审计。
+
+安装前，宿主可通过[离线试跑](../agent-plugin-creation/README.zh.md)验证仅含固定 `adapter.py` 和一个 `.py` 脚本或 `.model3` 模型的载荷。临时 Ed25519 授权仅适用于私有暂存目录、指定清单和撤销检查点。试跑在断网 OCI 中复用文件审计和独立 OGR 回读，不发布文件，也不启用快照。
+
 两类扩展均接收以米为单位的单个投影 GeoPackage 图层和新的 GeoPackage 路径。UTF-8 扩展文件上限为 256 KiB。脚本使用单个 `QgsProcessingAlgorithm` 类，参数为 `INPUT`、`DISTANCE`（0.001–100000 米）和 `OUTPUT`。模型无需额外参数。导出时使用单输入、单输出的原生算法链，最多含 16 个子算法，送审前移除 QGIS 生成的文档类型声明。允许的导入、方法、子算法和输入绑定见[审计规则](src/audit.py)。
 
 结构化收据包含源文件和结果标识、快照及配方摘要和输出回读检查。拒绝通过原生工具错误路径返回。

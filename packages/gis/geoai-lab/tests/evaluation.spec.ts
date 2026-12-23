@@ -100,7 +100,7 @@ const pixels = {
   status: 'PASS', evaluationMode: 'holdout_scored', format: 'onnx', task: vision.task,
   splitSha256: split.sha256, manifestSha256: vision.manifest.sha256,
   modelSha256: vision.model.sha256, holdoutSha256: hashes(vision.holdout), unit: vision.unit, uniqueValidPixels: 8,
-  pearsonRStatus: 'zero_variance_target', metrics: errors,
+  pearsonRStatus: 'zero_variance_target', provider: ['CPUExecutionProvider'], metrics: { ...errors, mae: 3, r2: null },
 }
 
 it('dispatches a digest-bound test separately from static inspection through the trainer entry', async () => {
@@ -114,7 +114,8 @@ it('dispatches a digest-bound test separately from static inspection through the
 
 it.each(['zero_variance_target', 'zero_variance_prediction', 'insufficient_samples'])(
   'omits correlation when the status is %s', async (pearsonRStatus) => {
-    const value = { ...pixels, pearsonRStatus, uniqueValidPixels: pearsonRStatus === 'insufficient_samples' ? 1 : 8 }
+    const value = { ...pixels, pearsonRStatus, uniqueValidPixels: pearsonRStatus === 'insufficient_samples' ? 1 : 8,
+      metrics: { ...pixels.metrics, r2: pearsonRStatus === 'zero_variance_prediction' ? -1 : null } }
     vi.mocked(evaluateStatic).mockResolvedValueOnce(value)
     const report = await scoreHoldout(vision, signal)
     expect(report).toEqual(value)
@@ -133,11 +134,51 @@ it.each([
   await expect(scoreHoldout(table, signal)).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
 })
 
+const yolo = {
+  ...vision, task: 'object_detection', unit: '1', confidence: 0.1,
+  holdout: { split, test: { path: 'test', sha256: 'c'.repeat(64) } },
+} as const
+const detection = {
+  status: 'BLOCKED', evaluationMode: 'holdout_scored', format: 'onnx', task: yolo.task, unit: '1',
+  modelSha256: yolo.model.sha256, manifestSha256: yolo.manifest.sha256, splitSha256: split.sha256,
+  holdoutSha256: hashes(yolo.holdout), provider: ['CPUExecutionProvider'], confidence: yolo.confidence,
+  matched: 0, missed: 2, metrics: { mAP50: 0, mAP50_95: 0, centerP95Px: null },
+}
+
+it('keeps the CPU detector verdict and binds the frozen directory and confidence', async () => {
+  const wire = { operation: 'scoreHoldout', ...yolo } as const
+  const passed = { ...detection, status: 'PASS', matched: 2, missed: 0, metrics: { mAP50: 1, mAP50_95: 1, centerP95Px: 0 } }
+  vi.mocked(evaluateStatic).mockResolvedValueOnce(detection).mockResolvedValueOnce(passed)
+  await expect(evaluatePublishedArtifact(wire, signal)).resolves.toEqual(detection)
+  expect(evaluateStatic).toHaveBeenCalledExactlyOnceWith(wire, signal)
+  await expect(scoreHoldout(yolo, signal)).resolves.toEqual(passed)
+  for (const patch of [{ provider: ['CUDAExecutionProvider'] }, { confidence: 0.9 }, { status: 'PASS' },
+    { holdoutSha256: { split: split.sha256, test: split.sha256 } }, { metrics: { ...detection.metrics, mAP50: 2 } }]) {
+    vi.mocked(evaluateStatic).mockResolvedValueOnce({ ...detection, ...patch })
+    await expect(scoreHoldout(yolo, signal)).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
+  }
+})
+
+it('rejects unbound or executable detection inputs before evaluation', async () => {
+  await expect(scoreHoldout({ ...yolo, confidence: 0 }, signal)).rejects.toThrow()
+  for (const path of ['model.pkl', 'best.onnx']) {
+    await expect(scoreHoldout({ ...yolo, model: ref(path, 'd') }, signal))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_ARTIFACT' })
+  }
+  await expect(scoreHoldout({ ...yolo, manifest: ref('manifest.json', '') }, signal))
+    .rejects.toMatchObject({ code: 'SPLIT_MISMATCH' })
+  expect(evaluateStatic).not.toHaveBeenCalled()
+})
+
 it('rejects a replacement split even when the evaluator echoes every replacement asset digest', async () => {
   const replacement = ref('split-150m.json', 'a')
   for (const [swapped, report] of [
     [{ ...table, holdout: { ...table.holdout, split: replacement } }, scored],
     [{ ...vision, holdout: { ...vision.holdout, split: replacement } }, pixels],
+    [{ ...yolo, holdout: { ...yolo.holdout, split: replacement } }, detection],
+    ...(['semantic_segmentation', 'change_detection'] as const).map(task => [
+      { ...vision, task, unit: '1', holdout: { ...vision.holdout, split: replacement } }, { ...pixels, task },
+    ] as const),
   ] as const) {
     for (const splitSha256 of [split.sha256, undefined]) {
       vi.mocked(evaluateStatic).mockResolvedValue({ ...report, splitSha256, holdoutSha256: hashes(swapped.holdout) })
@@ -167,7 +208,7 @@ it('requires a graph and distinct inert holdout files before launch', async () =
 
 it.each(['change_detection', 'semantic_segmentation'] as const)('accepts discrete pixel metrics for %s', async (task) => {
   const input = { ...vision, task, unit: '1' } as const
-  const { pearsonRStatus: _status, ...common } = pixels
+  const { pearsonRStatus: _status, provider: _provider, ...common } = pixels
   const reply = { ...common, task: input.task, unit: input.unit, metrics: { miou: 0.5, f1: 0.7 } }
   vi.mocked(evaluateStatic).mockResolvedValueOnce(reply).mockResolvedValueOnce({ ...reply, uniqueValidPixels: 0 })
   await expect(scoreHoldout(input, signal)).resolves.toEqual(reply)
@@ -175,10 +216,14 @@ it.each(['change_detection', 'semantic_segmentation'] as const)('accepts discret
 })
 
 it('accepts a continuous pixel score with finite Pearson R in the declared unit', async () => {
-  const value = { ...pixels, pearsonRStatus: 'ok', metrics: { ...errors, pearsonR: 0.8 } }
+  const value = { ...pixels, pearsonRStatus: 'ok', metrics: { ...pixels.metrics, r2: -2, pearsonR: 0.8 } }
   vi.mocked(evaluateStatic).mockResolvedValueOnce(value)
     .mockResolvedValueOnce({ ...value, metrics: { ...value.metrics, pearsonR: null } })
+    .mockResolvedValueOnce({ ...value, provider: ['CUDAExecutionProvider'] })
+    .mockResolvedValueOnce({ ...value, metrics: { ...value.metrics, r2: null } })
   await expect(scoreHoldout(vision, signal)).resolves.toEqual(value)
+  await expect(scoreHoldout(vision, signal)).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
+  await expect(scoreHoldout(vision, signal)).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
   await expect(scoreHoldout(vision, signal)).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
 })
 

@@ -278,7 +278,13 @@ test('unverified selections, ambiguous matches and invalid output sets cannot pu
   await assert.rejects(f.run({ ...pin, expected_manifest_sha256: '0'.repeat(64) }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
   await assert.rejects(f.run({ ...pin, codec_extension_id: 'other' }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
   await assert.rejects(f.run({ ...pin, format: 'other' }), { code: 'EXTENSION_MANIFEST_MISMATCH' })
-  await assert.rejects(f.run({ ...pin, params: { increment: 'bad' } }), { code: 'INVALID_CODEC_PARAMS' })
+  await assert.rejects(f.run({ ...pin, params: { increment: 'invalid-test-value' } }), error => {
+    assert.equal(error.code, 'INVALID_CODEC_PARAMS')
+    assert.deepEqual(error.fields, ['params'])
+    assert.deepEqual(error.details, { required: [{ field: 'increment', type: 'integer' }] })
+    assert.doesNotMatch(error.message, /invalid-test-value/u)
+    return true
+  })
   await assert.rejects(f.run({ format: 'netcdf', variable: undefined }), { code: 'AMBIGUOUS_FORMAT_REQUEST' })
   await assert.rejects(f.run(pin, { signal: f.signal }), { code: 'WORKSPACE_REQUIRED' })
   await symlink(baseRequest.input_path, join(f.cwd, 'linked.geoarray'))

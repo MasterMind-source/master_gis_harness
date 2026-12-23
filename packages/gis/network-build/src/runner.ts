@@ -41,9 +41,9 @@ const messages = {
   BUSY: 'Wait for the active graph operation to finish.',
 } as const
 type Code = keyof typeof messages
-function fail(code: Code, ids: string[] = []): never {
+function fail(code: Code, ids: string[] = [], message: string = messages[code]): never {
   const features = ids.length ? ' Source IDs: ' + ids.join(', ') + '.' : ''
-  throw Object.assign(new Error(code + ': ' + messages[code] + features), { code })
+  throw Object.assign(new Error(code + ': ' + message + features), { code })
 }
 
 function cleanText(value: string, max: number): boolean {
@@ -170,7 +170,11 @@ export class NetworkRunner {
     if (!dataset) fail('PATH_DENIED')
     if (dataset.idField !== args.sourceIdField || dataset.levelField !== args.levels.levelField
       || (dataset.bridgeField ?? null) !== args.levels.bridgeField || (dataset.tunnelField ?? null) !== args.levels.tunnelField
-      || dataset.directionField !== args.direction.field) fail('PATH_DENIED')
+      || dataset.directionField !== args.direction.field) {
+      fail('PATH_DENIED', [], `Use ${dataset.idField} for source IDs, ${dataset.levelField} for levels,`
+        + ` ${dataset.bridgeField ?? 'null'} for bridges, ${dataset.tunnelField ?? 'null'} for tunnels,`
+        + ` and ${dataset.directionField} for directions.`)
+    }
     if (args.turns.status !== dataset.turnsStatus) fail('TURN_MAPPING')
     const { coordinatePrecisionM } = args.topology
     if (!Number.isFinite(coordinatePrecisionM) || coordinatePrecisionM < 0.000001 || coordinatePrecisionM > 1) fail('SCHEMA_UNSUPPORTED')
@@ -280,7 +284,7 @@ export class NetworkRunner {
         verifyAccess()
       })
       return {
-        ...evidence, tool: toolName, plugin: 'gis-network-build' as const, pluginVersion: '0.1.0' as const,
+        ...evidence, tool: toolName as typeof toolName, plugin: 'gis-network-build' as const, pluginVersion: '0.1.0' as const,
         callId: receipt.call_id, sessionId: receipt.session_id, manifest_path: outputDir + '/manifest.json',
         status: 'SUCCEEDED' as const,
         graph: {

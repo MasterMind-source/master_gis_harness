@@ -46,7 +46,7 @@ before = path.read_bytes()
 identity = path.stat().st_ino
 catalog = {'version': 1, 'root': str(root), 'datasets': {'approved': {
     'path': path.name, 'revision': 'test', 'sha256': sha256(before).hexdigest(), 'sessionIds': ['s1'],
-    'layers': {'records': {'table': 'records', 'primaryKey': 'fid', 'columns': {'name': 'text', 'seq': 'int64'}}},
+    'layers': {'records': {'table': 'records', 'primaryKey': 'fid', 'columns': {'fid': 'int64', 'name': 'text', 'seq': 'int64'}}},
 }}}
 job = json.load(sys.stdin)
 journal = path.with_suffix('.gpkg-wal')

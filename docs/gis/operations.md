@@ -1,5 +1,5 @@
 ---
-description: "Set up the GIS Launcher, make and verify a first parcel map, and request a signed extension when existing capabilities cannot fill a workflow gap."
+description: "Set up the GIS workbench, check your first files, review a map, and recover from damaged inputs or a stale approval."
 ---
 
 # GIS quick start, onboarding and creation mode
@@ -8,160 +8,118 @@ English | [中文](operations.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-## What problems it solves
+## ① What this guide helps you do
 
-With the release, runtimes and model credential ready, aim to go from opening GIS Launcher to starting a workbench in five minutes. Make a first parcel map from synthetic data in an isolated workspace. The launcher keeps the model credential on the host and accounts for model use across instances under one shared policy. Enable `lib/` tools as needed and request creation mode for a confirmed capability gap.
+Open a workbench, check whether your files line up, and ask the assistant to save usable copies. This guide shows how to send a selected map feature or a rendered image into chat, decide whether to allow a run, and recover when a file will not open.
 
 **Contents**
 
-- [What problems it solves](#what-problems-it-solves)
-- [Prepare data and activate capabilities](#choose-and-verify-packs)
-- [Ask the AI directly](#ask-the-ai-directly)
-- [Use the workbench and review approvals](#use-the-workbench-and-review-approvals)
-- [Verify deliverables and scientific limits](#execute-and-deliver)
-- [Recover from common errors](#recover-from-common-errors)
+- [What this guide helps you do](#what-problems-it-solves)
+- [Which packs to install and what data to prepare](#choose-and-verify-packs)
+- [What to tell the assistant directly](#ask-the-ai-directly)
+- [How to read cards, review approvals, and verify outputs](#use-the-workbench-and-review-approvals)
+- [How to recover in plain language](#recover-from-common-errors)
+- [Boundaries and advanced tips](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
 
-## Prepare data and activate capabilities
+## ② Which packs to install and what data to prepare
 
-Install the signed release with the separately trusted launcher and keep the absolute version directory returned by `install`. The launcher verifies the release with its pinned Ed25519 publisher key and checks the declared SHA-256 digests. Set `GIS_LAUNCHER_TRUSTED_DIR` to the matching read-only launcher directory and use Node.js 24.9+ and Python 3.13+ with SQLite. Use Native on Linux or OCI with a local Linux container engine and the required images. On Windows and macOS choose OCI. Verify desktop readiness on the target Mac. [Release installation](../../scripts/gis-pack/README.md) · [Desktop setup](../../apps/gis-launcher-desktop/README.md#host-setup)
+Install the signed release with the separately obtained trusted launcher. Use Node.js 24.9 or later and Python 3.13 or later with SQLite. On Linux, choose Native with Bubblewrap and the required GIS libraries, or OCI with a ready container engine and the required Linux images. On Windows and macOS, choose OCI. [Release installation](../../scripts/gis-pack/README.md) · [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
 
 ### Complete the four-step wizard
 
-The desktop launcher uses Chinese labels. On first launch, follow these steps.
-
-1. **首次设置 · 策略与预算** (Policy and budget). Enter the installed release path, DeepSeek model ID, context limit and integer input and output rates in billionths of a currency unit per token. Set the shared cap in the same currency units, or leave it blank for uncapped accounting. Choose **继续到模型凭据**.
-2. **首次设置 · 模型凭据** (Model credential). Store the key in the OS credential store as service `gis-launcher-core`, account `deepseek`, or use the Windows generic entry `gis-launcher-core/deepseek`. **保存策略并离线检查** saves the initial policy via `configure` and checks the credential and tariff via offline `probe`. **探测连接（计费）** optionally sends a billable request through the shared budget. Choose **继续到工作区** after the offline check passes. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
-3. **首次设置 · 工作区** (Workspace). Enter a new instance ID such as `first-map` and select the runtime and, for OCI, the engine. The launcher uses `instances/<ID>/workspace` under its private data root. Choose **继续到场景预设**.
-4. **首次设置 · 场景预设** (Scenario preset). Choose **地块制图** for the first map, then **创建工作区**. If the release has no presets, choose **打开实例编辑器** and select the installed `gis-pack-vector-data` and `gis-pack-cartography-pro` packs. Choose **创建实例** to create the workspace.
-
-After editing host `policy.json`, quit and reopen the entire launcher to apply the new policy. Stopping and starting one workbench leaves the shared proxy and usage ledger on the previous budget.
-
-### Check the host
-
-Under **环境体检**, choose **重新检查** to run the launcher's `gis-doctor` action. Resolve required failures before launch. Required checks cover the host runtime, keyring, free disk space and the selected mode. Native checks Bubblewrap and the GDAL Python raster bindings. OCI requires the selected Docker or Podman engine to be ready with a Linux backend. Optional failures show **环境就绪 · 可选功能受限** when required checks pass. Use **复制** beside the command for your platform. From a checkout, run `node scripts/gis-doctor/cli.mjs --profile all --human` at the repository root to check source profile dependencies. [Profile diagnostic CLI](../../scripts/gis-doctor/README.md#run-diagnostics)
-
-| Check | Platform fix shown by the launcher |
-| --- | --- |
-| Required Native GDAL Python bindings | Fedora or Debian/Ubuntu · `sudo dnf install python3-gdal` or `sudo apt install python3-gdal` |
-| Required OCI engine when using Podman on Windows or macOS | `podman machine start` for an installed engine with a configured VM |
-| Optional Linux Xpra and HTML5 client for interactive QGIS | Fedora · `sudo dnf install xpra` and `sudo dnf install xpra-html5`. Debian/Ubuntu · `sudo apt install xpra` and `sudo apt install xpra-html5` |
-| Optional host `gdal_translate` for manual raster conversion | Fedora · `sudo dnf install gdal`. Debian/Ubuntu · `sudo apt install gdal-bin`. macOS · `brew install gdal`. Windows with Conda · `conda install -c conda-forge gdal` |
+1. In **Policy and budget** (策略与预算), enter the installed version directory, model ID `deepseek-flash`, model rates and optional shared usage cap.
+2. In **Model credential** (模型凭据), use the system credential store. Save and run the offline check. The separate connection probe sends a billable request.
+3. In **Workspace** (工作区), create an instance and select its runtime. Use the instance workspace or a visible subdirectory for your session and keep inputs and outputs under that workspace.
+4. In **Scenario preset** (场景预设), choose the packs for your task. Under **Environment check** (环境体检), fix required failures and recheck. Choose **Save and verify signature** (保存并验签), then **Start workbench** (启动工作台). [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
 
 <a id="activate-domain-tools"></a>
 
-### Choose a scenario and opt into domain tools
+### Choose a pack for the job
 
-The signed release supplies up to six scenario presets. Each composes packs suited to a specific job and shows examples of its `lib/` dependencies.
-
-| Launcher preset | Task | Pack ID |
+| Task | Signed pack archive | Data to prepare |
 | --- | --- | --- |
-| 可达性分析 | Network access and service areas | `gis-pack-scenario-accessibility` |
-| 航测重建 | Aerial image reconstruction and point clouds | `gis-pack-scenario-aerial-reconstruction` |
-| 变化检测 | Compare imagery from different dates | `gis-pack-scenario-change-detection` |
-| 地块制图 | Overlay parcel data and make a map | `gis-pack-scenario-parcel-map` |
-| 测量建模 | Process survey results and build 3D models | `gis-pack-scenario-survey-model` |
-| 流域制图 | Delineate watersheds and make thematic maps | `gis-pack-scenario-watershed-map` |
+| Check inputs, convert coordinates, or review an attached selection | `gis-pack-foundation.dspack` | For the public-data recovery example, use New York City Open Data parcels and the staged Hudson-area elevation data in NAD83 / UTM zone 18N (`EPSG:26918`). Keep a verified original parcel file and a complete terrain backup. |
+| Try the first parcel map | `gis-pack-scenario-parcel-map.dspack`, which includes the vector-data and cartography compositions by reference | The synthetic parcel-map starter supplies entrance points, flood polygons and a DEM in `EPSG:32654`. Use a working PyQGIS/GDAL rendering environment with Chinese font coverage and have a rendered preview ready for the visual review. |
+| Attach a real feature from a map or table | `gis-pack-foundation.dspack` with the vector preview enabled | Use OpenStreetMap settlements along the Sichuan Minjiang corridor around Dujiangyan, Yingxiu and Wenchuan, staged as a GeoPackage in `EPSG:32648`. |
 
-The default `gis-core` profile starts with its on-demand library unloaded. Look up ownership in [`lib/index.json`](../../lib/index.json). Once the profile or selected packs allow a domain, the agent can use `gis_set_active_tools` with canonical tool names to replace its selection for the next model step.
-
-<a id="approve-and-activate-extensions"></a>
-
-Creation mode needs a release staged with `--include-dev` and a separate dev-auth grant each time you verify or start an instance with `gis-pack-geoai-dev`. Select the developer pack separately from the full-workbench pack. In a source deployment, the `gis-dev-authoring` profile requires `GIS_AUTHORIZE_GEOAI_DEV=1`. [Extension authoring](../../packages/gis/agent-plugin-creation/README.md)
-
-### Copy the parcel-map starter data
-
-After creating the workspace, copy the deterministic synthetic sample from the signed release on the host. It contains `entrances.gpkg`, `flood.gpkg`, `dem.tif` and `dem-style.json`. The spatial files use `EPSG:32654` in metres. The wizard creates the workspace. The host copy helper provisions the sample.
-
-Replace both arguments with absolute paths on your host. Use the version directory from `install` and a real, non-hidden workspace that your application has authorized for writes. The helper creates `parcel-map-starter` exclusively and refuses existing files, directories and links at that destination. [Starter data and map inputs](../../packages/gis/map-production/README.md)
-
-```sh
-node --input-type=module -e "
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-const [release, workspace, directory] = process.argv.slice(1)
-const helper = join(release, 'runtime/packages/gis/map-production/lib/copy-starter.js')
-const { copyStarterDataset } = await import(pathToFileURL(helper).href)
-console.log(copyStarterDataset(workspace, directory))
-" "<installed-release>" "<workspace>"
-```
-
-In the launcher, choose **保存并验签**, then **启动工作台**. Use the instance workspace for the session. The first-map path requires a working PyQGIS/GDAL backend and fonts that cover the Chinese title and legend. [Map runtime requirements](../../packages/gis/map-production/README.md)
+[Starter data and map inputs](../../packages/gis/map-production/README.md) · [Sichuan and New York vector tasks](vector-analytics.md)
 
 <a id="ask-the-ai-directly"></a>
 
-## Ask the AI directly
+## ③ What to tell the assistant directly
 
-Paste a prompt into the workbench. The map is a three-minute exercise once its sample, model and tools are ready. Model response time and local processing time vary.
+These examples are English translations of requests sent in real V12 conversations with `deepseek-flash`. The Chinese guide gives the original wording. Start with a data check, then attach the actual preview image when you ask about the layout.
 
-**Make the first map**
+![Configured Web workspace with Flash selected before the first request](../assets/showcase/workspace.png)
 
-> In this workspace, use the parcel-map-starter data. Buffer the entrances layer by 50 m without dissolving and save buffers.gpkg. Intersect it with the flood layer in flood.gpkg and save flood-exposure.gpkg. Overlay that result on dem.tif using dem-style.json and make a fixed-layout flood-exposure.png titled 地块入口洪水风险图. Export parcel-delivery.zip in bundle-mixed-v1 mode using the intersection and PNG producer call IDs. Report the output paths, CRS and intersection count. Use fresh output names if a destination already exists.
+**Check the starter files and keep the originals**
 
-**Check the environment and capabilities**
+> Please look at the entrance points, flood extent, and terrain map in the data folder and tell me which coordinates each uses. Convert the first two datasets to longitude and latitude and save a separate copy of each. Keep the originals and the Chinese fields. Just confirm that the new files open, their geometries are valid, and the main fields have values. If a check fails, briefly explain it and keep going with the other work. Tell me the results and where you saved them in a few sentences.
 
-> Check the GIS capabilities admitted in this session and report the host readiness observation and its freshness. Identify any missing prerequisite for the parcel map. If readiness is unknown or expired, tell me what to check in the launcher. Keep this check read-only.
+**Ask about the image you attached**
 
-**Discover opt-in domains**
+> I've attached a preview made from the data we just used. Please look at the image and tell me whether the shapes and entrance names are easy to make out. Does the title, legend, or color scheme need any adjustments? Mention two or three details you could only tell from seeing the image.
 
-> Find the installed lib/ capabilities for map production and terrain derivation. Tell me which tools are available now, which need activation on the next step, and which pack or authorization I would need. Ask me before changing the tool selection.
+![Live Flash reply commenting on the starter map attached by the operator](../assets/manual/map-vision-review.png)
 
-**Plan a gap and request creation**
+The operator supplied the rendered map. Flash spotted missing glyphs around the scale and footer and saw an entrance label crossing the orange flood boundary. Use the same attachment approach with a selection from a map or table.
 
-> Assess the capability wet-grid-persistence for counting grid cells that meet a monthly rainfall threshold at least nine months a year. First check for an admitted tool or approved extension, then look for an eligible lib/ tool. If discovery confirms the capability is missing, prepare a creation-mode request for a workflow draft with the input, threshold, units and sample checks. Stop for developer authorization and human review. If the trusted host supports draft backfill, ask it to bind only the approved signed snapshot and return the run for fresh workflow approval. Report any unknown or forbidden status and stop there.
+![A selected feature in the map preview beside the live reply](../assets/manual/map-feature-selection.png)
+
+The replay below shows the real New York recovery exchange. The two requests and the readback are in [step ⑤](#recover-from-common-errors).
+
+![Replay of the real terrain and parcel recovery conversation beside the corrected map](../assets/manual/recovery.png)
 
 <a id="use-the-workbench-and-review-approvals"></a>
 
-## Use the workbench and review approvals
+## ④ How to read cards, review approvals, and verify outputs
 
-**Read the result cards.** In Simplified Chinese, GIS cards such as **矢量处理与空间关联**, **地图制作** and **GIS 成果交付** display status, available verified facts and output paths. Expand **原始参数与输出** to inspect the collapsed parameters and JSON result.
+**Read the result card.** Start with its status, input and output paths, coordinate reference system (CRS), and any skipped checks or errors. In Simplified Chinese, expand **原始参数与输出** if the summary leaves a question about the inputs or result. In the starter run, independent readback found three entrance points and one flood polygon in the separate `EPSG:4326` copies. Their geometries were valid and their Chinese values were preserved.
 
-**Read capability guidance.** The read-only **GIS 能力引导** card shows currently admitted tools, candidates and gap assessments. A candidate is a suggestion to check eligibility. Use the launcher main window for pack changes. Session tool selection applies only to already authorized tools.
+**Send the intended selection.** Pick a feature on the map or in its attribute table, then click **Attach selection** (添加选择到对话). Check the attached name before sending the draft. The verified follow-up used the newly attached Yingxiu record and identified it as a town.
 
-![GIS capability guidance showing available, activatable and missing capabilities](../assets/manual/manual-capability-guidance.png)
-
-**Bring a selection into chat.** In the vector preview, pick a feature and use **添加选择到对话** (Attach selection) to add its reference to the message draft. Review the draft and send it when ready. The recording shows this interaction with a separate vector dataset.
-
-![Picking a feature in the vector preview and adding the selection to a chat draft](../assets/manual/manual-demo-vector-selection.webp)
-
-**Review workflow approval.** In the Workflow tab, check the four digests in **Digests awaiting approval** (待批准的运行摘要). They identify the graph (`graphDigest`), parameters (`paramsDigest`), asset snapshot (`assetSnapshotDigest`) and resource budget (`budgetDigest`). Use **Copy** for the full values. Review the displayed `revision` and `leaseGeneration`, then choose **Approve**. The Host checks all six values against the current run. If they change, review the refreshed run before approving again. [Workflow approvals](workflows.md)
-
-**Switch packs in the launcher.** Select the instance from **本地实例** and use **停止工作台** if it is running. Edit the choices under **均衡整合包**, then choose **保存并验签** and **启动工作台**. The developer pack prompts separately for authorization at verification and startup. A grant applies to that operation only.
+**Decide on the approval card.** Review four fingerprints: the workflow steps, the inputs and parameters, the pinned assets, and the resource budget. Check the displayed revision and execution lease generation too. Choose **Allow** only for the run you reviewed, or **Reject** to stop it. In the verified entrance conversion, rejection left the run awaiting approval with no output. A fresh approval let it run, and the resulting GeoPackage opened on readback. [Workflow approvals](workflows.md)
 
 <a id="execute-and-deliver"></a>
 
-## Verify deliverables and scientific limits
-
-Inspect the files and receipts from the same session before sharing your result.
-
-| Result | What to check |
-| --- | --- |
-| GeoPackage and PNG | The sample intersection in `flood-exposure.gpkg` has two features in `EPSG:32654`. Open `flood-exposure.png` and check the 1260 × 840 image, title, legend and outlined intersections on the DEM. |
-| Hybrid ZIP | For `gis.delivery.export` in `bundle-mixed-v1` mode, `callId` is the intersection producer ID and `mapCallId` is the PNG producer ID. Check `data/source.gpkg`, `map/map.png`, `report.json` and `MANIFEST_SHA256.json` in `parcel-delivery.zip`. Match the packaged file hashes and their producing IDs to the manifest and receipts. |
-
-Use files and working directories under the authorized workspace. Keep the session path within it free of dot-prefixed components. Metadata indexing refuses hidden session subdirectories. The sample checks buffering, overlay, map production and delivery. Use validated data, CRS, units and appropriate quality checks before drawing conclusions about real flood exposure. [Delivery formats and receipts](../../packages/gis/delivery-export/README.md)
-
-Discovery reads a private doctor snapshot in read-only mode. Its readiness observation expires after one minute by default. The Host can configure a time to live (TTL) up to 15 minutes. Expired readiness is unknown until refreshed. Use **重新检查** in the launcher and query again. [Doctor snapshot settings](../../packages/preset/gis-context-bridge/README.md)
-
-For creation mode, the trusted Host trials candidate operator or codec code offline. After a passing trial and explicit human approval, it signs the reviewed payload with Ed25519. Execution verifies the signature, payload and live selection. The signed revocation log and separately protected checkpoint block revoked snapshots and stale log restores. An intentional rollback selects an eligible, verified snapshot from history. [Signing, revocation and rollback](../../packages/gis/agent-plugin-creation/README.md)
-
-A trusted Host integration can backfill the exact signed snapshot into the original live session draft. The draft and handoff stay in memory. Successful backfill creates a run awaiting fresh approval in the existing SQLite v4 workflow store. Review the snapshot identity in the workflow and approve the new run. [Workflow storage and controls](../../packages/schedule/schedule/README.md)
-
-<a id="pin-hot-plug-assets"></a>
-
-An asset snapshot pins data such as styles and rules for repeatable work. Pin it separately from an executable extension. [Asset registry](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+**Open the deliverables separately.** Open the new GeoPackages in a GIS reader and compare feature counts, CRS, geometry and key attributes with the source. Open any map at its intended print or display size and check the title, legend, font and clipping. For a delivery ZIP, open the included files and check their hashes against the included manifest. [Delivery formats and receipts](../../packages/gis/delivery-export/README.md)
 
 <a id="recover-from-common-errors"></a>
 
-## Recover from common errors
+## ⑤ How to recover in plain language
 
-| Symptom | Recovery |
-| --- | --- |
-| `FULL_LAUNCHER_RESTART_REQUIRED` or the budget still shows the old cap | Finish active work, quit the entire launcher and reopen it. Check the cap under **代理用量** before resuming. |
-| `xpra`, `xpra-html5` or `gdal_translate` is missing | Continue the parcel-map exercise when the required runtime and map backend pass. For interactive QGIS or host raster conversion, install the relevant optional dependency and choose **重新检查**. |
-| Hidden workspace path rejected | Use the instance workspace itself or a visible child within the authorized workspace, such as `projects/first-map`. Reopen the session there and retry on the approved files. |
-| Developer pack is absent or authorization is refused | Use a trusted release staged with `--include-dev`. Select **GeoAI 开发 · 需授权** outside the full-workbench composition, then confirm verification and startup separately. |
-| Starter copy returns `EEXIST` | Keep the existing destination. Reuse it if it is the intended sample, or rerun the copy command with a new ASCII child name such as `parcel-map-retry` as the third argument. Update the prompt paths to match. |
-| `CREDENTIAL_UNAVAILABLE` or `CONFIGURE_TARIFF` | Unlock the current user's credential store and verify the entry name and model ID. Check that the policy has a valid rate for that model. After changing an existing policy, restart the entire launcher and repeat the offline check when using the wizard. |
-| `PROBE_FAILED` or `BUDGET` | Check network access, model availability, pending charges and remaining budget in **代理用量** before retrying the billable probe. The policy reserves against the model context limit and higher token rate. |
+**A GeoTIFF will not open and the parcels appear in the wrong place.** Start with read-only diagnosis. In the test, the terrain file was truncated, and the parcel file declared longitude and latitude while holding metre coordinates. The operator obtained the complete backup and the parcel original from the data provider.
+
+> The New York terrain map terrain.tif won't open. The parcels in parcels.gpkg also appear in the wrong place. In the layer properties I see an X coordinate around 580,000 and a Y coordinate around 4,510,000. Please try opening the terrain file and check which coordinate system the parcels declare. Given those numbers, tell me in three sentences what may be wrong and which originals I should look for. Check them read-only, don't create files, and don't guess the correct coordinate system.
+
+> I got the complete terrain backup backup.tif and the original parcel file original.gpkg. The survey provider says both use North American zone 18 North, code 26918. Please verify that, use those two files, and convert the original parcels to ordinary longitude and latitude in a separate GeoPackage. Tell me briefly how many rows and columns the terrain has, how many parcels there are, how you corrected them, and where you saved the result.
+
+An independent GDAL/OGR readback confirmed a 241-column by 244-row backup and 799 reprojected parcels in `runs/parcels_wgs84.gpkg`, with every attribute preserved. Retain the verified originals so you can trace the correction.
+
+**You rejected the run and are ready to review it again.** Ask for a new confirmation and review it before allowing the run.
+
+> I clicked Reject just now. Please show me the confirmation card again for that entrance point conversion and I'll click it myself. Once I click Allow, please queue it right away. Tell me when it's scheduled and I'll wait for the result.
+
+If the input changed, refresh the run and check the new fingerprints before approving it. In a separate host test, changing one DEM pixel invalidated the old approval. After fresh approval, the run recomputed the affected work and reused the unchanged result.
+
+**The selection expired.** Remove the old attachment, select the feature again in the map or table, and attach it to a new message. The actual recovery request is in the [vector guide](vector-analytics.md#recover-from-common-errors).
+
+<a id="boundaries-and-advanced-tips"></a>
+
+## ⑥ Boundaries and advanced tips
+
+**Skill availability.** Across all 20 packs, the union of model-visible skills contains **13 of the 27 catalogued skills**. The rest include operator-only skills such as `gis-environment-diagnosis` and skills that are deferred or restricted by policy. Run **Environment check** yourself when readiness is stale or unknown.
+
+**Large rasters.** A heavy raster run requires 6 GiB for the worker plus 1 GiB free headroom and runs exclusively. In the host test, admission refused to start the large worker below that threshold and blocked concurrent work while an exclusive lease was held.
+
+<a id="approve-and-activate-extensions"></a>
+
+**Development and extensions.** `gis-pack-geoai-dev.dspack` requires a separate trusted developer release and explicit authorization at both verification and start. It cannot be combined with `gis-pack-workbench-all.dspack`. For a signed extension, review the host's offline trial, approve the exact snapshot and review the resulting workflow again if it is inserted into a draft. [Extension review and activation](../../packages/gis/agent-plugin-creation/README.md)
+
+<a id="pin-hot-plug-assets"></a>
+
+**Keep data assets repeatable.** Pin approved styles or rule data with an asset snapshot. Review executable extensions separately. [Pin an asset snapshot](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+
+**Remote sensing and cloud access.** The V12 remote-sensing record lists 15 deferred domains with zero executions or independent readbacks. The two catalogued cloud connectors, Google Earth Engine and OGC Processes/WPS, require separate authorization and a configured service. Neither executed in the flagship test. Microsoft Planetary Computer has no catalog entry. Work with local imagery when only local processing is authorized. [Imagery and change analysis](geoai.md)

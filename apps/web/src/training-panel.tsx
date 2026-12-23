@@ -1,7 +1,7 @@
 /** Read-only training view inside the GIS workbench pane. */
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { readExperiment, regressionFields, snapshot, type Metric, type Snapshot } from './training-data.ts'
+import { metricFields, readExperiment, snapshot, type Metric, type Snapshot } from './training-data.ts'
 import './training-panel.css'
 
 const en = {
@@ -9,7 +9,9 @@ const en = {
   empty: 'Select an experiment folder or open metrics.jsonl with optional sample.png and sample.json.',
   error: 'Cannot refresh. Check the files and read permission.', sample: 'Validation sample',
   truth: 'Labels', predicted: 'Predictions', live: 'Live', file: 'Snapshot', waiting: 'Waiting for the first epoch',
-  valLoss: 'Validation loss', valRmse: 'Validation RMSE', valUbrmse: 'Validation ubRMSE',
+  precision: 'Precision', recall: 'Recall', pixelAccuracy: 'Pixel accuracy', foreground: 'Foreground fraction',
+  falseAlarm: 'False alarm rate', unchanged: 'No-change fraction', boxLoss: 'Box loss', clsLoss: 'Classification loss',
+  dflLoss: 'Distribution focal loss', valLoss: 'Validation loss', valRmse: 'Validation RMSE', valUbrmse: 'Validation ubRMSE',
 }
 type Copy = typeof en
 const zh: Copy = {
@@ -17,7 +19,9 @@ const zh: Copy = {
   empty: '选择实验目录，或打开 metrics.jsonl。可同时选择 sample.png 和 sample.json。',
   error: '刷新失败，请检查文件和读取权限。', sample: '验证集抽样',
   truth: '标注', predicted: '预测', live: '实时', file: '快照', waiting: '等待首轮数据',
-  valLoss: '验证损失', valRmse: '验证 RMSE', valUbrmse: '验证 ubRMSE',
+  precision: '精确率', recall: '召回率', pixelAccuracy: '像元准确率', foreground: '前景占比',
+  falseAlarm: '误报率', unchanged: '未变化占比', boxLoss: '边界框损失', clsLoss: '分类损失',
+  dflLoss: '分布焦点损失', valLoss: '验证损失', valRmse: '验证 RMSE', valUbrmse: '验证 ubRMSE',
 }
 
 function Chart({ points, field, label }: { points: Snapshot['points']; field: Metric; label: string }) {
@@ -26,12 +30,13 @@ function Chart({ points, field, label }: { points: Snapshot['points']; field: Me
   const latest = last?.[field]
   if (!first || !last || latest === undefined) return null
   const start = first.epoch
-  const max = field === 'mAP' ? 1 : points.reduce((a, p) => Math.max(a, p[field] ?? 0), 0) || 1
+  const min = field === 'r2' ? points.reduce((a, p) => Math.min(a, p.r2 ?? 0), 0) : 0
+  const max = field === 'mAP' || field === 'r2' ? 1 : points.reduce((a, p) => Math.max(a, p[field] ?? 0), 0) || 1
   const step = Math.ceil(points.length / 500)
   const visible = points.filter((_, i) => i % step === 0 || i === points.length - 1)
   const xy = visible.flatMap((p) => {
     const value = p[field]
-    return value === undefined ? [] : [[4 + (p.epoch - start) / (last.epoch - start || 1) * 312, 74 - value / max * 68]]
+    return value === undefined ? [] : [[4 + (p.epoch - start) / (last.epoch - start || 1) * 312, 74 - (value - min) / (max - min) * 68]]
   })
   const end = xy.at(-1)
   if (!end) return null
@@ -121,7 +126,10 @@ function Experiment({ t }: { t: Copy }) {
     }
   }
   const last = data?.points.at(-1)
-  const labels: Record<Metric, string> = { loss: t.loss, mAP: 'mAP', val_loss: t.valLoss, val_rmse: t.valRmse,
+  const labels: Record<Metric, string> = { loss: t.loss, mAP: 'mAP', mAP50: 'mAP50', mAP50_95: 'mAP50–95',
+    box_loss: t.boxLoss, cls_loss: t.clsLoss, dfl_loss: t.dflLoss, precision: t.precision, recall: t.recall,
+    miou: 'mIoU', dice: 'Dice', f1: 'F1', iou: 'IoU', pixel_accuracy: t.pixelAccuracy, foreground_fraction: t.foreground,
+    false_alarm_rate: t.falseAlarm, no_change_fraction: t.unchanged, r2: 'R²', val_loss: t.valLoss, val_rmse: t.valRmse,
     val_ubrmse: t.valUbrmse, rmse: 'RMSE', mae: 'MAE', l1: 'L1', mse: 'MSE', huber: 'Huber' }
   return <>
     <div className="gis-training-row">
@@ -140,7 +148,7 @@ function Experiment({ t }: { t: Copy }) {
         <strong>{t.epoch} {last.epoch}</strong>
         {!failed && <span className="gis-read-mode">{directory ? t.live : t.file}</span>}
       </div>
-      {(['loss', 'mAP', ...regressionFields] as const).filter(field => last[field] !== undefined)
+      {metricFields.filter(field => last[field] !== undefined && (field !== 'mAP' || last.mAP50_95 === undefined))
         .map(field => <Chart key={field} points={data.points} field={field} label={labels[field]}/>)}
     </> : t.waiting)}
     {data?.sample && <Overlay sample={data.sample} t={t}/>}

@@ -3,80 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: c6b65bcb90ed472f
-  zh: 346179e59110fdb6
-/master-gis-harness/1-core-capabilities:
-  en: d3cd99c72c54b99c
-  zh: 8780f81c74a16c89
-/master-gis-harness/1-core-capabilities/1-1-spatial-agent-loop-planning-and-self-extension:
-  en: 2e61275669b3e2d9
-  zh: c727546146f1aaba
-/master-gis-harness/1-core-capabilities/1-2-broad-spatial-formats-domain-operators-and-cartography:
-  en: 23a6394e6a668284
-  zh: 703d8428e6b132b6
-/master-gis-harness/1-core-capabilities/1-3-visual-node-workflows-multi-dimensional-batching-and-reproducible-delivery:
-  en: 3687e0760d65e6b5
-  zh: ba73280d6287344f
-/master-gis-harness/1-core-capabilities/1-4-hardware-adaptive-geoai-training-and-offline-evaluation:
-  en: 1383f04d408367b0
-  zh: ea7e336a19029d51
-/master-gis-harness/1-core-capabilities/1-5-embedded-qgis-studio-and-open-source-geospatial-ecosystem:
-  en: efecd831acf75d4f
-  zh: 257b9a766cecc56e
-/master-gis-harness/2-architecture-catalog-and-offline-packs:
-  en: 955c14c1d3b65519
-  zh: c48945195b498777
-/master-gis-harness/2-architecture-catalog-and-offline-packs/plugin-catalog:
-  en: 59a51dbf1831094b
-  zh: a952d8007cc0c5dc
-/master-gis-harness/2-architecture-catalog-and-offline-packs/offline-packs:
-  en: 2aa4c6d0f6eb1e7d
-  zh: 95026268a2324217
-/master-gis-harness/2-architecture-catalog-and-offline-packs/product-guides:
-  en: d7e05ed07db00ccb
-  zh: 51134fd4fa910c18
-/master-gis-harness/3-quick-start:
-  en: efcbd8a7dcc6d2a6
-  zh: b64e8e8e0fade859
-/master-gis-harness/3-quick-start/3-1-cross-platform-desktop-and-cli-launcher-gis-launcher:
-  en: 9a25b531d3b84ef9
-  zh: c21464d0b51164a9
-/master-gis-harness/3-quick-start/3-2-run-from-source-linux-x86-64:
-  en: 286ed200cd65c4de
-  zh: 0104572b6d92d5b7
-/master-gis-harness/4-representative-live-showcase:
-  en: fa9c996596e84275
-  zh: 07fb9678b8cba2c3
-/master-gis-harness/4-representative-live-showcase/vector-spatial-join-in-lower-manhattan:
-  en: e07dcd95545ee22e
-  zh: 44f9ae45c1985402
-/master-gis-harness/4-representative-live-showcase/click-back-selection-and-incremental-map-restyling:
-  en: a98f432bae3deab6
-  zh: 189310f23edee53a
-/master-gis-harness/4-representative-live-showcase/bi-level-flood-swipe-comparison:
-  en: 7805d813f284c97e
-  zh: e947ac3aa80d91d8
-/master-gis-harness/4-representative-live-showcase/sandboxed-offline-webgl2-3d-terrain-picking:
-  en: 0fbfb14fbffc4428
-  zh: 8a7295de8b668694
-/master-gis-harness/4-representative-live-showcase/cross-platform-desktop-launcher-and-windows-10-oci-workbench:
-  en: 4790b4d468d2114e
-  zh: d69f16f38e6da665
-/master-gis-harness/5-runtime-and-output-limits:
-  en: caa4bf8743316624
-  zh: 64fe30dcc6830ee3
-/master-gis-harness/6-repository-development-and-license:
-  en: 0c5747aa8d162440
-  zh: 183fe8079a802746
-/master-gis-harness/6-repository-development-and-license/repository-layout:
-  en: c7264c14fa167769
-  zh: 3c6510370fa798da
-/master-gis-harness/6-repository-development-and-license/integrate-the-workbench:
-  en: 2c1f4a3ee75c39e3
-  zh: 4d247f5777784755
-/master-gis-harness/6-repository-development-and-license/acknowledgements:
-  en: a68c385e863bfac4
-  zh: fe6fef35b3cd1af5
-/master-gis-harness/6-repository-development-and-license/license:
-  en: c1f671963c606489
-  zh: 446e1595ed6993c6
+  en: d1df4be284fd5500
+  zh: 5367365b10d24b79
+/master-gis-harness/quick-start:
+  en: 9ccac74d34597b0e
+  zh: cb96dec5914037ff
+/master-gis-harness/quick-start/run-from-source-on-linux-x86-64:
+  en: 4d9e25775f969099
+  zh: 1d25e083fa0e1590
+/master-gis-harness/what-you-can-do:
+  en: 4780322db33a697f
+  zh: a1e9d624ceb8d8ad
+/master-gis-harness/offline-packs-and-manuals:
+  en: 334b02a4eaea4e47
+  zh: 92fc7b0bd64f269c
+/master-gis-harness/from-a-chat-request-to-a-checked-result:
+  en: 7177106ed78b4ae6
+  zh: ccd942ba5a147811
+/master-gis-harness/safety-and-runtime-limits:
+  en: 950013c522f23c19
+  zh: bd1e1caf4ff7c1af
+/master-gis-harness/workbench-components:
+  en: 797a46cf7a7b4f07
+  zh: b1ddd136b7dee73f
+/master-gis-harness/license-and-notices:
+  en: 1cb804546c357eef
+  zh: 611b6e330caf6d2c

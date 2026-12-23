@@ -68,6 +68,9 @@ export class GdalOgrRunner {
     const { west, south, east, north } = selected.job.values
     if (typeof west === 'number' && typeof east === 'number' && typeof south === 'number' && typeof north === 'number'
       && (west >= east || south >= north)) throw failure('INVALID_PARAMETERS', 'Use ordered clip bounds')
+    if (operation.output === null && request.format !== undefined) {
+      throw failure('INVALID_ARGUMENT', `${selected.job.algorithm} is read-only. Omit format and output.`)
+    }
     if (Object.keys(request).some(key => !Object.hasOwn(parameters, key))
       || selected.job.algorithm !== request.algorithm_id || request.bands !== undefined || request.target_crs !== undefined
       || request.resampling !== undefined || (request.format !== undefined && request.format !== operation.output)) {

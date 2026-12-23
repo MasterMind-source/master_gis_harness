@@ -200,6 +200,26 @@ def polygon_formula(g):
     return area, perimeter
 
 
+def test_measure_utm_polygon_and_reject_changed_area(workspace):
+    fixture.make(workspace, 'utm', [
+        'POLYGON ((583299.59 4506698.758, 583311.61 4506700.502, 583310.107 4506720.787, '
+        '583301.41 4506720.744, 583299.59 4506698.758))',
+    ], epsg=26918)
+    source = ogr.Open(str(workspace / 'utm.gpkg'))
+    feature = source.GetLayer(0).GetNextFeature()
+    expected, _ = polygon_formula(feature.GetGeometryRef())
+    q = request(workspace, name='utm')
+    assert run(q)['report']['totals']['area_m2'] == pytest.approx(expected, abs=1e-8, rel=0)
+
+    output = ogr.Open(q['output'], 1)
+    layer = output.GetLayer(0)
+    measured = layer.GetNextFeature()
+    measured.SetField('area_m2', measured.GetField('area_m2') + 0.00001)
+    assert layer.SetFeature(measured) == 0
+    measured, layer, output = None, None, None
+    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC'
+
+
 def test_public_natural_earth_all_three_operations_independent_properties(workspace):
     source = workspace / 'luxembourg.gpkg'; before = digest(source)
     dataset_sources = json.loads((HERE / 'data/sources.json').read_text())

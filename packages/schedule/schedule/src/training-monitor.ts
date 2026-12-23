@@ -37,6 +37,9 @@ const change = epoch.extend({ mAP: rate.optional(), f1: rate, iou: rate, false_a
 const regression = epoch.extend({
   ...memory, tile_size: positive.optional(), val_loss: nonnegative, val_rmse: nonnegative, val_ubrmse: nonnegative,
 })
+const regressionHistory = regression.extend({
+  mae: nonnegative.optional(), r2: z.number().max(1).optional(), huber: nonnegative.optional(),
+})
 const tabular = epoch.extend({
   spatial_cv: rate.optional(), random_cv: rate.optional(), residual_rmse: nonnegative.optional(),
   majority_class_fraction: rate.optional(),
@@ -140,7 +143,10 @@ function parsePoint(raw: unknown, family: TrainingOptions['task']): Point {
     case 'object_detection': return { task: family, values: detection.parse(raw) }
     case 'semantic_segmentation': return { task: family, values: segmentation.parse(raw) }
     case 'change_detection': return { task: family, values: change.parse(raw) }
-    case 'continuous_regression': return { task: family, values: regression.parse(raw) }
+    case 'continuous_regression': {
+      const { mae: _mae, r2: _r2, huber: _huber, ...values } = regressionHistory.parse(raw)
+      return { task: family, values }
+    }
     case 'tabular_spatial_ml': return { task: family, values: tabular.parse(raw) }
     case undefined: {
       const { epoch, loss, mAP } = fileMetric.parse(raw)

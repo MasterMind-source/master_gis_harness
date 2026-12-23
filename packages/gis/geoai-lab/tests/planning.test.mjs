@@ -180,7 +180,10 @@ test('GeoAI tools compose through the Loader', async t => {
   for (const [task, framework] of [['object_detection', 'ultralytics'], ['semantic_segmentation', 'torchvision'],
     ['change_detection', 'pytorch']]) {
     await t.test(`vision scaffold: ${task}`, async () => {
-      const value = await plan('scaffold_vision', { task, profile: live, blockSize: 100, buffer: 10, exportFormat: 'safetensors' })
+      const sandbox = { image: 'sci', memoryTierGiB: 2, stagingBytes: 64 * 2 ** 20 }
+      const value = await plan('scaffold_vision', { task, profile: live, blockSize: 100, buffer: 10,
+        exportFormat: 'safetensors', ...sandbox })
+      assert.deepEqual(value.cpuPrep.sandbox, sandbox)
       const driver = value.gpuDriver
       assert.equal(driverRegistry[driver.id].task, task)
       assert.equal(driverRegistry[driver.id].backbone, driver.backbone)

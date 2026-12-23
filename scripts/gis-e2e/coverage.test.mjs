@@ -11,18 +11,26 @@ import g1 from './g1.json' with {type:'json'}
 import v6 from './v6.json' with {type:'json'}
 import w4 from './w4.json' with {type:'json'}
 
-test('each registered core tool and each V6 gap has a v2 scenario',async()=>{
+test('core tools have G1 or V9 scenarios and each V6 gap has a v2 scenario',async()=>{
   const names = rows=>new Set(tableSchema.parse(rows).flatMap(row=>row.tools.map(t=>{
     assert.equal(t.receipt,'v2')
     return t.name
   })))
   const core = names(g1)
+  // The V9 extension and batch delivery suites exercise these tools without G1 delivery receipts.
+  const v9 = new Set(['gis_format_decode','map.statistics.chart'])
   names(w4)
   for (const id of ['coordinate','io-convert','vector-overlay','raster-algebra','raster-classification','raster-grid',
     'map-assets','map-statistics','terrain-surface-model','terrain-visibility','hydro-flood']) {
     const manifest = new URL('../../packages/gis/'+id+'/package.json',import.meta.url)
-    for (const {tool} of JSON.parse(await readFile(manifest)).dshGis.capabilities) assert(core.has(tool),tool)
+    for (const {tool} of JSON.parse(await readFile(manifest)).dshGis.capabilities) {
+      if (v9.delete(tool)) {
+        assert.equal(gisCapability(tool)?.id,'gis-'+id)
+        assert.equal(gisCapability(tool)?.receiptVersion,0)
+      } else assert(core.has(tool),tool)
+    }
   }
+  assert.equal(v9.size,0)
   const gaps = names(v6)
   for (const tool of ['workspace.resolve','workspace.initializeDirectory','vector.geometry.measure','vector.geometry.simplify',
     'vector.geometry.repair','raster.sample_points','project.create','project.session']) assert(gaps.has(tool),tool)

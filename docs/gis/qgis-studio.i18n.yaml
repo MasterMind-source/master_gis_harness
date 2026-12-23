@@ -3,38 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/qgis-studio.md
 /:
-  en: 28aec842ee1a86d9
-  zh: 5e63528bcba3871f
+  en: 6a14616380cb6c53
+  zh: 3dc155525ca8740f
 /terrain-hydrology-thematic-cartography-and-qgis-studio:
   en: 55b37c959918c6f1
   zh: efca06b5b66c3dfc
-/terrain-hydrology-thematic-cartography-and-qgis-studio/what-problems-it-solves:
-  en: 9de9775417b4a7cb
-  zh: e7ac794da8bd8ef0
-/terrain-hydrology-thematic-cartography-and-qgis-studio/prepare-data-and-activate-capabilities:
-  en: 5e457a449773eb76
-  zh: e1a4196ab1192db2
-/terrain-hydrology-thematic-cartography-and-qgis-studio/ask-the-ai-directly:
-  en: 883f5c84ab8dbf69
-  zh: f5d319883e61949d
-/terrain-hydrology-thematic-cartography-and-qgis-studio/ask-the-ai-directly/derive-terrain-and-delineate-watersheds:
-  en: 2220afb8d6ec19c4
-  zh: b375373257481d6a
-/terrain-hydrology-thematic-cartography-and-qgis-studio/ask-the-ai-directly/open-and-style-a-project:
-  en: fba2737e2810d42d
-  zh: 247eea465623310e
-/terrain-hydrology-thematic-cartography-and-qgis-studio/ask-the-ai-directly/check-a-chinese-thematic-map:
-  en: 20df58f6cf667b22
-  zh: 68fdfc6df70e7212
-/terrain-hydrology-thematic-cartography-and-qgis-studio/ask-the-ai-directly/export-a-georeferenced-atlas:
-  en: 6f898711f8c69c4a
-  zh: 3d2d2c85f22aa262
-/terrain-hydrology-thematic-cartography-and-qgis-studio/use-the-workbench-and-check-results:
-  en: f883e9976e3826d4
-  zh: 94f9734664cd42c5
-/terrain-hydrology-thematic-cartography-and-qgis-studio/verify-deliverables-and-scientific-limits:
-  en: a860e091410375aa
-  zh: 91783e4720fb1d82
-/terrain-hydrology-thematic-cartography-and-qgis-studio/recover-from-common-errors:
-  en: d489b653dfa24236
-  zh: 625f6d1e0e024ae9
+/terrain-hydrology-thematic-cartography-and-qgis-studio/what-this-guide-helps-you-do:
+  en: ac2bfe20ef6406ce
+  zh: 84769a3a03ced6ec
+/terrain-hydrology-thematic-cartography-and-qgis-studio/which-packs-to-install-and-what-data-to-prepare:
+  en: 56d4c5a4d9367a83
+  zh: bcd865c9b279a6b3
+/terrain-hydrology-thematic-cartography-and-qgis-studio/what-to-tell-the-assistant-directly:
+  en: aa728586d5266a5f
+  zh: 3420ea42e019a045
+/terrain-hydrology-thematic-cartography-and-qgis-studio/how-to-read-cards-review-approvals-and-verify-outputs:
+  en: 9fe83c0aa0807303
+  zh: e252d1bad6dc6b45
+/terrain-hydrology-thematic-cartography-and-qgis-studio/how-to-recover-in-plain-language:
+  en: beb2876cd92c3105
+  zh: 583582fce5d898f3
+/terrain-hydrology-thematic-cartography-and-qgis-studio/boundaries-and-advanced-tips:
+  en: 2581fa576ece79b0
+  zh: f0ba724c82d26b6b

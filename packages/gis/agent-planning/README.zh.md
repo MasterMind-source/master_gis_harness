@@ -50,13 +50,13 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。绑定类型与工具要求不符时，编译器在核对清单摘要前报告 `EXTENSION_WRONG_KIND`。执行桥接层在派发前重新校验签名和载荷。
 
-`gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`geoparquet` 等内置格式由原生离线解码器处理。选择签名解码扩展时仍须绑定快照。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供解码或算子结果。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要。扩展调用还会附上签名快照标识。
+`gis_format_decode.input_path` 接收工作区文件路径或文件引用。连接此端口时须显式设置 `params.format`。`geoparquet` 等内置格式由原生离线解码器处理。工作流从文件引用中取出工作区相对路径传给解码器。选择签名解码扩展时仍须绑定快照。`gis_extension_run_operator.inputs` 接收按别名组织的工作区文件 JSON 映射，可使用表驱动 JSON 扇出的槽位。将单个工作区文件连到 `input` 时，文件绑定到 `source`。两个工具的标量调用均支持字面量参数。`result` 端口提供完整原生结果，`value` 提供解码或算子结果。`files` 提供已发布文件引用，`artifact_ref` 要求恰好有一个已发布文件。`receipt_ref` 携带执行回执摘要。扩展调用还会附上签名快照标识。
 
 跨批次比较时，将非空字符串列 `dataset` 和 `split` 与样本标识一起纳入审批键。工作流从该键取得 `scope` 为 `batch` 的 `metricFacts` 条目的分组信息，按 `sourceField` 读取已签名扩展的结果。数值汇总的 `valueField` 可用 `valid_pixels` 表示 CF 质量掩膜保留的像元数，或用 `n` 表示匹配观测数。缺少标签或父指标混杂时，汇总结果不可比较。
 
 结构节点通过 `params.dataType` 声明数据类型。输入节点开放 `output`，输出节点接收 `input`，扇出节点在 `input` 接收同类型集合，在 `output` 开放元素类型。每个空间输入都需声明受支持的 EPSG 标识及坐标单位，包括未连线的数据源。经审阅的工具契约定义输入参数、输出和必需绑定。`vector.reproject` 的工作流契约接收 EPSG:4326 输入，并从 `targetCrs` 解析投影输出的 CRS。具体字段和端口连线参见[工作流示例](tests/fixtures/gis-workflow.v2.json)。
 
-表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、具名数据源 `sources` 和可选的 `outputs`。每个数据源提供 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。`keyFields`、`inputs` 映射和 `outputs` 模板均禁止引用凭据列。未被引用的凭据列可以留在源表中。
+表格预检使用集合输入节点的 `params.batch`。[清单示例](tests/workflow-batch.test.mjs)声明了 `keyFields`、以来源名称为键的 `sources` 对象和可选的 `outputs` 映射。每个数据源提供内联 `csv` 文本或对象行 `rows`，在 `columns` 中将必填列声明为 `string`、`integer`、`year`、`number`、`path` 或 `resource`，再用 `inputs` 将槽位映射到路径列或资源列。各源的键类型须一致，每个键在每个源中恰好出现一次。`{product}/{year}/{region}_ndvi.tif` 等输出模板可用 `{source.field}` 区分同名字段。缺值、未知字段、不安全的路径和工作流内重复的输出目标都会导致编译失败。`keyFields`、`inputs` 映射和 `outputs` 模板均禁止引用凭据列。未被引用的凭据列可以留在源表中。
 
 文件端口和算子文件映射的每一项都要求使用 `path` 列。已注册的资源标识符使用 `resource` 列。类型不符时编译以 `TYPE_MISMATCH` 失败。批次审批拒绝单独的 `.shp` 路径，因为主文件摘要不涵盖伴生文件。
 
@@ -74,7 +74,9 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 
 `extractVerifiedFacts(result, context)` 按 `toolName`、`sessionId` 和 `callId` 核验两种结果表示。相同事实合并来源，矛盾时抛出 `CONFLICTING_VERIFIED_FACTS`。证据缺失或无效时返回 `verified: false` 和诊断。产物摘要来自生产者回执，复用前仍须核验文件。Cordis 宿主日志 `gis.workflow.node` 记录节点标识、耗时、状态、回执摘要和事实，不保存原始参数或返回值。日志会遮盖事实标签中的私有路径和凭据。日志保留期由宿主导出器决定。
 
-GIS Web 配置将 `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` 与[工作流宿主](../../schedule/schedule/README.zh.md)一同挂载。九个 `gis.workflow.*` 工具以 `gis.receipt.v2` 返回状态和验证事实。审批会请会话操作者确认四项已审阅摘要。会话空闲后开始执行。
+`vector.reproject` 的渲染回执可以省略 PROJ 数据库元数据行。两种结果都提供这些行时，内容必须一致。工作流核对回执中的输出是否与获批位置一致，并向下游节点传递会话内的相对路径。
+
+GIS Web 配置将 `@deepseek-ai/dsh-gis-agent-planning/workflow-dag` 与[工作流宿主](../../schedule/schedule/README.zh.md)一同挂载。九个 `gis.workflow.*` 工具以 `gis.receipt.v2` 返回状态和验证事实。创建、校验和修订工具说明了 `gis-workflow.v2` 的必填字段与端口连接方式。审批会请会话操作者确认四项已审阅摘要。会话空闲后开始执行。
 
 默认工作流查找使用经过审计的包声明。缺少声明时编译失败，可信调用方可以显式提供补充语义。投影栅格可声明 NDVI 等无量纲像元值。已启用节点的线程需求超过工作流预算时，编译返回 `BUDGET_EXCEEDED`。宿主可核验嵌套的原生事实卡，并在摘要缺少必要证据时读取会话工作区中有大小上限的独立回读文件。
 

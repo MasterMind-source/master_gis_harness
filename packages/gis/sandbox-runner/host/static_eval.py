@@ -510,7 +510,7 @@ def cv_ids(fold, seen):
     return ids
 
 
-def regression_scores(predicted, actual):
+def regression_scores(predicted, actual, *, pixels=False):
     """Compute residual metrics and Pearson status for matching finite numeric vectors."""
     import numpy as np
 
@@ -521,6 +521,8 @@ def regression_scores(predicted, actual):
     scaled = residuals / scale if scale else residuals
     metrics = dict(rmse=scale * sqrt(float(np.mean(scaled**2))),
                    bias=scale * float(np.mean(scaled)), ubrmse=scale * float(np.std(scaled)))
+    if pixels:
+        metrics.update(mae=scale * float(np.mean(np.abs(scaled))), r2=None)
     if len(residuals) == 1:
         return metrics, "insufficient_samples"
 
@@ -537,6 +539,11 @@ def regression_scores(predicted, actual):
     target = normalized(actual)
     if target is None:
         return metrics, "zero_variance_target"
+    if pixels:
+        actual = np.asarray(actual, dtype=np.float64)
+        target_scale = float(np.max(np.abs(actual)))
+        spread = float(np.std(actual / target_scale, dtype=np.float64))
+        metrics["r2"] = number(1 - (metrics["rmse"] / target_scale / spread)**2)
     estimate = normalized(predicted)
     if estimate is None:
         return metrics, "zero_variance_prediction"
@@ -669,6 +676,8 @@ def score_vision(result, model, assets, ids):
     targets, estimates = [], []
     try:
         with cpu_onnx(memoryview(model)) as (session, _):
+            if continuous:
+                result["provider"] = session.get_providers()
             inputs, outputs = session.get_inputs(), session.get_outputs()
             require(len(inputs) == len(outputs) == 1, "UNSUPPORTED_ONNX")
             spec = inputs[0]
@@ -710,7 +719,8 @@ def score_vision(result, model, assets, ids):
     require(count > 0, "NO_VALID_SAMPLES")
     result["uniqueValidPixels"] = count
     if continuous:
-        result["metrics"], result["pearsonRStatus"] = regression_scores(np.concatenate(estimates), np.concatenate(targets))
+        result["metrics"], result["pearsonRStatus"] = regression_scores(
+            np.concatenate(estimates), np.concatenate(targets), pixels=True)
     else:
         actual, predicted, hits = counts
         support = actual + predicted

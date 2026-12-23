@@ -524,15 +524,15 @@
           "expression": "JSON.parse(process.env.GIS_3D_SURFACES ?? \"[]\")"
         }
       },
-      "disabled": {
-        "expression": "!process.env.GIS_3D_DATASETS || !process.env.GIS_3D_FRAMES || !process.env.GIS_3D_SURFACES"
+      "webEnv": {
+        "all": { "datasets": "GIS_3D_DATASETS", "frames": "GIS_3D_FRAMES", "surfaces": "GIS_3D_SURFACES" }
       }
     },
     "gis-rs-spectral": {
       "id": "gis-rs-spectral",
       "name": "@deepseek-ai/dsh-gis-rs-spectral",
-      "disabled": {
-        "expression": "!process.env.GIS_RS_APPROVED_ASSETS"
+      "webEnv": {
+        "all": { "assets": "GIS_RS_APPROVED_ASSETS" }
       },
       "config": {
         "workspaceRoot": {
@@ -550,8 +550,8 @@
       "isolate": {
         "gisViewerDelivery": true
       },
-      "disabled": {
-        "expression": "!process.env.GIS_3D_WEB_INPUTS"
+      "webEnv": {
+        "all": { "inputs": "GIS_3D_WEB_INPUTS" }
       },
       "config": {
         "workspaceRoot": {
@@ -560,6 +560,26 @@
         "inputs": {
           "expression": "process.env.GIS_3D_WEB_INPUTS ? JSON.parse(process.env.GIS_3D_WEB_INPUTS) : []"
         }
+      }
+    },
+    "gis-raster-algebra": {
+      "id": "gis-raster-algebra",
+      "name": "@deepseek-ai/dsh-gis-raster-algebra",
+      "config": {
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "trustedRoots": [
+          {
+            "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+          }
+        ],
+        "maxFileBytes": 536870912,
+        "maxCells": 100000000,
+        "memoryBytes": 1073741824,
+        "memoryTierGiB": 1,
+        "maxTempBytes": 268435456,
+        "timeoutMs": 120000
       }
     },
     "gis-raster-grid": {
@@ -672,8 +692,8 @@
     "gis-io-convert": {
       "id": "gis-io-convert",
       "name": "@deepseek-ai/dsh-gis-io-convert",
-      "disabled": {
-        "expression": "!process.env.GIS_IO_RUNTIME_MANIFEST"
+      "webEnv": {
+        "all": { "runtimeManifest": "GIS_IO_RUNTIME_MANIFEST" }
       },
       "config": {
         "python": {
@@ -702,8 +722,8 @@
     "gis-asset-registry": {
       "id": "gis-asset-registry",
       "name": "@deepseek-ai/dsh-gis-asset-registry",
-      "disabled": {
-        "expression": "!process.env.GIS_ASSET_ROOT && !process.env.GIS_ASSET_IMPORT_ROOT"
+      "webEnv": {
+        "any": { "root": "GIS_ASSET_ROOT", "importRoot": "GIS_ASSET_IMPORT_ROOT" }
       },
       "config": {
         "root": { "expression": "process.env.GIS_ASSET_ROOT" },

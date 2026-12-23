@@ -2,13 +2,14 @@
 from hashlib import sha256
 import io
 import json
+import runpy
 from math import sqrt
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from shapely.geometry import Point, mapping
@@ -228,6 +229,36 @@ class HoldoutTest(unittest.TestCase):
         return dict(root=self.root, model=model, operation="scoreHoldout", task="continuous_regression",
                     unit="m", holdout=self.holdout, manifest=self.asset("manifest.json", manifest))
 
+    def test_yolo_cpu_boxes_stitch_across_asymmetric_padded_tiles(self):
+        from PIL import Image
+        from gis_geoai_kit.projection import Affine
+        from gis_geoai_kit.stitch import stitch
+
+        script = Path(__file__).resolve().parents[4] / "docker/gis-oci-gpu/evaluate_yolo.py"
+        with patch.dict(sys.modules, onnxruntime=Mock()):
+            detect = runpy.run_path(str(script))["detect"]
+        rows = []
+        for i in range(2):
+            name = f"tile-{i}.png"
+            Image.new("RGB", (128, 128), (255, 0, 0)).save(self.root / name)
+            rows.append(dict(file=name, col=11+i*118, row=23, width=118, height=114, padding_trbl=[5, 7, 9, 3]))
+
+        def infer(outputs, inputs):
+            self.assertEqual(outputs, ["boxes"])
+            self.assertEqual(list(inputs), ["images"])
+            self.assertEqual(inputs["images"].shape, (1, 3, 128, 128))
+            np.testing.assert_array_equal(inputs["images"][0, :, 0, 0], [1, 0, 0])
+            boxes = np.zeros((1, 5, 336), dtype=np.float32)
+            boxes[0, :, 0] = [next(centers), 25, 16, 12, .9]
+            return [boxes]
+
+        centers = iter([121, 3])
+        grid = Affine(500120.75, 1.7, .65, 3456000.25, .48, -1.25)
+        with patch.dict(detect.__globals__, Path=lambda path: self.root if path == "/test" else self.fail(path)):
+            prediction, = stitch(detect(Mock(run=infer), grid, rows, 128, .1))
+        self.assertEqual(prediction.geometry.bounds, (121, 37, 137, 49))
+        self.assertIsNone(prediction.tile)
+
     def test_vision_rejects_100m_to_150m_split_swap_before_graph_inference(self):
         _, original, replacement = self.swapped_plans()
         request = self.vision_request(sha256(encode_document(original)).hexdigest(),
@@ -301,7 +332,8 @@ if hasattr(worker, "score_holdout"):
                        task="continuous_regression", holdoutSha256={"mask": "b" * 64, "split": self.split},
                        manifestSha256="c" * 64)
         result = dict(request, splitSha256=self.split, evaluationMode="holdout_scored", status="PASS", uniqueValidPixels=7,
-                      pearsonRStatus="ok", metrics=dict(rmse=0, bias=0, ubrmse=0, pearsonR=1))
+                      pearsonRStatus="ok", metrics=dict(rmse=0, bias=0, ubrmse=0, pearsonR=1, mae=0, r2=1),
+                      provider=["CPUExecutionProvider"])
         del result["operation"]
         self.assertEqual(gpu.check_holdout(result, request), result)
         with self.assertRaisesRegex(gpu.Stop, "OUTPUT_QC_FAILED"):

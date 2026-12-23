@@ -19,7 +19,12 @@ test('output collisions retain both coordinates without rendering the path, key 
 
 test('schema and digest guidance uses schema positions and omits actual digests', () => {
   const error = new WorkflowValidationError({ code: 'INVALID_BATCH', path: 'params.batch.sources.private-name.columns' })
-  assert.deepEqual(reportWorkflowValidation(error).location, { field: 'params.batch' })
+  const batch = reportWorkflowValidation(error)
+  assert.deepEqual(batch.location, { field: 'params.batch' })
+  assert.match(batch.remediation, /params\.batch on the collection input node/u)
+  assert.match(batch.remediation, /sources to an object keyed by source name/u)
+  assert.match(batch.remediation, /inline CSV text or object rows/u)
+  assert.doesNotMatch(JSON.stringify(batch), /private-name/u)
   const drift = workflowDiagnosticReport('APPROVAL_DIGEST_MISMATCH')
   assert.match(drift.summary, /differ from the reviewed version/u)
   assert.match(drift.remediation, /fresh approval/u)

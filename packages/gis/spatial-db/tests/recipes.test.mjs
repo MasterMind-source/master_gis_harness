@@ -86,6 +86,10 @@ void test('real SQLite executes the legacy and spatial recipes over an immutable
     assert.equal(result.query.recipeSha256, builtinAssetSnapshotDigest)
     assert.equal(result.source.sourceHash, legacy.source.sourceHash)
   }
+  const primaryKeys = { ...native, columns: ['fid'], limit: 4, recipe: 'within_distance_v1',
+    params: { x: 2, y: 2, maxDistance: 1 } }
+  const keyRecipe = await resolveRecipe(primaryKeys)
+  assert.deepEqual(checkWorker(dirs, primaryKeys, keyRecipe).rows, [{ fid: '1' }, { fid: '2' }, { fid: '3' }])
   const request = { ...native, recipe: bbox, params: box, filters: [{ column: 'name', op: 'eq', value: "x' OR 1=1 --" }] }
   const result = checkWorker(dirs, request, await resolveRecipe(request))
   assert.deepEqual(result.rows, [])

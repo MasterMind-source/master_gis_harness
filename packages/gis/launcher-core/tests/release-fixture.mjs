@@ -67,10 +67,17 @@ export function fixture(t, bin = '') {
     'packages/gis/launcher-core/lib/bridge.js': readFileSync(new URL('../src/bridge.ts', import.meta.url)),
     'packages/gis/bundle-manifest/package.json': '{}',
     'packages/gis/bundle-manifest/compile.mjs': `
+      import { readFileSync } from 'node:fs'
       if (process.argv[2] === '--pack-options') console.log(JSON.stringify([
         { id: '${id}', kind: 'core', requiresSeparateAuthorization: false }
       ]))
-      else console.log('- id: gis-context-bridge')`,
+      else {
+        console.log('- id: gis-context-bridge')
+        if (process.env.GIS_PACK_CONFIG) {
+          const config = JSON.parse(readFileSync(process.env.GIS_PACK_CONFIG, 'utf8'))
+          console.log('  config: ' + JSON.stringify(config['gis-spatial-db']))
+        }
+      }`,
     'packages/gis/bundle-manifest/packs.mjs': '',
     'packages/gis/bundle-manifest/packs/fixture.json': '{}',
     'packages/gis/bundle-manifest/profiles.json': '{}',

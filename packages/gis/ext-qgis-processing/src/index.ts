@@ -1,13 +1,13 @@
 /** Optional GIS plugin with a managed local backend. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { withSandbox, SandboxError, type Sandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { extensionPaths, resolveCustom } from './custom.ts'
+import { extensionPaths, resolveCustom, type TrialMount } from './custom.ts'
 import {
   builtinAssetSnapshotDigest, coreProcessingAlgorithms, customSelection, extendedAssetSnapshotDigest, failure,
   processingAlgorithms, processingParameters, resolveProcessingRecipe,
@@ -124,19 +124,85 @@ function verifyReceipt(receipt: Record<string, JsonField>, request: ProcessingRe
   return receipt
 }
 
+const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
+type Backend = Pick<Config, 'executable' | 'executableSha256' | 'backendVersion'>
+
+function validBackend(config: Backend) {
+  return /^\/usr\/bin\/qgis_process(?:-bin)?$/.test(config.executable)
+    && /^[0-9a-f]{64}$/.test(config.executableSha256) && /^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)
+}
+
+async function runProcessing(job: Sandbox, request: ProcessingRequest, args: object, config: Backend,
+  sessionId: string, callId: string, trial?: { source: { sha256: string; sourceSha256: string }; onComputed: () => void }) {
+  const custom = 'custom' in request ? request.custom : undefined
+  const message = { args, custom, executable: config.executable, executableSha256: config.executableSha256,
+    version: config.backendVersion, sessionId, callId,
+    assetSnapshotDigest: request.assetSnapshotDigest, builtinDigest: builtinAssetSnapshotDigest,
+    recipeSha256: request.recipeSha256, recipePackId: request.pack?.packId, parameters: request.parameters }
+  let reply = await job.run(message)
+  trial?.onComputed()
+  let result: unknown = JSON.parse(reply.stdout)
+  if (custom && result && typeof result === 'object' && 'computed' in result && result.computed === true) {
+    reply = await job.run(message, ['verify'])
+    result = JSON.parse(reply.stdout)
+  } else if (custom && !(result && typeof result === 'object' && 'status' in result && result.status === 'error')) {
+    throw failure('BACKEND_ERROR', 'Processing extension did not finish computation')
+  }
+  if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
+    && 'code' in result && typeof result.code === 'string' && 'message' in result
+    && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
+    throw failure(result.code, result.message.slice(0, 256))
+  }
+  const source = trial?.source ?? job.inputs[request.sourceName]
+  if (!result || Array.isArray(result) || typeof result !== 'object' || !source) {
+    throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
+  }
+  const receipt = verifyReceipt(result as Record<string, JsonField>, request, sessionId, callId,
+    config.backendVersion, config.executableSha256, source, reply.outputs, job.inputs['overlay.gpkg'])
+  return { receipt, outputs: reply.outputs }
+}
+
+/** Prepare a one-shot offline Processing computation and independent OGR readback without publication.
+ * @param grant - Host-signed trial mount. The runner rechecks the grant and revocations before execution.
+ * @param sample - Host-selected layer, backend pins and digest of the prepared source.gpkg.
+ * @param signal - Trial deadline and cancellation.
+ * @returns Trusted worker resources and the verifier for the same sandbox.
+ */
+export async function prepareCustomTrial(grant: TrialMount, sample: Backend & {
+  layer: string
+  sha256: string
+  extension_id: string
+  algorithmId: string
+  parameters: Record<string, JsonField>
+}, signal: AbortSignal): Promise<{
+  worker: string
+  resources: string[]
+  run: (job: Sandbox, onComputed: () => void) => ReturnType<typeof runProcessing>
+}> {
+  if (!validBackend(sample)) throw failure('BACKEND_UNAVAILABLE', 'Pin the Processing executable and version')
+  const args = { algorithmId: sample.algorithmId, extension_id: sample.extension_id, snapshot_id: grant.snapshot_id,
+    input: 'source.gpkg', output: 'result.gpkg', layer: sample.layer, parameters: sample.parameters }
+  const selection = customSelection(args)
+  if (!selection) throw failure('CAPABILITY_NOT_APPROVED', 'Select a Processing script or model')
+  const request = await resolveCustom(selection, grant, signal)
+  const source = { sha256: sample.sha256, sourceSha256: sample.sha256 }
+  return {
+    worker, resources: request.resources,
+    run: (job: Sandbox, onComputed: () => void) =>
+      runProcessing(job, request, args, sample, 'trial', grant.snapshot_id, { source, onComputed }),
+  }
+}
+
 /** Register the scoped tool and wait for its managed process to exit on disposal. */
 export function apply(ctx: Context, config: Config): void {
   if (!isAbsolute(config.workspaceRoot) || resolve(config.workspaceRoot) !== config.workspaceRoot
     || (config.bubblewrap !== undefined && config.bubblewrap !== '/usr/bin/bwrap')
-    || !/^\/usr\/bin\/qgis_process(?:-bin)?$/.test(config.executable)
     || (config.assetRegistryRoot !== undefined && (!isAbsolute(config.assetRegistryRoot)
       || resolve(config.assetRegistryRoot) !== config.assetRegistryRoot || config.assetRegistryRoot === '/'))
-    || config.workspaceRoot === '/' || !/^[0-9a-f]{64}$/.test(config.executableSha256)
-    || !/^[A-Za-z0-9.-]{1,80}$/.test(config.backendVersion)) {
+    || config.workspaceRoot === '/' || !validBackend(config)) {
     throw failure('BACKEND_UNAVAILABLE', 'Configure a canonical workspace and image paths and an approved backend version and SHA-256')
   }
   const paths = extensionPaths(config)
-  const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
   const lifetime = new AbortController()
   let current: Promise<unknown> | undefined
   ctx.effect(() => {
@@ -210,30 +276,8 @@ export function apply(ctx: Context, config: Config): void {
                 await job.prepare('snapshot.json', request.pack.index)
                 await job.prepare('recipe.json', request.pack.recipe)
               }
-              const custom = 'custom' in request ? request.custom : undefined
-              const message = { args, custom, executable: config.executable, executableSha256: config.executableSha256,
-                version: config.backendVersion, sessionId: session.id, callId: exec.callId,
-                assetSnapshotDigest: request.assetSnapshotDigest, builtinDigest: builtinAssetSnapshotDigest,
-                recipeSha256: request.recipeSha256, recipePackId: request.pack?.packId, parameters: request.parameters }
-              let reply = await job.run(message)
-              let result: unknown = JSON.parse(reply.stdout)
-              if (custom && result && typeof result === 'object' && 'computed' in result && result.computed === true) {
-                reply = await job.run(message, ['verify'])
-                result = JSON.parse(reply.stdout)
-              } else if (custom && !(result && typeof result === 'object' && 'status' in result && result.status === 'error')) {
-                throw failure('BACKEND_ERROR', 'Processing extension did not finish computation')
-              }
-              if (result && typeof result === 'object' && 'status' in result && result.status === 'error'
-                && 'code' in result && typeof result.code === 'string' && 'message' in result
-                && /^[A-Z_]{1,40}$/.test(result.code) && typeof result.message === 'string') {
-                throw failure(result.code, result.message.slice(0, 256))
-              }
-              const source = job.inputs[request.sourceName]
-              if (!result || Array.isArray(result) || typeof result !== 'object' || !source) {
-                throw failure('BACKEND_ERROR', 'Worker returned an invalid receipt')
-              }
-              return verifyReceipt(result as Record<string, JsonField>, request, session.id, exec.callId,
-                config.backendVersion, config.executableSha256, source, reply.outputs, job.inputs['overlay.gpkg'])
+              const { receipt } = await runProcessing(job, request, args, config, session.id, exec.callId)
+              return receipt
             })
           } catch (error) {
             if (error instanceof SandboxError

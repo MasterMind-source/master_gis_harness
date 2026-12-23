@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { defineTool, ToolArgsError, type ParameterSchemaSpec, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { workflowDagRequests, type WorkflowDagAction, type WorkflowDagInput, type WorkflowDagOperations } from './workflow-dag-contract.ts'
+import { gisWorkflowV2Schema } from './workflow-schema.ts'
 
 /** Canonical V8 slot ID. */
 export const name = 'gis-workflow-dag'
@@ -12,6 +13,19 @@ export const inject = ['tools', 'gisWorkflowDagTools']
 const version = '0.1.0'
 const text = { type: 'string', required: true } as const
 const object = { type: 'object', required: true, additionalProperties: true } as const
+const workflowShape = gisWorkflowV2Schema.shape
+const workflow = {
+  ...object,
+  description: [
+    `Set schemaVersion to "${workflowShape.schemaVersion.value}". Required fields are ${Object.keys(workflowShape).join(', ')}.`,
+    `Set revision to 1 for a new graph. Pin the current assetSnapshotDigest from gis.asset.list when the review needs an asset snapshot. Use "none" for an unpinned graph. Budget fields are ${Object.keys(workflowShape.budget.shape).join(', ')}.`,
+    'Each node has nodeId, kind and params. Tool nodes add toolName. Input, output and fan_out nodes use params.dataType. Label spatial inputs with declaredCrs and declaredUnit when the tool requires them.',
+    'Each edge has edgeId, fromNodeId, fromPort, toNodeId and toPort. Connect tool ports by name. An input node emits output and an output node receives input.',
+    'For a file batch, use workspace-file[] on the input node and workspace-file on fan_out. Set params.batch with keyFields and sources. Each source declares columns, inputs, and csv or rows. Map each file input to a path column and use params.batch.outputs to set distinct output paths for the samples.',
+    'A reduce node summarizes a batch. Connect fan_out.output to the tool input port, then connect the tool value port to reduce.input. For a numeric field set strategy to numeric-summary, strategyVersion to 2 and valueField to the field name. The reduce node exposes summary and chart ports.',
+    'For scientific datasets, gis_format_decode accepts input_path, emits value as JSON and emits artifact_ref as workspace-file. GeoParquet returns row_count in value. Connect reduce.chart to map.statistics.chart.chart to render a summary. The chart tool emits outputs as chart-artifact[].',
+  ].join(' '),
+} as const
 const run = { runId: text }
 const fence = {
   ...run, expectedRevision: { type: 'integer', required: true },
@@ -54,9 +68,9 @@ export function apply(ctx: Context): void {
     })))
   }
 
-  register('create', 'Compile a GIS workflow and create a run awaiting approval.', { workflow: object })
+  register('create', 'Compile a GIS workflow and create a run awaiting approval. Use the returned digests and fence values to request approval, then queue the approved run.', { workflow })
   register('validate', 'Check a GIS workflow for CRS, unit and tool contract errors. Compare dirty nodes with an existing run when supplied.',
-    { workflow: object, runId: { type: 'string' } })
+    { workflow, runId: { type: 'string' } })
   register('import_v1', 'Import a reviewed workflow.v1 document with explicit asset, budget and spatial declarations.',
     { workflow: object, options: object })
   register('approve', 'Request human approval of the four reviewed digests for the exact run revision.',
@@ -67,6 +81,6 @@ export function apply(ctx: Context): void {
   register('control', 'Pause, resume or cancel a workflow run.',
     { ...fence, action: { ...text, enum: ['pause', 'resume', 'cancel'] } })
   register('propose_revision', 'Submit one bounded AI revision with its rationale. Unsafe edits require a new human approval.',
-    { ...fence, workflow: object, rationale: text })
+    { ...fence, workflow, rationale: text })
   register('status', 'Inspect workflow progress, approval digests and any recorded refusal.', run)
 }

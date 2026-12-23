@@ -11,7 +11,7 @@ const sandboxMemoryMiB = 2048
 const cpuImage = 'gis-oci-cpu:v7'
 const gpuImage = 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8'
 const smoke = 'gis-hardware-ok'
-const cpuCode = `import sys; sys.exit(sys.version_info < (3, 13)); print('${smoke}')`
+const cpuCode = `import sys; print('${smoke}') if sys.version_info >= (3, 13) else sys.exit(1)`
 const cudaCode = `import json, torch
 assert torch.cuda.device_count() == 1
 assert torch.ones(1, device="cuda").add_(1).item() == 2

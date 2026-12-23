@@ -202,7 +202,12 @@ with ogr.GetDriverByName('GPKG').CreateDataSource(str(root / 'mask.gpkg')) as gp
     assert.equal(result.assetSnapshotDigest, builtinAssetSnapshotDigest)
     assert.equal(result.qc.status, 'PASS')
   }
-  const info = await run({ algorithm_id: 'gdal.info.raster', input: 'dem.tif', params: {} })
+  const inspect = { algorithm_id: 'gdal.info.raster', input: 'dem.tif', recipe: 'gdal.info.raster', params: {} }
+  await assert.rejects(run({ ...inspect, format: 'GTiff' }), {
+    code: 'INVALID_ARGUMENT',
+    message: 'INVALID_ARGUMENT: gdal.info.raster is read-only. Omit format and output.',
+  })
+  const info = await run(inspect)
   assert.equal(info.info.width, 12)
   assert.deepEqual(info.outputs, [])
 

@@ -2,45 +2,30 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/showcase.md
-/live-workbench-showcase-across-all-11-domains:
-  en: d6eb4a056beec05b
-  zh: de561707c55def9b
-/live-workbench-showcase-across-all-11-domains/gis-manuals:
-  en: 141f6b111be500cf
-  zh: cf544d67b538d4ed
-/live-workbench-showcase-across-all-11-domains/workbench-examples:
-  en: 72e38ca2d75c6ea4
-  zh: 8e6297074a2c8ef8
-/live-workbench-showcase-across-all-11-domains/01-vector-governance-spatial-join:
-  en: 701268b9194bd937
-  zh: 87a559331f6efeb8
-/live-workbench-showcase-across-all-11-domains/02-thematic-mapping-click-back-restyling:
-  en: 87e615f74338b964
-  zh: 11b5d546ecdc57d4
-/live-workbench-showcase-across-all-11-domains/03-raster-terrain-static-flood-screening:
-  en: 3a8c47a39f140625
-  zh: 4436ca7eaf81f051
-/live-workbench-showcase-across-all-11-domains/04-spatial-statistics-idw-cross-validation:
-  en: d3fc1bb230a4b686
-  zh: 3210783ff7c112bb
-/live-workbench-showcase-across-all-11-domains/05-remote-sensing-lazy-tool-activation:
-  en: 25921f94189ca9c8
-  zh: bf66a74df6220a5a
-/live-workbench-showcase-across-all-11-domains/06-3d-surfaces-sandboxed-webgl2-picking:
-  en: f1d0ebd59561bd2f
-  zh: 599dd457073d4282
-/live-workbench-showcase-across-all-11-domains/07-geodesy-gnss-network-adjustment:
-  en: 662177bef1a91688
-  zh: dd3fba78485ff510
-/live-workbench-showcase-across-all-11-domains/08-open-source-desktop-engines:
-  en: c1f96e4fec83995b
-  zh: 79cae3268e7d5831
-/live-workbench-showcase-across-all-11-domains/09-photogrammetry-orthomosaic-qc:
-  en: 445d71e9174b240d
-  zh: e139977d32df2274
-/live-workbench-showcase-across-all-11-domains/10-free-geoai-lab-rtx-4060-monitoring:
-  en: 33efca8e52f113f8
-  zh: fa5f1fb0c08045c8
-/live-workbench-showcase-across-all-11-domains/11-cross-platform-launcher-windows-10:
-  en: 2094cf947d122b05
-  zh: 09ada34e9deae493
+/master-gis-harness-showcase:
+  en: bde1e3a3d90e89b8
+  zh: 8a1653845a8220d7
+/master-gis-harness-showcase/find-a-gis-manual:
+  en: 93b1d3db88e60b9e
+  zh: 403e79775a9f46ab
+/master-gis-harness-showcase/examples-from-the-workbench:
+  en: 9cec5dfd0ceaaf55
+  zh: a7eab627a904f268
+/master-gis-harness-showcase/examples-from-the-workbench/read-a-parcel-map-in-lower-manhattan:
+  en: b4a0b65021d95339
+  zh: a8dcff0bc03ce13f
+/master-gis-harness-showcase/examples-from-the-workbench/revise-the-minjiang-atlas-from-the-rendered-map:
+  en: 29573269508f8b47
+  zh: b8d6c259fd33c7a1
+/master-gis-harness-showcase/examples-from-the-workbench/compare-two-runs-across-four-sichuan-watersheds:
+  en: 7cacafa70a6229ca
+  zh: e1a0de37b9d4afbe
+/master-gis-harness-showcase/examples-from-the-workbench/open-a-3d-terrain-preview-for-new-york:
+  en: fc537b4a23658389
+  zh: 671f6d4839e188ef
+/master-gis-harness-showcase/examples-from-the-workbench/plan-geoai-experiments-and-check-the-geographic-holdout:
+  en: d41c1243f21f6d14
+  zh: 6b1f8f40345e9f00
+/master-gis-harness-showcase/runtime-requirements-and-limits:
+  en: a567d82374dea693
+  zh: 231b9078e4462f73

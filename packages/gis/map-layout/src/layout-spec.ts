@@ -9,7 +9,11 @@ const point = { x: number, y: number } as const
 const rect = { ...point, width: number, height: number } as const
 const object = { type: 'object', additionalProperties: false } as const
 const boxed = { ...object, properties: rect } as const
-const label = { ...object, properties: { ...rect, text, fontSize: number } } as const
+const label = { ...object, properties: {
+  ...rect,
+  text: { ...text, description: 'One printable line of up to 256 characters. Use a box wide enough for the full line.' },
+  fontSize: { ...number, description: 'Font size from 5 to 48 points.' },
+} } as const
 
 /** Rebind a logical layer ID to a local dataset and optional verified QML. */
 export const layoutLayerSchema = { ...object, properties: {

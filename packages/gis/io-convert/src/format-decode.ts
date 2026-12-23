@@ -201,7 +201,11 @@ export class FormatDecoder {
     const { input_path, output_path, output_dir, params = {}, selectors } = request
     const inputSchema = objectSchema(codec.schema)
     const outputSchema = codec.contract.output_schema === undefined ? undefined : objectSchema(codec.contract.output_schema)
-    if (validateJsonSchemaValue(inputSchema, params).length) throw new FormatDecodeError('INVALID_CODEC_PARAMS')
+    if (validateJsonSchemaValue(inputSchema, params).length) {
+      const required = (inputSchema.required ?? []).filter(field => /^[A-Za-z_][A-Za-z0-9_]{0,47}$/u.test(field))
+        .slice(0, 12).map(field => ({ field, type: inputSchema.properties?.[field]?.type ?? null }))
+      throw new FormatDecodeError('INVALID_CODEC_PARAMS', undefined, ['params'], { required })
+    }
     const suffix = extname(input_path)
     const name = 'source' + (/^\.[A-Za-z0-9]{1,16}$/u.test(suffix) ? suffix : '')
     const staged = '/input/' + name

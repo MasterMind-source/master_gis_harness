@@ -37,6 +37,41 @@ const receipt = emitReceiptV2({
 const text = value => ({ type: 'text', text: JSON.stringify(value) })
 const fenced = { type: 'text', text: 'Result\n```json\n' + JSON.stringify(receipt) + '\n```' }
 
+test('a native scientific decode accepts the published file reference from the previous node', async () => {
+  const tool = 'gis_format_decode'
+  const first = 'runs/first.parquet'
+  const second = 'runs/second.parquet'
+  const draft = extensionWorkflow(tool, { format: 'geoparquet', input_path: 'data/regions.parquet', output_path: first }, 'first')
+  draft.name = 'Scientific decode chain'
+  draft.nodes.push({ kind: 'tool', nodeId: 'second', toolName: tool, params: { format: 'geoparquet', output_path: second } })
+  draft.edges.push({ edgeId: 'decoded-input', fromNodeId: 'first', fromPort: 'artifact_ref', toNodeId: 'second', toPort: 'input_path' })
+  const compiled = compileGisWorkflowV2(draft)
+  const nativeCalls = []
+  const { ctx, agent } = inspectingDispatch(call => {
+    const args = JSON.parse(call.arguments)
+    nativeCalls.push(args)
+    return {
+      format: 'geoparquet', image: 'sci', value: { row_count: 5 },
+      files: [{ path: args.output_path, size_bytes: 100, sha256: digest }],
+      sandbox: { backend: 'L1_OCI', image: 'gis-oci-sci:v9', exitCode: 0, network: 'none', readback_verified: true, durationMs: 5 },
+    }
+  })
+  ctx.tools.executable = () => ({ parameters: { type: 'object', properties: {
+    input_path: { type: 'string' }, output_path: { type: 'string' },
+    time_slice: { oneOf: [{ type: 'integer', minimum: 0 }, { type: 'string' }] },
+  } } })
+  const signal = new AbortController().signal
+  const published = await runWorkflowNode(ctx, agent, { compiled, nodeId: 'first', runId: 'scientific-chain' }, signal)
+  const result = await runWorkflowNode(ctx, agent, { compiled, nodeId: 'second', runId: 'scientific-chain',
+    bindings: { input_path: published.outputPorts.artifact_ref } }, signal)
+  assert.equal(result.verified, true)
+  assert.deepEqual(nativeCalls.map(args => args.input_path), ['data/regions.parquet', first])
+  assert.equal(result.outputPorts.artifact_ref.path, second)
+  await assert.rejects(runWorkflowNode(ctx, agent, { compiled, nodeId: 'second', runId: 'scientific-chain',
+    bindings: { input_path: { kind: 'artifact_ref' } } }, signal), { code: 'INVALID_BINDINGS' })
+  assert.equal(nativeCalls.length, 2)
+})
+
 test('approved extension metrics preserve explicit dimensions and bind measured values to the readback', async t => {
   const root = await mkdtemp(join(tmpdir(), 'extension-metrics-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -134,6 +169,30 @@ test('workbench-only receipt binds native output, CRS and QC to the invocation',
   assert.deepEqual(evidence.sources, ['content'])
   assert.throws(() => extractVerifiedFacts({ content: [text(card)], value: { ...native, output: { ...output, sha256: 'c'.repeat(64) } } }, ctx),
     { code: 'CONFLICTING_VERIFIED_FACTS' })
+})
+
+test('reprojection receipt binds its published file when the rendered operation omits database metadata', () => {
+  const workbench = { tool: 'vector.reproject', plugin: 'gis-coordinate', sessionId: 'session', callId: 'call' }
+  const output = { path: '/workspace/area.gpkg', sha256: digest, layer: 'reproject', crs: 'EPSG:32654' }
+  const operation = { databaseIdentity: `sha256:${digest}`, pipeline: '+proj=utm +zone=54' }
+  const rendered = { success: true, ...workbench, output, qc: { featureCount: 3 }, engine: { operation } }
+  const verifiedFacts = nativeFacts(rendered, workbench)
+  const card = { ...rendered, workbench, receiptVersion: 'gis.receipt.v2', verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) }
+  const engine = { operation: { ...operation, databaseMetadata: { 'PROJ.VERSION': '9.6.2' } } }
+  const value = { ...rendered, engine }
+  const ctx = { ...context, toolName: workbench.tool,
+    reprojectOutput: { absolutePath: output.path, relativePath: 'area.gpkg' } }
+  const evidence = extractVerifiedFacts({ content: [text(card)], value }, ctx)
+  assert.equal(evidence.verified, true)
+  assert.deepEqual(evidence.artifacts, [{ ...output, path: 'area.gpkg' }])
+  assert.throws(() => extractVerifiedFacts({ content: [text(card)], value: { ...value,
+    engine: { operation: { ...engine.operation, databaseIdentity: `sha256:${'b'.repeat(64)}` } } } }, ctx),
+  { code: 'CONFLICTING_VERIFIED_FACTS' })
+  assert.throws(() => extractVerifiedFacts({ content: [text({ ...card,
+    engine: { operation: { ...operation, databaseMetadata: { 'PROJ.VERSION': '9.6.3' } } } })], value }, ctx),
+  { code: 'CONFLICTING_VERIFIED_FACTS' })
+  const unapproved = { ...ctx, reprojectOutput: { absolutePath: '/workspace/other.gpkg', relativePath: 'other.gpkg' } }
+  assert.equal(extractVerifiedFacts({ content: [text(card)], value }, unapproved).verified, false)
 })
 
 function request(tool = toolName, params = { verify: true }, assetSnapshotDigest = 'none') {

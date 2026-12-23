@@ -220,7 +220,8 @@ def export_model(model, sample):
             fail("DRIVER_FAILED", stage="output_dimensions")
         utils._trigger_symbolic_function_registration()
         utils.GLOBALS.export_onnx_opset_version = 17
-        graph, params, _ = utils._model_to_graph(model, (sample,), input_names=["images"], output_names=["scores"])
+        output = "boxes" if detection else "scores"
+        graph, params, _ = utils._model_to_graph(model, (sample,), input_names=["images"], output_names=[output])
         data, external, uses_external, _ = graph._export_onnx(
             params, 17, {}, False, torch.onnx.OperatorExportTypes.ONNX, True, False, {}, True, "", {})
         if external or uses_external or not np.isfinite(reference).all():
@@ -228,7 +229,7 @@ def export_model(model, sample):
         options = ort.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
         session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
-        actual, = session.run(["scores"], {"images": sample.numpy()})
+        actual, = session.run([output], {"images": sample.numpy()})
         np.testing.assert_allclose(actual, reference, rtol=1e-4, atol=1e-3, equal_nan=False)
         (OUT / "model.onnx").write_bytes(data)
 
@@ -278,17 +279,24 @@ def regression_values(model, items):
 def regression_validation(model, validation, criterion):
     model.eval()
     total = loss = 0
-    residuals = []
+    residuals, targets = [], []
     for item in validation:
         predicted, target = regression_values(model, [item])
         loss += criterion(predicted, target, reduction="sum").item()
         total += item[3]
-        residuals.append((predicted.double() - target.double()).cpu())
+        target = target.double()
+        targets.append(target.cpu())
+        residuals.append((predicted.double() - target).cpu())
     errors = torch.cat(residuals)
     if not errors.isfinite().all() or not np.isfinite(loss):
         fail("NONFINITE")
-    return dict(val_loss=loss / total, val_rmse=errors.square().mean().sqrt().item(),
-                val_ubrmse=errors.std(correction=0).item())
+    rmse = errors.square().mean().sqrt().item()
+    spread = torch.cat(targets).std(correction=0).item()
+    metrics = dict(val_loss=loss / total, val_rmse=rmse, mae=errors.abs().mean().item(),
+                   val_ubrmse=errors.std(correction=0).item())
+    if spread > 0:
+        metrics["r2"] = 1 - (rmse / spread)**2
+    return metrics
 
 
 def optimizer_step(model, optimizer, scaler):
@@ -335,6 +343,8 @@ def train_regression(fit, dtype, scaler):
                 break
         with torch.no_grad():
             metrics = regression_validation(model, validation, criterion)
+        if cfg["loss"] == "huber":
+            metrics["huber"] = metrics["val_loss"]
         row = dict(epoch=epoch, loss=epoch_loss / total, batch_size=batch, tile_size=size, **metrics)
         lines.append(json.dumps(row, allow_nan=False))
         write("metrics.jsonl", "\n".join(lines))

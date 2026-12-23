@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
@@ -165,6 +166,22 @@ test('Linux bwrap reports detected CUDA and ROCm separately from runnable CPU', 
   assert.ok(native.calls.every(args => !args.some(arg => arg.startsWith('--gpus='))))
   assert.match(profile.backends.cuda.reason, /bwrap/)
   assert.equal(adviseHardware(profile, { workload: 'reviewed-gpu' }).recommendedBackend, 'cpu')
+})
+
+test('the shared CPU smoke emits its marker only on a supported Python version', { skip: process.platform !== 'linux' }, () => {
+  const native = host('linux', { bwrap: true, oci: true })
+  probeHardwareProfile({ mode: 'L1_BWRAP', engine: 'docker' }, native)
+  const bwrap = native.calls.find(([command]) => command === '/usr/bin/bwrap')
+  const oci = native.calls.find(([command, action]) => command === 'docker' && action === 'create')
+  assert.equal(bwrap.at(-1), oci.at(-1))
+  const run = version => spawnSync('python3', ['-IB', '-c', 'import sys; sys.version_info = ' + version + '; ' + oci.at(-1)],
+    { encoding: 'utf8' })
+  const supported = run('(3, 13)')
+  assert.equal(supported.status, 0)
+  assert.equal(supported.stdout.trim(), 'gis-hardware-ok')
+  const unsupported = run('(3, 12)')
+  assert.equal(unsupported.status, 1)
+  assert.equal(unsupported.stdout, '')
 })
 
 test('OCI validates UUID-specific shared and MIG CUDA, without exposing the MIG parent', () => {

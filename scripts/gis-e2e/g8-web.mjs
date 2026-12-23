@@ -1,24 +1,26 @@
 /** Drive the real GIS Web profile with loopback authentication and an in-page directory picker. */
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {once} from 'node:events'
-import {mkdirSync,readFileSync} from 'node:fs'
+import {addAbortListener,once} from 'node:events'
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
-import {deploymentEnv,isolateLiveHost,liveEvidenceRoot,liveOptions} from './live-host.mjs'
+import {deploymentEnv,isolateLiveHost,liveEvidenceRoot,liveOptions,toolOutcomes} from './live-host.mjs'
 import {save,sha} from './g8-host.mjs'
 
 /**
  * @param root - Private evidence directory.
- * @param auth - Local proxy grant and verified release paths from the isolated launcher.
+ * @param auth - Local proxy grant, batch broker and verified release paths from the isolated launcher.
+ * @param sandboxMode - Scenario sandbox, defaulting to L1_BWRAP.
  * @returns Web command and allowlisted instance environment.
  */
-export function webLaunch(root,auth) {
+export function webLaunch(root,auth,sandboxMode = 'L1_BWRAP') {
+  if (!['L1_BWRAP','L1_OCI'].includes(sandboxMode)) throw new Error('SANDBOX_MODE')
   const ws = join(root,'work')
   const {PATH,HOME} = process.env
-  const env = {PATH,HOME,...deploymentEnv(auth.deployment ?? {}),DSH_HOME:join(root,'home'),DSH_TELEMETRY_DISABLED:'1',
-    DSH_FS_READ_ROOTS:ws,GIS_WORKSPACE_ROOT:ws,GIS_SANDBOX_MODE:'L1_BWRAP',
+  const env = {PATH,HOME,...deploymentEnv(auth.deployment ?? {},resolve(root)),DSH_HOME:join(root,'home'),DSH_TELEMETRY_DISABLED:'1',
+    DSH_FS_READ_ROOTS:ws,GIS_WORKSPACE_ROOT:ws,GIS_SANDBOX_MODE:sandboxMode,
     GIS_SESSION_TOKEN:auth.token,DEEPSEEK_BASE_URL:'http://127.0.0.1:'+auth.port}
   const runtime = auth.runtime ?? resolve(import.meta.dirname,'../..')
   const bridge = auth.runtime ? 'lib/bridge.js' : 'lib/types/bridge.js'
@@ -30,140 +32,321 @@ export function webLaunch(root,auth) {
   return {args,env,ws}
 }
 
-/** @param attempts - Ordered provider exchanges. @returns Tool calls with a successful result in a later request. */
+/** @param attempts - Ordered exchanges from one turn. @returns Calls with a successful, executed Host result. */
 export function executedTools(attempts) {
-  const calls = new Set(), completed = new Set()
-  for (const attempt of attempts) {
-    for (const id of attempt.results) if (calls.has(id)) completed.add(id)
-    for (const id of attempt.calls) if (id) calls.add(id)
-  }
-  return [...completed]
+  return [...toolOutcomes(attempts)].filter(([,outcome])=>outcome === 'executed').map(([id])=>id)
 }
 
-async function runWeb(root,host,enableTools,webExit) {
-  const {chromium} = createRequire(resolve('apps/web/package.json'))('playwright')
-  const {args,env,ws} = webLaunch(root,host.auth)
-  const store = (file,data)=>save(join(root,file+'.json'),data)
+async function within(signal,action) {
+  signal.throwIfAborted()
+  let listener
+  try {
+    const cancelled = new Promise((_,reject)=>{
+      listener = addAbortListener(signal,()=>reject(signal.reason))
+    })
+    return await Promise.race([cancelled,Promise.resolve().then(action)])
+  } finally { listener[Symbol.dispose]() }
+}
+
+async function until(signal,observe) {
+  for (;;) {
+    const result = await within(signal,observe)
+    if (result) return result
+    await delay(200,null,{signal})
+  }
+}
+
+/** @param page - Chromium page at 1440×900. @param path - Private PNG destination.
+ * @param signal - Deadline for fonts and two consecutive identical frames.
+ */
+export async function stableScreenshot(page,path,signal) {
+  assert.deepEqual(page.viewportSize(),{width:1440,height:900})
+  await within(signal,()=>page.evaluate(()=>document.fonts.ready.then(()=>undefined)))
+  let previous
+  await until(signal,async()=>{
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const frame = await page.screenshot({animations:'disabled',caret:'hide',scale:'css'})
+    const stable = previous?.equals(frame)
+    previous = frame
+    return stable
+  })
+  signal.throwIfAborted()
+  writeFileSync(path,previous,{mode:0o600,flag:'wx'})
+}
+
+/** @param page - Active GIS Web page. @param spec - File, expected hash/fids and optional map selection action.
+ * @param signal - Deadline for preview and attachment. @returns Safe selection evidence.
+ */
+export async function attachSelection(page,{file,hash,fids,select,beforeAttach},signal) {
+  return within(signal,async()=>{
+    const col = page.locator('[data-rightbar-col]')
+    const expand = page.locator('[data-sidebar-right-expand]')
+    if (await expand.isVisible()) await expand.click()
+    const guide = col.locator('[data-sidebar-right-guide-entry="files"]')
+    if (await guide.isVisible()) await guide.click()
+    await col.locator('[data-files-entry="file"]').getByRole('button',{name:file,exact:true}).click()
+    const pane = col.getByTestId('gis-preview')
+    await pane.getByTestId('gis-map-stage').locator('canvas').waitFor()
+    if (select) await select(pane)
+    else {
+      assert.equal(fids.length,1,'The vector attribute table selects one feature')
+      await pane.getByTestId('gis-attr-row-'+fids[0]).click()
+    }
+    await pane.getByTestId('gis-map-feature').waitFor()
+    if (beforeAttach) await beforeAttach(pane)
+    signal.throwIfAborted()
+    const [mint] = await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/mintSelection')),
+      pane.getByTestId('gis-attach-selection').click(),
+    ])
+    const intent = mint.request().postDataJSON().payload.args.intent
+    const receipt = (await mint.json()).result.value
+    assert.equal(receipt.ok,true)
+    assert.equal(intent.sha256,hash)
+    assert.deepEqual(intent.fids,fids)
+    assert(Number.isSafeInteger(receipt.expiresAt) && receipt.expiresAt > Date.now(),'Selection receipt expired')
+    await pane.getByText(/^(已添加到输入框|Added to draft)$/iu).waitFor()
+    return {hash,fids,expiresAt:receipt.expiresAt}
+  })
+}
+
+const approvalKeys = ['graphDigest','paramsDigest','assetSnapshotDigest','budgetDigest','revision','leaseGeneration']
+
+/** @param text - Visible approval card text. @param review - Review values from the current tool call.
+ * @returns Whether the card displays all six values from that call.
+ */
+export function reviewMatches(text,review) {
+  return approvalKeys.every(key=>{
+    const token = text.match(new RegExp('\\b'+key+'\\s+([0-9a-f]+)\\b','u'))?.[1]
+    return token !== undefined && token === String(review[key])
+  })
+}
+
+async function answerApproval(conversation,decision,readTurn,signal) {
+  assert(['allow','deny'].includes(decision),'APPROVAL_DECISION')
+  const candidate = conversation.locator('[data-approval-key]:visible')
+  const {key,toolCallId} = await until(signal,async()=>{
+    const turn = await readTurn()
+    if (turn.reply) throw new Error('APPROVAL_MISSING')
+    if (await candidate.count() !== 1) return
+    const key = await candidate.getAttribute('data-approval-key')
+    const text = await candidate.innerText()
+    const outcomes = toolOutcomes(turn.attempts)
+    const pending = turn.attempts.flatMap(a=>a.approvals ?? [])
+      .filter(review=>!outcomes.has(review.toolCallId) && reviewMatches(text,review))
+    if (pending.length === 1) return {key,toolCallId:pending[0].toolCallId}
+  })
+  assert.match(key,/^approval:\d+$/u)
+  const card = conversation.locator('[data-approval-key='+JSON.stringify(key)+']')
+  const name = decision === 'allow' ? /^(Allow once|允许一次)$/iu : /^(Deny|Reject|拒绝)$/iu
+  await within(signal,()=>card.getByRole('button',{name}).click())
+  await within(signal,()=>card.waitFor({state:'hidden'}))
+  await until(signal,async()=>{
+    const turn = await readTurn()
+    const outcome = toolOutcomes(turn.attempts).get(toolCallId)
+    if (!outcome && !turn.reply) return
+    assert.equal(outcome,decision === 'allow' ? 'executed' : 'refused','Host approval result')
+    return true
+  })
+  return toolCallId
+}
+
+function sessionSteps(page,host,scenario,sessionSignal,snap) {
+  const conversation = page.locator('[data-conversation-session]:visible')
+  const composer = conversation.locator('[data-composer-input][contenteditable="true"]').first()
+  let sent = 0, sessionId, active = false, attached
+  return {
+    page,
+    signal:sessionSignal,
+    snap,
+    async attach(spec) {
+      attached = await attachSelection(page,spec,sessionSignal)
+      return attached
+    },
+    async turn(prompt,{approval,beforeSend,hostResult} = {}) {
+      assert(!active && sent < scenario.maxTurns && typeof prompt === 'string' && prompt.trim(),'TURN_LIMIT_OR_PROMPT')
+      active = true
+      try {
+        const signal = AbortSignal.any([sessionSignal,AbortSignal.timeout(scenario.turnTimeoutMs)])
+        return await within(signal,async()=>{
+          const current = await conversation.getAttribute('data-conversation-session')
+          sessionId ??= current
+          assert(sessionId && current === sessionId,'SESSION_CHANGED')
+          const userTurns = conversation.locator('[data-chat-flow-kind="user"][data-chat-turn]')
+          const previous = await userTurns.evaluateAll(rows=>Math.max(0,...rows.map(row=>Number(row.dataset.chatTurn))))
+          const turnIndex = previous+1
+          await composer.click()
+          await page.keyboard.insertText(prompt)
+          if (beforeSend) await beforeSend()
+          signal.throwIfAborted()
+          if (attached) assert(attached.expiresAt > Date.now(),'Selection receipt expired')
+          const cursor = await host.send({beginTurn:{sessionId,turnIndex,prompt}})
+          signal.throwIfAborted()
+          await composer.press('Enter')
+          sent++
+          attached = undefined
+          const readTurn = async()=>{
+            assert.equal(await conversation.getAttribute('data-conversation-session'),sessionId,'SESSION_CHANGED')
+            return host.send(cursor)
+          }
+          const approvedCall = approval && await answerApproval(conversation,approval,readTurn,signal)
+          const observation = await until(signal,async()=>{
+            const turn = await readTurn()
+            return !turn.pending && turn.reply ? turn : undefined
+          })
+          await conversation.locator('[data-turn-tail="'+turnIndex+'"][data-actions-reveal]').waitFor({state:'attached'})
+          if (hostResult) await hostResult({page,cursor,observation,toolCallId:approvedCall,signal})
+          return observation
+        })
+      } finally { active = false }
+    },
+  }
+}
+
+async function setupPage(page,url,ws) {
+  const button = (name,scope=page)=>scope.getByRole('button',{name,exact:true})
+  await page.goto(url,{waitUntil:'load'})
+  const welcome = page.getByRole('dialog',{name:'预览版说明'})
+  if (await welcome.waitFor({timeout:3500}).then(()=>true,()=>false)) await button('继续',welcome).click()
+  await button('添加工作区').click()
+  const picker = page.getByRole('dialog',{name:'选择工作区目录'})
+  await button('编辑路径',picker).click()
+  const input = picker.getByRole('textbox',{name:'编辑路径'})
+  await input.fill(ws)
+  await input.press('Enter')
+  await input.waitFor({state:'hidden'})
+  await button('打开',picker).click()
+  await picker.waitFor({state:'hidden'})
+  await button('选择工作区').click()
+  await page.getByRole('menuitem',{name:'work',exact:true}).click()
+  await page.getByRole('button',{name:/^请?选择模型/}).click()
+  const model = page.getByRole('menuitem',{name:/^模型/})
+  if (await model.isVisible()) await model.click()
+  await page.locator('[role=menuitemradio] [data-model-id="deepseek-flash"][data-provider-id="deepseek-official"]').click()
+}
+
+function stationSmoke(ws,enableTools,store) {
   const features = [1,2,3].map(id=>({type:'Feature',id,geometry:{type:'Point',coordinates:[116+id/10,39+id/10]},
     properties:{site:'Station-'+id,samples:10+id}}))
   save(join(ws,'stations.geojson'),{type:'FeatureCollection',features})
   const hash = sha(readFileSync(join(ws,'stations.geojson')))
-  store('overlay',[{id:'llm-deepseek',config:{apiKeyEnv:'GIS_SESSION_TOKEN',baseURL:env.DEEPSEEK_BASE_URL}},
-    ...['llm-deepseek-account','llm-pi-ai'].map(id=>({id,disabled:true})),
-    {id:'sandbox-policy',config:{mode:'workspace-write',workspaceRoot:ws}},{id:'fs-sandbox',config:{cwd:ws}}])
-  const child = spawn(process.execPath,args,{env,cwd:ws,stdio:'pipe'})
-  const exit = once(child,'exit')
-  let output = '',browser,page
-  for (const stream of [child.stdout,child.stderr]) stream.on('data',data=>{output+=data})
-  try {
-    for (let i=0;i<300 && !output.includes('?token=') && child.exitCode===null;i++) await delay(100)
-    const url = output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+/)?.[0]
-    assert(url,'Host startup failed')
-    store('auth',{port:Number(new URL(url).port),proxyPort:Number(new URL(env.DEEPSEEK_BASE_URL).port),pid:child.pid})
-    browser = await chromium.launch({env:{PATH:process.env.PATH,HOME:process.env.HOME},executablePath:'/usr/bin/chromium-browser',args:['--disable-background-networking','--disable-dev-shm-usage','--disable-sync']})
-    page = await browser.newPage({locale:'zh-CN',viewport:{width:1800,height:1100},serviceWorkers:'block'})
-    page.setDefaultTimeout(10000)
-    await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort())
-    const snap = name=>page.screenshot({path:join(root,name+'.png')})
-    const button = (name,scope=page)=>scope.getByRole('button',{name,exact:true})
-    await page.goto(url,{waitUntil:'load'})
-    const welcome = page.getByRole('dialog',{name:'预览版说明'})
-    if (await welcome.waitFor({timeout:3500}).then(()=>true,()=>false)) await button('继续',welcome).click()
-    await button('添加工作区').click()
-    const picker = page.getByRole('dialog',{name:'选择工作区目录'})
-    await button('编辑路径',picker).click()
-    const input = picker.getByRole('textbox',{name:'编辑路径'})
-    await input.fill(ws)
-    await input.press('Enter')
-    await input.waitFor({state:'hidden'})
-    await button('打开',picker).click()
-    await picker.waitFor({state:'hidden'})
-    await button('选择工作区').click()
-    await page.getByRole('menuitem',{name:'work',exact:true}).click()
-    const trigger = page.getByRole('button',{name:/^请?选择模型/})
-    await trigger.click()
-    const model = page.getByRole('menuitem',{name:/^模型/})
-    if (await model.isVisible()) await model.click()
-    await page.locator('[role=menuitemradio] [data-model-id="deepseek-flash"][data-provider-id="deepseek-official"]').click()
-    let intent
-    if (!enableTools) {
-      const col = page.locator('[data-rightbar-col]')
-      const expand = page.locator('[data-sidebar-right-expand]')
-      if (await expand.isVisible()) await expand.click()
-      const guide = col.locator('[data-sidebar-right-guide-entry="files"]')
-      if (await guide.isVisible()) await guide.click()
-      await col.locator('[data-files-entry="file"]').getByRole('button',{name:'stations.geojson',exact:true}).click()
-      const pane = col.getByTestId('gis-preview')
-      await pane.getByTestId('gis-map-stage').locator('canvas').waitFor()
-      await pane.locator('[data-testid^=gis-attr-row-]').nth(1).click()
-      await pane.getByTestId('gis-map-feature').waitFor()
-      await snap('feature')
-      const minted = page.waitForResponse(r=>r.url().includes('mintSelection'))
-      await pane.getByTestId('gis-attach-selection').click()
-      const mint = await minted
-      intent = mint.request().postDataJSON().payload.args.intent
-      assert((await mint.json()).result.value.ok)
-      assert.equal(intent.sha256,hash)
-      assert.deepEqual(intent.fids,['2'])
-      store('selection',intent)
-      await page.getByText('已添加到输入框',{exact:true}).waitFor()
-    }
-    const composer = page.locator('[data-composer-input][contenteditable="true"]').first()
+  return async ({attach,turn,snap,page})=>{
+    const selection = enableTools ? undefined : await attach({file:'stations.geojson',hash,fids:['2'],beforeAttach:()=>snap('feature')})
+    if (selection) store('selection',selection)
     const prompt = enableTools
       ? process.env.GIS_E2E_PROMPT?.trim() || '请使用工作区工具核实 stations.geojson 的文件大小和 SHA-256 摘要。'
       : '只读取本轮附加的 GIS 预览选择数据。不要调用工具，只输出所选要素的 fid 和 samples 两个整数构成的 JSON 对象，键名 fid 和 samples。禁止解释和 Markdown。'
-    await composer.click()
-    await page.keyboard.insertText(prompt)
-    await snap(enableTools ? 'prompt' : 'attached')
-    await composer.press('Enter')
-    let attempts
-    for (let i=0;i<(enableTools ? 1200 : 240);i++) {
-      const status = await host.send({})
-      if (status.attempts) {
-        attempts = status.attempts
-        break
-      }
-      await delay(500)
-    }
-    assert(attempts,'No completed model turn')
+    const {attempts,reply} = await turn(prompt,{beforeSend:()=>snap(enableTools ? 'prompt' : 'attached')})
+    const browser = page.context().browser().version()
     if (enableTools) {
       const completed = executedTools(attempts)
-      assert(completed.length,'No successful tool result')
-      store('facts',{completed,browser:browser.version()})
+      const outcomes = [...toolOutcomes(attempts)]
+      store('facts',{completed,outcomes,browser})
+      assert(completed.length,'No executed tool success')
     } else {
       const response = attempts.find(a=>a.selection)
       assert(response?.workspace?.includes('stations.geojson') && response.selection.includes('Station-2'))
-      const observed = JSON.parse(response.text)
+      const observed = JSON.parse(reply.text)
       const facts = {fid:2,samples:features[1].properties.samples}
       assert.deepEqual(observed,facts)
-      store('facts',{hash,intent,facts,observed,zeroDeviation:true,browser:browser.version()})
+      store('facts',{hash,selection,facts,observed,zeroDeviation:true,browser})
     }
-    await delay(750)
     await snap('answer')
+  }
+}
+
+/** @param root - Private evidence directory. @param host - Open isolated Web proxy.
+ * @param enableTools - Whether the smoke expects a real tool result. @param scenario - Optional Web steps, signal and limits.
+ * A scenario run receives attach, turn, snap, page and signal. A turn can wait for a scenario-specific
+ * Host result after the assistant reply. Optional captureWebP runs after the stable PNG under the session deadline.
+ */
+export async function runWeb(root,host,enableTools,scenario = {}) {
+  let browser,launching,child,exit
+  const webExit = {}
+  try {
+    const {maxTurns = 12,turnTimeoutMs = 120000,sessionTimeoutMs = 900000,sandboxMode,run,captureWebP} = scenario
+    if (!Number.isSafeInteger(maxTurns) || maxTurns < 1 || maxTurns > 15 ||
+        ![turnTimeoutMs,sessionTimeoutMs].every(n=>Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647)) throw new Error('SESSION_LIMITS')
+    const deadline = AbortSignal.timeout(sessionTimeoutMs)
+    const signal = scenario.signal ? AbortSignal.any([deadline,scenario.signal]) : deadline
+    signal.throwIfAborted()
+    const {chromium} = createRequire(resolve('apps/web/package.json'))('playwright')
+    const {args,env,ws} = webLaunch(root,host.auth,sandboxMode)
+    const store = (file,data)=>save(join(root,file+'.json'),data)
+    const drive = run ?? stationSmoke(ws,enableTools,store)
+    store('overlay',[{id:'llm-deepseek',config:{apiKeyEnv:'GIS_SESSION_TOKEN',baseURL:env.DEEPSEEK_BASE_URL,visionMode:'inline-only'}},
+      ...['llm-deepseek-account','llm-pi-ai'].map(id=>({id,disabled:true})),
+      {id:'sandbox-policy',config:{mode:'workspace-write',workspaceRoot:ws}},{id:'fs-sandbox',config:{cwd:ws}}])
+    child = spawn(process.execPath,args,{env,cwd:ws,stdio:'pipe'})
+    exit = once(child,'close')
+    // A failed spawn also rejects the startup wait, which owns the eventual exit.
+    void exit.catch(()=>{})
+    let output = ''
+    for (const stream of [child.stdout,child.stderr]) stream.on('data',data=>{output=(output+data).slice(-65536)})
+    const startup = AbortSignal.any([signal,AbortSignal.timeout(30000)])
+    const url = await until(startup,()=>{
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) throw new Error('Host startup failed')
+      return output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+/)?.[0]
+    })
+    store('auth',{port:Number(new URL(url).port),proxyPort:Number(new URL(env.DEEPSEEK_BASE_URL).port),pid:child.pid})
+    launching = chromium.launch({env:{PATH:process.env.PATH,HOME:process.env.HOME},timeout:10000,
+      executablePath:'/usr/bin/chromium-browser',args:['--disable-background-networking','--disable-dev-shm-usage','--disable-sync']})
+    browser = await within(signal,()=>launching)
+    await within(signal,async()=>{
+      const page = await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900},serviceWorkers:'block'})
+      page.setDefaultTimeout(10000)
+      await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort())
+      const snap = async(name,{animated = false} = {})=>{
+        assert.match(name,/^[a-z0-9_-]+$/iu)
+        await stableScreenshot(page,join(root,name+'.png'),signal)
+        if (animated && captureWebP) await within(signal,()=>captureWebP({page,signal,path:join(root,name+'.webp')}))
+      }
+      await setupPage(page,url,ws)
+      await drive(sessionSteps(page,host,{maxTurns,turnTimeoutMs},signal,snap))
+    })
   } catch (error) {
-    if (page && !page.isClosed()) await page.screenshot({path:join(root,'diagnosis.png')})
-    console.error(error.code ?? error.name,error.stack.split('\n').find(s=>s.includes('g8-web.mjs')),child.exitCode)
-    process.exitCode = 1
+    webExit.timedOut = error.name === 'TimeoutError' || error.cause?.name === 'TimeoutError'
+    throw error
   } finally {
-    try { await browser?.close() }
+    try { await (browser ?? await launching?.catch(()=>undefined))?.close() }
     finally {
-      child.stdin.end()
-      if (child.exitCode===null) await Promise.race([exit,delay(10000,null,{ref:false}).then(()=>child.kill())])
-      const [code,signal] = await exit
-      Object.assign(webExit,{code,signal})
-      assert.equal(code,0)
+      try {
+        if (child) {
+          child.stdin.end()
+          if (child.exitCode === null && child.signalCode === null) {
+            await Promise.race([exit,delay(10000,null,{ref:false}).then(()=>child.kill('SIGKILL'))])
+          }
+          const [code,signal] = await exit
+          Object.assign(webExit,{code,signal})
+          assert.equal(code,0,'Web Host cleanup')
+        }
+      } finally { await host.close(webExit) }
     }
   }
 }
 
 if (import.meta.main) {
   const root = liveEvidenceRoot()
-  const openHost = isolateLiveHost()
   const flags = process.argv.slice(2)
   const {enableTools} = liveOptions(flags)
+  const options = {sandboxMode:process.env.GIS_SANDBOX_MODE}
+  for (const [key,name] of Object.entries({
+    maxTurns:'GIS_E2E_MAX_TURNS',turnTimeoutMs:'GIS_E2E_TURN_TIMEOUT_MS',sessionTimeoutMs:'GIS_E2E_SESSION_TIMEOUT_MS',
+  })) if (process.env[name] !== undefined) options[key] = Number(process.env[name])
+  const openHost = isolateLiveHost()
   mkdirSync(root,{mode:0o700})
-  const host = await openHost(root,process.env.GIS_TEST_PACKS || '','web','deepseek-flash',flags)
-  const webExit = {}
-  try { await runWeb(root,host,enableTools,webExit) }
-  finally { await host.close(webExit) }
+  const interrupt = new AbortController()
+  const stop = ()=>interrupt.abort(new Error('WEB_INTERRUPTED'))
+  process.once('SIGINT',stop)
+  process.once('SIGTERM',stop)
+  try {
+    const host = await openHost(root,process.env.GIS_TEST_PACKS || '','web','deepseek-flash',flags)
+    await runWeb(root,host,enableTools,{...options,signal:interrupt.signal})
+  } catch (error) {
+    console.error(typeof error.code === 'string' ? error.code : error.message === 'BUDGET' ? 'BUDGET' : error.name)
+    process.exitCode = 1
+  } finally {
+    process.off('SIGINT',stop)
+    process.off('SIGTERM',stop)
+  }
 }

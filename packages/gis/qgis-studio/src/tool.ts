@@ -103,7 +103,8 @@ function publicLease({ mode, projectId, leaseGeneration, projectRevision, baseSh
 export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
   return defineTool({
     name: toolName,
-    description: 'List approved workspace projects with list_projects, then open a .qgz or .qgs by projectPath. '
+    description: 'Manage QGIS projects and interactive editing. Skip project and desktop probes for standalone data files. '
+      + 'List approved workspace projects with list_projects, then open a .qgz or .qgs by projectPath. '
       + 'Use switch with the current projectId and leaseGeneration and the next projectPath. '
       + 'Check draftRecovery on open or status. Use recover_draft, discard_draft or save with the current lease. '
       + 'Render a view {width,height,extent:[west,south,east,north]} '

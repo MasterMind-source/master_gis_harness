@@ -33,7 +33,7 @@ The Host calls `ctx.gisQgisStudio.open(sessionId, binding)` with an approved abs
 
 ## Switch projects and recover edits
 
-Use `list_projects` in `gis.qgis.handover` to discover project paths in the approved workspace. Open a path with `open`. Once a project is active, use `switch` with the target `projectPath` and the current `projectId` and `leaseGeneration`. Studio finishes accepted requests, waits for Qt to exit, and opens the target at a higher generation. Pass the current lease with viewer requests to receive `STALE_LEASE` for a retired project.
+Standalone data analysis needs no QGIS project or desktop checks. Use `list_projects` in `gis.qgis.handover` to discover project paths in the approved workspace. Open a path with `open`. Once a project is active, use `switch` with the target `projectPath` and the current `projectId` and `leaseGeneration`. Studio finishes accepted requests, waits for Qt to exit, and opens the target at a higher generation. Pass the current lease with viewer requests to receive `STALE_LEASE` for a retired project.
 
 Each successful persistent edit replaces the project checkpoint under `.gis-studio-drafts/`. Switching and closing preserve the checkpoint. Studio reopens the saved project after a crash and returns `draftRecovery` from `open`, `switch` and `status`. Use `recover_draft` with the current lease to restore the checkpoint in memory and render a preview. Optionally send the prompt’s `projectDigest`, `revision` and `lease` in `draft` to guard the recovery. A stale draft belongs to different saved bytes and can only be discarded.
 

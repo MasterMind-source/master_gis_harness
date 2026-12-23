@@ -14,7 +14,7 @@ export { evaluatePublishedArtifact, scoreHoldout } from './evaluation.ts'
 export const reviewedGpu = {
   image: 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8',
   linear_binary: '423d4c34bfaa59185f962b96d3861d9f72fea1bc7ed53c254bb0d4fdbc532146',
-  vision: '6406f9299f6817c2c0292fa01b6aa9212ef35afa4965b199ed1dbf43f40d2b1e',
+  vision: '57123f4e2b6333c26c86c14d4b2cffbf04f8d1f3e992bf6cd803231871d3a69b',
   yolo_detect: '8307a6ceb880e0a633f060e230cb3193228f253f28dff7c76ce00955ec0d5508',
   evaluationImage: 'sha256:3ee10cccd4e38f97aa7d2e931e436d7df59a7cb5eafcc1b333cc6b616ac601c3',
   evaluate_yolo: 'deb724494212cae1f37b3aae5ae9f1816ff0b107fa0a2817f8205c2e22e037c2',

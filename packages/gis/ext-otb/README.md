@@ -36,7 +36,7 @@ For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryR
 
 ## Configure and call
 
-Set `backendRoot` to the absolute, canonical path of the vetted runtime outside the writable Session workspace. Deploy the launcher, application, libraries and PROJ data with the relative names and SHA-256 digests in `lib/backend-files.json`. The plugin checks the mounted files and the application's help before registration. It rechecks the mounted files on each call.
+Set `backendRoot` to the absolute, canonical path of the vetted runtime outside the writable Session workspace. Deploy the launcher, application, libraries and PROJ data with the relative names and SHA-256 digests in `lib/backend-files.json`. For Sobel alone, leave `recipeBackendHashes` unset or empty. The plugin checks the mounted files and the application's help before registration. It rechecks the mounted files on each call.
 
 Create a writable `workspaceRoot` with a `runs` directory. Configure each approved input in `datasets` with its relative `path`, SHA-256, and `source`. Pass `applicationId=EdgeExtraction`, the registered `input`, a new `outputDir`, `memoryMb` of 32 or 64, and `nodataPolicy=STRICT_VALID_NEIGHBOURHOOD`.
 

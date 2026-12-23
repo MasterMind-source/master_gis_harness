@@ -1,6 +1,6 @@
 /** Host-only static inspection and geographic test scoring of digest-bound GeoAI publications. */
 import { evaluateStatic, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
-import { extname, isAbsolute } from 'node:path'
+import { basename, extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
@@ -67,6 +67,8 @@ Promise<z.output<typeof result> & { task: z.output<typeof request>['task'] }> {
 const unit = z.string().min(1).max(64).regex(/^[^\p{C}]+$/u).refine(value => value.trim() === value)
 const tabular = z.literal('tabular_spatial_ml')
 const discrete = z.enum(['semantic_segmentation', 'change_detection'])
+const detection = z.literal('object_detection')
+const confidence = z.number().min(0.001).max(1)
 const continuous = z.literal('continuous_regression')
 const common = { root: z.string().refine(isAbsolute), model: reference }
 const splitBinding = z.object({ holdout: z.object({ split: reference }) })
@@ -77,6 +79,8 @@ const imageFiles = z.strictObject({
 const scoreRequest = z.union([
   z.strictObject({ ...common, task: tabular, objective: z.literal('classification'), unit: z.literal('1'), holdout: tableFiles }),
   z.strictObject({ ...common, task: tabular, objective: z.literal('regression'), unit, holdout: tableFiles }),
+  z.strictObject({ ...common, task: detection, unit: z.literal('1'), manifest: reference, confidence,
+    holdout: z.strictObject({ split: reference, test: reference.extend({ path: z.literal('test') }) }) }),
   z.strictObject({ ...common, task: discrete, unit: z.literal('1'), manifest: reference, holdout: imageFiles }),
   z.strictObject({ ...common, task: continuous, unit, manifest: reference, holdout: imageFiles }),
 ])
@@ -98,7 +102,8 @@ const undefinedCorrelation = {
   pearsonRStatus: z.enum(['zero_variance_target', 'zero_variance_prediction', 'insufficient_samples']), metrics: errors,
 }
 const regression = tableScore.extend({ objective: z.literal('regression') })
-const pixels = imageScore.extend({ task: continuous })
+const pixels = imageScore.extend({ task: continuous, provider: z.tuple([z.literal('CPUExecutionProvider')]) })
+const pixelErrors = errors.extend({ mae: z.number().nonnegative(), r2: z.number().max(1).nullable() })
 const classLabel = z.union([z.int(), z.string().regex(/^(?: |[^\p{C}\p{Z}]){1,256}$/u)])
 const classification = tableScore.extend({
   objective: z.literal('classification'), unit: z.literal('1'),
@@ -121,27 +126,39 @@ const classification = tableScore.extend({
   return total === sampleCount && hits / sampleCount === metrics.accuracy
 })
 const scoreResult = z.union([
-  regression.extend(correlated), regression.extend(undefinedCorrelation), pixels.extend(correlated), pixels.extend(undefinedCorrelation),
+  regression.extend(correlated), regression.extend(undefinedCorrelation),
+  pixels.extend({ ...correlated, metrics: pixelErrors.extend({ pearsonR: z.number().min(-1).max(1) }) }),
+  pixels.extend({ ...undefinedCorrelation, metrics: pixelErrors }),
   classification,
+  scored.extend({
+    task: detection, unit: z.literal('1'), format: z.literal('onnx'), manifestSha256: digest, confidence,
+    status: z.enum(['PASS', 'BLOCKED']), provider: z.tuple([z.literal('CPUExecutionProvider')]),
+    matched: z.int().nonnegative(), missed: z.int().nonnegative(),
+    metrics: z.strictObject({ mAP50: probability, mAP50_95: probability, centerP95Px: z.number().nonnegative().nullable() }),
+  }).refine(value => value.matched + value.missed > 0 &&
+    (value.matched === 0) === (value.metrics.centerP95Px === null) && (value.matched > 0 || value.status === 'BLOCKED')),
   imageScore.extend({ task: discrete, unit: z.literal('1'), metrics: z.strictObject({ miou: probability, f1: probability }) }),
 ]).refine((value) => {
   if (!('pearsonRStatus' in value)) return true
   const count = 'sampleCount' in value ? value.sampleCount : value.uniqueValidPixels
-  return (count === 1) === (value.pearsonRStatus === 'insufficient_samples')
+  return (count === 1) === (value.pearsonRStatus === 'insufficient_samples') &&
+    (value.task !== 'continuous_regression' || (value.metrics.r2 === null) ===
+      (value.pearsonRStatus === 'zero_variance_target' || value.pearsonRStatus === 'insufficient_samples'))
 })
 
 /**
  * File references share one trusted root. Retain the exact split JSON bytes used for training.
  * Vision requires the published manifest reference with the digest retained from the training receipt.
  * Tabular X[N,F] and y[N] follow split.test and model.features order. Include metrics only for paired CV.
- * Supply graph-ready raster tiles [N,C,H,W], aligned labels and binary validity masks [N,H,W],
+ * YOLO11 takes a validation-selected confidence and a frozen test directory with one scene, truth and RGB PNGs.
+ * Pixel tasks take graph-ready raster tiles [N,C,H,W], aligned labels and binary validity masks [N,H,W],
  * and JSON windows [{id,row,col}] with source pixel offsets. Mask out padding and nodata.
  * The graph returns [1,C,H,W] class logits or [1,1,H,W] values in the declared unit.
  * For overlap use the first valid prediction by scene, row, column and manifest order. Valid labels must agree.
  */
 export type HoldoutRequest = z.input<typeof scoreRequest>
 
-/** Only labeled results carry metrics. Undefined correlation has a status and no numeric entry. */
+/** Detection retains the evaluator's accuracy verdict, including BLOCKED. Undefined correlation has no numeric entry. */
 export type HoldoutScore = z.output<typeof scoreResult>
 
 /**
@@ -164,11 +181,14 @@ export async function scoreHoldout(input: HoldoutRequest, signal: AbortSignal): 
   const table = task === 'tabular_spatial_ml'
   const format = extname(model.path)
   if (!table && format === '.safetensors') throw new SandboxError('VISION_GRAPH_REQUIRED')
-  if (format !== (table ? '.json' : '.onnx')) throw new SandboxError('UNSUPPORTED_ARTIFACT')
+  if (format !== (table ? '.json' : '.onnx') || (task === 'object_detection' && basename(model.path) !== 'model.onnx')) {
+    throw new SandboxError('UNSUPPORTED_ARTIFACT')
+  }
   const paths = new Set([model.path])
   const files = Object.entries(holdout)
     .filter((entry): entry is [string, z.output<typeof reference>] => entry[1] !== undefined)
   for (const [key, file] of files) {
+    if (key === 'test') continue
     const suffix = extname(file.path)
     const metadata = ['split', 'windows', 'metrics'].includes(key)
     if (paths.has(file.path) || (metadata ? suffix !== '.json' : suffix !== '.npy' && !(table && suffix === '.json'))) {
@@ -190,6 +210,7 @@ export async function scoreHoldout(input: HoldoutRequest, signal: AbortSignal): 
   if (!answer.success) throw new SandboxError('OUTPUT_QC_FAILED')
   const value = answer.data
   if (value.task !== task || value.unit !== parsed.unit || value.modelSha256 !== model.sha256 ||
+    (task === 'object_detection' && (!('confidence' in value) || value.confidence !== parsed.confidence)) ||
     (!table && (value.format !== 'onnx' || value.manifestSha256 !== parsed.manifest.sha256)) ||
     Object.keys(value.holdoutSha256).length !== files.length ||
     files.some(([key, file]) => value.holdoutSha256[key] !== file.sha256) ||

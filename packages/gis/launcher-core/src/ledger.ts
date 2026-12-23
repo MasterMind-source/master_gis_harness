@@ -17,6 +17,13 @@ export interface Usage {
   completion: number
 }
 
+/** Loopback correlation and encoded inline image totals from the admitted Messages request. */
+export type RequestMetadata = Readonly<{
+  sessionId: string | null
+  inlineImageCount: number
+  inlineImageBytes: number
+}>
+
 /** Validate prices and the maximum debit before allocating any launcher resources.
  * @param rate - Operator's context bound and per-token prices.
  * @returns Worst-case debit in the budget's integer units.
@@ -81,9 +88,15 @@ export class Ledger {
           reserved INTEGER NOT NULL CHECK(reserved>0),
           status TEXT NOT NULL CHECK(status IN ('reserved','unknown','settled','overrun')),
           promptTokens INTEGER, completionTokens INTEGER, totalTokens INTEGER, estimatedCost INTEGER,
-          createdAt INTEGER NOT NULL DEFAULT(unixepoch())
-        ) STRICT;
-        COMMIT`)
+          createdAt INTEGER NOT NULL DEFAULT(unixepoch()),
+          sessionId TEXT, inlineImageCount INTEGER, inlineImageBytes INTEGER
+        ) STRICT;`)
+      if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name='sessionId'").get()) {
+        this.#db.exec(`ALTER TABLE requests ADD COLUMN sessionId TEXT;
+          ALTER TABLE requests ADD COLUMN inlineImageCount INTEGER;
+          ALTER TABLE requests ADD COLUMN inlineImageBytes INTEGER;`)
+      }
+      this.#db.exec('COMMIT')
       this.#files = [file, file + '-wal'].map((path) => {
         const { ino, dev } = lstatSync(path, { bigint: true })
         return { path, ino, dev }
@@ -119,8 +132,9 @@ export class Ledger {
    * @param instance - Authenticated instance.
    * @param model - Allowed model.
    * @param rate - Operator's upper bound for the model.
+   * @param metadata - Validated loopback correlation and image totals, when available.
    */
-  reserve(id: string, instance: string, model: string, rate: Rate): void {
+  reserve(id: string, instance: string, model: string, rate: Rate, metadata?: RequestMetadata): void {
     const amount = reservation(rate)
     this.#write(() => {
       if (this.#db.prepare('SELECT 1 FROM requests WHERE requestId=?').get(id)) throw new Refusal('DUPLICATE', 409)
@@ -129,8 +143,10 @@ export class Ledger {
         if (totals.overruns) throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
         if (amount > this.#cap - totals.committed) throw new Refusal('BUDGET', 402)
       }
-      this.#db.prepare("INSERT INTO requests(requestId,instanceId,model,reserved,status) VALUES(?,?,?,?,'reserved')")
-        .run(id, instance, model, amount)
+      this.#db.prepare(`INSERT INTO requests(requestId,instanceId,model,reserved,status,sessionId,inlineImageCount,inlineImageBytes)
+        VALUES(?,?,?,?,'reserved',?,?,?)`)
+        .run(id, instance, model, amount, metadata?.sessionId ?? null,
+          metadata?.inlineImageCount ?? null, metadata?.inlineImageBytes ?? null)
     })
   }
 

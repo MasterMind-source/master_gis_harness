@@ -51,8 +51,8 @@ const messages = {
   BUSY: 'Wait for the active model conversion to finish.',
 } as const
 type Code = keyof typeof messages
-function fail(code: Code): never {
-  throw Object.assign(new Error(code + ': ' + messages[code]), { code })
+function fail(code: Code, message: string = messages[code]): never {
+  throw Object.assign(new Error(code + ': ' + message), { code })
 }
 
 function clean(value: string, cap: number): boolean {
@@ -292,7 +292,9 @@ export class ModelRunner {
       if (this.ctx.sessions.get(session.id) !== session || policy.workspaceRoot !== workspace || policy.mode === 'read-only') fail('PATH_DENIED')
     }
     verifyAccess()
-    if (!surfaceSpec.safeParse(args).success) fail('INVALID_ARGUMENT')
+    if (!surfaceSpec.safeParse(args).success) {
+      fail('INVALID_ARGUMENT', 'Use the registered surface ID, its GeoTIFF SHA-256, and an unused assets directory name.')
+    }
     const surface = this.surfaces.get(args.dataset_ref)
     if (!surface) fail('PATH_DENIED')
     if (surface.revision !== args.revision) fail('INPUT_CHANGED')

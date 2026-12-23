@@ -10,7 +10,7 @@ description: "为航空影像、卫星影像和正射影像规划目标检测。
 - 记录影像来源、获取时间、地面分辨率、目标类别和最小可检边长。
 - 抽查密集目标、截断目标和无目标影像，确认标注规则一致。
 - 保留源图标识、标签版本和输入文件摘要，便于复现。
-- 可用时调用 `geoai.scaffold_vision`，任务选 `object-detection`。
+- 用 `geoai.scaffold_vision` 生成检测方案和数据准备脚本。若它是当前会话的延迟工具，先用 `gis_set_active_tools` 激活，再在下一步调用，任务选 `object_detection`。规划不授予训练权限。
 
 ## 准备影像和标注
 

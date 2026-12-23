@@ -59,6 +59,15 @@ class Layouts(unittest.TestCase):
                 with self.subTest(data=data), self.assertRaises(Refusal):
                     parse_qpt(path, {"areas"})
 
+    def test_metadata_accepts_printable_chinese_on_one_line(self):
+        spec = deepcopy(SPEC)
+        spec["metadata"]["text"] = "资料来源：公开地理数据"
+        self.assertEqual(validate_spec(spec, {"areas"}), spec)
+        spec["metadata"]["text"] += "\n坐标系：米制投影"
+        with self.assertRaisesRegex(Refusal, "one printable line") as failure:
+            validate_spec(spec, {"areas"})
+        self.assertEqual(failure.exception.code, "INVALID_LAYOUT")
+
     def test_real_offscreen_render_and_qpt_import(self):
         from qgis.core import Qgis
         from qgis.PyQt.QtGui import QImage

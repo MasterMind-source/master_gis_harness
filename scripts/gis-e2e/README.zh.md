@@ -6,6 +6,8 @@
 
 [核心工具](g1.json)和[工作区、项目与几何工具](v6.json)共用此 Runner。运行 resources 场景时将 `GIS_MAP_INPUTS` 指向含原版 `maki-8.2.0.tgz` 和 `2024_Gaz_state_national.zip` 的目录，由插件核验固定摘要。缺少输入时场景失败。真实调用时每个场景使用独立证据目录，隔离会话和清理操作。
 
+真实测试表和启动 GIS 宿主的 G8 场景需要设置 `GIS_RESOURCE_BROKER_DB`。将其指向证据目录和工作区之外、由当前用户拥有的私有目录中的 SQLite 绝对路径。同一批次的每次启动共用此路径。新批次使用空账本，并独占测试宿主，因为各账本只统计自身的资源预留。
+
 [G2 场景](g2.json)设置 `isolated: true`，每个独立会话只接受一次 v2 工具调用。统计与时空场景使用 `L1_OCI`。三条路网场景一起使用 `L1_BWRAP`，将 `GIS_NETWORK_RUNTIME` 指向通过哈希校验的 NetworkX 3.6.1 wheel 解压目录。每次部署保留表内顺序。样本准备提供训练引用，拟合提供验证清单，建网提供路径与可达性输入。前置步骤失败时不传递引用。权重检查和时间查询返回内存结果，Runner 导出已持久化的结果并核对字节。
 
 [G3 遥感场景](g3.json)使用 `L1_BWRAP`。将 `GIS_G3_INPUTS` 指向包含[固定样本目录](g3-inputs.json)的可信根目录。保留 `inputs/originals/` 下的原始数据及 `inputs/assets/` 下的窗口和声明。启动器逐行创建独立工作区，流式校验输入摘要，按会话核对磁盘收据并读回所有登记文件。整表真实运行时，各行证据保存在以场景 ID 命名的子目录。检测仅验证固定尺度模板匹配。
@@ -20,11 +22,11 @@
 
 在 `L1_BWRAP` 下逐行运行 [G7 场景](g7.json)。将 `GIS_G7_INPUTS` 指向[固定样本](g7-inputs.json)中 assets 目录的上级，将 `GIS_G7_WHEELS` 指向匹配器与 COLMAP 的 wheel 目录，将 `GIS_ODM_RUNTIME` 指向含 `code` 和 `usr` 的已批准 ODM 根目录。检查按调用记录核对原生产物与输入摘要。对 COLMAP 还会从 SQLite 数据库核对逐图关键点数、通过验证的影像对数和内点数。
 
-G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
+G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。通过 Web 显式选择整合包时，传入 `--pack <id> --authorize-memory`。缺少内存授权时，运行器拒绝启动隔离代理。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
 
 Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
 
-Web 工具任务使用已签名的旗舰测试发行版。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。单独传入任一参数都会失败。开发授权不会开启工具调用。Web 运行器将这些参数作为 `isolateLiveHost()` 返回函数的可选第五个参数，传给[隔离启动器](live-host.mjs)。
+Web 工具任务默认使用已签名的旗舰测试发行版。将 `TMPDIR` 设为独立于证据目录和工作区的现有临时目录，并留出足够空间存放签名测试发行版及其安装副本。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。单独传入任一参数都会失败。开发授权不会开启工具调用。Web 运行器将这些参数作为 `isolateLiveHost()` 返回函数的可选第五个参数，传给[隔离启动器](live-host.mjs)。
 
 证据目录须使用不含隐藏段的新路径。可选的 `--stage-data <srcDir>` 将公开数据缓存复制到工作区中新建的 `data/` 目录。源目录本身可以隐藏。凭据须放在缓存目录之外。暂存时拒绝路径穿越、链接、隐藏条目和已有目标目录。使用 QGIS Processing 时，将 `GIS_QGIS_PROCESSING_SHA256` 设为可信可执行文件的 64 位小写十六进制摘要。可选的 `GIS_SCIENTIFIC_MEMORY_TIER_GIB` 仅接受 `6`。
 
@@ -32,8 +34,11 @@ Web 工具任务使用已签名的旗舰测试发行版。要选择独立的 Geo
 
 在已具备工作区依赖的仓库根目录使用 Node 24.9+，将 `GIS_SANDBOX_MODE` 设置为 `L1_BWRAP` 或 `L1_OCI`。原生夹具需要已批准的 `GIS_GAMA_BINARY` 和 `GIS_REGRESSION_RUNTIME`（锁定回归依赖的 site-packages 目录）。OCI 使用本地 CPU v7 镜像。
 
+测试按需启用前先构建工作区。用原生 Node 运行该套件，让三维预览器从 `lib/` 读取打包后的脚本和许可证。其他套件通过 `tsx` 解析工作区源码导入。
+
 ```sh
-node --import tsx/esm --test --test-concurrency=1 scripts/gis-e2e/*.test.mjs
+node --test scripts/gis-e2e/lazy-activation.test.mjs
+find scripts/gis-e2e -maxdepth 1 -name '*.test.mjs' ! -name 'lazy-activation.test.mjs' -exec node --import tsx/esm --test --test-concurrency=1 {} +
 node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4.json
 ```
 

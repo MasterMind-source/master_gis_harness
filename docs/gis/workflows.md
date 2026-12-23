@@ -1,5 +1,5 @@
 ---
-description: "Index scientific datasets, validate CSV batches, compare verified workflow runs, and archive reproducible research results."
+description: "Read scientific data, compare batches, and package verified research results."
 ---
 
 # Scientific data, batch aggregation and research reproducibility
@@ -12,20 +12,9 @@ English | [中文](workflows.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-## What problems it solves
+## ① What this guide helps you do
 
-Index NetCDF, HDF5, Zarr and GeoParquet metadata and decode selected data in a local OCI sandbox with networking disabled. Decode Cloud Optimized GeoTIFF (COG) bands or overviews through the same offline runtime. Use the index to choose variables, time slices and spatial inputs before processing them.
-
-Fan out a CSV manifest by sample key, then collect verified results in a deterministic `kind: "reduce"` node. Render statistical charts with Chinese, Japanese or Korean (CJK) labels when the chart runtime has a suitable font. Compare verified metrics from two runs in the same session, request a controlled 6 GiB memory tier for scientific decode when needed, and archive the run evidence and lightweight outputs in a RO-Crate 1.1 ZIP.
-
-**Contents**
-
-- [What problems it solves](#what-problems-it-solves)
-- [Prepare data and activate capabilities](#prepare-data-and-activate-capabilities)
-- [Ask the AI directly](#ask-the-ai-directly)
-- [Use the workbench and confirm the run](#use-the-workbench-and-confirm-the-run)
-- [Verify deliverables and scientific limits](#verify-deliverables-and-scientific-limits)
-- [Recover from common errors](#recover-from-common-errors)
+Turn a year of rainfall grids into files you can reopen and check, or run the same calculation for several watersheds and see what changes when you raise a threshold. Keep the results and the record of how you obtained them for a colleague to review.
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
@@ -33,45 +22,39 @@ Fan out a CSV manifest by sample key, then collect verified results in a determi
 
 <a id="运行表驱动批处理"></a>
 
-## Prepare data and activate capabilities
+## ② Which pack to install and what real data to prepare
 
-1. Open the authorized workspace or a visible child directory. Use workspace-relative paths with no dot-prefixed components. Inside an authorized `.zarr` store, the metadata files `.zgroup`, `.zarray`, `.zattrs` and `.zmetadata` are allowed. Keep the store and its members together, with access to the complete inventory and no linked files.
-2. Scientific decoding requires a trusted Host deployment. Before starting `dsh --profile gis-core`, the operator must set `GIS_IO_RUNTIME_MANIFEST` to the absolute path of the measured runtime manifest. The [profile](../../packages/gis/bundle-manifest/profiles.json) uses it for `gis-io-convert` (`runtimeManifest`) and disables the plugin when it is missing. Desktop pack selection cannot supply the manifest. [supervisor.ts](../../packages/gis/launcher-core/src/supervisor.ts) does not forward this variable from the desktop Launcher.
-3. Enable the metadata index and scientific OCI configuration in the GIS profile. Have the Host call `refreshScientific` on each supported file or Zarr root using the local `gis-oci-sci:v9` image. The `gis_metadata_index.query` tool reads existing records. For a COG within the preview budget, the Host can index its GeoTIFF preview with `refreshPreview`. Use `gis_format_decode` with `format: cog` to decode it. [Scientific indexing](../../packages/gis/metadata-index/README.md)
-4. Use `gis_format_decode` for built-in scientific decode, including GeoParquet. For QA bit masking on NetCDF or HDF5, have the Host review and enable the signed `cf-qa-scientific-codec` from `lib/`. For spatiotemporal validation, enable the signed `spatiotemporal-validation` operator through the same review process and call `gis_extension_run_operator`. Pin the approved extension snapshot if you use one in a workflow. [Extension approval](operations.md#approve-and-activate-extensions) · [Scientific decode](../../packages/gis/io-convert/README.md)
-5. For the optional 6 GiB scientific decode tier, set `GIS_SCIENTIFIC_MEMORY_TIER_GIB=6` before starting the Host or desktop Launcher. The `scientific-memory-6gib` setting requires `sci` in `L1_OCI` and a workflow `maxRamMiB` of at least 6144. Leave the variable unset for standard operation. Scientific metadata inspection keeps its own memory budget.
+Select `gis-pack-foundation.dspack` for scientific import, the workflow canvas and delivery. Add `gis-pack-geoai-dev.dspack` in a separately authorized developer instance for local Python operators and custom readers, and add `gis-pack-qgis.dspack` for signed QGIS Processing scripts and models. Have the operator register the input files, approve the output location and provision the required offline scientific runtime. [Choose and verify packs](operations.md#activate-domain-tools)
 
-Prepare each CSV with unique, nonempty headers and the same number of cells in every record. Quote cells that contain commas, quotes or newlines and double any quotes inside a quoted cell. Declare the types of the selected columns and map workspace paths to the corresponding input ports. Use one row per sample key in each source. When joining tables, use the same key fields, types and values across the sources. Give every sample a distinct output destination.
-
-```csv
-dataset,split,slot,path
-station-survey,all-sites,1,science/stations-north.parquet
-station-survey,all-sites,2,science/stations-south.parquet
-```
-
-The Host rejects malformed tables, missing fields, duplicate or unmatched sample keys, invalid paths, output collisions and credential columns used in keys, input bindings or output templates. Pairing against a workspace listing requires a complete authorized scan. Leave file digests for the Host to measure. [Batch manifest and graph compiler](../../packages/gis/agent-planning/README.md#compile-a-workflow)
+| Task | Data to prepare |
+| --- | --- |
+| Read a full year of rainfall | Use NOAA GPCP monthly and daily NetCDF subsets for northeastern North America in 2024. Keep the original dates, coordinates and precipitation units. Prepare equivalent copies of the monthly grid in local HDF5, unsharded Zarr v3 and Zarr v2 without filters. |
+| Keep a geographic table intact | Use a GeoParquet table derived from New York City's public borough boundaries and GPCP statistics. NOAA GHCN-Daily station observations and station metadata CSVs are useful for a separate station-based check. Keep station records and gridded products identified by their own sources and units. |
+| Compare four Sichuan basins | Prepare the Minjiang sub-basin GeoPackage, Copernicus elevation raster and four basin-level HDF5 subsets with quality flags. Put one basin per CSV row, with a unique key, input file and output location. Use the same four basins and quality rule for both thresholds. |
 
 <a id="ask-the-ai-directly"></a>
 
-## Ask the AI directly
+## ③ What to tell the assistant directly
 
-Copy a prompt into the AI chat and substitute your study paths, fields and run names. If a prompt requires a Host operation your profile cannot invoke, ask the instance operator to perform that operation.
+The following excerpts come from live `deepseek-flash` conversations. The English examples are translations of the recorded Chinese turns.
 
-### Index a scientific directory
+### Read and save the rainfall and borough data
 
-> Under `science/`, identify the visible NetCDF files, Zarr roots and GeoParquet files. Ask the Host to call `refreshScientific` for each supported source, then use `gis_metadata_index.query` to summarize the records. List variables, dimensions, coordinate ranges, time units and calendars for arrays. For GeoParquet, report the primary geometry, CRS, bounds, feature count and fields. Mark unknown values and keep every source read-only.
+> Check the datasets already registered in the workspace. Read and save the five rainfall grids separately, with their original times and grids. Keep all periods for the full year. Save the New York borough file in its original format and keep all fields and boundaries. When you're done, give me a six-row table. Put only the output filename and the number of time periods on each row, and the number of boroughs on the New York row.
 
-### Draft a batch and chart
+![Five precipitation grid exports and the five-borough GeoParquet result](../assets/manual/scientific-data-import.png)
 
-> Use `samples.csv` to draft a `gis-workflow.v2.json` workflow. Pair by `dataset`, `split` and `slot`, bind `path` to `input_path`, and set a new output directory per sample. Fan out `gis_format_decode` with `format: geoparquet` and collect the verified `value` results in a `kind: "reduce"` node. Use `numeric-summary` with `strategyVersion: 2` and `valueField: "row_count"`. Connect its `chart` output to the `chart` input of `map.statistics.chart` and use the title “样本要素数”, axis labels “样本” and “要素数（个）”, and PNG output under a new path in `runs/`. Validate with `gis.workflow.validate`. When it passes, use `gis.workflow.create` to prepare a run. Show me the sample count, any conflicts and the destinations, then wait for my approval before running.
+### Try a two-step workflow
 
-### Compare two runs and export CSV
+> Make a two-step checking workflow for the original New York borough statistics table. First save a complete copy in the original format, then read that copy back and save it again as a second file. Keep all fields and the five borough boundaries in both files. Connect the two steps, include the workbench’s current list of registered data in the review, and ask for confirmation in chat. After I click Allow, submit the whole run. Just tell me when it has been submitted, and I’ll wait for it to finish on the Workflow page.
 
-> Find the two completed seasonal or parameter runs in this session. Use the first as the baseline. Check the recorded dataset, split, unit, metric definition and formula version. Compare only verified values in the same group and explain any incompatible groups. Guide me to download the Host-generated `workflow-comparison.csv` from the Workflow tab.
+### Compare two runs and find the archives
 
-### Archive a completed run
+> Please review the comparison for the four western Sichuan basins at 900 m and 1,500 m. Which numbers changed? Also check what the engineering package and the delivery package with source and process information contain, and tell me where the files are.
 
-> Prepare a RO-Crate 1.1 ZIP for the completed run I select. Ask the Host operator to use `exportResearchRoCrate` with the verified receipts and batch summary. Include the chart and small tables, record the graph, parameters and reduction, and reference large datasets with their recorded identities. Check the archive limits and give me the ZIP path and SHA-256 after verified publication.
+![Flash readback of the Sichuan comparison and the two delivery archives](../assets/manual/batch-research-delivery.png)
+
+![Completed workflow runs, the comparison table and both archives](../assets/showcase/batch-run-comparison.webp)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
 
@@ -79,44 +62,33 @@ Copy a prompt into the AI chat and substitute your study paths, fields and run n
 
 <a id="运行已审批的图"></a>
 
+<a id="verify-deliverables-and-scientific-limits"></a>
+
+## ④ How to read cards, approve runs and verify outputs
+
+1. **Open the decoded files.** NetCDF, HDF5 and both Zarr versions returned GeoTIFF time series. The monthly copies each contain 12 bands on a 5 × 7 grid. The daily NetCDF contains 366 bands on a 13 × 16 grid, with 429 missing cells across the series. Check the order of the dates, the coordinates, units and missing-value mask. The GeoParquet export retains five boroughs, their geometries and all source fields, including bounding boxes.
+2. **Read the approval card before clicking Allow once.** Check the proposed steps and dependencies in the workflow graph (DAG), the parameters, the registered inputs and the resource budget. The approval binds a separate digest for each of these four items. Check the saved revision as well. A change to a bound item requires fresh approval.
+3. **Open the completed run in Workflow.** Fan-out runs each CSV row separately. The reduce step summarizes the verified outputs. Compare completed, reused, skipped and failed rows before comparing numbers. In the Sichuan run the mean retained-cell count fell from 115,109.25 at 900 m to 91,062.50 at 1,500 m. The count is of finite pixels retained by the quality and threshold rules. Compare runs with matching units, metric definitions and sample groups.
+4. **Open both ZIP files and inspect their manifests.** The engineering archive contains the checked raster and result files. The RO-Crate 1.1 archive contains tables, workflow receipts and metadata linking the process and files. Check its `ro-crate-metadata.json` and referenced files against the run. In the recorded batch, the operator prepared the drafts and exported from the verified run record. Flash requested the baseline approval and later read back the comparison and archives.
+5. **Review a custom extension before enabling it.** Test the exact Python operator, file reader (codec), or QGIS script or model offline on a small approved input. Check the output and trial receipt, then have the operator approve, locally sign and mount that same revision. In the live examples, the Python operator produced scores from 0 to 1, the codec preserved 243 station points with elevations sampled from a DEM, and QGIS returned 64 buffer polygons and 64 center points. [QGIS review and approval](qgis-studio.md)
+
+<a id="recover-from-common-errors"></a>
+
 <a id="approval-revisions-and-recovery"></a>
 
 <a id="审批修订与恢复"></a>
 
-## Use the workbench and confirm the run
+## ⑤ How to recover in plain language
 
-1. **Review the manifest.** In **Workflow** (工作流), select the run and choose **Open canvas** (打开画布). Under **CSV draft manifest** (CSV 草稿清单), check the declared column types, sample keys, input slots and referenced paths. Use **Validate** (校验) to check the draft. The canvas labels the preview **Unverified local preview** (未核验的本地预览) even after the Host confirms its structure. It highlights rows or cells involved in Host diagnostics and separately marks formula-like cells, which it displays as text.
-2. **Save and approve.** Choose **Save revision** (保存修订) after editing and validating the draft. The Host rereads the referenced inputs and measures their current file identities before saving. In **Digests awaiting approval** (待批准的运行摘要), or in the approval card from `gis.workflow.approve`, review the graph (`graphDigest`), parameters (`paramsDigest`), asset snapshot (`assetSnapshotDigest`) and resource budget (`budgetDigest`). Check `revision` and `leaseGeneration` as well. The Host requires all six values to match. Recheck the current run if any value changes before choosing **Approve** (批准).
-3. **Track the batch.** Choose **Run** (运行). Fan-out processes samples serially. In the node list, `fanOutProgress` shows succeeded, reused, skipped and failed samples, with running, pending or aborted counts when present. The `reduce` node shows whether it is waiting, ready, aggregating, complete or stopped. Check completed and skipped counts, summary statistics and coverage flags before opening the chart.
-4. **Compare verified runs.** Expand **Compare runs** (跨运行对比), select at least two runs from the current session, choose **Baseline** (基线), then click **Run comparison** (生成对比). Read the value and delta table and inspect **Incompatible** (不可比) groups before interpreting any differences. Choose **Download CSV** (下载 CSV) to save `workflow-comparison.csv`. The Host quotes each cell and prefixes formula-like or control-character text with a literal apostrophe to prevent spreadsheet evaluation. In LiveShare, comparison and export are restricted to the session owner.
+If the CSV draft flags `DUPLICATE_BATCH_KEY`, open the highlighted rows, correct the duplicate key and save the reviewed version. The verified recovery flagged rows 2 and 3, saved revision 2 and obtained approval on the updated input bytes. Once the corrected draft is saved, use this excerpt from the live follow-up in the context of your saved run.
 
-![Workflow canvas with scientific decode, reduction, chart nodes and the CSV draft preview](../assets/manual/manual-scientific-csv-draft.png)
+> Please find the version I just saved and show me what I need to confirm this time. After I approve it, leave it ready to start. I'd like to start it myself in the interface and try pausing halfway through and then continuing.
 
-![Same-session comparison with a baseline, verified values and deltas](../assets/manual/manual-demo-batch-cross-run.webp)
+In the same run, the operator clicked **Pause**, then **Resume** in Workflow. It finished with two newly completed entries and two reused entries whose timestamps and receipts remained identical. Check those counts after resuming. When the optional chart step was refused in an earlier run, the completed sample outputs could still be checked and the overall run showed failure.
 
-<a id="verify-deliverables-and-scientific-limits"></a>
+<a id="honest-boundaries-and-advanced-tips"></a>
 
-## Verify deliverables and scientific limits
+## ⑥ Honest boundaries and advanced tips
 
-| Check | What to verify |
-| --- | --- |
-| Indexed metadata | `refreshScientific` inspects NetCDF classic or NetCDF-4, HDF5 and Zarr v2 or v3 through bounded reads of headers and coordinates. Extents beyond the coordinate budget can be `unknown`. For `.geoparquet` or `.parquet`, it checks GeoParquet geometry metadata and reads the bounded footer for schema, feature count, CRS and reported bounds, without scanning the feature rows. |
-| Content identity | The index records stat-based discovery evidence with `sourceHash: null`. Workflow approval streams SHA-256 outside SQLite write transactions, using one root digest per Zarr store from the ordered member paths, byte counts and hashes. The default 512 MiB limit covers all distinct batch inputs together. To raise it, the Host must increase `content.maxBytes` and explicitly enable `content.allowLargeFiles`. |
-| Reduction and chart | `numeric-summary` accepts finite observations from −10¹⁰⁰ to 10¹⁰⁰. It emits a keyed table and summary with counts, min, max and mean. Version 2 adds the median. Its `chart-data` is a box plot of the first 10,000 completed samples in key order, with a truncation flag when more are present. The summary uses all completed samples. Inspect coverage and the rendered CJK labels before sharing the figure. |
-| Skips and uncertain results | Only explicitly approved business codes `BUSINESS_DATA_EMPTY`, `BUSINESS_VALIDATION_FAILED`, `BUSINESS_NO_VALID_PIXELS` and `BUSINESS_RULE_REJECTED` qualify for skipping before publication. The Host must allow the code and the reduction must accept it. An all-skipped batch stops by default. An approved `allowAllSkipped: true` yields an empty summary with null statistics and no chart data. System and security failures stop dispatch. An unresolved non-idempotent result stops with `UNVERIFIED_RESULT`. |
-| Scientific memory | A reservation with `ram_mib > 4096` requires the broker to have no unsettled leases and blocks any new reservation until it settles. The 6 GiB OCI tier needs the full 6144 MiB grant. Linux admission uses the lower of host `MemAvailable` and the remaining capacity of the process cgroup and its ancestors, with 1 GiB reserved for the host. Insufficient headroom gives `RAM_HEADROOM`. A refusal leaves the job stopped without an automatic downgrade. |
-| RO-Crate 1.1 | Preflight allows 512 KiB per generated metadata document, batch summary file or inline reduction, 64 ZIP members including generated files, 32 MiB for the complete ZIP, and 8 MiB per member. Check `ro-crate-metadata.json`, `receipts/dag-receipts.json`, the chart and table outputs, and the external dataset identities. Keep the referenced data available for reruns. Verified archive bytes establish file integrity. Assess scientific validity separately using the study design and quality checks. [Research export](../../packages/gis/delivery-export/README.md) |
-
-<a id="recover-from-common-errors"></a>
-
-## Recover from common errors
-
-| What you see | How to recover |
-| --- | --- |
-| `GIS_METADATA_INDEX:PATH` for a hidden path | Move the dataset to a visible authorized workspace path and refresh it. Keep the allowed Zarr metadata files in their store. |
-| CSV conflict, formula-like text or a file edited since validation | Fix the highlighted key, column, path or destination and validate again. Review whether formula-like text is intentional. Save the revision so the Host remeasures the current files, then approve the refreshed digests. If a file changes during measurement and the save fails, stabilize it and retry. |
-| `RAM_HEADROOM` on the 6 GiB tier | Free RAM or raise the applicable cgroup limit, then retry. To return to standard memory, unset `GIS_SCIENTIFIC_MEMORY_TIER_GIB` and restart the Host. On desktop, fully quit and relaunch the entire Launcher from the updated environment. Its resident Core inherits the setting at startup, so restarting one instance cannot refresh it. Review the budget before running. The Host never switches tiers automatically. |
-| `ALL_REDUCE_ITEMS_SKIPPED` | Inspect the skip codes and fix the inputs until at least one sample succeeds. Allow all-skipped output only when an empty result is meaningful and you have removed dependent chart rendering. |
-| RO-Crate size or file-count refusal | Read the reported limit. Reduce the eligible charts, tables or reports in the export run, or split the study into smaller runs. Keep bulk inputs as external references. Retry export at an unused ZIP path. |
-| `incompatible` in the run comparison | Check dataset and split as well as unit, definition and `formulaVersion`. Align the study inputs and metric specification and rerun if you need a numeric delta between the groups. |
-| Batch paused or interrupted | In **Workflow** (工作流), check the saved run and choose **Resume** (继续) when it is eligible. Completed samples are reused when their approved input digests and verified execution evidence still match. Give any changed sample a new destination if the earlier result already occupies its path. Reconcile pending publication first if the Host reports `UNVERIFIED_RESULT`. [Workflow Host](../../packages/schedule/schedule/README.md) |
+- Scientific readers accept supported rectilinear or affine layouts and numeric data. Keep HDF5 self-contained, with no external links, virtual datasets or external filter plugins. Use local, unsharded Zarr v2 or v3 stores with supported numeric chunks. Open the entire store directory and keep its metadata and chunks together. Decoding enforces limits on chunks, expanded bytes and compression ratio. [Supported layouts and limits](../../packages/gis/io-convert/README.md)
+- Ed25519 signatures are checked in three separate trust domains for publisher releases, developer-test packs and local authoring. Use the key pinned for the intended domain. Trial approval applies to the reviewed bytes and deployment checks the signature again. Free-form GPU scripts are prohibited. Developer access and each approved execution are separate decisions. [Local extension approval](../../packages/gis/agent-plugin-creation/README.md)

@@ -33,6 +33,20 @@ function descendants(pid) {
     .flatMap(child=>[child,...descendants(child)])
 }
 
+test('inspection chooses its own output directory and rejects a caller-supplied path',async t=>{
+  const {apply}=await import(pkg)
+  let registration
+  await apply({
+    tools:{register(definition){registration=definition;return ()=>{registration=undefined}}},
+    effect(start){t.after(start())},
+  },{workspaceRoot:workspace,runtimeRoot,inputs})
+  assert.match(registration.description,/automatically.*runs\/gnss-.*inspectionRef.*receiptRef/u)
+  const request={input_path:inputs[0].path,output_dir:'runs/custom'}
+  await assert.rejects(registration.execute(request,{}),{
+    code:'INVALID_REQUEST',message:/input_path.*max_epochs.*automatic/u,
+  })
+})
+
 test('packed inspection enforces read and publish permissions, reports prefix QC and cancels a live worker',async t=>{
   const hashes=()=>Object.fromEntries(inputs.map(file=>[file.path,sha(readFileSync(join(workspace,file.path)))]))
   const changed=join(workspace,'assets/changed.21o')

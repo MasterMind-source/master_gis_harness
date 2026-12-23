@@ -21,7 +21,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-调用 `hydro.terrainflow` 时传入工作区内的米制单波段 DEM GeoTIFF、`vertical_unit_to_metre: 1` 和新输出目录 `output_dir`。输入网格采用米制投影、正北朝向和方形像元。GeoTIFF 坐标系键须声明 EPSG 定义，或与唯一的 EPSG 定义完全匹配。Linux 环境使用 GDAL、PySheds 0.5、NumPy 2.3.5 和 libseccomp，上限为 262,144 个像元。
+调用 `hydro.terrainflow` 时传入工作区内的米制单波段 DEM GeoTIFF、`vertical_unit_to_metre: 1` 和新输出目录 `output_dir`。输入网格采用米制投影、正北朝向和方形像元。GeoTIFF 坐标系键须声明 EPSG 定义，或与唯一的 EPSG 定义完全匹配。Linux 环境使用 GDAL、PySheds 0.5、NumPy 2.3.5 和 libseccomp，上限为 262,144 个像元。工作进程在加载 PySheds 前禁用 Numba 即时编译。
 
 | 文件 | 取值 |
 |---|---|

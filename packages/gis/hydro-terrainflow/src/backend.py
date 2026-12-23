@@ -298,6 +298,7 @@ def run(job):
         as_limit = min(as_limit, as_hard)
     resource.setrlimit(resource.RLIMIT_AS, (as_limit, as_limit))
     resource.setrlimit(resource.RLIMIT_FSIZE, (max(limits['maxOutputBytes'], limits['maxFileBytes']),) * 2)
+    os.environ['NUMBA_DISABLE_JIT'] = '1'
     try:
         deny_network()
         from osgeo import gdal, osr

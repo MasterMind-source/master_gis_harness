@@ -24,7 +24,7 @@ kind: package-reference
 
 `gis_ext_gdal_ogr.run` 支持以下旧版调用，包括栅格信息读取、GeoTIFF 转换、显式 EPSG 与重采样的栅格 Warp，以及将指定矢量图层写入新的 GeoPackage。
 
-- `gdal.info.raster` 读取本地栅格描述。
+- `gdal.info.raster` 读取本地栅格描述。只需传入 `algorithm_id` 和 `input`。即使显式指定配方，也要省略 `format` 和 `output`。
 - `gdal.translate.raster` 写入新的 GeoTIFF，可选取波段。
 - `gdal.warp.raster` 按指定的 EPSG 目标和重采样方式写入新 GeoTIFF。
 - `ogr.translate.vector` 将指定的本地矢量图层复制到新 GeoPackage。

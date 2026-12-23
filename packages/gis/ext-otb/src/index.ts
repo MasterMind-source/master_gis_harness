@@ -24,7 +24,7 @@ export interface Config {
   workspaceRoot: string
   /** Canonical asset registry root when Recipe packs are enabled. */
   assetRegistryRoot?: string
-  /** Operator-approved SHA-256 values for additional recipe modules. */
+  /** Operator-approved SHA-256 values for additional recipe modules. An empty table uses the built-in manifest. */
   recipeBackendHashes?: Record<string, string>
   /** Dataset registrations available to this deployment. */
   datasets: Dataset[]

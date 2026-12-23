@@ -53,7 +53,7 @@ None.
 
 #### What the model sees
 
-`gnss.inspect_observation` returns the GPS scan coverage, available and missing counts, timing and LLI checks, and references to the inspection and receipt.
+`gnss.inspect_observation` accepts only `input_path` and optional `max_epochs`. It returns GPS coverage, available and missing counts, timing and LLI checks. Use `inspectionRef` and `receiptRef` to locate the files saved automatically under `runs/gnss-*`.
 
 #### Token effect
 

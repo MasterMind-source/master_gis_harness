@@ -371,6 +371,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   GapPlanningGuidance: 'gis.md',
   GisAgentMount: 'gis.md',
   GisAgentMountOptions: 'gis.md',
+  GisIsolatedService: 'gis.md',
   GisPluginCatalog: 'gis.md',
   GisWorkflowV2: 'gis.md',
   IndexedIdentity: 'gis.md',

@@ -17,6 +17,7 @@ import { ApprovedExtensionError, type ApprovedExtension, type ApprovedExtensionF
 import { executeOperator, operatorTool, resolveOperatorConfig, type OperatorRequest, type OperatorResult } from './operator.ts'
 import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
 import { mountAgentTools, type GisAgentMount, type GisAgentMountOptions } from './dynamic-mount.ts'
+import type { GisIsolatedService } from './dynamic-plugin.ts'
 import { previewSelection } from './planner.ts'
 
 export type {
@@ -161,12 +162,12 @@ export default class GisPluginActivation extends Service {
   }
 
   /**
-   * Read the private viewer service without searching inherited or sibling contexts.
+   * Resolve an isolated service from the Agent's own admitted mount.
    * @param agent - Exact Agent that owns the selection.
    * @param name - Isolated service requested by the Host.
    * @returns The live service, or undefined without admission, including during revocation and teardown.
    */
-  serviceFor(agent: AdmissionAgent, name: 'gisViewerDelivery'): object | undefined {
+  serviceFor(agent: AdmissionAgent, name: GisIsolatedService): object | undefined {
     if (this.lifetime.signal.aborted) return
     return this.mounts.get(agent)?.serviceFor(name)
   }

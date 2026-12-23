@@ -66,6 +66,21 @@ function activationConfig(revision, ids) {
 
 const expression = value => ({ expression: value })
 const literalConfig = value => expression('JSON.parse(' + JSON.stringify(JSON.stringify(value)) + ')')
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const webRuntimeFields = new Map()
+for (const rows of [source.rows, source.hosts]) {
+  for (const [id, row] of Object.entries(rows)) {
+    const { webEnv } = row
+    if (!webEnv) continue
+    const env = webEnv.all ?? webEnv.any
+    const disabled = expression(Object.values(env).map(name => `!process.env.${name}`)
+      .join(webEnv.all ? ' || ' : ' && '))
+    rows[id] = Object.fromEntries(Object.entries(row).map(([key, value]) =>
+      key === 'webEnv' ? ['disabled', disabled] : [key, value]))
+    webRuntimeFields.set(id, { keys: Object.keys(env), all: Boolean(webEnv.all) })
+  }
+}
 
 function developerHost(disabled) {
   return { id: developerService, name: prefix + developerService, ...(disabled && { disabled }) }
@@ -224,6 +239,7 @@ export function compileProfiles() {
  * @returns Profile patch rows for the native launcher.
  */
 export function launcherPatch(selection, configs = {}, platform = process.platform) {
+  if (!isRecord(configs)) throw new Error('Invalid pack configuration')
   const base = compileProfiles()['gis-core']
   const preset = structuredClone(base.preset)
   const selected = [...selection.plugins, ...selection.deferred]
@@ -248,11 +264,20 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
   if (developerAuthorized) patch.push({ insert: [{ ...developerHost(), name: moduleURL(developerService) }] })
   const qgisHosts = Object.keys(source.qgisHosts)
   const presetRows = new Map(preset.plugins.map(row => [row.id, row]))
-  for (const id of Object.keys(configs)) {
-    if (!selected.includes(id) || !([...thematicIds, ...extensionHosts, ...qgisHosts].includes(id) || presetRows.has(id))) {
+  for (const [id, config] of Object.entries(configs)) {
+    if (!id.startsWith('gis-') || !selected.includes(id)
+      || !([...thematicIds, ...extensionHosts, ...qgisHosts].includes(id) || presetRows.has(id))) {
       throw new Error('Unselected plugin configuration ' + id)
     }
-    if (extensionHosts.includes(id)) patch.push({ id, config: literalConfig(configs[id]), disabled: false })
+    if (!isRecord(config)) throw new Error('Invalid plugin configuration ' + id)
+    const runtime = webRuntimeFields.get(id)
+    if (runtime) {
+      const present = key => Object.hasOwn(config, key) && Boolean(config[key])
+      if (!(runtime.all ? runtime.keys.every(present) : runtime.keys.some(present))) {
+        throw new Error('Missing Web runtime configuration ' + id)
+      }
+    }
+    if (extensionHosts.includes(id)) patch.push({ id, config: literalConfig(config), disabled: false })
   }
   if (qgisHosts.every(id => selected.includes(id))) {
     patch.push({ id: qgisHostGroup, config: qgisHosts.map(id => ({

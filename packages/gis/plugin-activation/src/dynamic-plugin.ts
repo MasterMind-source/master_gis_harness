@@ -16,7 +16,10 @@ interface Registration {
   remove?: () => void
 }
 
-function isolatedService(entry: GisCatalogEntry) {
+/** Private services available to the trusted Host through an admitted Agent mount. */
+export type GisIsolatedService = 'gisViewerDelivery' | 'gisGeoaiReview'
+
+function isolatedService(entry: GisCatalogEntry): GisIsolatedService | undefined {
   if (!entry.requiresIsolatedMount) return
   switch (entry.id) {
     case 'gis-3d-web': return 'gisViewerDelivery'

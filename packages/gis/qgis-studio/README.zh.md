@@ -35,7 +35,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 <a id="switch-projects-and-recover-edits"></a>
 ## 切换工程与恢复编辑
 
-使用 `gis.qgis.handover` 的 `list_projects` 列出获准工作区内的工程路径，并用 `open` 打开。工程已打开时，向 `switch` 传入目标 `projectPath` 和当前 `projectId`、`leaseGeneration`。Studio 完成已接收的请求并等待 Qt 退出，再以更高的租约代次打开目标工程。查看器请求传入当前租约可以让旧工程的请求收到 `STALE_LEASE`。
+直接分析数据文件时无需检查 QGIS 工程或桌面环境。使用 `gis.qgis.handover` 的 `list_projects` 列出获准工作区内的工程路径，并用 `open` 打开。工程已打开时，向 `switch` 传入目标 `projectPath` 和当前 `projectId`、`leaseGeneration`。Studio 完成已接收的请求并等待 Qt 退出，再以更高的租约代次打开目标工程。查看器请求传入当前租约可以让旧工程的请求收到 `STALE_LEASE`。
 
 每次成功的持久编辑都会替换 `.gis-studio-drafts/` 下的工程草稿。切换和关闭会保留草稿。崩溃后 Studio 重新打开已保存的工程，`open`、`switch` 和 `status` 返回 `draftRecovery`。向 `recover_draft` 传入当前租约，即可在内存中恢复草稿并渲染预览。可在 `draft` 中传入提示里的 `projectDigest`、`revision` 和 `lease` 检查目标。对应旧文件内容的草稿仅可丢弃。
 

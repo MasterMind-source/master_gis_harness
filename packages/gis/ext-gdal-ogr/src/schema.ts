@@ -17,7 +17,7 @@ export const parameters = {
   output: { type: 'string', description: 'New workspace-relative destination, required for write algorithms.' },
   target_crs: { type: 'string', description: 'Explicit EPSG target for gdal.warp.raster.' },
   resampling: { type: 'string', enum: ['near', 'bilinear', 'cubic'], description: 'Warp resampling method.' },
-  format: { type: 'string', enum: ['GTiff', 'GPKG'], description: 'Fixed output format for the selected algorithm.' },
+  format: { type: 'string', enum: ['GTiff', 'GPKG'], description: 'Fixed output format for writes. Omit format and output for gdal.info.raster.' },
   ...recipeFields,
   cutline: { type: 'string', description: 'Local GeoPackage mask for gdal.cutline.raster.' },
   cutlineLayer: { type: 'string', description: 'Exact polygon layer in the cutline GeoPackage.' },

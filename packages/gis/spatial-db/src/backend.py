@@ -278,7 +278,8 @@ def authorizer(table, columns, function=None):
     def check(action, arg1, arg2, database, trigger):
         if trigger is not None or database not in (None, 'main'): return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_SELECT: return sqlite3.SQLITE_OK
-        if action == sqlite3.SQLITE_READ and arg1 == table and arg2 in columns: return sqlite3.SQLITE_OK
+        # SQLite can report an empty column for a table read that uses only the rowid alias.
+        if action == sqlite3.SQLITE_READ and arg1 == table and (arg2 == '' or arg2 in columns): return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_FUNCTION and function is not None and arg2 == function: return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
     return check

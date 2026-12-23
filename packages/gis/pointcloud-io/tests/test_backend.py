@@ -23,6 +23,19 @@ def test_inspect_and_convert(tmp_path):
     assert result["qc"]["status"] == "PASS" and result["outputs"][0]["path"] == "converted/input.las"
     assert (tmp_path / "converted/manifest.json").exists()
 
+def test_refuses_text_input_before_starting_pdal(tmp_path, monkeypatch):
+    (tmp_path / "notes.txt").write_text("点云资料说明", encoding="utf-8")
+
+    def unexpected_pdal(*args, **kwargs):
+        pytest.fail("The point-cloud worker started PDAL for a text file")
+
+    monkeypatch.setattr(backend, "run_pdal", unexpected_pdal)
+    request = {"operation": "inspect", "input": "notes.txt", "output_dir": "unused"}
+    with pytest.raises(backend.Refusal) as err:
+        backend.main(job(tmp_path, request))
+    assert err.value.code == "FORMAT_UNSUPPORTED"
+    assert not (tmp_path / "unused").exists()
+
 def test_clip_and_tile(tmp_path):
     make_las(tmp_path)
     clipped = backend.main(job(tmp_path, {"operation": "clip", "input": "input.las", "output_dir": "clip", "bounds": [0, 0, 5, 5], "bounds_crs": "EPSG:4326"}))

@@ -56,7 +56,7 @@ Measure/simplify require a projected CRS whose linear unit conversion is exactly
 <details>
 <summary>Protection, publication and recovery</summary>
 
-The [shared runner](../sandbox-runner/README.md) creates an online SQLite backup, verifies input hashes and caps stdout at 768 KiB. A fresh process reopens the staged output using read-only OGR and checks every feature's FID, typed attributes/nulls, field schema, CRS, type, finite coordinates and validity. Operation-specific QC includes exact geometry WKB preservation for measurement, independent native oracles, and full-segment tolerance containment for simplification. Inscribed tolerance buffers are conservative and can reject borderline valid results.
+The [shared runner](../sandbox-runner/README.md) creates an online SQLite backup, verifies input hashes and caps stdout at 768 KiB. A fresh process reopens the staged output using read-only OGR and checks every feature's FID, typed attributes/nulls, field schema, CRS, type, finite coordinates and validity. Operation-specific QC includes exact geometry WKB preservation for measurement, independent native oracles, and full-segment tolerance containment for simplification. Area readback uses a relative tolerance of 1e-12 and an absolute tolerance of 1e-6 m² to account for floating-point differences at projected coordinates. Inscribed tolerance buffers are conservative and can reject borderline valid results.
 
 The runner publishes by exclusive same-volume rename. Cancellation/deadline and plugin disposal abort children and await exit and cleanup; one active call per tool returns `BUSY` for a concurrent same-tool request. Different tools may run concurrently under independent limits.
 

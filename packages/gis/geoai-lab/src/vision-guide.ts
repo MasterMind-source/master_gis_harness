@@ -47,7 +47,7 @@ const regressionTask = z.literal('continuous_regression')
 const exports = z.enum(['onnx', 'safetensors', 'json'])
 const regressionLoss = z.enum(pixelRegression.losses)
 const visionRequest = z.discriminatedUnion('task', [
-  z.strictObject({ ...scaffoldFields, task: legacyTask, exportFormat: exports.optional() }),
+  z.strictObject({ ...scaffoldFields, ...scienceFields, task: legacyTask, exportFormat: exports.optional() }),
   z.strictObject({ ...scaffoldFields, ...scienceFields, task: regressionTask, unit: pixelRegressionUnit,
     loss: regressionLoss.default(pixelRegression.defaults.loss), exportFormat: z.literal(pixelRegression.exportFormat).optional() }),
 ])
@@ -160,7 +160,8 @@ export function apply(ctx: Context): void {
           exportFormat, weights: 'reviewed-finite-tensors-or-random-init', tileManifest: 'eval/vision-fit.json',
         },
         cpuPrep: {
-          ...cpu, ...config, exportFormat: 'json', script: cpuScript('vision', config, cpu.threadBudgets),
+          ...cpu, ...config, sandbox: plannedSandbox(request, 'sci'), exportFormat: 'json',
+          script: cpuScript('vision', config, cpu.threadBudgets),
           outputs: ['eval-holdout-split.json', 'eval-vision-tiles.json', 'eval-vision-fit.json', 'eval-vision-qc.json', 'metrics.jsonl'],
         },
         cpuFallback: { ...cpu, ...spatial, task: operation, execution: 'prep-and-qc', exportFormat: 'json' },

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { after, before, test } from 'node:test'
+import { DEFAULT_SCHEMA, Type, load } from 'js-yaml'
 import { run, signer } from './release-fixture.mjs'
 
 const checkout = resolve(process.env.GIS_TEST_CHECKOUT ?? fileURLToPath(new URL('../../../..', import.meta.url)))
@@ -69,7 +70,13 @@ test('W2 signed multi-selection matches the reviewed scenario and flagship has n
   assert.match(first.patch, /gis-vector-geometry/)
   assert.match(first.patch, /gis-map-production/)
   assert.deepEqual(first, compose(release, ['gis-pack-scenario-parcel-map'], false, domain))
-  assert.doesNotMatch(compose(release, [flagship], true, domain).patch, /gis-agent-plugin-creation|authoring: true/)
+  const schema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', { kind: 'scalar' })])
+  const rows = load(compose(release, [flagship], true, domain).patch, { schema })
+  const entries = rows.find(row => row.id === 'gis-plugin-activation').config.entries
+  const developer = entries.find(entry => entry.id === 'gis-agent-plugin-creation')
+  assert.deepEqual(developer, { id: 'gis-agent-plugin-creation', binding: null, requires: [], optional: [], readiness: 'unknown' })
+  assert.doesNotMatch(JSON.stringify(rows, (_, value) => value === developer ? undefined : value),
+    /gis-agent-plugin-creation|gis-geoai-lab|"authoring":true|hasSeparateAuthorization/)
   assert.throws(() => compose(release, [flagship, dev], true, domain), /GRANT_REQUIRED/)
   assert.throws(() => compose(release, [dev], false, domain), /GRANT_REQUIRED/)
   assert.match(compose(release, [dev], true, domain).patch, /authoring: true/)
@@ -117,7 +124,10 @@ test('real DSH gis-core boots on a random loopback port and stops with no live l
   try {
     await assert.rejects(normal.dispatch({ action: 'list' }), /SIGNATURE_INVALID/)
   } finally { await normal.close() }
-  const app = await testLauncher(root)
+  const app = await testLauncher(root, false, {
+    credential: async () => 'fixture',
+    transport: async () => assert.fail('Offline startup must not contact a provider'),
+  })
   const id = 'local'
   try {
     await app.dispatch({ action: 'create', id, mode: 'native', packs: choices })

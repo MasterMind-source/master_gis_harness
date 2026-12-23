@@ -25,7 +25,8 @@ const launcherReleaseCalls = new Map([
     "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), '--pack-options'], "
       + '{ ...opts, cwd: runtime, env: hostEnv() })',
     "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), "
-      + "'--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], { ...opts, cwd: runtime, env: hostEnv() })",
+      + "'--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], "
+      + '{ ...opts, cwd: runtime, env: { ...hostEnv(), GIS_PACK_CONFIG: configPath } })',
   ]],
   ['launcher-core/src/release.ts', [
     "execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3', "
@@ -227,6 +228,14 @@ for (const [file, calls] of launcherReleaseCalls) {
     scan(file, imports + calls.join('\n') + '\n' + call, duplicated)
     assert.deepEqual(duplicated.map(issue => issue.kind), ['process'])
   }
+}
+const packCompiler = 'launcher-core/src/packs.ts'
+const patchCall = launcherReleaseCalls.get(packCompiler)?.[1]
+assert.ok(patchCall)
+for (const env of ['process.env', '{ ...hostEnv(), GIS_PACK_CONFIG: process.env.GIS_PACK_CONFIG }']) {
+  const findings: Issue[] = []
+  scan(packCompiler, read(packCompiler).replace('{ ...hostEnv(), GIS_PACK_CONFIG: configPath }', env), findings)
+  assert.deepEqual(findings.map(issue => issue.kind), ['process', 'missing host site ' + patchCall])
 }
 for (const [file, command, replacement] of [
   ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],

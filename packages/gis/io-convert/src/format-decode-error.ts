@@ -19,7 +19,7 @@ const messages = {
   EXTENSION_SIGNATURE_INVALID: 'Restore the signed snapshot matching the pinned public key.',
   EXTENSION_MANIFEST_MISMATCH: 'Check the approved codec ID, capability tag and manifest digest.',
   EXTENSION_SNAPSHOT_INVALID: 'Restore the complete approved snapshot and check its files.',
-  INVALID_CODEC_PARAMS: 'Supply codec parameters that match the signed parameter schema.',
+  INVALID_CODEC_PARAMS: 'Supply the required fields and their types in codec params. Check the signed schema for further constraints.',
   INVALID_CODEC_OUTPUT: 'Use output_path only for a codec that returns exactly one artifact.',
   INVALID_SCIENTIFIC_DATASET: 'Check the dataset structure, coordinates and declared data types.',
   UNSUPPORTED_SCIENTIFIC_LAYOUT: 'Use fixed-width numeric arrays and a supported local scientific layout.',

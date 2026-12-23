@@ -1,7 +1,7 @@
 /** Authenticate a frozen Processing selection and audit its exact bytes before sandbox admission. */
 import { execFile } from 'node:child_process'
 import { createHash, createPublicKey } from 'node:crypto'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import * as verifier from '@deepseek-ai/dsh-gis-sandbox-runner'
@@ -54,47 +54,79 @@ function auditBytes(kind: string, data: Buffer, signal: AbortSignal) {
   })
 }
 
-/** @param selection - Checked Session paths, parameters and immutable pin.
- * @param paths - Host-owned verification settings.
+/** The authoring Host signs a grant for one private snapshot and its own revocation log. */
+export interface TrialMount extends verifier.ExtensionSnapshotMount {
+  manifest_sha256: string
+  trialAuthorization: string
+  trust: {
+    trustDomain: 'local-authoring'
+    keyFingerprint: string
+    revocationPublicKeyPem: string
+    revocationCheckpoint: verifier.RevocationCheckpoint
+  }
+}
+
+async function readSelection(root: string, extensionId: string) {
+  const { extensions } = await verifier.readExtensionActive(root)
+  return Object.hasOwn(extensions, extensionId) ? extensions[extensionId] : undefined
+}
+
+/** @param selection - Checked paths, parameters and immutable pin.
+ * @param paths - Host-owned store settings or a signed private trial mount.
  * @param signal - Request lifetime.
  * @returns The signed mount and the exact artifact identity to verify again in the worker.
+ * @throws A selected, authenticated snapshot reports EXTENSION_REVOKED even when disabled.
  */
-export async function resolveCustom(selection: Selection, paths: ReturnType<typeof extensionPaths>, signal: AbortSignal) {
+export async function resolveCustom(selection: Selection, paths: ReturnType<typeof extensionPaths> | TrialMount, signal: AbortSignal) {
   if (!paths) throw failure('CAPABILITY_NOT_APPROVED', 'Configure a Processing extension store and public key')
   const { extension_id, snapshot_id, algorithmId: kind } = selection
   try {
     signal.throwIfAborted()
-    const publicKeyPem = (await assetBytes(paths.key, 4096)).toString('utf8')
-    const { trustDomain } = paths
+    if (!verifier.sha256Text.safeParse(snapshot_id).success)
+      throw failure('EXTENSION_NOT_ACTIVE', 'Select the currently enabled snapshot')
+    const trial = 'trialAuthorization' in paths
+    const selected = trial ? undefined : await readSelection(paths.root, extension_id)
+    const publicKeyPem = trial ? paths.publicKeyPem : (await assetBytes(paths.key, 4096)).toString('utf8')
+    const trustDomain = trial ? 'local-authoring' : paths.trustDomain
     const publicKey = verifier.extensionVerificationKey(publicKeyPem, trustDomain)
-    const keyFingerprint = createHash('sha256').update(publicKey.export({ format: 'der', type: 'spki' })).digest('hex')
-    const revocationPublicKeyPem = paths.revocationKey === paths.key ? publicKeyPem
-      : (await assetBytes(paths.revocationKey, 4096)).toString('utf8')
+    const keyFingerprint = verifier.extensionIntegrity.fingerprint(publicKey, 'public')
+    const revocationPublicKeyPem = trial ? paths.trust.revocationPublicKeyPem : paths.revocationKey === paths.key
+      ? publicKeyPem : (await assetBytes(paths.revocationKey, 4096)).toString('utf8')
+    const snapshotDirectory = trial ? paths.snapshotDirectory : join(paths.root, 'snapshots', snapshot_id)
+    const logRoot = trial ? snapshotDirectory : paths.root
     const liveRevocations = () => {
       try {
-        return verifier.RevocationReader.open(verifier.extensionRevocationPath(paths.root),
-          createPublicKey(revocationPublicKeyPem))
+        return verifier.RevocationReader.open(verifier.extensionRevocationPath(logRoot), createPublicKey(revocationPublicKeyPem),
+          trial ? paths.trust.revocationCheckpoint : undefined)
       } catch (cause) {
         throw failure('EXTENSION_REVOCATION_INVALID', 'Verify the pinned Processing revocation log and checkpoint', cause)
       }
     }
-    const selectionMap = (await verifier.readExtensionActive(paths.root)).extensions
-    const current = Object.hasOwn(selectionMap, extension_id) ? selectionMap[extension_id] : undefined
-    if (!current?.enabled || current.snapshot_id !== snapshot_id || !verifier.sha256Text.safeParse(snapshot_id).success) {
+    if (trial) {
+      const root = dirname(snapshotDirectory)
+      const grant = { schema: 'gis.extension.trial.v1', root, manifest_sha256: paths.manifest_sha256,
+        checkpoint: paths.trust.revocationCheckpoint }
+      if (!basename(root).startsWith('.stage-') || basename(snapshotDirectory) !== snapshot_id || paths.snapshot_id !== snapshot_id
+        || paths.trust.trustDomain !== trustDomain || paths.trust.keyFingerprint !== keyFingerprint
+        || !verifier.extensionIntegrity.authentic(grant, paths.trialAuthorization, publicKey))
+        throw failure('CAPABILITY_NOT_APPROVED', 'Use a signed private Processing trial grant')
+    } else if (selected?.snapshot_id !== snapshot_id) {
       throw failure('EXTENSION_NOT_ACTIVE', 'Select the currently enabled snapshot')
     }
-    const snapshotDirectory = join(paths.root, 'snapshots', snapshot_id)
     const payloadDirectory = join(snapshotDirectory, 'payload')
     const manifest = await verifier.verifyExtensionSnapshot(snapshotDirectory, publicKeyPem, trustDomain)
     const { descriptor, files, payload_sha256 } = manifest
     if (descriptor.extension_id !== extension_id || descriptor.snapshot_id !== snapshot_id)
       throw failure('EXTENSION_SNAPSHOT_INVALID', 'Check the signed snapshot identity')
     liveRevocations().assertNotRevoked({ trustDomain, keyFingerprint, snapshotId: snapshot_id, pluginDigest: payload_sha256 })
+    if (!trial && !selected?.enabled) throw failure('EXTENSION_NOT_ACTIVE', 'Select the currently enabled snapshot')
     const bytes = await assetBytes(join(snapshotDirectory, 'manifest.json'), 16 * 2 ** 20)
     if (!isDeepStrictEqual(JSON.parse(bytes.toString('utf8')), manifest)) {
       throw failure('EXTENSION_SNAPSHOT_INVALID', 'Manifest changed during review')
     }
     const manifest_sha256 = createHash('sha256').update(bytes).digest('hex')
+    if (trial && (descriptor.approval.approved_by !== 'trial-only' || paths.manifest_sha256 !== manifest_sha256))
+      throw failure('CAPABILITY_NOT_APPROVED', 'Use the exact trial snapshot')
     const artifact = descriptor.contract.artifact
     const file = files.find(entry => entry.path === artifact)
     const suffix = kind === 'qgis_script' ? '.py' : '.model3'
@@ -110,18 +142,20 @@ export async function resolveCustom(selection: Selection, paths: ReturnType<type
     const artifact_sha256 = createHash('sha256').update(data).digest('hex')
     if (artifact_sha256 !== file.sha256) throw failure('EXTENSION_SNAPSHOT_INVALID', 'Processing artifact changed during review')
     await auditBytes(kind, data, signal)
-    const { extensions } = await verifier.readExtensionActive(paths.root)
-    const row = Object.hasOwn(extensions, extension_id) ? extensions[extension_id] : undefined
-    const evidence = verifier.checkSnapshotAccess({
-      trustDomain, keyFingerprint, snapshotId: snapshot_id, manifestSha256: manifest_sha256, pluginDigest: payload_sha256,
-    }, { mode: 'execution', activeSnapshotId: row?.enabled ? row.snapshot_id : undefined }, liveRevocations())
+    const current = trial ? undefined : await readSelection(paths.root, extension_id)
+    const mount = trial ? paths : {
+      snapshotDirectory, snapshot_id, publicKeyPem, manifest_sha256,
+      trust: { trustDomain, keyFingerprint, revocationPublicKeyPem,
+        revocationCheckpoint: verifier.checkSnapshotAccess({
+          trustDomain, keyFingerprint, snapshotId: snapshot_id, manifestSha256: manifest_sha256, pluginDigest: payload_sha256,
+        }, { mode: 'execution', activeSnapshotId: current?.enabled ? current.snapshot_id : undefined }, liveRevocations()).checkpoint },
+    }
     if (!usesOci()) throw failure('BACKEND_UNAVAILABLE', 'Set GIS_SANDBOX_MODE=L1_OCI for offline Processing extensions')
     return {
       ...selection, sourceName: 'source.gpkg', outputName: 'result.gpkg', directoryFiles: undefined,
       overlay: undefined, pack: undefined, recipeId: undefined, assetSnapshotDigest: snapshot_id, recipeSha256: artifact_sha256,
       resources: [audit, runtime],
-      mount: { snapshotDirectory, snapshot_id, publicKeyPem, manifest_sha256,
-        trust: { trustDomain, keyFingerprint, revocationPublicKeyPem, revocationCheckpoint: evidence.checkpoint } },
+      mount,
       custom: { snapshot_id, manifest_sha256, extension_id, artifact_kind: kind, artifact_sha256, artifact },
     }
   } catch (cause) {

@@ -3,44 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/vector-analytics.md
 /:
-  en: 2d55ef2996844b8e
-  zh: 3a2f3cc1b8526d46
+  en: 0022e74fe1c0dca9
+  zh: edcf384f2c9adcf2
 /urban-vector-analysis-spatial-statistics-and-cross-run-comparison:
   en: 244490582514db0b
   zh: fb3320b9dfcee246
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/what-problems-it-solves:
-  en: 77d2c4a3efb93d5b
-  zh: 28cf2c5bb29a485d
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/prepare-data-and-activate-capabilities:
-  en: 98bcb57832d43795
-  zh: bb0f8d4d9281c040
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/ask-the-ai-directly:
-  en: 7721282278a6d7a8
-  zh: f4e1d9b47e90870e
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/ask-the-ai-directly/parcel-and-building-analysis:
-  en: f60e005624d8bcf8
-  zh: fbac1d6729bc3195
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/ask-the-ai-directly/follow-up-on-a-picked-feature:
-  en: bd27da3ac0a9103b
-  zh: 389ce4b62e42efc0
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/ask-the-ai-directly/global-moran-s-i-and-interpolation:
-  en: 858a95533369a9b4
-  zh: baa8865912b643ac
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/ask-the-ai-directly/compare-and-export-runs:
-  en: f4b92fb1799dbb4e
-  zh: ef3a912aa6397338
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/use-the-workbench-and-check-results:
-  en: 484b9cf581efcd69
-  zh: 6eac493310ccd765
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/use-the-workbench-and-check-results/pick-and-attach-a-feature:
-  en: d7d7e244d4c97191
-  zh: ae0bc6126ec84c54
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/use-the-workbench-and-check-results/compare-runs-and-download-the-table:
-  en: 2ff8d3b8e7a2e758
-  zh: e9206712b8db267f
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/verify-deliverables-and-scientific-limits:
-  en: ee9f282cf0a31116
-  zh: 967b84aa6a51998a
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/recover-from-common-errors:
-  en: cfad47c07911a1f8
-  zh: 17549fc65c9fb68d
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/what-this-guide-helps-you-do:
+  en: cedf43d180be950a
+  zh: 622a360d9f27d483
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/which-packs-to-install-and-what-data-to-prepare:
+  en: a57ebdffafbf810a
+  zh: ca3979a64706858e
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/what-to-tell-the-assistant-directly:
+  en: ca2604919f7184a3
+  zh: 2e3a95c5c16097fd
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/how-to-read-cards-review-approvals-and-verify-outputs:
+  en: c8497eefd84f0562
+  zh: 47396a39a1fa9ebe
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/how-to-recover-in-plain-language:
+  en: 350fdf6b6b5a0422
+  zh: 8255a935496be55b
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/boundaries-and-advanced-tips:
+  en: 9eff130162cab505
+  zh: 18869868d652d205

@@ -1,5 +1,5 @@
 ---
-description: "Analyze multi-date Sentinel-2 imagery, train GeoAI models with spatially separated data, and score frozen holdout data offline."
+description: "Plan Sichuan remote-sensing experiments, review GPU training, and check independent spatial holdout scores."
 ---
 
 # Multi-source remote sensing and GeoAI modeling and evaluation
@@ -12,22 +12,9 @@ English | [中文](geoai.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-## What problems it solves
+## ① What this guide helps you do
 
-Compare two dates of Sentinel-2 multispectral imagery. Use `raster.spectral_index` to calculate NDVI and McFeeters NDWI, then use `raster.change_detect` to map the signed NDVI difference and thresholded change classes. Pair imagery with a digital elevation model (DEM) or other labels for supervised learning.
-
-Split data by geographic blocks so nearby or overlapping pixels do not leak across training, validation, and test sets. The reviewed CUDA drivers are `yolo11` for object detection, `pytorch_segmentation` for semantic segmentation, `pytorch_change_detection` for bi-temporal change detection, and `pytorch_pixel_regression` for continuous pixel targets such as elevation. Use `geoai.scaffold_tabular` for spatial tabular classification or regression on the CPU.
-
-Evaluate the selected model on an independent geographic holdout with the offline CPU evaluator. It uses a frozen model and digest-bound inputs without loading pickle.
-
-**Contents**
-
-- [What problems it solves](#what-problems-it-solves)
-- [Prepare data and activate capabilities](#prepare-data-and-activate-capabilities)
-- [Ask the AI directly](#ask-the-ai-directly)
-- [Use the workbench and confirm the run](#use-the-workbench-and-confirm-the-run)
-- [Verify deliverables and scientific limits](#verify-deliverables-and-scientific-limits)
-- [Recover from common errors](#recover-from-common-errors)
+Use two dates of satellite imagery to investigate water changes or plan a model for bridge detection, land cover or elevation. Set aside a whole area for a final test so you can see how the model behaves on places it has never trained on. The same approach lets you check water classification and slope prediction from a sample table on a CPU.
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
@@ -39,56 +26,47 @@ Evaluate the selected model on an independent geographic holdout with the offlin
 
 <a id="准备数据与训练"></a>
 
-## Prepare data and activate capabilities
+## ② Which pack to install and what real data to prepare
 
-1. Stage both dates of Cloud Optimized GeoTIFF (COG) imagery, the DEM or other labels, and validity masks under a visible workspace directory such as `assets/geoai/`. Use workspace-relative paths without dot-prefixed components. Record dates, band identities, NoData, target units, and each input's CRS and affine transform. Check that the DEM and labels cover the imagery and align geographically in a common projected CRS in metres. Keep their native grids for regression preparation so interpolation stays within each spatial block.
-2. In the desktop Launcher, **变化检测** (Change detection) selects `gis-pack-remote-sensing` and `gis-pack-terrain-hydro`. Selection supplies no asset approvals. The [packs.ts](../../packages/gis/launcher-core/src/packs.ts) compiler environment excludes `GIS_PACK_CONFIG`, and [supervisor.ts](../../packages/gis/launcher-core/src/supervisor.ts) does not forward arbitrary desktop variables such as `GIS_RS_APPROVED_ASSETS`.
-3. For spectral indices, the operator must set `GIS_RS_APPROVED_ASSETS` in the trusted Host environment before starting `dsh --profile gis-remote-sensing`. In a JSON array, register each approved physical Float32 reflectance raster and its band declaration by path and SHA-256. This [profile](../../packages/gis/bundle-manifest/profiles.json) includes `gis-rs-spectral` and omits `gis-rs-change`. [Spectral indices](../../packages/gis/rs-spectral/README.md)
-4. For change detection, set `GIS_PACK_CONFIG` on a trusted built checkout to the path of a private JSON file with the complete `gis-rs-change` configuration. Set `workspaceRoot` and register in `pairs` the paths and SHA-256 digests of both NDVI rasters on the same grid, their shared mask and the dated declaration. Save the output of `node packages/gis/bundle-manifest/compile.mjs --patch gis-pack-remote-sensing` as a private Cordis overlay. Start `dsh --profile gis-core --patch <file>` with the spectral allowlist still set. [Host overlay](../../packages/gis/bundle-manifest/README.md#business-profile-compiler) · [Change detection](../../packages/gis/rs-change/README.md)
-5. For training and evaluation, use a separate trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev` alongside the remote-sensing pack when you need both. Keep the developer pack separate from the flagship full-workbench pack `gis-pack-workbench-all`. Each developer session needs explicit authorization. On the Launcher CLI, supply `--authorize-geoai-dev` for verification and again for startup. The desktop Launcher asks for each authorization separately. [Launcher setup](operations.md#choose-and-verify-packs)
-6. Ask the host operator to provision the pinned local `gis-oci-gpu` training image and `gis-oci-eval` CPU evaluation image before working offline. Run `geoai.plan_hardware` with `workload: reviewed-gpu` to check CUDA sandbox readiness and review its VRAM recommendation against the live device. [GeoAI Lab reference](../../packages/gis/geoai-lab/README.md)
-7. On an RTX-class device with 8 GB of VRAM, use one training process and keep other compute jobs off that GPU. Run the following on the GPU host before training. Record idle memory use and the compute process list for the selected GPU. Keep headroom in the approved budget for CUDA context and allocator use.
+Use `gis-pack-remote-sensing.dspack` for imagery and `gis-pack-scenario-change-detection.dspack` for the change-detection setup, which also selects the terrain pack. For training and scoring, select `gis-pack-geoai-dev.dspack` separately from `gis-pack-workbench-all.dspack`. Ask the operator to stage the trusted release with `--include-dev` and pass `--authorize-geoai-dev` for CLI verification and startup, or confirm verification and startup individually in the desktop Launcher.
 
-```bash
-nvidia-smi
-```
+- **Imagery and labels.** Prepare both dates of Copernicus Sentinel-2 L2A for the Minjiang corridor in Sichuan, with aligned bands and a shared validity mask. Use OpenStreetMap bridge boxes, ESA WorldCover forest and permanent water labels, a Landsat water-change reference, or a Copernicus DEM in metres, according to the task. Record the dates and label sources. The second Landsat reference in the example is three days later than the corresponding Sentinel-2 image.
+- **Table.** The verified western Sichuan table has 778 samples with elevation, distance to watercourses and vegetation indices from two dates. It uses WorldCover water labels and DEM-derived slope as a proxy in degrees. Use coordinates to group the samples by area and keep those groups out of the predictors.
+- **Hardware.** Vision fitting needs a compatible NVIDIA CUDA GPU, an approved local GPU runtime and available VRAM and system RAM. The examples used one process on an 8 GB RTX 4060 Laptop GPU. Tabular fitting and independent scoring run on the CPU with the corresponding approved offline runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md)
 
 <a id="ask-the-ai-directly"></a>
 
-## Ask the AI directly
+## ③ What to tell the assistant directly
 
-Copy a prompt into the chat and replace the example paths and unit with your own. When a step requires a host operation, ask the instance operator to carry it out after you review the plan.
+These excerpts come from live `deepseek-flash` turns. The English examples are translations of the recorded Chinese prompts.
 
-### Sentinel-2 indices and change
+### Ask what the machine can handle
 
-> Use the two Sentinel-2 dates in `assets/geoai/`. Verify the band mapping and convert to physical reflectance with cloud and NoData masks. Ask the operator to register the approved inputs and band declarations, then run `raster.spectral_index` on each date for NDVI (B04 red, B08 near-infrared) and McFeeters NDWI (B03 green, B08 near-infrared, `NDWI_MCFEETERS` with `mcfeeters-1996-v1`). Align the two NDVI rasters and comparison mask on one grid and have the operator register the pair. Show me the proposed signed thresholds, then use `raster.change_detect` to produce later minus earlier NDVI and a change-class raster. Report valid and excluded pixel counts and output paths.
+> Use the training planner and the actual hardware inventory to check this machine's graphics card model, device ID, graphics memory and available system memory. Plan the small image tiles around at least four gigabytes of free graphics memory. Also explain how you'd run this little table on the CPU and why a whole area should be held out. Just give me a short plan.
 
-### Spatially separated training data
+### Plan a bridge detector or a water-change experiment
 
-For pixel regression, the preparation script reads numeric NPY assets declared in `assets/vision.json`. Give each image and label array its own north-up affine transform and align the binary validity mask to the native label grid.
+> I'm surveying bridges along the Minjiang River in Sichuan. I have Sentinel-2 images at ten-metre resolution and 23 bridge boxes from an open map. First enable the workbench's on-demand vision planning feature. Use it to draft a single-class detection experiment and a data preparation script. Just plan it, without trial runs, file conversion or a separate program. I'd like training, validation and the final blind test to cover different areas at least 800 metres apart. Briefly explain the model, how you'd cut the images into tiles and how we'd check the result.
 
-> Use `geoai.scaffold_vision` with `task: continuous_regression` and `unit: m` for the imagery and DEM in `assets/geoai/`. Show me at least four populated spatial blocks, with disjoint training, validation, and test assignments. Freeze a common projected grid, block size, buffer, and seed. Split on the native grids before resampling and tiling. Resample continuous bands and labels bilinearly and validity masks by nearest neighbor within each block. Show me the exact CPU preparation script and input digests for approval before using `geoai.run_python`. Keep the test files out of the fit manifest.
+![YOLO11 training and validation metrics for 80 epochs beside the planning conversation](../assets/manual/object-detection-training.png)
 
-### Continuous pixel regression on an 8 GB RTX GPU
+> I have Sentinel-2 images from two dates for the Minjiang corridor in Sichuan, plus a water-change reference made from Landsat. I want to find where the water surface changed. Could you use the workbench's on-demand vision experiment feature to draft a two-date change-detection experiment and a data preparation script? I'd use the west for training, the centre for validation and the entire east for a blind test. Explain how to align the images and cut them into 256-pixel squares, how to stay within graphics memory limits and which metrics to look at when water changes are rare. Give me the plan first and hold off on training.
 
-> Check the `nvidia-smi` baseline and propose one reviewed CUDA process for `pytorch_pixel_regression` with `small_fcn_v1`, `tileSize: 256`, `batchSize: 1`, `gradAccumSteps: 4`, `amp: true`, `precision: fp16`, and `loss: huber`. Use the prepared target unit and a `vramBudgetMiB` within live headroom. Show me the GPU UUID and budget, the training and validation files and their recorded digests, and the SHA-256 of `eval/vision-fit.json` for approval. Ask the operator to use `approvedTrainer` with no test mount and export one self-contained opset 17 ONNX model.
+![Change-detection plan, 40-epoch monitor and the independent holdout discussion](../assets/showcase/change-detection-training.webp)
 
-### Offline CPU holdout evaluation
+### Plan land-cover segmentation and elevation regression
 
-> Show me the frozen model, training manifest, and independent geographic holdout with their SHA-256 digests. Verify the holdout split matches the training `splitSha256`. After I approve, ask the operator to run `scoreHoldout` in the offline `gis-oci-eval` image with `CPUExecutionProvider` and zero pickle. Report `uniqueValidPixels`, RMSE, signed bias, unbiased RMSE, and Pearson R or its `pearsonRStatus`. Stop if the scorer returns `SPLIT_MISMATCH`.
+> I want to use Sentinel-2 imagery from the Minjiang corridor in Sichuan to identify forest and permanent water pixel by pixel. Use the aligned global land-cover map for labels, and ignore other land classes and invalid pixels for now. First enable the workbench’s on-demand vision planning feature and use it to draft a segmentation experiment and a data preparation script. I’d use the west for training, the centre for validation and the entire east for a blind test. Just make the plan for now with no runs. In plain language, explain how to tile the images, train with limited graphics memory and judge whether the blind test is reliable.
+
+> I have Sentinel-2 imagery from around the Minjiang River in Sichuan and an aligned Copernicus elevation map. I want to estimate elevation from the imagery for each pixel as a continuous value in metres. Use the existing workbench vision feature to draft a training plan and the starting point for data preparation. Make the tiles 256 pixels on each side and train one tile at a time. Use the west for training, the centre for validation and hold back the entire east for the final blind test. Make the draft first and briefly explain how to keep neighbouring areas from ending up on both sides. Hold off on training and leave the existing data as it is.
+
+### Ask for a plain-language readback of tabular results
+
+> Explain in plain language the water classification and slope prediction we just did with the table data. Tell me how the test points were kept separate, how reliable each result is and what to watch out for when using the slope predictions.
+
+![Independent tabular holdout results alongside Flash's interpretation](../assets/manual/spatial-holdout-results.png)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
-
-## Use the workbench and confirm the run
-
-The Web workbench screenshot shows the NDVI raster preview on the right and a pixel-regression and offline holdout summary in the conversation.
-
-![NDVI preview beside a conversation summary of pixel-regression training and offline holdout evaluation](../assets/manual/manual-geoai-spectral-eval.png)
-
-1. In the desktop Launcher, select **GeoAI 开发 · 需授权** and read the developer authorization notice. Confirm verification and startup separately. Each confirmation applies to one action.
-2. In the Chinese Web client, check **GIS 能力引导** for available tools and missing capabilities and **GeoAI 实验与评估** for planning or CPU experiment results. Expand **原始参数与输出** when you need the exact fields and review any listed artifact paths.
-3. Before GPU training or CPU holdout evaluation, explicitly approve each launch. Review the exact inputs, digests, and output destination, plus the driver and GPU budget for training or the frozen graph and test assets for evaluation. The host operator calls the trainer or evaluator after approval. Developer authorization only enables access to the developer pack.
-4. In the Web GIS preview, expand **Training monitor** (训练监控). Use **Open experiment** (打开实验目录) for live refresh where the browser supports directory access, or **Select files** (选择文件) to open a `metrics.jsonl` snapshot. Detection logs show `mAP`. Continuous pixel regression logs can show `val_rmse`, `val_ubrmse`, and `val_loss`, and the panel also reads `rmse`, `mae`, `l1`, `mse`, and `huber` when those fields are present. Use the evaluation report for independent holdout scores.
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
@@ -96,27 +74,33 @@ The Web workbench screenshot shows the NDVI raster preview on the right and a pi
 
 <a id="解读离线评估"></a>
 
-## Verify deliverables and scientific limits
+## ④ How to read cards, approve runs and verify outputs
 
-Open the index, difference, and change-class GeoTIFFs in the preview. Confirm the acquisition order, shared grid and comparison mask. Check invalid-pixel counts and inspect thresholded areas against both dates. Clouds, shadows and seasonal changes can also produce spectral differences.
+1. **Read the hardware and experiment plans.** Check the GPU ID, live free VRAM, system RAM, tile size, batch size, input files and output location. Freeze the geographic split before resampling or tiling. In the recorded Sichuan image experiments, the fit mounts contained training and validation only. Approve the exact input digests, driver and GPU budget for one training process. The host operator launches it under a lease and approves a separate CPU scoring run.
+2. **Open Training monitor in the Web GIS preview.** Use **Open experiment** for live refresh when the browser supports directory access, or **Select files** to load a `metrics.jsonl` snapshot. Use the series to check learning progress and the independent report to judge geographic performance.
+3. **Open the CPU holdout report.** Match the published ONNX graph and manifest to the training receipt, then match the frozen split and test artifacts against their recorded digests. Vision scoring uses offline ONNX Runtime on CPU with zero pickle or NumPy object arrays. Each valid source pixel is counted once for pixel tasks. The tabular run used readable coefficients and a separate spatial holdout.
 
-- **Check split isolation.** Keep at least four populated spatial blocks. Freeze the split before resampling and tiling, and verify `testVisible=false` in the training report. Choose the model using development data. For tabular modeling, compare paired random and spatial cross-validation (CV) on the same training set. Positive `spatialLeakageDelta` is the random CV advantage, measured as higher macro F1 for classification or lower RMSE for regression.
-- **Freeze the pixel model and holdout.** Keep one self-contained opset 17 `published/model.onnx`, its `published/manifest.json` and the manifest digest from the training receipt. Retain the preparation record `eval/vision-holdout.json` and its bound test assets `split.json`, `rasters.npy`, `labels.npy`, `mask.npy`, and `windows.json`. Static inspection checks artifact structure. Use the labeled holdout to measure prediction performance.
-- **Verify the offline score.** For pixel regression, segmentation, and change masks, `scoreHoldout` runs ONNX with `CPUExecutionProvider` in `gis-oci-eval`. It rejects pickle and NumPy object arrays and checks each file digest. Verify `evaluationMode: holdout_scored` and that `splitSha256` equals the SHA-256 of the exact frozen split file and the training manifest's split digest. The scorer counts each valid source pixel once by `(id, row, col)`. It skips padding and invalid labels, keeps the first valid prediction in scene, window row, window column, and manifest order, and rejects conflicting valid labels. Weights alone are refused with `VISION_GRAPH_REQUIRED`.
-- **Interpret the metrics in context.** Pixel regression reports RMSE, signed bias (prediction minus label), and unbiased RMSE in the target unit. Pearson R is dimensionless. For a constant target with multiple samples, `pearsonRStatus` is `zero_variance_target` and the numeric correlation is omitted. Use labeled test scenes and score back-projected predictions for geographic object detection. Segmentation and change-mask scores use mean IoU and F1.
-- **Check GPU cleanup.** After the worker exits, confirm that NVIDIA Management Library (NVML) telemetry on the same GPU UUID shows `computePids=[]` and VRAM back within 16 MiB above its measured baseline. A failed or unavailable check quarantines the GPU until reconciliation succeeds. [Runtime resource settings](../../packages/gis/sandbox-runner/README.md)
+| Experiment | What to read in the monitor or report | What the separate holdout showed |
+| --- | --- | --- |
+| YOLO11 bridge detection | Training loss, mAP at 0.50 and 0.50–0.95 overlap, and recall over 80 epochs | At the predeclared confidence threshold, all six detections were false positives and both bridges were missed. Both mAP scores were zero. |
+| Land-cover segmentation | Loss, mean IoU, Dice and foreground fraction over 40 epochs | Accuracy was 94.67% because every valid pixel was predicted as forest. Water recall was zero. |
+| Two-date water-change detection | Loss, F1, IoU and false-alarm rate over 40 epochs | With 230,599 valid pixels and eight labeled changes, all pixels were predicted stable. Change-class F1, IoU and recall were zero. |
+| Continuous pixel regression | Validation RMSE, unbiased RMSE and loss over 40 epochs | On 255,224 valid pixels, RMSE was 921.93 m, mean bias was −900.32 m and R² was −20.46. |
+| CPU tabular modeling | Split counts, classification confusion matrix and regression error in degrees | With 2 km blocks and a 100 m buffer, 114 samples were held out. Water classification macro F1 was 0.985. Slope RMSE was 9.32° and R² was 0.43. |
 
 <a id="recover-from-common-errors"></a>
 
-## Recover from common errors
+## ⑤ How to recover in plain language
 
-Use the reported condition to decide which inputs or approvals to revisit.
+**The split was rejected.** The CPU evaluator returned `SPLIT_MISMATCH` and published no score when given a different split for the same trained model. Use the exact original split and matching holdout files. If the block size, buffer, seed or reference grid needs to change, freeze a new split and retrain before scoring. Flash discussed the real refusal with this follow-up.
 
-| Symptom | Recovery |
-| --- | --- |
-| Developer capability missing or refused | Use a trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev` separately from the flagship and grant `--authorize-geoai-dev` for each CLI verification and startup, or confirm each action in the desktop Launcher. |
-| `SPLIT_MISMATCH` after changing split parameters or the grid | Restore the exact split and matching assets bound to the training run. If the block size, buffer, seed, or reference grid needs to change, prepare a new split and retrain before scoring. |
-| `VISION_GRAPH_REQUIRED` | Use the published ONNX graph and its receipt-bound manifest. If you only have weights, obtain an ONNX export from the reviewed training run. |
-| `GPU_BUSY` or CUDA out of memory | Wait for the active process to exit and verify the idle baseline. On an 8 GB GPU, retry only after settlement with one process, 256 × 256 tiles, batch size 1, accumulation 4, and FP16 AMP. Review a smaller tile and rebuild the fit data if the run still exceeds available VRAM. |
-| Offline OCI image missing | Check the host OCI runtime with [`gis-doctor`](../../scripts/gis-doctor/README.md). Ask the operator to verify and load the pinned `gis-oci-gpu` or `gis-oci-eval` image from trusted offline media. |
-| Random CV far outperforms spatial CV | Treat the gap as a leakage alert. Check for nearby samples, overlapping footprints, and blocks or buffers that are too small. Repeat the paired comparison on development data after correcting the split. Keep the test partition reserved for final scoring. |
+> The eastern blind test had 255,224 valid pixels. The mean absolute error was 900.3239 metres, the root mean squared error was 921.9336 metres and the coefficient of determination was −20.4568. Then I tried evaluating the same model with a different area split. The system said it didn't match the one locked at training time and refused to give a score. Explain in plain language what the three numbers tell us and why a different split makes the system stop. What would happen to the blind test if some areas slipped into training? How can we make the next test fair?
+
+**The developer pack was refused.** The launch without a developer grant returned `DEVELOPER_GRANT_REQUIRED`. Ask the operator to use a trusted developer release and authorize that pack separately for verification and startup. Launch approval enables access to the developer tools. Fitting and scoring still require their own approvals.
+
+<a id="honest-boundaries-and-advanced-tips"></a>
+
+## ⑥ Honest boundaries and advanced tips
+
+- The flagship rejects `gis-pack-geoai-dev.dspack` even with the developer grant. In the recorded experiments, Flash planned and interpreted results. The host operator started the approved CPU fit, the four fixed GPU trainers and independent scoring. No free-form GPU script ran. After the GPU worker exits, verify that the same device has no compute processes and is within 16 MiB above its baseline. Failed or unavailable telemetry quarantines the device.
+- A completed training run and successful scoring describe execution. Decide on field use from the independent errors, missed positives and class counts. The recorded vision runs do not justify operational bridge, water-change or elevation mapping. The tabular scores describe the sampled geography and proxy labels. Keep the final holdout out of tuning and use a new independent area to check transfer.

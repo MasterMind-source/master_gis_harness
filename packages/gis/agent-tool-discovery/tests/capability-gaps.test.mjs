@@ -8,6 +8,7 @@ import { gisCatalogEntries } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { planCapabilityGap } from '../../agent-planning/src/gap-planning.ts'
 import GisAgentToolDiscovery from '../src/index.ts'
+import { installDiscoveryTool } from '../src/model.ts'
 
 const libraryPath = new URL('../../../../lib/index.json', import.meta.url)
 const library = JSON.parse(await readFile(libraryPath, 'utf8'))
@@ -83,6 +84,22 @@ async function fixture(t, libraryIndexPath) {
     discover: (capabilities, cards = {}, signal = new AbortController().signal, runtime = async () => ({})) =>
       discovery.discoverCapabilities(agent, toolSet, { capabilities, ...cards }, catalog, state.profile, runtime, signal) }
 }
+
+test('model discovery explains the substring filter and when to call a deferred tool', async t => {
+  const f = await fixture(t)
+  let definition
+  installDiscoveryTool({
+    effect(register) { return register() },
+    tools: { register(tool) { definition = tool } },
+  }, 'gis-core', async () => ({}))
+  assert.match(definition.description, /Candidate status describes its catalog design.*capabilities for current availability/u)
+  assert.match(definition.description, /gis_set_active_tools and wait for the next step/u)
+  assert.match(definition.parameters.properties.text.description, /One case-insensitive substring.*shorter fragment or omit/u)
+  const long = await f.discover(undefined, { text: 'map layout legend' })
+  const short = await f.discover(undefined, { text: 'MAP' })
+  assert.deepEqual(long.candidateCapabilities, [])
+  assert.ok(short.candidateCapabilities.some(card => card.tools.includes('map.produce_cartography')))
+})
 
 test('exact requests bypass the four-tool card and card-list limits', async t => {
   const f = await fixture(t)

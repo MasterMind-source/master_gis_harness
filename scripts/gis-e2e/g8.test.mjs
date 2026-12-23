@@ -7,7 +7,8 @@ import {scaffold,validate} from '../gis-authoring/scaffold.mjs'
 
 test('the four workflows cover every local service without inventing a tool definition',()=>{
   const expected = ['bundle-manifest','plugin-catalog','agent-context','data-preview','job-management',
-    'agent-planning','agent-plugin-creation','plugin-activation']
+    'agent-planning','agent-plugin-creation']
+  assert.deepEqual(catalog.entries.find(e=>e.id==='gis-plugin-activation')?.tools,['gis_extension_run_operator'])
   assert.deepEqual(catalog.entries.filter(e=>!e.tools.length && e.id!=='gis-ext-earth-engine').map(e=>e.id).sort(),
     expected.map(id=>'gis-'+id).sort())
 })

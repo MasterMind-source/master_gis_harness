@@ -3,38 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/3d-survey.md
 /:
-  en: c7877ccc61868c24
-  zh: 46d2b165f359bd14
+  en: 33b6aa7c0b8e88e5
+  zh: 5dcdfe792cd082b7
 /3d-point-clouds-and-geodetic-surveying:
   en: 6f0a641ff97fe8f0
   zh: 52f491963f2e2b19
-/3d-point-clouds-and-geodetic-surveying/what-problems-it-solves:
-  en: 38a32bd37e173794
-  zh: e0e026ceb21ad11e
-/3d-point-clouds-and-geodetic-surveying/prepare-data-and-activate-capabilities:
-  en: 900708383669198a
-  zh: e1c54ee2d69018a8
-/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly:
-  en: 5c519d2d84717fb9
-  zh: 7c8ea3021b7e0ad0
-/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/inspect-a-point-cloud:
-  en: 36b94c3e076db387
-  zh: 86f01761def8d3e7
-/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/build-a-metric-dsm:
-  en: c10c82c44a5a64d3
-  zh: c8b73dc776427b4c
-/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/open-the-3d-viewer-and-ask-about-a-point:
-  en: 5864a9010c8d5fd6
-  zh: 6a87cbdd74067c70
-/3d-point-clouds-and-geodetic-surveying/ask-the-ai-directly/adjust-a-1d-leveling-network:
-  en: a966ea49b1a9fa30
-  zh: efe733f63e789f8e
-/3d-point-clouds-and-geodetic-surveying/use-the-workbench-and-confirm-the-selection:
-  en: 278c73b5828ad6c2
-  zh: aefd0e3c33529072
-/3d-point-clouds-and-geodetic-surveying/verify-deliverables-and-scientific-limits:
-  en: 79e918c1c9ff8288
-  zh: df035b71852fb94a
-/3d-point-clouds-and-geodetic-surveying/recover-from-common-errors:
-  en: 651dbfa9fc20ee15
-  zh: 7f1103d2191a0ad5
+/3d-point-clouds-and-geodetic-surveying/what-this-guide-helps-you-do:
+  en: 120d547421b16bf6
+  zh: 7edda50d830cb30d
+/3d-point-clouds-and-geodetic-surveying/which-pack-to-install-and-what-real-data-to-prepare:
+  en: 0abfc829df8c86bf
+  zh: e9db7de07c8e47e5
+/3d-point-clouds-and-geodetic-surveying/what-to-tell-the-assistant-directly:
+  en: dc8d0c76b9357e28
+  zh: 2823f6213142cdcf
+/3d-point-clouds-and-geodetic-surveying/what-to-tell-the-assistant-directly/check-the-scans-and-open-a-terrain-preview:
+  en: 774c5f6041df8798
+  zh: 12afb51e83b0d807
+/3d-point-clouds-and-geodetic-surveying/what-to-tell-the-assistant-directly/adjust-heights-check-closure-and-solve-gps-positions:
+  en: 32a3e61d63c00ab5
+  zh: 4056f02ca90d18af
+/3d-point-clouds-and-geodetic-surveying/how-to-read-cards-approve-previews-and-verify-outputs:
+  en: 5114c152e262eb28
+  zh: 96a8e8ccecdb8c46
+/3d-point-clouds-and-geodetic-surveying/how-to-recover-in-plain-language:
+  en: 142455523d7183ca
+  zh: 4ae8eedca6a9ed04
+/3d-point-clouds-and-geodetic-surveying/honest-boundaries-and-advanced-tips:
+  en: 0e1384981ba36c88
+  zh: d77059d3769d186e

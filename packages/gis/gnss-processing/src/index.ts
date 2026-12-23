@@ -92,6 +92,7 @@ export const Config: schema<Config> = schema.object({
 
 const epochCount = z.int().min(1).max(limits.maxEpochs)
 const requestSpec = z.strictObject({ input_path: z.string().regex(sourcePattern), max_epochs: epochCount.optional() })
+const outputGuidance = 'Results are saved automatically under runs/gnss-*. Use the returned inspectionRef and receiptRef.'
 type Request = z.infer<typeof requestSpec>
 const natural = z.int().nonnegative()
 const timestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}$/u)
@@ -399,7 +400,7 @@ export const outputSchema = { type: 'object', additionalProperties: false, prope
 } } as const
 
 /**
- * Verify the isolated observation reader and register one bounded inspection tool.
+ * Register the isolated reader. Each successful call publishes to its own Session run directory.
  * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment-owned runtime directory, workspace and RINEX source approvals.
  * @returns A promise that resolves after registration or rejects an invalid deployment.
@@ -412,7 +413,7 @@ export async function apply(ctx: Context, config: Config) {
   await runner.preflight()
   const registration = defineTool({
     name: tool,
-    description: 'Inspect an approved RINEX 2.11 GPS observation file. Returns epoch coverage, missing observations, sampling intervals and loss-of-lock indicators with a receipt.',
+    description: 'Inspect an approved RINEX 2.11 GPS observation file for epoch coverage, missing observations, sampling intervals and loss-of-lock indicators. ' + outputGuidance,
     parameters: {
       input_path: { type: 'string', required: true, description: 'Deployment-approved RINEX observation file under assets' },
       max_epochs: { type: 'integer', description: 'Optional prefix limit from 1 through 4096 observation epochs' },
@@ -421,7 +422,7 @@ export async function apply(ctx: Context, config: Config) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute(args, exec) {
       const request = requestSpec.safeParse(args)
-      if (!request.success) return fail('INVALID_REQUEST')
+      if (!request.success) throw new ObservationError('INVALID_REQUEST', 'Only input_path and optional max_epochs are accepted. ' + outputGuidance)
       return runner.execute(request.data, exec)
     },
   })

@@ -90,7 +90,7 @@ export interface ImportExtensionBundleRequest extends ExtensionInstallTarget {
   readonly bundleDirectory: string
   /** A nonlocal import requires the independent publisher or fixture domain and its revocation log. */
   readonly sourceTrust?: ExtensionTrust
-  readonly trial: Readonly<Pick<ExtensionTrialRequest, 'params' | 'inputs' | 'signal'>>
+  readonly trial: Readonly<Omit<ExtensionTrialRequest, 'source' | 'descriptor'>>
   /** Resolve with the human's explicit decision after reviewing the fresh trial evidence. */
   readonly requestApproval: (review: ExtensionImportReview) => Promise<ExtensionConfirmation | undefined>
 }

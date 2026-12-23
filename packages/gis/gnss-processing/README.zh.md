@@ -57,7 +57,7 @@ The host publishes `inspection.json`, `summary.json` and `receipt.json` together
 
 #### 模型可见内容
 
-`gnss.inspect_observation` returns the GPS scan coverage, available and missing counts, timing and LLI checks, and references to the inspection and receipt.
+`gnss.inspect_observation` 只接受 `input_path` 和可选的 `max_epochs`，返回 GPS 观测覆盖范围、有效与缺失计数、时间和失锁指示检查结果。工具自动将文件保存到 `runs/gnss-*`，可通过返回的 `inspectionRef` 和 `receiptRef` 定位报告与收据。
 
 #### 令牌影响
 

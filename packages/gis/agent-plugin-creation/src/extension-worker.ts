@@ -26,6 +26,16 @@ export interface ExtensionReadback {
   outputs: { path: string; size_bytes: number; sha256: string }[]
 }
 
+/** Reject output that violates the candidate schema or contains key material.
+ * @param descriptor - The trial candidate.
+ * @param resultValue - JSON returned by the independent reader.
+ */
+export function verifyExtensionValue(descriptor: ExtensionCandidate, resultValue: ExtensionResult['value']): void {
+  const { value } = extensionSchemas(descriptor)
+  if ((value && validateJsonSchemaValue(value, resultValue).length) || containsPrivateKey(canonical(resultValue)))
+    throw new SandboxError('OUTPUT_QC_FAILED')
+}
+
 /** Verify the worker's result against its declared schema and the runner's output inventory.
  * @param job - Live sandbox after the worker exited successfully.
  * @param outputs - Runner inventory from that invocation.
@@ -45,11 +55,9 @@ export async function readExtensionResult(job: Sandbox, outputs: Awaited<ReturnT
   } catch (error) {
     throw new SandboxError('OUTPUT_QC_FAILED', undefined, error)
   }
-  const { value } = extensionSchemas(descriptor)
+  verifyExtensionValue(descriptor, parsed.value)
   const paths = ['result.json', ...parsed.files].sort()
-  if ((value && validateJsonSchemaValue(value, parsed.value).length)
-    || containsPrivateKey(canonical(parsed.value)) || paths.length !== Object.keys(outputs).length)
-    throw new SandboxError('OUTPUT_QC_FAILED')
+  if (paths.length !== Object.keys(outputs).length) throw new SandboxError('OUTPUT_QC_FAILED')
   return {
     verified: true, result: parsed,
     outputs: paths.map((path) => {
