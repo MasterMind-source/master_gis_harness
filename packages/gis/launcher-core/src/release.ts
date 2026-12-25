@@ -11,6 +11,15 @@ import { fingerprint, publisher } from './release-pin.ts'
 export type Domain = 'release' | 'dev-test'
 
 const fixture = 'MCowBQYDK2VwAyEAj//dWlRcPzxt2z5xEUS4ZtO+8SxqL9PXHfjKUuWtjJ8='
+
+/** Recognize the pinned public keys for installed packs.
+ * @param spki - Canonical base64 DER encoding of an Ed25519 public key.
+ * @returns Whether the key belongs to either installed pack signing domain.
+ */
+export function isPackSigningKey(spki: string): boolean {
+  return spki === publisher || spki === fixture
+}
+
 const manifest = 'gis-release-manifest.v2.json'
 const signature = manifest + '.sig'
 const required = [

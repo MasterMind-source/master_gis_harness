@@ -4,6 +4,7 @@ import { adviseHardware, hardwareGuidance, type GpuBackend, type HardwareCapabil
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { pixelRegression } from './driver-registry.ts'
+import { directUuidTrainerStatus } from './trainer.ts'
 
 /** Planning runs as a single-threaded Host operation. */
 export const resourceBudget = {
@@ -145,7 +146,7 @@ function threads(cores: number, memoryMiB: number) {
  * @param profile - Live observations or a validated offline profile.
  * @param workload - CPU work or an advisory reviewed GPU workload.
  * @param minVramMiB - Optional minimum free device memory before reserve.
- * @returns Placement, per-backend script policy and independent CPU and selected-device settings.
+ * @returns Placement, CPU and GPU settings, and independent advisory statuses for the generic OCI probe and approved trainer.
  */
 export function planHardware(profile: HardwareProfile, workload: 'cpu' | 'reviewed-gpu', minVramMiB = 0) {
   const { backends } = hardwareGuidance(profile)
@@ -192,7 +193,11 @@ export function planHardware(profile: HardwareProfile, workload: 'cpu' | 'review
     ? candidates[recommendedBackend].devices.find(row => row.uuid === gpuDeviceUuid) : undefined
   const gpu = selected ? gpuSettings(cpu, selected, isolationTier, cores) : null
   const placement = { ...recommendation, threadBudgets: gpu?.threadBudgets ?? cpu.threadBudgets }
+  const genericOciGpuProbe = profile.sandbox.mode !== 'L1_OCI' ? 'not_selected'
+    : profile.sandbox.gpuPassthrough ? 'verified' : 'unverified'
   return { backends, placement, cpu, gpu, executionAuthorized: false as const, policy: {
+    genericOciGpuProbe,
+    approvedDirectUuidTrainer: directUuidTrainerStatus(profile.backends.cuda.devices, occupied),
     arbitraryGpuScripts,
     selectedArbitraryGpuScript: isolationTier === 'hw_mig' ? 'REQUIRES_VERIFIED_MIG_AND_APPROVAL' : 'DISALLOWED',
     gpuExecution: 'AUDITED_PARAMETERIZED_DRIVER_REQUIRED',

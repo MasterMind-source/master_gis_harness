@@ -1,6 +1,7 @@
 /** Configuration for the separate reviewed trainer host. Free scripts cannot select this entry. */
 import type ScheduleService from '@deepseek-ai/dsh-schedule'
 import { SandboxError, superviseGpu, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import type { HardwareDevice } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -28,6 +29,18 @@ const detection = z.strictObject({
 })
 
 const uuid = z.string().regex(/^GPU-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
+
+/** Report whether inventory shows a candidate for direct UUID training.
+ * @param devices - Detected CUDA devices.
+ * @param occupied - Observed busy or quarantined UUIDs.
+ * @returns Advisory status. The supervisor verifies leases, telemetry, the image and driver at execution.
+ */
+export function directUuidTrainerStatus(devices: readonly HardwareDevice[], occupied: ReadonlySet<string>):
+  'requires_host_verification' | 'no_available_cuda_uuid' {
+  const candidate = devices.some(device => !device.migEnabled && !occupied.has(device.uuid) && uuid.safeParse(device.uuid).success)
+  return candidate ? 'requires_host_verification' : 'no_available_cuda_uuid'
+}
+
 const asset = z.string().max(240).regex(/^assets\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.npy$/)
 const epochs = z.int().min(1).max(500)
 const ram = z.int().positive().max(5 * 2 ** 30)

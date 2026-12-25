@@ -1,4 +1,5 @@
 /** Host-owned publication and activation of immutable extension snapshots. */
+import type { KeyObject } from 'node:crypto'
 import { chmod, lstat, mkdir, rmdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -8,7 +9,10 @@ import {
   extensionId, extensionManifest, extensionVerificationKey, parseExtensionInput,
   sha256Text, signExtensionManifest, verifyExtensionSnapshot, type ExtensionManifest, type ExtensionSnapshotInput,
 } from './extension-manifest.ts'
-import { checkSnapshotAccess, RevocationStore, trustDomain, type SnapshotAccess, type TrustDomain } from './revocation.ts'
+import {
+  checkSnapshotAccess, RevocationReader, RevocationStore, trustDomain,
+  type RevocationCheckpoint, type SnapshotAccess, type TrustDomain,
+} from './revocation.ts'
 import { canonical, digest, fingerprint, ReleaseError } from './integrity.ts'
 import {
   checkedDirectory, ensurePrivateDirectory, errno, overlaps, publishEntry, replaceMetadata,
@@ -36,9 +40,10 @@ function selection(state: ExtensionActiveState, id: string): ExtensionSelection 
  * The Host pins the domain and revocation authority. Local stores always use extensionRevocationPath(root).
  * Provision that log before publishing to use a revocation key distinct from the local signing key.
  */
-export interface ExtensionTrust {
+export interface ExtensionTrust<Reader extends RevocationReader = RevocationStore> {
   readonly trustDomain: TrustDomain
-  readonly revocations: RevocationStore
+  /** Host-owned reader shared by reference with other callers of the same log. */
+  readonly revocations: Reader
 }
 
 function identity(manifest: ExtensionManifest, keyFingerprint: string) {
@@ -46,34 +51,49 @@ function identity(manifest: ExtensionManifest, keyFingerprint: string) {
   return { trustDomain, snapshotId, keyFingerprint, pluginDigest: manifest.payload_sha256, manifestSha256: digest(manifest) }
 }
 
+type Recheck = () => void | Promise<void>
+type SelectionGuard = { expectedSnapshotId: string; recheck: Recheck }
+type SelectionUpdate = (
+  current: ExtensionSelection | undefined,
+  verify: (snapshotId: string) => Promise<void>,
+) => Promise<ExtensionSelection>
+
 /** Publishes snapshots and atomically selects a verified snapshot per extension. */
 export class ExtensionSnapshotStore {
   readonly #root: string
   readonly #publicKeyPem: string
   readonly #fingerprint: string
   readonly #domain: TrustDomain
-  #revocations: RevocationStore | undefined
+  #revocations: RevocationReader | undefined
 
   /**
    * @param root - Private store path with an existing Host-controlled parent.
    * @param pinnedPublicKeyPem - Independently trusted Ed25519 public SPKI PEM.
-   * @param trust - External domain and log. Omit only for a local store with its Host-owned sibling pin.
+   * @param trust - Domain and shared revocation reader. Omit only for a local store with its Host-owned sibling pin.
    */
-  constructor(root: string, pinnedPublicKeyPem: string, trust?: ExtensionTrust) {
+  constructor(root: string, pinnedPublicKeyPem: string, trust?: ExtensionTrust<RevocationReader>) {
     this.#root = resolve(root)
     this.#publicKeyPem = pinnedPublicKeyPem
     this.#domain = trust === undefined ? 'local-authoring' : trust.trustDomain
     if (!trustDomain.safeParse(this.#domain).success) throw new ReleaseError('KEY_INVALID')
     this.#fingerprint = fingerprint(extensionVerificationKey(pinnedPublicKeyPem, this.#domain), 'public')
-    if (trust !== undefined && (!(trust.revocations instanceof RevocationStore)
+    if (trust !== undefined && (!(trust.revocations instanceof RevocationReader)
       || (this.#domain === 'local-authoring' && trust.revocations.path !== extensionRevocationPath(this.#root))))
       throw new ReleaseError('REVOCATION_INVALID')
     this.#revocations = trust?.revocations
   }
 
-  #log(): RevocationStore {
-    return this.#revocations ??= RevocationStore.open(
+  #log(): RevocationReader {
+    return this.#revocations ??= RevocationReader.open(
       extensionRevocationPath(this.#root), extensionVerificationKey(this.#publicKeyPem))
+  }
+
+  /** Verify and adopt the durable checkpoint on the store's reader, including any shared reader.
+   * @returns The verified checkpoint. Ordinary snapshot operations use the current pin.
+   * @throws A failed refresh leaves the existing pin in place.
+   */
+  refreshRevocations(): RevocationCheckpoint {
+    return this.#log().refreshCheckpoint()
   }
 
   async #provision(snapshots: string): Promise<void> {
@@ -101,7 +121,7 @@ export class ExtensionSnapshotStore {
    * @returns Verified descriptor, inventory and published paths. Active selections are independent.
    */
   async publishSnapshot(input: ExtensionSnapshotInput, source: string, keyDirectory: string,
-    recheck?: () => void): Promise<VerifiedExtensionSnapshot> {
+    recheck?: Recheck): Promise<VerifiedExtensionSnapshot> {
     if (this.#domain !== 'local-authoring') throw new ReleaseError('KEY_INVALID')
     const descriptor = parseExtensionInput(input)
     const sourceRoot = resolve(source)
@@ -129,11 +149,13 @@ export class ExtensionSnapshotStore {
         } catch (error) {
           if (errno(error) !== 'ENOENT') throw error
           await writeNew(join(stage, 'manifest.json'), bytes)
-          recheck?.()
+          await recheck?.()
+          this.#log().assertNotRevoked(identity(manifest, this.#fingerprint))
           await writeNew(join(stage, 'signature.json'), canonical(signExtensionManifest(bytes, key)))
           await chmod(stage, 0o500)
           await syncDirectory(stage)
-          recheck?.()
+          await recheck?.()
+          this.#log().assertNotRevoked(identity(manifest, this.#fingerprint))
           try {
             await publishEntry(stage, target)
             return { manifest, snapshotDirectory: target, payloadDirectory: join(target, 'payload') }
@@ -142,7 +164,7 @@ export class ExtensionSnapshotStore {
             if (!['EEXIST', 'ENOTEMPTY'].includes(errno(error) ?? '')) throw error
           }
         }
-        recheck?.()
+        await recheck?.()
         return this.#verifySelection(descriptor.extension_id, id)
       })
     })
@@ -215,47 +237,78 @@ export class ExtensionSnapshotStore {
    * @param snapshotId - Snapshot SHA-256 belonging to this extension.
    * @param enabled - Whether active resolution should return the new selection. Defaults to true.
    * @param recheck - Revalidate external evidence before committing the selection.
+   * @param expectedSnapshotId - Require this prior selection under lock, or null for a first installation.
+   * Omit for unconditional selection.
    * @returns Committed selection. Concurrent writers receive ACTIVE_BUSY.
    */
-  async activate(id: string, snapshotId: string, enabled = true, recheck?: () => void): Promise<ExtensionSelection> {
-    return this.#update(id, async (current) => {
-      await this.#verifySelection(id, snapshotId)
+  async activate(id: string, snapshotId: string, enabled = true, recheck?: Recheck,
+    expectedSnapshotId?: string | null): Promise<ExtensionSelection> {
+    return this.#update(id, async (current, verify) => {
+      await verify(snapshotId)
       if (current?.snapshot_id === snapshotId) return current.enabled === enabled ? current : { ...current, enabled }
       return {
         snapshot_id: snapshotId, enabled,
         previous_snapshot_ids: current ? [current.snapshot_id, ...current.previous_snapshot_ids] : [],
       }
-    }, recheck)
+    }, recheck, expectedSnapshotId)
   }
 
   /** Change enablement and verify the selected snapshot before enabling it.
    * @param id - Previously activated extension.
    * @param enabled - Whether active resolution should return the selection.
+   * @param guard - Optional approved current snapshot and last authorization before commit.
    * @returns Committed selection with its existing rollback history.
    */
-  async setEnabled(id: string, enabled: boolean): Promise<ExtensionSelection> {
-    return this.#update(id, async (current) => {
+  async setEnabled(id: string, enabled: boolean, guard?: SelectionGuard): Promise<ExtensionSelection> {
+    return this.#update(id, async (current, verify) => {
       if (!current) throw new ReleaseError('ACTIVE_NOT_FOUND')
-      if (enabled) await this.#verifySelection(id, current.snapshot_id)
+      if (enabled) await verify(current.snapshot_id)
       return current.enabled === enabled ? current : { ...current, enabled }
-    })
+    }, guard?.recheck, guard?.expectedSnapshotId)
   }
 
   /** Restore a verified prior selection while preserving enablement.
    * @param id - Previously activated extension with rollback history.
    * @param snapshotId - Explicit history entry. Omit to restore the most recent predecessor.
+   * @param guard - Optional approved current snapshot and last authorization before commit.
    * @returns Committed selection with history older than the restored entry.
    */
-  async rollback(id: string, snapshotId?: string): Promise<ExtensionSelection> {
-    return this.#update(id, async (current) => {
+  async rollback(id: string, snapshotId?: string, guard?: SelectionGuard): Promise<ExtensionSelection> {
+    return this.#update(id, async (current, verify) => {
       if (!current) throw new ReleaseError('ROLLBACK_UNAVAILABLE')
       const history = current.previous_snapshot_ids
       const index = snapshotId === undefined ? 0 : history.indexOf(snapshotId)
       const target = history[index]
       if (!target) throw new ReleaseError('ROLLBACK_UNAVAILABLE')
-      await this.#verifySelection(id, target)
+      await verify(target)
       return { ...current, snapshot_id: target, previous_snapshot_ids: history.slice(index + 1) }
-    })
+    }, guard?.recheck, guard?.expectedSnapshotId)
+  }
+
+  /** Append a local snapshot ban under the active writer lock. Keep the selection for audit and revocation precedence.
+   * @param id - Selected extension.
+   * @param expectedSnapshotId - Exact snapshot approved for revocation.
+   * @param authority - Host revocation key for this store's shared writer.
+   * @param recheck - Final Host authorization under the lock.
+   * @returns Verified checkpoint after the append. Reconcile PUBLICATION_UNKNOWN before further changes.
+   */
+  async revoke(id: string, expectedSnapshotId: string, authority: KeyObject, recheck: Recheck): Promise<RevocationCheckpoint> {
+    const writer = this.#log()
+    if (!(writer instanceof RevocationStore) || this.#domain !== 'local-authoring') throw new ReleaseError('REVOCATION_INVALID')
+    await this.#update(id, async (current) => {
+      if (!current) throw new ReleaseError('ACTIVE_NOT_FOUND')
+      const snapshot = await this.#verifySelection(id, current.snapshot_id)
+      await recheck()
+      writer.assertNotRevoked(identity(snapshot.manifest, this.#fingerprint))
+      try {
+        writer.revoke({ by: 'snapshotId', value: current.snapshot_id, trustDomain: this.#domain }, authority)
+        this.refreshRevocations()
+      } catch (cause) {
+        throw new ReleaseError('PUBLICATION_UNKNOWN', cause)
+      }
+      return current
+    }, undefined, expectedSnapshotId)
+    return writer.checkpoint
   }
 
   /** Remove an extension selection and its history. Published snapshots stay available for existing pins.
@@ -282,11 +335,11 @@ export class ExtensionSnapshotStore {
     return snapshot
   }
 
-  async #update(id: string, update: (current: ExtensionSelection | undefined) => Promise<ExtensionSelection>,
-    recheck?: () => void): Promise<ExtensionSelection>
+  async #update(id: string, update: SelectionUpdate,
+    recheck?: Recheck, expectedSnapshotId?: string | null): Promise<ExtensionSelection>
   async #update(id: string, update: (current: ExtensionSelection | undefined) => undefined): Promise<undefined>
-  async #update(id: string, update: (current: ExtensionSelection | undefined) => Promise<ExtensionSelection> | undefined,
-    recheck?: () => void) {
+  async #update(id: string, update: SelectionUpdate | ((current: ExtensionSelection | undefined) => undefined),
+    recheck?: Recheck, expectedSnapshotId?: string | null) {
     this.#checkId(id)
     return snapshotIO(async () => {
       await checkedDirectory(dirname(this.#root))
@@ -301,12 +354,26 @@ export class ExtensionSnapshotStore {
       try {
         const state = await this.readActive()
         const current = selection(state, id)
-        const proposed = await update(current)
-        if (proposed === current) return current
+        if (expectedSnapshotId !== undefined && (current?.snapshot_id ?? null) !== expectedSnapshotId)
+          throw new ReleaseError('INVALID_ACTIVE')
+        let verified: ReturnType<typeof identity> | undefined
+        const proposed = await update(current, async (snapshotId) => {
+          const snapshot = await this.#verifySelection(id, snapshotId)
+          verified = identity(snapshot.manifest, this.#fingerprint)
+        })
+        // The Host may adopt a newer revocation checkpoint during its final authorization.
+        const beforeCommit = async () => {
+          await recheck?.()
+          if (verified) this.#log().assertNotRevoked(verified)
+        }
+        if (proposed === current) {
+          if (recheck) await beforeCommit()
+          return current
+        }
         const next = proposed === undefined ? undefined : selectionSchema.parse(proposed)
         const { [id]: _previous, ...others } = state.extensions
         const extensions = next === undefined ? others : { ...others, [id]: next }
-        await replaceMetadata(join(this.#root, 'active.json'), canonical({ ...state, extensions }), recheck)
+        await replaceMetadata(join(this.#root, 'active.json'), canonical({ ...state, extensions }), beforeCommit)
         return next
       } finally {
         try {

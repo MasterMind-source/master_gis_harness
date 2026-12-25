@@ -101,7 +101,7 @@ One persistent offscreen subprocess runs synchronous painter jobs and feature qu
 
 #### What the model sees
 
-`gis.qgis.inspect` and `gis.qgis.sync` return project, layer and layout metadata. `gis.qgis.handover` returns preview frame metadata, feature identities and helper availability. Handover actions include `status`, `begin`, `commit` and `abort`. Commit and abort require the project ID and generation from begin. The Host retains private paths, rendered images and XML. Explicitly attached selections enter the conversation through data preview.
+`gis.qgis.inspect` and `gis.qgis.sync` return project, layer and layout metadata for a project open in the Session. `gis.qgis.handover` returns preview frame metadata, feature identities and helper availability. Use these tools for tasks involving an existing `.qgs` or `.qgz`. Inspect standalone data with file or format-specific tools. Handover actions include `status`, `begin`, `commit` and `abort`. Commit and abort require the project ID and generation from begin. The Host retains private paths, rendered images and XML. Explicitly attached selections enter the conversation through data preview.
 
 #### Token effect
 

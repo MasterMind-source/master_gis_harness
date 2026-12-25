@@ -39,6 +39,12 @@ kind: package-bundle
 <a id="manage-extension-releases"></a>
 ## 管理扩展发布
 
+只有获授权的开发工作台才会绑定 `gisExtensionAuthoring`。启动器通过 `devExtensions` 提供私有根目录、签名目录、固定指纹、撤销日志和检查点路径，以及执行和发现共用的 `extensions` 公共配置。见[宿主配置参考](../../../docs/config-catalog.zh.md#deepseek-aidsh-gis-agent-plugin-creation)。缺少配置时工具不可用。单用户宿主核验属主和权限后，以操作系统用户 ID 标记审核人。多人共用同一账号时无法区分个人。
+
+`gis_extension_author` 在工作区外暂存一个候选扩展，离线试跑后申请签名并启用。每次审批绑定审核人、会话、当前轮次、调用、操作以及确切的候选扩展或选中快照。只有 `allowed-once` 允许变更。宿主只消费一次原始试跑凭据，在签名、发布和切换前复核授权、回执、描述符、载荷和密钥指纹。取消、卸载、拒绝或超时都会清理暂存目录。扩展创作遇到终止性拒绝时，本轮的修复额度即告耗尽。可选宿主配置 `authoringTimeoutMs` 默认为 180000，取值范围为 1–300000 毫秒。Processing 试跑需要宿主用 `GIS_QGIS_PROCESSING_SHA256` 固定可执行文件摘要。
+
+用 `gis_extension_manage` 的 `status` 查看选中的签名快照，包括已停用或撤销的快照。执行 `setEnabled`、`rollback` 或 `revoke` 时，将其 `snapshot_id` 作为 `expectedSnapshotId` 传入。宿主在写锁内核对选中快照，撤销记录也在锁内追加。撤销将永久阻止该快照执行。安装成功返回 `published`，新会话即可发现扩展。`inactive` 表示快照已发布，但未切换选中记录。遇到 `PUBLICATION_UNKNOWN` 须停止变更，先核对选中记录和撤销检查点。清理同时失败时保留该状态，并报告 `cleanupFailed: true`。
+
 候选扩展通过 `runExtensionTrial` 后，由宿主核实审核人的身份。调用 `confirmAndMountExtension`，传入原始回执、候选载荷和包含 `confirmed: true`、非空 `approvedBy` 及可选 `approvalNote` 的决定。宿主重新核对文件并用本地 Ed25519 密钥签名。选中的快照对后续解析立即生效。设置 `enabled: false` 可选中快照并保持停用。
 
 在 `ExtensionSnapshotStore` 上调用 `setEnabled(id, enabled)` 切换启用状态。用 `rollback(id)` 恢复最近的前序快照，或用 `rollback(id, snapshotId)` 恢复历史中指定的快照。回滚会重新核验目标签名与文件、保留启用状态，并从历史中移除恢复的条目及更新的条目。调用 `uninstall(id)` 移除选中记录和回滚历史。已发布的快照仍可通过此前固定的 ID 读取。
@@ -61,7 +67,7 @@ kind: package-bundle
 
 使用不含审批信息和快照 ID 的未签名 `ExtensionCandidate` 调用 `await runExtensionTrial({ source, descriptor, params, inputs, signal })` 或 `await trialPlugin(request)`。宿主选择载荷目录，可用文件名到字符串或 Buffer 的映射提供样本。描述符的 `schema` 校验参数，可选的 `contract.output_schema` 校验返回值，两者均采用 DSH 支持的对象模式子集。旧版 `trialPlugin(files)` 仅预检固定模板，不能授权扩展。
 
-`auditExtension(source, descriptor)` 校验候选，并通过隔离的宿主 Python AST 解析器检查所有 Python 源文件。元数据无效或文件不安全时拒绝处理。`StaticAuditResult.findings` 记录规则、严重性、相对路径、从 1 开始的行号及说明。试跑会对按摘要复制的私有副本重新审计，通过后使用新生成的内存 Ed25519 密钥为副本签名。运行器验签后仅将载荷只读挂载到 `/extension`。Linux 下 `cpu` 默认使用离线 bwrap，`sci` 使用固定摘要的本地 `gis-oci-sci:v9` 镜像并禁用网络。
+`auditExtension(source, descriptor, signal)` 校验候选，并通过隔离的宿主 Python AST 解析器检查所有 Python 源文件。元数据无效或文件不安全时拒绝处理。`StaticAuditResult.findings` 最多记录 128 条发现，包含规则、严重性、相对路径、从 1 开始的行号及说明。发现安全问题或审计报告截断时必须停止。取消时先终止 Python 审计，再由宿主删除私有副本。试跑会对按摘要复制的私有副本重新审计，通过后使用新生成的内存 Ed25519 密钥为副本签名。运行器验签后仅将载荷只读挂载到 `/extension`。Linux 下 `cpu` 默认使用离线 bwrap，`sci` 使用固定摘要的本地 `gis-oci-sci:v9` 镜像并禁用网络。
 
 试跑测绘文本编解码器时，在 `inputs` 中提供一个样本，并传入 `decode: { format: 'survey', crs: 'EPSG:3857' }`。`format` 须匹配候选的能力标签，`crs` 可省略。宿主将 `decode.input_path` 和 `inputs.source` 设为同一个沙盒路径，拒绝调用方指定输入路径。`max_decompressed_bytes` 上限为 16 MiB，`max_chunks` 上限为 65,536。省略 `decode` 时保留原始样本名称。
 
@@ -69,7 +75,9 @@ kind: package-bundle
 
 通用 Python 算子和编解码器使用 `extensionWorker` 和固定快照，将 `extensionInvocation(descriptor, params, names)` 传给 `job.run`。Python 模块按 `entrypoint.callable` 指定的名称定义一个无装饰器的同步函数，唯一参数是字典，包含值为 `gis.extension.invoke.v1` 的 `protocol`、`kind`、`params`、将文件名映射到 `/input` 下绝对路径的 `inputs`，以及值为 `/output` 的 `output_dir`。写完文件后返回形如 `{"value":{"total":42},"files":["total.txt"]}` 的对象，仅返回 JSON 时使用空文件列表。运行器保留 `result.json`。清理前调用 `readExtensionResult(job, outputs, descriptor)` 核验 JSON、完整文件清单和独立回读的字节。
 
-宿主保留原始 `TrialReceipt`，在人工确认前重新计算载荷摘要并调用 `verifyTrialReceipt(trial, descriptor, payload_sha256)`。`trial_digest` 绑定元数据、样本、载荷、临时清单、审计、执行和回读。回执序列化后须重新试跑。失败时宿主须停止后续操作，检查 `error.phase` 和 `error.code`，尤其要核实清理结果不确定的情况。退出时清理试跑暂存目录。试跑不发布快照，不改动 `active.json`，也不访问永久签名密钥。
+宿主保留原始 `TrialReceipt`，在人工确认前重新计算载荷摘要并调用 `verifyTrialReceipt(trial, descriptor, payload_sha256)`。`trial_digest` 绑定元数据、样本、载荷、临时清单、审计、执行和回读。回执序列化后须重新试跑。试跑退出时清理私有暂存目录，并向宿主报告清理失败。试跑不发布快照，不改动 `active.json`，也不访问永久签名密钥。
+
+开发宿主将 `extensionAuthoringSchema` 绑定到经授权的工具执行器，用于 Python 算子、自定义文本编解码器和 QGIS Processing 工件。使用 `projectTrialDiagnostics` 和 `projectAuditDiagnostics` 向模型提供结果。诊断使用固定说明和受限的候选载荷相对位置。原始回执仅由宿主持有。收到 `selfRepair: 'once'` 时，宿主只允许在当前轮次内对相同 ID 和类型的候选扩展修订一次。遇到清理、信任、吊销或安全故障时立即停止。
 
 <a id="local-extension-snapshots"></a>
 ### 本地扩展快照
@@ -86,6 +94,8 @@ kind: package-bundle
 
 POSIX 存储使用宿主控制的私有父目录和同一文件系统中的暂存目录。防止外部进程在操作期间写入源文件树和快照树。更新选中记录可能返回 `ACTIVE_BUSY`，可在上一写入完成后重试。操作中断后，确认上一写入操作已停止并检查 `active.json`，再移除遗留的 `.active.lock`。遇到 `PUBLICATION_UNKNOWN` 时，重新读取选中记录并核验目标，再恢复依赖该快照的操作。
 
+使用同一份宿主日志的快照存储，可以通过 `trust.revocations` 共享一个 `RevocationStore` 或 `RevocationReader` 实例。使用共享写入实例的快照存储会立即看到该实例已提交的撤销记录。独立写入方追加记录后，调用 `refreshRevocations()` 核验新检查点，并为共享该读取器的存储更新检查点。快照操作使用当前固定的检查点，检查点过期时返回 `REVOCATION_INVALID`。
+
 <a id="model-experience"></a>
 ## 模型体验
 
@@ -93,15 +103,15 @@ POSIX 存储使用宿主控制的私有父目录和同一文件系统中的暂�
 
 #### 模型可见内容
 
-The package exposes a Host service. A trusted Host consumer chooses what review evidence to present.
+开发工作台提供 `gis_extension_author` 和 `gis_extension_manage`。工具通过 `gis.receipt.v2` 返回受限的诊断信息或选中快照的元数据。原始凭据、审核人身份和私有路径只由宿主持有。
 
 #### 令牌影响
 
-Evaluation runs locally on the bounded review and proposed contract.
+开发会话中的工具声明、候选文本和回执字段会消耗令牌。
 
 #### KV 缓存影响
 
-The service makes no changes to prompts or Tool declarations.
+绑定或移除服务会改变工具声明前缀。审批和快照变更不影响工具声明。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

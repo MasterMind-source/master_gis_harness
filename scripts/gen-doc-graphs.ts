@@ -171,6 +171,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Bounded native Sidebar previews for PNG, JPEG, GeoPackage and GeoTIFF.',
   },
   {
+    key: 'gisExtensionAuthoring',
+    pkg: 'gis-workbench-policy',
+    title: 'GIS extension authoring',
+    mode: 'seam',
+    implementations: ['gis-agent-plugin-creation'],
+    consumers: ['gis-workbench-policy'],
+    note: 'Binds signed local extension authoring tools to the authorized developer workbench.',
+  },
+  {
     key: 'gisMetadataIndex',
     pkg: 'gis-metadata-index',
     title: 'GIS metadata index',

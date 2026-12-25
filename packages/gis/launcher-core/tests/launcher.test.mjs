@@ -166,6 +166,21 @@ test('host extras degrade diagnostics without blocking native or OCI launch', ()
   }
 })
 
+test('native raster clipping reports the worker path independently of the host CLI', () => {
+  const host = probes('linux', { '/usr/bin/gdal_translate': null, '/bin/gdal_translate': null })
+  const { checks, ready, degraded } = doctor('native', '/', 10, host)
+  assert.equal(ready, true)
+  assert.equal(degraded, true)
+  assert.equal(checks.find(row => row.name === 'gdal_translate').ok, true)
+  const worker = checks.find(row => row.name === 'worker.gdal_translate')
+  assert.equal(worker.ok, false)
+  assert.equal(worker.required, false)
+  assert.match(worker.action, /worker PATH \(\/usr\/bin:\/bin\).*gdal:cliprasterbyextent/u)
+  const oci = doctor('oci', '/', 10, probes('linux', { gdal_translate: null }))
+  assert.equal(oci.checks.some(row => row.name === 'worker.gdal_translate'), false)
+  assert.match(oci.checks.find(row => row.name === 'gdal_translate').action, /host PATH.*worker PATH/u)
+})
+
 test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {
   const ok = probes('darwin')
   const volume = '/Users/test/Library/Application Support/地理 项目'

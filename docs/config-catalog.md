@@ -1734,13 +1734,54 @@ export type WorkflowExtensionConfig = z.infer<typeof workflowExtensionConfigSche
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-planning -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-plugin-creation -->
+<a id="deepseek-aidsh-gis-agent-plugin-creation"></a>
+
+## `@deepseek-ai/dsh-gis-agent-plugin-creation`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/gis/agent-plugin-creation/src/index.ts:38`](../packages/gis/agent-plugin-creation/src/index.ts)
+
+```ts config-catalog
+/** Host configuration for developer extension authoring. */
+export interface Config {
+  /** Launcher-provisioned storage. Authoring requires this grant. */
+  devExtensions?: {
+    /** Absolute private directory outside Session workspaces. */
+    root: string
+    /** Absolute directory containing the local signing key. */
+    keyDirectory: string
+    /** Pinned SHA-256 fingerprint of the local signing key. */
+    keyFingerprint: string
+    /** Absolute path to the signed revocation log. */
+    revocationPath: string
+    /** Absolute path to the current revocation checkpoint. */
+    revocationCheckpointPath: string
+    /** Public settings shared with extension execution and discovery. */
+    extensions: {
+      /** Absolute directory holding published snapshots and active selections. */
+      storeRoot: string
+      /** Absolute path to the public key for snapshot verification. */
+      publicKeyPath: string
+      /** Absolute path to the same public key for revocation verification. */
+      revocationPublicKeyPath: string
+      /** Trust domain reserved for locally authored extensions. */
+      trustDomain: 'local-authoring'
+    }
+  }
+  /** Authoring deadline in milliseconds, from 1 to 300000. Defaults to 180000. */
+  authoringTimeoutMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-plugin-creation -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-gis-agent-tool-discovery -->
 <a id="deepseek-aidsh-gis-agent-tool-discovery"></a>
 
 ## `@deepseek-ai/dsh-gis-agent-tool-discovery`
 
 - `inject`: `agents` · `tools`
-- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:38`](../packages/gis/agent-tool-discovery/src/index.ts)
+- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:39`](../packages/gis/agent-tool-discovery/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -4788,7 +4829,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:48`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:64`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root for Session workspaces. */
@@ -8011,7 +8052,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-experimental-session-inspector` | — | [`packages/experimental/session-inspector/src/index.ts`](../packages/experimental/session-inspector/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
-| `@deepseek-ai/dsh-gis-agent-plugin-creation` | `agents` · `tools` | [`packages/gis/agent-plugin-creation/src/index.ts`](../packages/gis/agent-plugin-creation/src/index.ts) |
 | `@deepseek-ai/dsh-gis-bundle-manifest` | — | [`packages/gis/bundle-manifest/src/index.ts`](../packages/gis/bundle-manifest/src/index.ts) |
 | `@deepseek-ai/dsh-gis-plugin-catalog` | `loader` | [`packages/gis/plugin-catalog/src/index.ts`](../packages/gis/plugin-catalog/src/index.ts) |
 | `@deepseek-ai/dsh-goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |

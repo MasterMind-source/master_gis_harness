@@ -21,7 +21,7 @@ const schema = {
   type: 'object', required: ['label'], additionalProperties: false, properties: { label: { type: 'string' } },
 }
 
-async function fixture(t, useEnvironment = false) {
+async function fixture(t, configSource = 'config') {
   const root = await mkdtemp(join(tmpdir(), 'gis-operator-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const cwd = join(root, 'workspace')
@@ -29,8 +29,8 @@ async function fixture(t, useEnvironment = false) {
   const publicKeyPath = join(root, 'extension-public.pem')
   const environment = {
     GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite'), GIS_SANDBOX_MODE: undefined,
-    GIS_EXTENSION_STORE_ROOT: useEnvironment ? storeRoot : undefined,
-    GIS_EXTENSION_PUBLIC_KEY_PATH: useEnvironment ? publicKeyPath : undefined,
+    GIS_EXTENSION_STORE_ROOT: configSource === 'environment' ? storeRoot : undefined,
+    GIS_EXTENSION_PUBLIC_KEY_PATH: configSource === 'environment' ? publicKeyPath : undefined,
     GIS_EXTENSION_TRUST_DOMAIN: undefined, GIS_EXTENSION_REVOCATION_PUBLIC_KEY_PATH: undefined,
   }
   for (const [key, value] of Object.entries(environment)) {
@@ -57,7 +57,7 @@ async function fixture(t, useEnvironment = false) {
     id: 'gis-plugin-activation', name: entry, entry,
     config: {
       schemaVersion: 1, revision: 'operators-fixture',
-      ...(useEnvironment ? {} : { extensions: { storeRoot, publicKeyPath, timeoutMs: 30_000 } }),
+      ...(configSource === 'config' && { extensions: { storeRoot, publicKeyPath, timeoutMs: 30_000 } }),
       entries: [{ id: 'gis-plugin-activation', binding: null, requires: [], optional: [], readiness: 'not-required' }],
     },
   }]))
@@ -126,13 +126,82 @@ ${science}    return {"value": result, "files": files}
   const signal = AbortSignal.timeout(90_000)
   const set = ctx.tools
   const tool = set.get(name)
-  assert.ok(tool, 'The Loader registers the configured business tool')
-  assert.equal(set.schemas().find(schema => schema.name === name).parameters.properties.snapshot_id.type, 'string')
+  if (configSource !== 'none') {
+    assert.ok(tool, 'The Loader registers the configured business tool')
+    assert.equal(set.schemas().find(schema => schema.name === name).parameters.properties.snapshot_id.type, 'string')
+  }
   const agent = { session: ctx.sessions.create('operator-fixture', { meta: { cwd } }) }
   const run = (args, exec = { agent, signal }) => tool.execute({ params: { label: 'test' }, ...args }, exec)
-  return { root, cwd, ctx, run, snapshot, activate, signal, set, revoke,
+  return { root, cwd, ctx, run, snapshot, activate, signal, set, revoke, storeRoot,
     store: new ApprovedExtensionStore(storeRoot, publicKeyPath) }
 }
+
+test('approved inventory distinguishes an unconfigured store from a configured empty store', async t => {
+  const { ctx } = await fixture(t, 'none')
+  const service = ctx.gisPluginActivation
+  assert.equal(service.approvedExtensionsConfigured, false)
+  assert.deepEqual(await service.listApprovedExtensions(), [])
+})
+
+test('configured inventory rejects a missing or invalid store root and accepts a healthy empty directory', async t => {
+  const { ctx, storeRoot } = await fixture(t)
+  const service = ctx.gisPluginActivation
+  assert.equal(service.approvedExtensionsConfigured, true)
+  assert.deepEqual(await service.listApprovedExtensions(), [])
+  await rm(storeRoot, { recursive: true })
+  await assert.rejects(service.listApprovedExtensions(), { code: 'INVALID_EXTENSION_ACTIVE' })
+  await writeFile(storeRoot, 'unavailable')
+  await assert.rejects(service.listApprovedExtensions(), { code: 'INVALID_EXTENSION_ACTIVE' })
+})
+
+test('approved inventory revalidates newly mounted snapshots and current revocations', async t => {
+  const f = await fixture(t)
+  const service = f.ctx.gisPluginActivation
+  assert.equal(service.approvedExtensionsConfigured, true)
+  assert.deepEqual(await service.listApprovedExtensions(), [])
+  const item = await f.snapshot()
+  await f.activate([[item]])
+  const [approved] = await service.listApprovedExtensions()
+  assert.equal(approved.extension_id, item.extension_id)
+  assert.equal(approved.snapshot_id, item.snapshot_id)
+  assert.equal(approved.manifest_sha256, item.manifest_sha256)
+  f.revoke({ by: 'snapshotId', value: item.snapshot_id, trustDomain: 'local-authoring' })
+  await assert.rejects(service.listApprovedExtensions(), { code: 'EXTENSION_REVOKED' })
+  await f.activate([[item, false]])
+  assert.deepEqual(await service.listApprovedExtensions(), [])
+})
+
+test('approved inventory reads overlap and disposal drains a cancelled read', async t => {
+  const { ctx } = await fixture(t)
+  const service = ctx.gisPluginActivation
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const cancelled = Promise.withResolvers()
+  const list = ApprovedExtensionStore.prototype.list
+  const controller = new AbortController()
+  t.mock.method(ApprovedExtensionStore.prototype, 'list', async function (filter, signal) {
+    if (filter.kind !== 'operator') return list.call(this, filter, signal)
+    signal.addEventListener('abort', () => cancelled.resolve(signal), { once: true })
+    started.resolve()
+    return release.promise
+  })
+  const first = assert.rejects(service.listApprovedExtensions({ kind: 'operator' }, controller.signal), { name: 'AbortError' })
+  await started.promise
+  let disposal
+  try {
+    assert.deepEqual(await service.listApprovedExtensions({ kind: 'codec' }), [])
+    let disposed = false
+    disposal = ctx.fiber.dispose().then(() => { disposed = true })
+    await Promise.race([cancelled.promise, disposal])
+    assert.equal(disposed, false)
+    assert.equal((await cancelled.promise).aborted, true)
+    await assert.rejects(service.listApprovedExtensions(), { code: 'CANCELLED' })
+  } finally {
+    controller.abort()
+    release.resolve([])
+    await Promise.all([disposal, first])
+  }
+})
 
 test('the composed CPU operator follows active.json and requires active pins for verified file publication', async t => {
   const f = await fixture(t)
@@ -185,7 +254,7 @@ test('the composed CPU operator follows active.json and requires active pins for
 })
 
 test('the scientific operator runs against the pinned sci v9 image with no network', async t => {
-  const f = await fixture(t, true)
+  const f = await fixture(t, 'environment')
   const sci = await f.snapshot({ image_profile: 'sci' })
   await f.activate([[sci, true]])
   const result = await f.run({ extension_id: sci.extension_id })

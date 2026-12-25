@@ -7,9 +7,12 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { parseExtensionContract as parseContract } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { provideExtensionAuthoring } from './extension-workbench.ts'
 import { digest } from './integrity.ts'
 import { candidatePluginId, scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
 
+export { extensionAuthoringSchema, qgisAuthoringAdapter } from './extension-authoring-schema.ts'
+export { projectAuditDiagnostics, projectTrialDiagnostics } from './extension-diagnostics.ts'
 export { auditExtension, validateExtensionCandidate, type StaticAuditResult, type ExtensionCandidate,
   runExtensionTrial, verifyTrialReceipt, type ExtensionTrialRequest, type TrialReceipt,
   extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation,
@@ -30,6 +33,36 @@ export { ExtensionSnapshotStore, extensionRevocationPath, type ExtensionTrust, i
   type ExtensionActiveState, type ExtensionDescriptor, type ExtensionManifest, type ExtensionPayloadFile,
   type ExtensionPublicKey, type ExtensionSelection, type ExtensionSignature, type ExtensionSnapshotInput,
   type VerifiedExtensionSnapshot } from './lifecycle.ts'
+
+/** Host configuration for developer extension authoring. */
+export interface Config {
+  /** Launcher-provisioned storage. Authoring requires this grant. */
+  devExtensions?: {
+    /** Absolute private directory outside Session workspaces. */
+    root: string
+    /** Absolute directory containing the local signing key. */
+    keyDirectory: string
+    /** Pinned SHA-256 fingerprint of the local signing key. */
+    keyFingerprint: string
+    /** Absolute path to the signed revocation log. */
+    revocationPath: string
+    /** Absolute path to the current revocation checkpoint. */
+    revocationCheckpointPath: string
+    /** Public settings shared with extension execution and discovery. */
+    extensions: {
+      /** Absolute directory holding published snapshots and active selections. */
+      storeRoot: string
+      /** Absolute path to the public key for snapshot verification. */
+      publicKeyPath: string
+      /** Absolute path to the same public key for revocation verification. */
+      revocationPublicKeyPath: string
+      /** Trust domain reserved for locally authored extensions. */
+      trustDomain: 'local-authoring'
+    }
+  }
+  /** Authoring deadline in milliseconds, from 1 to 300000. Defaults to 180000. */
+  authoringTimeoutMs?: number
+}
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u)
 const pluginId = z.string().max(96).regex(/^gis-[a-z0-9]+(?:-[a-z0-9]+)*$/u)
@@ -165,8 +198,9 @@ export default class GisAgentPluginCreation extends Service {
   static inject = ['agents', 'tools']
   private closed = false
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config?: Config) {
     super(ctx, 'gisAgentPluginCreation')
+    provideExtensionAuthoring(ctx, config)
     ctx.effect(() => () => { this.closed = true }, 'close GIS proposal reads on unload')
   }
 

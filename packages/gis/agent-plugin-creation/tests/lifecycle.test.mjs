@@ -178,6 +178,27 @@ test('business readers have no writer operations and reject stale or missing rev
   assert.throws(open, { code: 'REVOCATION_IO' })
 })
 
+test('explicit refresh advances a shared writer only after verifying the Host journal', t => {
+  const { path, store, admin, key, pin, release } = setup(t)
+  const pending = RevocationStore.open(path, admin.publicKey)
+  const fixed = RevocationReader.open(path, admin.publicKey)
+  const journal = revocationFormat.hostFloor(path)
+  const initial = readFileSync(journal)
+  const { checkpoint } = store.revoke({ by: 'releaseId', value: release.payload.releaseId }, admin.privateKey)
+  const current = readFileSync(journal)
+  writeFileSync(journal, initial)
+  assert.throws(() => pending.refreshCheckpoint(), { code: 'REVOCATION_INVALID' })
+  assert.equal(pending.checkpoint.sequence, pin.sequence)
+
+  writeFileSync(journal, current)
+  assert.deepEqual(pending.refreshCheckpoint(), checkpoint)
+  assert.throws(() => execute(release, key.publicKey, pending), { code: 'REVOKED' })
+  assert.throws(() => fixed.isRevoked(release.payload), { code: 'REVOCATION_INVALID' })
+  assert.equal(fixed.refresh().isRevoked(release.payload), true)
+  assert.equal(fixed.checkpoint.sequence, pin.sequence)
+  assert.equal(pending.revoke({ by: 'releaseId', value: 'other' }, admin.privateKey).checkpoint.sequence, 2)
+})
+
 test('reopening rejects a simultaneous rollback of the log, checkpoint and sibling floor', t => {
   const { path, store, admin, pin } = setup(t)
   const journal = revocationFormat.hostFloor(path)
@@ -194,6 +215,8 @@ test('reopening rejects a simultaneous rollback of the log, checkpoint and sibli
   }
   writeFileSync(journal, initial)
   assert.throws(() => RevocationReader.open(path, admin.publicKey, checkpoint), { code: 'REVOCATION_INVALID' })
+  assert.throws(() => store.refreshCheckpoint(), { code: 'REVOCATION_INVALID' })
+  assert.deepEqual(store.checkpoint, checkpoint)
 })
 
 test('corrupt, rolled back, missing and symlinked revocation logs fail closed', t => {
@@ -275,7 +298,8 @@ test('the durable checkpoint rejects downgraded pins, stale log and pin pairs, f
 })
 
 test('checkpoint contents cannot legitimize invalid record signatures or downgraded schemas', t => {
-  const { store, admin, path } = setup(t)
+  const { store, admin, path, pin: initialPin } = setup(t)
+  const pending = RevocationReader.open(path, admin.publicKey)
   const { checkpoint } = store.revoke({ by: 'releaseId', value: 'current' }, admin.privateKey)
   const log = readFileSync(path, 'utf8')
   for (const changed of [log.replace('current', 'invalid'), log.replace('revocations.v2', 'revocations.v1'),
@@ -284,6 +308,8 @@ test('checkpoint contents cannot legitimize invalid record signatures or downgra
     writeFileSync(path, changed)
     writeFileSync(path + '.checkpoint', JSON.stringify(pin, Object.keys(pin).sort()))
     assert.throws(() => new RevocationStore(path, admin.publicKey, pin), { code: 'REVOCATION_INVALID' })
+    assert.throws(() => pending.refreshCheckpoint(), { code: 'REVOCATION_INVALID' })
+    assert.deepEqual(pending.checkpoint, initialPin)
   }
 })
 

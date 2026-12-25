@@ -22,6 +22,8 @@ node "$tool" install "$STAGE" "$STORE"
 
 `stage` excludes the GeoAI developer pack and authoring plugin by default. Append `--include-dev` to the staging command to include them. The developer payload includes the authoring profile and an offline trial runner built by `pnpm run build`. Staging reads the prebuilt runner without executing checkout tools and refuses a missing, empty or linked bundle. For GIS packages with declared library files, staging follows the entry modules’ static sibling imports to exclude stale chunks. Launch requires a separate grant. On the installation host, run `verify` and `install` with the separately obtained launcher. Save the absolute path printed by the installer in [policy.directory](../../packages/gis/launcher-core/README.md#host-policy). For offline tests use a separate `test-build` directory with `stage`, `test-sign`, `test-verify` and `test-install`. The public fixture key is for testing only.
 
+Append `--check-runtime` to `sign` or `test-sign` to compare the runtime files in each package archive with the staged copies under `runtime/packages`. The signer uses its own Python verifier and reads staged code as bytes. A difference reports the package and file and stops signing. The installer checks composition and ownership after authenticating the release.
+
 Use the following commands to check business pack relocation and offline reinstallation.
 
 ```sh

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { doctor } from '../src/doctor.ts'
+import { prepare } from '../src/packs.ts'
 import { supervise } from '../src/supervisor.ts'
 import { installed } from './release-fixture.mjs'
 
@@ -19,18 +20,18 @@ function environment(t, values) {
   }
 }
 
-function setup(t, bin = '') {
+function setup(t, bin = '', withDeveloper = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gis-isolation-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const release = installed(t, bin)
-  function launch(name) {
+  const release = installed(t, bin, withDeveloper)
+  function launch(name, packs = ['gis-pack-vector-data'], authorize = false) {
     const dir = join(root, name)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    return supervise({ dir, ...release, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
-      config: { mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'] },
+    return supervise({ dir, ...release, authorize, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
+      config: { mode: 'native', engine: 'docker', packs },
       session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 200, readyMs: 5000 })
   }
-  return { root, launch }
+  return { root, launch, ...release }
 }
 
 test('signed children use private sibling roots and a fresh doctor result for each process', async t => {
@@ -96,6 +97,44 @@ test('signed children use private sibling roots and a fresh doctor result for ea
     } finally { await second.stop() }
   } finally { await first.stop() }
   assert.equal(existsSync(snapshot), false)
+  assert.equal(existsSync(join(root, 'first', 'dev-extensions')), false)
+  assert.throws(() => launch('missing-dev', ['gis-pack-geoai-dev'], true), { code: 'PACK_SET_INVALID' })
+  assert.equal(existsSync(join(root, 'missing-dev', 'dev-extensions')), false)
+})
+
+test('only launch of an installed developer pack with a fresh grant supplies Host extension storage', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { root, release, domain, launch } = setup(t, `
+    import { readFileSync, writeFileSync } from 'node:fs'
+    const patch = readFileSync(process.argv[process.argv.indexOf('--patch') + 1], 'utf8')
+    const storage = patch.match(/  config: (.+)/)[1]
+    if (process.env.GIS_TRUSTED_DEV_EXTENSIONS) process.exit(1)
+    writeFileSync('storage.json', storage)
+    console.log('dsh web: http://127.0.0.1:3210/?token=local')
+    process.stdin.ref()
+  `, true)
+  environment(t, { GIS_TRUSTED_DEV_EXTENSIONS: '{"forged":true}' })
+  const packs = ['gis-pack-geoai-dev']
+  const dir = join(root, 'dev')
+  mkdirSync(dir, { mode: 0o700 })
+  assert.equal(prepare(release, packs, true, domain, undefined, dir).devExtensions, undefined)
+  assert.throws(() => launch('dev', packs), { code: 'DEVELOPER_GRANT_REQUIRED' })
+  assert.equal(existsSync(join(dir, 'dev-extensions')), false)
+
+  let previous
+  for (let launchCount = 0; launchCount < 2; launchCount++) {
+    const host = launch('dev', packs, true)
+    try {
+      await host.ready
+      const storage = JSON.parse(readFileSync(join(dir, 'workspace', 'storage.json'), 'utf8'))
+      assert.equal(dirname(storage.root), dir)
+      assert.equal(dirname(storage.extensions.storeRoot), storage.root)
+      assert.equal(dirname(storage.keyDirectory), storage.root)
+      if (previous) assert.deepEqual(storage, previous)
+      previous = storage
+    } finally { await host.stop() }
+  }
 })
 
 test('supervisor refuses aliased roots, ambiguous read paths and invalid deployment values', t => {

@@ -111,6 +111,19 @@ export type WorkflowReduceNode = Extract<WorkflowNodeV2, { kind: 'reduce' }>
 /** A directed binding between named workflow ports. */
 export type WorkflowEdgeV2 = GisWorkflowV2['edges'][number]
 
+/** Minimal CSV collection and fan-out to include in a V2 workflow. */
+export const workflowCsvBatchExample = {
+  nodes: [
+    { nodeId: 'files', kind: 'input', params: { dataType: 'workspace-file[]', batch: {
+      keyFields: ['id'], sources: { files: {
+        columns: { id: 'string', file: 'path' }, inputs: { input_path: 'file' }, csv: 'id,file\na,data.parquet',
+      } },
+    } } },
+    { nodeId: 'each', kind: 'fan_out', params: { dataType: 'workspace-file' } },
+  ],
+  edges: [{ edgeId: 'samples', fromNodeId: 'files', fromPort: 'output', toNodeId: 'each', toPort: 'input' }],
+} satisfies Pick<GisWorkflowV2, 'nodes' | 'edges'>
+
 /** Stable failure category and affected graph coordinates. */
 export interface WorkflowDiagnostic {
   code: 'INVALID_WORKFLOW' | 'WORKFLOW_ID_MISMATCH' | 'STALE_REVISION' | 'BUDGET_EXCEEDED'

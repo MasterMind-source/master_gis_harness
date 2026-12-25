@@ -159,7 +159,7 @@ function joinSources(node: WorkflowNodeV2, { keyFields, sources }: WorkflowBatch
       if (Object.hasOwn(slots, port)) failWorkflow(node, 'DUPLICATE_INPUT_BINDING', { source, port })
       const type = columns[field]
       if (type !== 'path' && type !== 'resource') {
-        failWorkflow(node, 'MISSING_REQUIRED_INPUT', { source, port, path: field })
+        failWorkflow(node, 'MISSING_REQUIRED_INPUT', { source, port, path: `params.batch.sources.${source}.columns.${field}` })
       }
       slots[port] = { source, field, type }
     }

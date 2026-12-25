@@ -29,3 +29,22 @@ test('schema and digest guidance uses schema positions and omits actual digests'
   assert.match(drift.summary, /differ from the reviewed version/u)
   assert.match(drift.remediation, /fresh approval/u)
 })
+
+test('column-type recovery applies only to a missing source-backed port and omits private values', () => {
+  const diagnostic = { code: 'MISSING_REQUIRED_INPUT', nodeId: 'files', source: 'survey', port: 'input_path',
+    path: 'params.batch.sources.survey.columns.private-column', itemKey: 'private-key' }
+  const report = reportWorkflowValidation(new WorkflowValidationError(diagnostic, { cause: new Error('private-cause') }))
+  assert.deepEqual(report.location, { nodeId: 'files', file: 'survey', port: 'input_path', field: 'params.batch' })
+  assert.match(report.remediation, /path for workspace-relative files or resource for resource identifiers/u)
+  assert.doesNotMatch(JSON.stringify(report), /private/u)
+
+  for (const other of [
+    { ...diagnostic, source: undefined, path: undefined },
+    { ...diagnostic, port: undefined, path: 'inputs' },
+    { ...diagnostic, path: 'nodes.0.params' },
+    { ...diagnostic, code: 'TYPE_MISMATCH' },
+  ]) {
+    const report = reportWorkflowValidation(new WorkflowValidationError(other))
+    assert.doesNotMatch(report.remediation, /declare the mapped column/u)
+  }
+})

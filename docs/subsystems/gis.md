@@ -413,6 +413,22 @@ Session previews and owner-only Studio desktop requests. File reads require depl
 
 Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
 
+<a id="ctxgisextensionauthoring--gisextensionauthoring"></a>
+
+### `ctx.gisExtensionAuthoring` — `GisExtensionAuthoring`
+
+Host provider for the developer preset's extension authoring and management tools.
+
+```ts cordis-catalog
+/** Bind tools while both the developer preset and Host provider are live.
+ * @param scope - Developer workbench effect scope for the registration.
+ * @returns Disposer for the tool registrations and their in-flight work.
+ */
+bindWorkbench(scope: Context): () => void | Promise<void>
+```
+
+Source: [`packages/preset/gis-workbench-policy/src/index.ts`](../../packages/preset/gis-workbench-policy/src/index.ts)
+
 <a id="ctxgismetadataindex--metadataindex"></a>
 
 ### `ctx.gisMetadataIndex` — `MetadataIndex`
@@ -494,10 +510,11 @@ createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgent
 serviceFor(agent: AdmissionAgent, name: GisIsolatedService): object | undefined
 
 /**
- * Read one active selection map and authenticate every enabled snapshot before returning matches.
+ * Read the current enabled selection on each call. Each match passes snapshot and revocation verification.
  * @param filter - Optional kind and exact capability tag.
- * @param signal - Cancellation of the discovery read.
+ * @param signal - Caller cancellation. Disposal also cancels and drains outstanding reads.
  * @returns Verified extension descriptors in ID order, or an empty list before store configuration.
+ * @throws A selection, verification or cancellation failure prevents returning any descriptors.
  */
 async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]>
 

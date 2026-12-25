@@ -103,13 +103,13 @@ function publicLease({ mode, projectId, leaseGeneration, projectRevision, baseSh
 export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
   return defineTool({
     name: toolName,
-    description: 'Manage QGIS projects and interactive editing. Skip project and desktop probes for standalone data files. '
-      + 'List approved workspace projects with list_projects, then open a .qgz or .qgs by projectPath. '
+    description: 'Use only when the task requires an existing .qgz or .qgs project. Inspect standalone data with file or format-specific tools. '
+      + 'Open the target project by projectPath. Use list_projects only when the task requires a project and its path is unknown. '
       + 'Use switch with the current projectId and leaseGeneration and the next projectPath. '
       + 'Check draftRecovery on open or status. Use recover_draft, discard_draft or save with the current lease. '
       + 'Render a view {width,height,extent:[west,south,east,north]} '
-      + 'at projectRevision, then pick a pixel {x,y,layerId?} with that revision and requestSeq. Check status or begin '
-      + 'desktop editing of a clean project. Probe helpers with mode_a_probe. Only an authenticated viewer can start or '
+      + 'at projectRevision, then pick a pixel {x,y,layerId?} with that revision and requestSeq. Check status for the open project. '
+      + 'Use mode_a_probe only when the task requests desktop editing, then begin with a clean project. Only an authenticated viewer can start or '
       + 'request a ticket. Commit to replace the saved project or abort to discard the copy using projectId and '
       + 'leaseGeneration from begin. Use interact at projectRevision for layer styling, filters, attribute pages, '
       + 'map selection and print layout items. Close releases the lock and keeps the draft.',

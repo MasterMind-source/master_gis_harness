@@ -1793,6 +1793,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisExtensionAuthoring',
+    summary: 'Host provider for the developer preset\'s extension authoring and management tools.',
+    description: 'Host provider for the developer preset\'s extension authoring and management tools.',
+    methods: [
+      {
+        signature: 'bindWorkbench(scope: Context): () => void | Promise<void>',
+        description: 'Bind tools while both the developer preset and Host provider are live.',
+        parameters: [{ name: 'scope', description: 'Developer workbench effect scope for the registration.' }],
+        returns: 'Disposer for the tool registrations and their in-flight work.',
+      },
+    ],
+  },
+  {
     key: 'gisMetadataIndex',
     summary: 'In-memory index owned by one Cordis fiber.',
     description: 'In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.',
@@ -1859,9 +1872,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]>',
-        description: 'Read one active selection map and authenticate every enabled snapshot before returning matches.',
-        parameters: [{ name: 'filter', description: 'Optional kind and exact capability tag.' }, { name: 'signal', description: 'Cancellation of the discovery read.' }],
+        description: 'Read the current enabled selection on each call. Each match passes snapshot and revocation verification.',
+        parameters: [{ name: 'filter', description: 'Optional kind and exact capability tag.' }, { name: 'signal', description: 'Caller cancellation. Disposal also cancels and drains outstanding reads.' }],
         returns: 'Verified extension descriptors in ID order, or an empty list before store configuration.',
+        throws: ['A selection, verification or cancellation failure prevents returning any descriptors.'],
       },
       {
         signature: 'runOperator(request: OperatorRequest, cwd: string, signal: AbortSignal): Promise<OperatorResult>',
@@ -6167,10 +6181,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
   },
   {
-    name: 'ApprovedExtension',
-    declaration: 'export interface ApprovedExtension extends ApprovedExtensionDescriptor {\n    manifest_sha256: string;\n}',
-  },
-  {
     name: 'ApprovedExtensionDescriptor',
     declaration: 'export type ApprovedExtensionDescriptor = ExtensionDescriptor;',
   },
@@ -9052,7 +9062,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeDiscoveryResult',
-    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    capabilityGaps?: CapabilityGap[];\n};',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    capabilityGaps?: CapabilityGap[];\n};',
   },
   {
     name: 'RuntimeReader',

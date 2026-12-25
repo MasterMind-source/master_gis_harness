@@ -25,7 +25,7 @@ const node = (graph, id) => graph.nodes.find(node => node.nodeId === id)
 const edge = (graph, id) => graph.edges.find(edge => edge.edgeId === id)
 const plan = (compiled, id) => compiled.nodePlans.find(plan => plan.node.nodeId === id)
 
-test('workflow tools show the version, graph fields and scientific data ports', () => {
+test('workflow tools show the version, graph fields, a compilable CSV batch and scientific data ports', () => {
   const definitions = new Map()
   registerWorkflowTools({
     gisWorkflowDagTools: {}, effect: register => register(),
@@ -38,6 +38,11 @@ test('workflow tools show the version, graph fields and scientific data ports', 
     for (const field of [...Object.keys(draft), ...Object.keys(draft.budget), ...Object.keys(draft.edges[0])]) {
       assert.match(description, new RegExp(`\\b${field}\\b`, 'u'))
     }
+    const example = JSON.parse(/`([^`]+)`/u.exec(description)[1])
+    const compiled = compileGisWorkflowV2({ ...draft, ...example })
+    assert.deepEqual(plan(compiled, 'files').batch.samples.map(sample => sample.inputs), [{ input_path: 'data.parquet' }])
+    assert.equal(plan(compiled, 'files').outputs.output.dataType, 'workspace-file[]')
+    assert.equal(plan(compiled, 'each').node.params.dataType, 'workspace-file')
     for (const [name, args] of [['gis_format_decode', { format: 'geoparquet' }], ['map.statistics.chart', {}]]) {
       const { inputs, outputs } = lookupWorkflowToolContract(name, args)
       assert(description.includes(name))

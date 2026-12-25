@@ -62,7 +62,8 @@ function engineFix(os: NodeJS.Platform, engine: 'docker' | 'podman', installed: 
  * @param minBytes - Deployment disk requirement.
  * @param host - Injectable probe adapter.
  * @param memory - Explicit Linux opt-in to credentials held in memory.
- * @returns Required readiness, optional degradation and host-specific commands. Instance snapshots retain only readiness.
+ * @returns Required readiness, optional degradation and host-specific commands. The native worker and host CLI checks
+ * use separate search paths. Instance snapshots retain only readiness.
  */
 export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false): Diagnosis {
   const { os, arch, node } = host
@@ -128,8 +129,16 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     check('xpra-html5', ['xpra/www', 'xpra-html5', 'xpra-html5/www'].some(path => ['index.html', 'js/Client.js'].every(asset =>
       available('/usr/bin/test', '-r', join(share, path, asset)))), 'Install the Xpra HTML5 client for browser viewing.', linuxInstall('xpra-html5'), false)
   }
-  check('gdal_translate', available('gdal_translate', '--version'), 'Install the host CLI for manual raster conversion.', windows
-    ? { 'Conda (PowerShell)': 'conda install -c conda-forge gdal' } : mac ? { Homebrew: 'brew install gdal' } : linuxInstall('gdal', 'gdal-bin'), false)
+  check('gdal_translate', available('gdal_translate', '--version'),
+    'Install gdal_translate on the host PATH for manual raster conversion. '
+      + 'QGIS gdal:cliprasterbyextent needs it on the worker PATH (/usr/bin:/bin).',
+    windows ? { 'Conda (PowerShell)': 'conda install -c conda-forge gdal' }
+      : mac ? { Homebrew: 'brew install gdal' } : linuxInstall('gdal', 'gdal-bin'), false)
+  if (mode === 'native' && linux) {
+    check('worker.gdal_translate', ['/usr/bin', '/bin'].some(path => available(path + '/gdal_translate', '--version')),
+      'Install gdal_translate on the native QGIS worker PATH (/usr/bin:/bin) to enable gdal:cliprasterbyextent.',
+      linuxInstall('gdal', 'gdal-bin'), false)
+  }
   const configuredEngine = process.env.GIS_OCI_ENGINE
   const engine = configuredEngine === 'docker' || configuredEngine === 'podman' ? configuredEngine
     : engines.find(row => row.ready)?.engine ?? 'docker'

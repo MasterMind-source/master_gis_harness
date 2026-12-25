@@ -20,13 +20,16 @@ const extensionAuditCall = "promisify(execFile)('/usr/bin/python3', [ '-I', '-S'
   + "join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name, ], "
   + "{ env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })"
 // The installed release verifier and compiler use verified paths and a controlled environment.
+const packCompilerEnv = '{ ...hostEnv(), GIS_PACK_CONFIG: configPath, '
+  + 'GIS_TRUSTED_DEV_EXTENSIONS: devExtensions && JSON.stringify(devExtensions) }'
 const launcherReleaseCalls = new Map([
   ['launcher-core/src/packs.ts', [
     "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), '--pack-options'], "
       + '{ ...opts, cwd: runtime, env: hostEnv() })',
     "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), "
-      + "'--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []], "
-      + '{ ...opts, cwd: runtime, env: { ...hostEnv(), GIS_PACK_CONFIG: configPath } })',
+      + "'--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : [], "
+      + "...devExtensions ? ['--trusted-dev-extensions'] : []], "
+      + '{ ...opts, cwd: runtime, env: ' + packCompilerEnv + ' })',
   ]],
   ['launcher-core/src/release.ts', [
     "execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3', "
@@ -232,9 +235,10 @@ for (const [file, calls] of launcherReleaseCalls) {
 const packCompiler = 'launcher-core/src/packs.ts'
 const patchCall = launcherReleaseCalls.get(packCompiler)?.[1]
 assert.ok(patchCall)
-for (const env of ['process.env', '{ ...hostEnv(), GIS_PACK_CONFIG: process.env.GIS_PACK_CONFIG }']) {
+for (const env of ['process.env', '{ ...hostEnv(), GIS_PACK_CONFIG: process.env.GIS_PACK_CONFIG }',
+  packCompilerEnv.replace('devExtensions && JSON.stringify(devExtensions)', 'process.env.GIS_TRUSTED_DEV_EXTENSIONS')]) {
   const findings: Issue[] = []
-  scan(packCompiler, read(packCompiler).replace('{ ...hostEnv(), GIS_PACK_CONFIG: configPath }', env), findings)
+  scan(packCompiler, read(packCompiler).replace(packCompilerEnv, env), findings)
   assert.deepEqual(findings.map(issue => issue.kind), ['process', 'missing host site ' + patchCall])
 }
 for (const [file, command, replacement] of [

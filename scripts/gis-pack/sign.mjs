@@ -1,8 +1,10 @@
 /** Offline release builder. Run the installer and verifier from the independently trusted distribution. */
+import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { hostEnv } from '../../packages/gis/launcher-core/src/common.ts'
 import { publisher } from '../../packages/gis/launcher-core/src/release-pin.ts'
 import { installRelease, signingPayload, verifyRelease } from '../../packages/gis/launcher-core/src/release.ts'
 
@@ -17,11 +19,28 @@ function testKey() {
     format: 'der', type: 'pkcs8' })
 }
 
-function seal(root, key, domain) {
+function seal(root, key, domain, checkRuntime) {
   const der = createPublicKey(key).export({ type: 'spki', format: 'der' })
   const data = signingPayload(root, domain)
   if (key.asymmetricKeyType !== 'ed25519' || createHash('sha256').update(der).digest('hex') !== JSON.parse(data).keyId) {
     throw new Error('SIGNATURE_INVALID')
+  }
+  if (checkRuntime) {
+    const result = spawnSync(process.platform === 'win32' ? 'python.exe' : 'python3', ['-I', '-B', '-S', '-c', `
+import sys
+from pathlib import Path
+from tarfile import TarError
+sys.path.insert(0, sys.argv[1])
+from business import check_staged_runtime
+try:
+    check_staged_runtime(Path(sys.argv[2]))
+except (ValueError, KeyError, TypeError, OSError, TarError) as error:
+    sys.exit(str(error))
+`, import.meta.dirname, resolve(root)], {
+      env: hostEnv(), cwd: import.meta.dirname, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    })
+    if (result.error) throw new Error('Could not run the staged runtime check', { cause: result.error })
+    if (result.status !== 0) throw new Error('Staged runtime check failed. ' + result.stderr.trim())
   }
   const file = join(root, 'gis-release-manifest.v2.json')
   writeFileSync(file, data, { flag: 'wx' })
@@ -221,6 +240,10 @@ function populate(destination, privateFile) {
   mkdirSync(dirname(join(destination, anchor)), { recursive: true })
   writeFileSync(join(destination, anchor), spki + '\n')
   copyFileSync(new URL(import.meta.url), join(signer, 'sign.mjs'))
+  for (const name of ['business.py', 'probe.py']) copyFileSync(new URL(name, import.meta.url), join(signer, name))
+  const profiles = 'packages/gis/bundle-manifest/profiles.json'
+  mkdirSync(dirname(join(destination, profiles)), { recursive: true })
+  copyFileSync(new URL('../../' + profiles, import.meta.url), join(destination, profiles))
 }
 
 // Publish the key and all trusted entry files as one frozen generation. Pin the printed digest in the desktop build.
@@ -260,7 +283,10 @@ function build(destination, privateFile) {
   }
 }
 
-const [action, directory, arg, out, ...extra] = process.argv.slice(2)
+const [action, ...args] = process.argv.slice(2)
+const checkRuntime = (action === 'sign' || action === 'test-sign') && args.at(-1) === '--check-runtime'
+if (checkRuntime) args.pop()
+const [directory, arg, out, ...extra] = args
 const includeDeveloper = action === 'stage' && extra.length === 1 && extra[0] === '--include-dev'
 if (!directory || (extra.length && !includeDeveloper)) throw new Error('Expected a release directory and action-specific arguments')
 if (action === 'stage' && arg && out) stage(directory, arg, resolve(out), includeDeveloper)
@@ -269,8 +295,8 @@ else if (action === 'release-build' && arg && !out) build(directory, arg)
 else if (action === 'sign' && arg && !out) {
   const key = realpathSync(arg)
   if (key.startsWith(realpathSync(directory) + sep)) throw new Error('UNSAFE_RELEASE')
-  seal(directory, createPrivateKey(readFileSync(key)), 'release')
-} else if (action === 'test-sign' && !arg) seal(directory, testKey(), 'dev-test')
+  seal(directory, createPrivateKey(readFileSync(key)), 'release', checkRuntime)
+} else if (action === 'test-sign' && !arg) seal(directory, testKey(), 'dev-test', checkRuntime)
 else if ((action === 'verify' || action === 'test-verify') && !arg) {
   console.log(verifyRelease(directory, action === 'verify' ? 'release' : 'dev-test'))
 } else if ((action === 'install' || action === 'test-install') && arg && !out) {

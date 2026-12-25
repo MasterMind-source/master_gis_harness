@@ -88,6 +88,9 @@ test('GeoAI tools compose through the Loader', async t => {
       assert.ok(config.dataloaderWorkers + config.threadBudgets.OMP_NUM_THREADS <= profile.cpu.physicalCores)
       assert.ok(Object.values(config.threadBudgets).every(value => value > 0 && value <= 4))
       assert.equal(value.executionAuthorized, false)
+      assert.equal(value.policy.genericOciGpuProbe, profile.sandbox.gpuPassthrough ? 'verified' : 'unverified')
+      assert.equal(value.policy.approvedDirectUuidTrainer, profile.backends.cuda.devices.some(row => row.uuid.startsWith('GPU-'))
+        ? 'requires_host_verification' : 'no_available_cuda_uuid')
       assert.equal(value.policy.selectedArbitraryGpuScript,
         name === 'Verified MIG' ? 'REQUIRES_VERIFIED_MIG_AND_APPROVAL' : 'DISALLOWED')
       assert.equal(value.policy.gpuExecution, 'AUDITED_PARAMETERIZED_DRIVER_REQUIRED')
@@ -100,6 +103,8 @@ test('GeoAI tools compose through the Loader', async t => {
         assert.equal(value.backends.cuda.detected, true)
         assert.equal(value.backends.cuda.runnableInSandbox, false)
         assert.equal(value.backends.cuda.isolationTier, 'unavailable')
+        assert.equal(value.policy.genericOciGpuProbe, 'unverified')
+        assert.equal(value.policy.approvedDirectUuidTrainer, 'requires_host_verification')
       }
     })
   }
@@ -117,6 +122,22 @@ test('GeoAI tools compose through the Loader', async t => {
     const bounded = await plan('plan_hardware', { workload: 'cpu', profile: low })
     assert.equal(bounded.cpu.tileSize, 256)
     assert.deepEqual(bounded.cpu.threadBudgets, { OMP_NUM_THREADS: 1, OPENBLAS_NUM_THREADS: 1, GDAL_NUM_THREADS: 1 })
+  })
+  await t.test('direct UUID diagnostics use host inventory and exclude occupied devices', async () => {
+    const profile = profileOf('cuda', 8192, { runnable: false })
+    profile.sandbox.mode = 'L1_BWRAP'
+    const request = { workload: 'reviewed-gpu', profile }
+    const observed = await plan('plan_hardware', request)
+    assert.equal(observed.policy.genericOciGpuProbe, 'not_selected')
+    assert.equal(observed.policy.approvedDirectUuidTrainer, 'requires_host_verification')
+    const [device] = profile.backends.cuda.devices
+    profile.gpuLeases = { busyGpuUuids: [], quarantinedGpuUuids: [device.uuid], exclusiveReadyGpuUuids: [] }
+    const blocked = await plan('plan_hardware', request)
+    assert.equal(blocked.policy.approvedDirectUuidTrainer, 'no_available_cuda_uuid')
+    assert.equal(blocked.executionAuthorized, false)
+    profile.gpuLeases.quarantinedGpuUuids = []
+    device.migEnabled = true
+    assert.equal((await plan('plan_hardware', request)).policy.approvedDirectUuidTrainer, 'no_available_cuda_uuid')
   })
   await t.test('occupied GPUs, unmeasured memory and sandbox unavailability fail closed', async () => {
     const busy = profileOf('cuda', 8192, { tier: 'hw_mig' })

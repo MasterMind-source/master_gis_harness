@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, privateDir, Refusal } from './common.ts'
 import { reap } from './containers.ts'
+import type { DevExtensionStorage } from './dev-extensions.ts'
 import { doctor } from './doctor.ts'
 import { prepare, type Release } from './packs.ts'
 import type { Domain } from './release.ts'
@@ -39,17 +40,24 @@ function deploymentEnv() {
   return { GIS_QGIS_PROCESSING_SHA256: digest, GIS_SCIENTIFIC_MEMORY_TIER_GIB: tier }
 }
 
-function instancePaths(dir: string) {
+function instancePaths(dir: string, devExtensions: DevExtensionStorage | undefined) {
   const identities = new Set<string>()
+  function claim(path: string) {
+    const { dev, ino } = statSync(path, { bigint: true })
+    const identity = `${dev}:${ino}`
+    if (identities.has(identity)) throw new Refusal('UNSAFE_DIRECTORY')
+    identities.add(identity)
+  }
+  if (devExtensions) {
+    for (const path of [devExtensions.root, devExtensions.keyDirectory, devExtensions.extensions.storeRoot]) claim(path)
+  }
   function sibling(name: string) {
     const path = join(dir, name)
     privateDir(path)
     const canonical = realpathSync(path)
-    const { dev, ino } = statSync(canonical, { bigint: true })
-    const identity = `${dev}:${ino}`
     // Distinct direct children exclude nesting. Also reject aliases through bind mounts.
-    if (dirname(canonical) !== dir || identities.has(identity)) throw new Refusal('UNSAFE_DIRECTORY')
-    identities.add(identity)
+    if (dirname(canonical) !== dir) throw new Refusal('UNSAFE_DIRECTORY')
+    claim(canonical)
     return canonical
   }
   const workspace = sibling('workspace')
@@ -101,11 +109,11 @@ export function supervise(launch: Launch): {
 } {
   const { config, session } = launch
   const deployment = deploymentEnv()
-  const { overlay, verified } = prepare(launch.release, config.packs, launch.authorize, launch.domain,
-    launch.packConfigPath, launch.dir)
+  const { overlay, verified, devExtensions } = prepare(launch.release, config.packs, launch.authorize, launch.domain,
+    launch.packConfigPath, launch.dir, 'launch')
   privateDir(launch.dir)
   const dir = realpathSync(launch.dir)
-  const { workspace, home, logs, assets, imports } = instancePaths(dir)
+  const { workspace, home, logs, assets, imports } = instancePaths(dir, devExtensions)
   const id = randomUUID()
   const patch = join(dir, id + '.yml')
   const snapshot = join(dir, id + '.doctor.json')

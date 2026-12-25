@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, realpathSync, type Stats } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { hostEnv, record, Refusal } from './common.ts'
+import { initializeDevExtensionStorage, type DevExtensionStorage } from './dev-extensions.ts'
 import { openRelease, type Domain } from './release.ts'
 
 /** Absolute immutable version path returned by installRelease. */
@@ -81,13 +82,15 @@ function privateConfig(path: string, root: string | undefined) {
  * @param authorize - Developer grant for this launch only.
  * @param domain - Trusted entry selection.
  * @param packConfigPath - Optional host-managed private JSON file directly in the instance root.
- * @param instanceRoot - Trusted canonical instance root, required with a deployment file.
- * @returns Patch, manifest digest and verified runtime directory.
+ * @param instanceRoot - Trusted canonical instance root, required for developer launch or with a deployment file.
+ * @param intent - Launch provisions storage for an authorized developer selection. Preview is read-only.
+ * @returns Patch, verified runtime information and any provisioned Host extension storage.
  */
 export function prepare(release: Release, choices: string[], authorize: boolean, domain: Domain,
-  packConfigPath?: string, instanceRoot?: string): {
+  packConfigPath?: string, instanceRoot?: string, intent: 'preview' | 'launch' = 'preview'): {
   overlay: LaunchOverlay
   verified: ReturnType<typeof openRelease>
+  devExtensions: DevExtensionStorage | undefined
 } {
   if (choices.includes('gis-pack-geoai-dev') && (!authorize || choices.includes('gis-pack-workbench-all'))) {
     throw new Refusal('DEVELOPER_GRANT_REQUIRED')
@@ -96,11 +99,14 @@ export function prepare(release: Release, choices: string[], authorize: boolean,
   const { runtime, digest, index } = verified
   if (choices.some(id => !Object.hasOwn(index, id))) throw new Refusal('PACK_SET_INVALID')
   const configPath = packConfigPath === undefined ? undefined : privateConfig(packConfigPath, instanceRoot)
+  const devExtensions = intent === 'launch' ? initializeDevExtensionStorage(instanceRoot ?? '', choices, authorize) : undefined
   try {
     const patch = execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler),
-      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : []],
-    { ...opts, cwd: runtime, env: { ...hostEnv(), GIS_PACK_CONFIG: configPath } })
-    return { overlay: { patch, digest }, verified }
+      '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : [],
+      ...devExtensions ? ['--trusted-dev-extensions'] : []],
+    { ...opts, cwd: runtime,
+      env: { ...hostEnv(), GIS_PACK_CONFIG: configPath, GIS_TRUSTED_DEV_EXTENSIONS: devExtensions && JSON.stringify(devExtensions) } })
+    return { overlay: { patch, digest }, verified, devExtensions }
   } catch {
     throw new Refusal('CHECK_SBOM_AND_COMPILER')
   }

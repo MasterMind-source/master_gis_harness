@@ -6,7 +6,7 @@ import {
   type ExtensionDescriptor, type ExtensionManifest, type SnapshotAccess, type SnapshotIdentity, type TrustDomain,
 } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { constants } from 'node:fs'
-import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { access, lstat, open, readdir, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 
@@ -309,10 +309,15 @@ export class ApprovedExtensionStore {
   async #active(signal: AbortSignal) {
     try {
       await checkedDirectory(this.#paths.storeRoot)
-      return parseCanonical(await readRegular(join(this.#paths.storeRoot, 'active.json'), metadataBytes, signal, true), active).extensions
+      const bytes = await readRegular(join(this.#paths.storeRoot, 'active.json'), metadataBytes, signal, true).catch((error: unknown) => {
+        if (!isMissing(error)) throw error
+      })
+      if (bytes) return parseCanonical(bytes, active).extensions
+      await checkedDirectory(this.#paths.storeRoot)
+      await access(this.#paths.storeRoot, constants.R_OK | constants.X_OK)
+      return {}
     } catch (error) {
       signal.throwIfAborted()
-      if (isMissing(error)) return {}
       throw new ApprovedExtensionError('INVALID_EXTENSION_ACTIVE', error)
     }
   }
@@ -405,6 +410,12 @@ export class ApprovedExtensionStore {
     }
   }
 
+  /**
+   * @param filter - Optional kind and exact capability tag.
+   * @param signal - Inventory read cancellation.
+   * @returns Verified matches. A healthy store with no active selection returns an empty list.
+   * @throws If the store is unavailable or its selection cannot be verified.
+   */
   async list(filter: ApprovedExtensionFilter, signal: AbortSignal): Promise<ApprovedExtension[]> {
     const matches: ApprovedExtension[] = []
     for await (const { snapshot, pem } of this.#enabled(signal)) {

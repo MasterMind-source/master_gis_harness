@@ -40,6 +40,8 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 算子、编解码器和工作流规划器按配置的信任域验证清单签名，无需加载创作插件。`RevocationReader.open(path, key, minCheckpoint)` 根据宿主独立保存的 `.gis-revocation-pins` 核验签名日志、检查点和防回滚记录。可选的外部检查点固定同一日志中已验证的前缀。状态缺失或不一致时，三种模式均拒绝访问。`checkSnapshotAccess` 要求执行时匹配已启用的快照，恢复审批时匹配已批准的清单摘要。撤销会阻止这两种操作。历史审计仅报告撤销状态，不授予执行权限。
 
+使用 `refresh()` 打开新的读取器，验证日志保留当前固定的前缀。如果调用方共享同一个读取器，使用 `refreshCheckpoint()` 在该实例上采用已核验的检查点。刷新失败时保留原有检查点。
+
 向 `withSandbox`、`runStaged` 或 `withWorkspace` 传入 `extensionSnapshot`。提供以已批准的 `snapshot_id` 结尾的绝对路径 `snapshotDirectory`、同一小写 ID 和从独立可信配置取得的 Ed25519 SPKI 公钥 `publicKeyPem`。可选的 `manifest_sha256` 固定签名覆盖的原始字节。根据签名中的运行配置选用 `gis-oci-cpu` 或 `sci`。请将快照库和签名密钥置于任务输入和部署目录之外。扩展任务停用共享字节码缓存，拒绝自定义部署、GRASS 和 PostGIS。
 
 扩展任务需要宿主 Python 提供 `cryptography`。宿主先把 `manifest.json`、`signature.json` 和 `payload/` 复制到任务的私有暂存区，再对清单原始字节验签，核对快照 ID、文件路径、大小和 SHA-256。核验仅从暂存副本读取数据。每个元数据文件上限为 16 MiB。仅将验证通过的负载副本只读挂载到 `/extension`，并将其追加到隔离解释器的导入路径末尾。验签组件缺失或校验失败时，任务在工作程序启动前终止。清理阶段移除副本。

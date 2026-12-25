@@ -23,12 +23,16 @@ SECRET = re.compile(
     r'(?:private|signing)[_-]?keys?)(?:[/\\]|$)|\.(?:env|key|pem|der|p12|pfx|ppk|pkcs8|pkcs12|jks|keystore)$|'
     r'/proc/[^/]+/environ', re.I)
 CODING = re.compile(br'^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)')
-findings = []
+result = dict(findings=[], security=False, truncated=False)
 
 
 def report(rule, line, detail):
-    if len(findings) < 128:
-        findings.append(dict(rule=rule, severity='error', file=relative, line=line, detail=detail))
+    if rule not in {'SYNTAX', 'ENTRYPOINT'}:
+        result['security'] = True
+    if len(result['findings']) < 128:
+        result['findings'].append(dict(rule=rule, severity='error', file=relative, line=line, detail=detail))
+    else:
+        result['truncated'] = True
 
 
 def check_module(name, line):
@@ -116,4 +120,4 @@ for record in manifest['files']:
     if relative == entry:
         check_entry(tree, callable_name)
     inspect(tree)
-print(json.dumps(findings))
+print(json.dumps(result))

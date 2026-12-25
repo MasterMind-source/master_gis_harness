@@ -28,7 +28,8 @@ export function apply(ctx: Context): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'gis.qgis.inspect',
-    description: 'Read the current QGIS project revision, ordered layers, data digests, print layouts and map frames.',
+    description: 'Read revision, ordered layers, data digests, print layouts and map frames for an existing .qgz or .qgs project open in this Session. '
+      + 'Inspect standalone data files with file or format-specific tools.',
     parameters: {}, output,
     async execute(_args, execution) {
       return project(execution).inspect()

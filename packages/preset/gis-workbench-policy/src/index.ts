@@ -11,6 +11,22 @@ import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 export const name = 'gis-workbench-policy'
 export const inject = ['tools', 'sandboxPolicy']
 
+/** Host provider for the developer preset's extension authoring and management tools. */
+export interface GisExtensionAuthoring {
+  /** Bind tools while both the developer preset and Host provider are live.
+   * @param scope - Developer workbench effect scope for the registration.
+   * @returns Disposer for the tool registrations and their in-flight work.
+   */
+  bindWorkbench(scope: Context): () => void | Promise<void>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional Host-only provider for signed GIS extension authoring. */
+    gisExtensionAuthoring: GisExtensionAuthoring
+  }
+}
+
 interface WorkflowAdmission {
   readonly pluginId: string
   readonly toolName: string
@@ -58,7 +74,12 @@ export function apply(ctx: Context, { workspaceRoot, authoring }: Config): void 
     || realpathSync(workspaceRoot) !== workspaceRoot || workspaceRoot === sep) {
     throw new Error('GIS workbench requires a canonical deployment workspace directory.')
   }
-  if (authoring === true) ctx.effect(() => ctx.tools.register(authoringTool))
+  if (authoring === true) {
+    ctx.effect(() => ctx.tools.register(authoringTool))
+    ctx.inject(['tools', 'gisExtensionAuthoring'], (scope) => {
+      scope.effect(() => scope.gisExtensionAuthoring.bindWorkbench(scope))
+    })
+  }
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     const sessionId = exec.agent?.session.id

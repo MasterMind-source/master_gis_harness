@@ -5,9 +5,10 @@ import { validateExtensionCandidate } from './extension-audit.ts'
 import { initializeExtensionSigningKey } from './extension-key.ts'
 import { inspectExtensionPayload, parseExtensionInput, type ExtensionBundleIdentity,
   type ExtensionCandidate, type ExtensionPublicKey } from './extension-manifest.ts'
-import { verifyTrialReceipt, type TrialReceipt } from './extension-trial.ts'
+import { consumeTrialReceipt, verifyTrialReceipt, type TrialReceipt } from './extension-trial.ts'
 import { canonical, ReleaseError } from './integrity.ts'
 import { containsPrivateKey, overlaps } from './snapshot-fs.ts'
+import type { RevocationStore } from './revocation.ts'
 import { ExtensionSnapshotStore, type ExtensionSelection, type VerifiedExtensionSnapshot } from './snapshot-store.ts'
 
 const approvalText = z.string().trim().max(4096).refine(value => value.isWellFormed() && !/\p{Cc}/u.test(value))
@@ -38,6 +39,14 @@ export interface ConfirmExtensionRequest extends ExtensionInstallTarget {
   readonly descriptor: ExtensionCandidate
   readonly trial: TrialReceipt
   readonly approval: ExtensionConfirmation
+  /** Revalidate live authority and the original evidence before signing, publishing and selecting. */
+  readonly recheck?: () => void | Promise<void>
+  /** Use the Host-provisioned trust anchor and shared writer without provisioning replacement keys. */
+  readonly trust?: { publicKey: ExtensionPublicKey; revocations: RevocationStore }
+  /** Require this selection under the writer lock. Null requires no existing selection. */
+  readonly expectedSnapshotId?: string | null
+  /** Record the durable snapshot ID before attempting selection. */
+  readonly onPublished?: (snapshotId: string) => void
 }
 
 /** Published snapshot, local public identity and committed selection. */
@@ -50,12 +59,14 @@ export interface InstalledExtension {
 type SourceReview = { identity: ExtensionBundleIdentity; recheck: () => void }
 type PublishedExtension = Omit<InstalledExtension, 'selection'> & {
   store: ExtensionSnapshotStore
-  review: SourceReview | undefined
+  recheck: ConfirmExtensionRequest['recheck']
+  expectedSnapshotId: string | null | undefined
 }
 
 /** Publish and select the precise candidate reviewed by a human after a passing offline trial.
  * @param request - Host decision, original trial receipt, candidate and local install paths.
- * @returns The local signed snapshot and its committed selection. On a selection write failure an approved snapshot may already exist.
+ * @returns The local signed snapshot and its committed selection. A selection failure can leave an inactive snapshot.
+ * @throws After proof consumption, any retry requires a new trial. Reconcile PUBLICATION_UNKNOWN before retrying.
  */
 export async function confirmAndMountExtension(request: ConfirmExtensionRequest): Promise<InstalledExtension> {
   const enabled = request.enabled
@@ -70,7 +81,8 @@ export async function publishReviewedExtension(
   request: Omit<ConfirmExtensionRequest, 'trial'> & { readonly trial?: TrialReceipt },
   review?: SourceReview,
 ): Promise<PublishedExtension> {
-  const { trial } = request
+  const { trial, trust, expectedSnapshotId, onPublished } = request
+  const recheck = review?.recheck ?? request.recheck
   const approval = confirmationSchema.safeParse(request.approval)
   if (!approval.success || containsPrivateKey(canonical(approval.data))) throw new ReleaseError('APPROVAL_REQUIRED')
   const descriptor = validateExtensionCandidate(request.descriptor)
@@ -81,6 +93,7 @@ export async function publishReviewedExtension(
   if (overlaps(source, storeRoot)) throw new ReleaseError('INVALID_PAYLOAD')
   const { payload_sha256 } = await inspectExtensionPayload(source)
   if (!trial || !verifyTrialReceipt(trial, descriptor, payload_sha256)) throw new ReleaseError('AUDIT_REQUIRED')
+  consumeTrialReceipt(trial)
   const input = parseExtensionInput({
     ...descriptor,
     approval: {
@@ -92,19 +105,21 @@ export async function publishReviewedExtension(
       ...(review === undefined ? {} : { external_bundle: review.identity }),
     },
   })
-  const publicKey = await initializeExtensionSigningKey(keyDirectory, storeRoot)
-  const store = new ExtensionSnapshotStore(storeRoot, publicKey.pem)
-  const snapshot = await store.publishSnapshot(input, source, keyDirectory, review?.recheck)
-  return { store, snapshot, publicKey, review }
+  const publicKey = trust?.publicKey ?? await initializeExtensionSigningKey(keyDirectory, storeRoot)
+  const store = new ExtensionSnapshotStore(storeRoot, publicKey.pem,
+    trust && { trustDomain: publicKey.trustDomain, revocations: trust.revocations })
+  const snapshot = await store.publishSnapshot(input, source, keyDirectory, recheck)
+  onPublished?.(snapshot.manifest.descriptor.snapshot_id)
+  return { store, snapshot, publicKey, recheck, expectedSnapshotId }
 }
 
 /** @param published - Local snapshot signed after a passing trial and human approval.
  * @param enabled - Whether the snapshot should resolve immediately.
  * @returns The published snapshot and its committed selection.
  */
-export async function mountPublishedExtension({ store, snapshot, publicKey, review }: PublishedExtension,
+export async function mountPublishedExtension({ store, snapshot, publicKey, recheck, expectedSnapshotId }: PublishedExtension,
   enabled?: boolean): Promise<InstalledExtension> {
   const { extension_id, snapshot_id } = snapshot.manifest.descriptor
-  const selection = await store.activate(extension_id, snapshot_id, enabled, review?.recheck)
+  const selection = await store.activate(extension_id, snapshot_id, enabled, recheck, expectedSnapshotId)
   return { snapshot, selection, publicKey }
 }

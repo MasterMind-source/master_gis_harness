@@ -62,22 +62,35 @@ type Failure = Partial<TrialEvidence> & {
   error: { phase: 'contract' | 'audit' | 'staging' | 'sandbox' | 'readback' | 'cleanup'; code: string }
 }
 
-/** A refusal may precede execution. Only a live successful receipt can authorize subsequent review. */
+/** Host-only evidence. A refusal may precede execution. Only a live successful receipt can authorize review. */
 export type TrialReceipt = (Passing | Failure) & { trial_digest: string }
 
 // A caller can recompute a public SHA-256. Only the issuing process can attest that execution occurred.
 const issue = Symbol('trial')
 class TrialProof {
   readonly #issued: string
+  #consumed = false
 
   constructor(token: symbol, hash: string) {
     if (token !== issue) throw new ReleaseError('AUDIT_REQUIRED')
     this.#issued = hash
   }
 
+  static consume(value: TrialReceipt) {
+    if (!(#issued in value) || value.#consumed) throw new ReleaseError('AUDIT_REQUIRED')
+    value.#consumed = true
+  }
+
   static matches(value: TrialReceipt, hash: string) {
     return #issued in value && value.#issued === hash
   }
+}
+
+/** Reserve a verified proof for a single publication, including failed attempts.
+ * @param trial - Live evidence that remains verifiable during publication.
+ */
+export function consumeTrialReceipt(trial: TrialReceipt): void {
+  TrialProof.consume(trial)
 }
 
 function receipt(evidence: Passing | Failure): TrialReceipt {
@@ -223,7 +236,7 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
       })
       sandbox.durationMs = Math.round(performance.now() - started)
       return { sandbox, readback, audit, payload_sha256, manifest_sha256 }
-    })
+    }, signal)
     return receipt({
       ...result, protocol: evidence.protocol, descriptor_sha256: evidence.descriptor_sha256,
       request_sha256: evidence.request_sha256, executed: true, passed: true,
@@ -235,7 +248,7 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
         : qgis && error instanceof Error && 'code' in error && typeof error.code === 'string' && /^[A-Z_]{1,40}$/u.test(error.code)
           ? error.code : 'TRIAL_FAILED'
     if (code === 'AUDIT_UNAVAILABLE' || code === 'EXTENSION_AUDIT_FAILED') phase = 'audit'
-    if (code === 'CLEANUP_FAILED' || code === 'OUTCOME_UNKNOWN') phase = 'cleanup'
+    if (code === 'CLEANUP_FAILED' || code === 'OUTCOME_UNKNOWN' || code === 'PUBLICATION_UNKNOWN') phase = 'cleanup'
     if (code === 'PROCESS_FAILED') executed = true
     return receipt({ ...evidence, executed, passed: false, error: { phase, code } })
   }

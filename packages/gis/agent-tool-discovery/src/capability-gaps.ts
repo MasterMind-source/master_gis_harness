@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { RuntimeAggregate } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import { gisCatalogEntries, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
-import { readLibraryIndex } from './library-index.ts'
+import type { readLibraryIndex } from './library-index.ts'
 
 /** A current capability that can be used directly or activated in the current profile. */
 export type AvailableCapability = {
@@ -21,20 +21,26 @@ type Decision =
   | { status: 'available'; mode: 'active'; target: AvailableCapability }
   | { status: 'available'; mode: 'activation'; target: AvailableCapability & { source: 'lib'; packId: string } }
   | { status: 'forbidden'; reason: 'policy' | 'separate-authorization'; canonicalId: string }
-  | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' }
+  | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured' }
   | { status: 'missing' }
 
 /** Read-only assessment of one exact request in the current Agent scope. */
 export type CapabilityGap = Decision & { capability: string }
 
-type ApprovedExtension = {
+/** Verified descriptor fields used by discovery. Manifest text is untrusted data. */
+export type ApprovedExtension = {
   extension_id: string
   kind: 'operator' | 'codec'
   contract: { kind?: unknown }
   capability_tags: readonly string[]
+  schema: Readonly<Record<string, unknown>>
   snapshot_id: string
   manifest_sha256: string
 }
+
+/** Extension inventory for one discovery pass, before search and display limits. */
+export type ExtensionInventory = { status: 'verified'; rows: readonly ApprovedExtension[] }
+  | { status: 'unconfigured' | 'unknown' }
 
 type BridgeConfig = {
   profile: string
@@ -54,8 +60,8 @@ type GapView = {
   sources: RuntimeAggregate['sources']
   toolSet: ResolvedToolSet
   routeAllowed: (name: string) => boolean
-  libraryIndexPath: string | URL
-  signal: AbortSignal
+  library: Awaited<ReturnType<typeof readLibraryIndex>>
+  extensions: ExtensionInventory
 }
 
 const catalog = new Map(gisCatalogEntries.map(row => [row.id, row]))
@@ -72,20 +78,6 @@ function activeConfig(ctx: Context, id: string): unknown {
   return fiber?.state === FiberState.ACTIVE ? fiber.effectiveConfig : undefined
 }
 
-async function approvedExtensions(ctx: Context, signal: AbortSignal): Promise<readonly ApprovedExtension[] | null> {
-  const service = ctx.get('gisPluginActivation') as {
-    listApprovedExtensions(filter: object, signal: AbortSignal): Promise<readonly ApprovedExtension[]>
-  } | undefined
-  if (!service) return null
-  try {
-    return await service.listApprovedExtensions({}, signal)
-  } catch (error) {
-    signal.throwIfAborted()
-    ctx.logger.warn('Could not read the approved GIS extension inventory.', error)
-    return null
-  }
-}
-
 function forbidden(canonicalId: string, reason: 'policy' | 'separate-authorization' = 'policy'): Decision {
   return { status: 'forbidden', reason, canonicalId }
 }
@@ -95,20 +87,12 @@ const unready = { status: 'unknown', reason: 'backend-unready' } as const
 
 /**
  * Assess requests in order using all declarations, the current admission and the signed extension store.
- * @param view - Trusted profile and step observations. Re-read live admission after this asynchronous lookup before dispatch.
+ * @param view - Trusted profile and live step observations, with the full inventories for this pass.
  * @param requests - Exact canonical IDs, tool names, library pack or asset IDs, or signed extension tags.
  * @returns One advisory result per request. Only complete, ready sources may report absence.
  */
-export async function classifyCapabilityGaps(view: GapView, requests: readonly string[]): Promise<CapabilityGap[]> {
-  const { ctx, agent, presetId, sources, toolSet, routeAllowed, signal } = view
-  const [index, approved] = await Promise.allSettled([
-    readLibraryIndex(view.libraryIndexPath, signal), approvedExtensions(ctx, signal),
-  ])
-  signal.throwIfAborted()
-  if (index.status === 'rejected') throw index.reason
-  if (approved.status === 'rejected') throw approved.reason
-  const library = index.value
-  const extensions = approved.value
+export function classifyCapabilityGaps(view: GapView, requests: readonly string[]): CapabilityGap[] {
+  const { ctx, agent, presetId, sources, toolSet, routeAllowed, library, extensions } = view
   const bridgeConfig = activeConfig(ctx, 'gis-context-bridge') as BridgeConfig | undefined
   const bridge = bridgeConfig?.profile === presetId ? bridgeConfig : undefined
   const activationConfig = activeConfig(ctx, 'gis-plugin-activation') as { entries: ActivationRow[] } | undefined
@@ -209,9 +193,13 @@ export async function classifyCapabilityGaps(view: GapView, requests: readonly s
     if (exact) return catalogDecision(exact, exact.id === authoringId ? [authoringTool] : exact.tools)
     const toolOwner = gisCatalogEntries.find(row => row.tools.includes(request))
     if (toolOwner) return catalogDecision(toolOwner, [request])
-    const approved = extensions?.filter(row => row.extension_id === request || row.capability_tags.includes(request)) ?? []
-    if (approved.length === 1 && approved[0]) return extensionDecision(approved[0])
-    if (approved.length > 1) return { status: 'unknown', reason: 'ambiguous' }
+    if (extensions.status === 'verified') {
+      const byId = extensions.rows.find(row => row.extension_id === request)
+      if (byId) return extensionDecision(byId)
+      const [first, second] = extensions.rows.filter(row => row.capability_tags.includes(request))
+      if (second) return { status: 'unknown', reason: 'ambiguous' }
+      if (first) return extensionDecision(first)
+    }
     const pack = [...library?.domains.values() ?? []].filter(row => row.packId === request)
     if (request === geoaiPack) {
       if (geoaiEntries.some(entry => !hasSeparateGrant(entry))) return forbidden(request, 'separate-authorization')
@@ -234,18 +222,18 @@ export async function classifyCapabilityGaps(view: GapView, requests: readonly s
     }
     const asset = library?.assets.get(request) ?? [...library?.assets.values() ?? []]
       .find(row => row.files.some(file => file.path === request))
-    if (asset) return extensions === null ? incomplete : forbidden(asset.id)
+    if (asset) return extensions.status === 'unknown' ? incomplete : forbidden(asset.id)
     if (admitted(request)) return backendReady === false ? unready : {
       status: 'available', mode: 'active', target: { canonicalId: request, source: 'core', packId: null,
         requiredTools: [request], requiredAssets: [], requiresSeparateAuthorization: false },
     }
     if (!routeAllowed(request) || ctx.tools.get(request) && !ctx.tools.get(request, agent)) return forbidden(request)
     if (ctx.tools.get(request, agent) || backendReady !== true) return unready
-    if (!catalogComplete || !library || !bridge || !activationConfig || extensions === null
+    if (!catalogComplete || !library || !bridge || !activationConfig || extensions.status === 'unknown'
       || ![...toolSet.view(agent).keys()].some(admitted) || installations.size !== catalog.size
       || sources.tools.freshness !== 'fresh'
       || sources.installation.freshness !== 'fresh' || sources.mcp.freshness !== 'fresh') return incomplete
-    return { status: 'missing' }
+    return extensions.status === 'unconfigured' ? { status: 'unknown', reason: 'extensions-unconfigured' } : { status: 'missing' }
   }
 
   return requests.map(capability => ({ capability, ...classify(capability) }))

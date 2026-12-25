@@ -164,6 +164,15 @@ export class RevocationReader {
     return RevocationReader.open(this.#path, this.#key, this.#checkpoint)
   }
 
+  /** Explicitly refresh the checkpoint shared by callers of this instance.
+   * @returns The new checkpoint after verifying continuity, signatures and the Host journal.
+   * @throws A revocation verification or I/O error leaves the existing pin in place.
+   */
+  refreshCheckpoint(): RevocationCheckpoint {
+    this.#checkpoint = this.refresh().checkpoint
+    return this.#checkpoint
+  }
+
   /** Identify the log bound to this reader.
    * @returns The absolute log path for matching the Host's configured store. */
   get path(): string { return this.#path }

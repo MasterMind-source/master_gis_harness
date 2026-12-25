@@ -36,6 +36,12 @@ A reviewable candidate supplies a proposed ID, an unused Tool name, bounded obje
 
 ## Manage extension releases
 
+Only the authorized developer workbench binds `gisExtensionAuthoring`. The launcher supplies `devExtensions` with the private root, signing directory, pinned fingerprint, revocation log and checkpoint paths, and the public `extensions` settings shared by execution and discovery. See the [Host configuration reference](../../../docs/config-catalog.md#deepseek-aidsh-gis-agent-plugin-creation). Missing settings leave the tools unavailable. The single-user Host identifies the reviewer by its OS user ID after verifying ownership and permissions. Sharing that account prevents individual attribution.
+
+`gis_extension_author` stages one candidate outside the workspace, runs an offline trial and requests permission to sign and enable it. Each approval binds the reviewer, Session, open turn, call, action and exact candidate or selection. Only `allowed-once` permits a change. The Host consumes the live proof once and rechecks authorization, receipt, descriptor, payload and key pins before signing, publishing and switching. Cancellation, unloading, rejection and the Host deadline release the stage. A terminal authoring refusal exhausts the current turn’s repair budget. The optional Host setting `authoringTimeoutMs` defaults to 180000 and accepts 1–300000 ms. Processing trials require the Host executable digest in `GIS_QGIS_PROCESSING_SHA256`.
+
+Use `gis_extension_manage` with `status` to inspect the selected signed snapshot, including disabled or revoked selections. For `setEnabled`, `rollback` or `revoke`, supply its `snapshot_id` as `expectedSnapshotId`. The Host checks the selection under the writer lock and appends revocations there. Revocation permanently blocks that snapshot. New Sessions can discover a successful `published` installation. An `inactive` result leaves a published snapshot without switching the selection. On `PUBLICATION_UNKNOWN`, stop and reconcile the selection and revocation checkpoint before another change. A simultaneous cleanup failure keeps that status and reports `cleanupFailed: true`.
+
 After the candidate passes `runExtensionTrial`, authenticate the reviewer in the Host. Call `confirmAndMountExtension` with the original receipt, the candidate payload, and a decision containing `confirmed: true`, a non-empty `approvedBy`, and an optional `approvalNote`. The Host checks the files again and signs with the local Ed25519 key. The selection takes effect on the next resolution. Set `enabled: false` to select the snapshot disabled.
 
 Use `setEnabled(id, enabled)` on `ExtensionSnapshotStore` to toggle a selection. Use `rollback(id)` to restore its immediate predecessor or `rollback(id, snapshotId)` for a specific snapshot from its history. Rollback verifies the target signature and files, preserves enablement, and removes the restored and newer entries from history. Use `uninstall(id)` to remove the selection and its history. Previously pinned snapshots remain readable by ID.
@@ -56,7 +62,7 @@ Call `store.revoke({ by, value }, authorityPrivateKey)` for a `trustDomain`, `sn
 
 Call `await runExtensionTrial({ source, descriptor, params, inputs, signal })` or `await trialPlugin(request)` with an unsigned `ExtensionCandidate` without approval or snapshot ID. The Host selects the payload directory and optional sample files as a name-to-string-or-Buffer map. The descriptor's `schema` validates parameters and optional `contract.output_schema` validates the returned value. Both use the DSH object schema subset. The legacy `trialPlugin(files)` template preflight cannot authorize an extension.
 
-`auditExtension(source, descriptor)` validates the candidate and scans every Python source with the isolated Host Python AST parser. Invalid metadata or unsafe files reject. `StaticAuditResult.findings` reports rule, severity, relative file, one-based line and detail. Trials repeat the audit on a measured private copy before signing that copy with a fresh in-memory Ed25519 key. The runner verifies the signature and mounts only the payload read-only at `/extension`. Linux defaults to offline bwrap for `cpu`. The `sci` profile requires the pinned local `gis-oci-sci:v9` image with networking disabled.
+`auditExtension(source, descriptor, signal)` validates the candidate and scans every Python source with the isolated Host Python AST parser. Invalid metadata or unsafe files reject. `StaticAuditResult.findings` reports rule, severity, relative file, one-based line and detail for up to 128 findings. Security findings and truncated audit reports require a stop. Cancellation terminates the Python audit before the Host removes its private copy. Trials repeat the audit on a measured private copy before signing that copy with a fresh in-memory Ed25519 key. The runner verifies the signature and mounts only the payload read-only at `/extension`. Linux defaults to offline bwrap for `cpu`. The `sci` profile requires the pinned local `gis-oci-sci:v9` image with networking disabled.
 
 For a surveying text codec, supply one sample in `inputs` and pass `decode: { format: 'survey', crs: 'EPSG:3857' }`. The format must match a capability tag. The CRS is optional. The Host sets `decode.input_path` and `inputs.source` to the same sandbox path and rejects caller-supplied input paths. The limits are 16 MiB for `max_decompressed_bytes` and 65,536 for `max_chunks`. Omitting `decode` preserves the original sample names.
 
@@ -64,7 +70,9 @@ For [QGIS Processing extensions](../ext-qgis-processing/README.md), enable the o
 
 For generic Python operators and codecs, use `extensionWorker` with a pinned snapshot and pass `extensionInvocation(descriptor, params, names)` to `job.run`. The Python module defines one undecorated synchronous function named by `entrypoint.callable`. Its sole argument is a dictionary with `protocol` set to `gis.extension.invoke.v1`, `kind`, `params`, `inputs` mapping names to absolute paths under `/input`, and `output_dir` set to `/output`. Return `{"value":{"total":42},"files":["total.txt"]}` after writing the named files, or use an empty file list for JSON alone. The worker reserves `result.json`. Call `readExtensionResult(job, outputs, descriptor)` before cleanup to verify the JSON, exact file list and independently reopened bytes.
 
-Keep the original `TrialReceipt` for `verifyTrialReceipt(trial, descriptor, payload_sha256)` with a fresh payload digest before human confirmation. The `trial_digest` binds metadata, sample, payload, temporary manifest, audit, execution and readback. Serialized receipts require a new trial. The Host must stop on failure and inspect `error.phase` and `error.code`, especially uncertain cleanup. Trial staging is removed on exit. Trials never publish snapshots, change `active.json` or access permanent signing keys.
+Keep the original `TrialReceipt` for `verifyTrialReceipt(trial, descriptor, payload_sha256)` with a fresh payload digest before human confirmation. The `trial_digest` binds metadata, sample, payload, temporary manifest, audit, execution and readback. Serialized receipts require a new trial. Trials remove the private staging on exit and report failed cleanup to the Host. Trials never publish snapshots, change `active.json` or access permanent signing keys.
+
+The dev Host binds `extensionAuthoringSchema` to its authorized tool executor for Python operators, custom text codecs and QGIS Processing artifacts. Use `projectTrialDiagnostics` and `projectAuditDiagnostics` for model-facing results. They use fixed details and bounded candidate-relative locations. Keep the original receipt private. The Host permits one revision in the same turn for the same ID and kind on `selfRepair: 'once'`. Cleanup, trust, revocation and security failures require an immediate stop.
 
 ### Local extension snapshots
 
@@ -80,21 +88,23 @@ Each `snapshots/<snapshot_id>/` contains `payload/`, `manifest.json`, and `signa
 
 The POSIX store uses private Host-controlled parents and a same-filesystem staging directory. Keep source and snapshot trees protected from concurrent external writers. Active writes may return `ACTIVE_BUSY`. Retry once the writer has completed. After interruption, remove an abandoned `.active.lock` only after confirming the previous writer has stopped and inspecting `active.json`. After `PUBLICATION_UNKNOWN`, re-read the selection and verify the target before resuming dependent work.
 
+Pass the same `RevocationStore` or `RevocationReader` as `trust.revocations` to snapshot stores that share one Host-owned log. Calls through the shared writer see its committed revocations immediately. After a separate writer appends, call `refreshRevocations()` to verify and adopt the new checkpoint for all stores using that reader. Snapshot operations use their current pin and reject a stale log with `REVOCATION_INVALID`.
+
 ## Model Experience
 
 ### Host review
 
 #### What the model sees
 
-`@deepseek-ai/dsh-gis-agent-plugin-creation` — The package exposes a Host service. A trusted Host consumer chooses what review evidence to present.
+`@deepseek-ai/dsh-gis-agent-plugin-creation` — The developer workbench exposes `gis_extension_author` and `gis_extension_manage`. Results use `gis.receipt.v2` with bounded diagnostics or selection metadata. Live proofs, reviewer identities and private paths stay in the Host.
 
 #### Token effect
 
-Evaluation runs locally on the bounded review and proposed contract.
+Tool schemas, candidate text and receipt fields consume tokens in developer Sessions.
 
 #### KV Cache effect
 
-The service makes no changes to prompts or Tool declarations.
+Binding or removing the provider changes the tool declaration prefix. Approvals and snapshot changes leave the schemas unchanged.
 
 ## Known Limitations and Deferred Work
 

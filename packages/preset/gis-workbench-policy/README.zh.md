@@ -32,6 +32,8 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 <a id="dev-note"></a>
 ## 开发备注
 
+启用 `authoring` 时，预设通过 `bindWorkbench(scope)` 绑定可用的宿主服务 `gisExtensionAuthoring`。服务或预设卸载时，调用该方法返回的清理函数。预设也提供离线源码试运行。
+
 `producerReceiptV1` 读取历史原生格式。`producerReceipt` 还支持 `gis.receipt.v2`，根据记录的读回数据重算事实和交付卡片。读取器按生产者格式核验调用身份和状态。网络构建、包含弧段区间的可达性分析及缺少调用标识的网格清理摘要需要调用方提供已授权读取的配套文件内容。未知生产者、配对不唯一或卡片不一致时拒绝认证。消费者仍需核验当前文件字节。`GisErrorTaxonomy` 提供重试指引并限制监控动作。
 
 <a id="model-experience"></a>

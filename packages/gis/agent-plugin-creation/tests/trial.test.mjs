@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { ChildProcess, execFileSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
-  auditExtension, confirmAndMountExtension, inspectExtensionPayload, runExtensionTrial, trialPlugin, verifyExtensionSnapshot, verifyTrialReceipt,
+  auditExtension, confirmAndMountExtension, inspectExtensionPayload, projectAuditDiagnostics, projectTrialDiagnostics,
+  runExtensionTrial, trialPlugin, verifyExtensionSnapshot, verifyTrialReceipt,
 } from '../src/index.ts'
 import { sha } from '../src/integrity.ts'
 
@@ -103,6 +105,76 @@ test('AST audit rejects aliases, reflection, environment and forbidden imports a
   assert.equal(denied.passed, false)
   assert.equal(denied.sandbox, undefined)
   assert.equal(denied.error.phase, 'audit')
+  const projected = projectTrialDiagnostics(denied)
+  assert.equal(projected.selfRepair, 'stop')
+  assert.deepEqual(projected.audit.findings, projectAuditDiagnostics(audit).findings)
+  assert.deepEqual(projected.audit.findings[0], {
+    rule: 'PROCESS', severity: 'error', file: 'unused.py', line: 1, detail: 'Process creation is forbidden.',
+  })
+})
+
+test('projects a real syntax failure for one repair and stops on sensitive metadata', async t => {
+  const { request } = await fixture(t, 'def run(:\n')
+  const failed = await runExtensionTrial(request)
+  assert.deepEqual(projectTrialDiagnostics(failed), {
+    passed: false, selfRepair: 'once',
+    error: { phase: 'audit', code: 'AUDIT_REQUIRED', detail: 'The candidate requires a passing audit.' },
+    audit: { findings: [
+      { rule: 'SYNTAX', severity: 'error', file: 'sample/task.py', line: 1, detail: 'Use valid UTF-8 Python source.' },
+    ] },
+  })
+  const descriptor = { ...request.descriptor, contract: { text: '-----BEGIN PRIVATE KEY-----' } }
+  const refused = projectTrialDiagnostics(await runExtensionTrial({ ...request, descriptor }))
+  assert.deepEqual(refused.error, { phase: 'contract', code: 'SECRET_DENIED', detail: 'Sensitive material was refused.' })
+  assert.equal(refused.selfRepair, 'stop')
+})
+
+test('a security finding beyond the Python audit limit and truncation alone both forbid repair', async t => {
+  const { request } = await fixture(t)
+  for (let i = 0; i < 129; i++) {
+    await writeFile(join(request.source, 'broken-' + i + '.py'), 'def bad(:\n')
+  }
+  const incomplete = await runExtensionTrial(request)
+  assert.equal(incomplete.audit.security, undefined)
+  assert.equal(incomplete.audit.truncated, true)
+  assert.equal(projectTrialDiagnostics(incomplete).selfRepair, 'stop')
+
+  await writeFile(join(request.source, 'z-policy.py'), 'import os\nos.getenv("example")\n')
+  const trial = await runExtensionTrial(request)
+  assert.equal(trial.executed, false)
+  assert.deepEqual(trial.error, { phase: 'audit', code: 'AUDIT_REQUIRED' })
+  assert.equal(trial.audit.findings.length, 128)
+  assert.ok(trial.audit.findings.every(finding => finding.rule === 'SYNTAX'))
+  assert.equal(trial.audit.security, true)
+  assert.equal(trial.audit.truncated, true)
+  const projected = projectTrialDiagnostics(trial)
+  assert.equal(projected.selfRepair, 'stop')
+  assert.equal(projected.audit.security, true)
+  assert.equal(projected.audit.truncated, true)
+})
+
+test('cancelling during Python audit kills the child and removes the stage before the trial settles', { timeout: 5000 }, async t => {
+  const { request, temp } = await fixture(t)
+  const controller = new AbortController()
+  const spawn = ChildProcess.prototype.spawn
+  let exitSignal
+  let stopped = false
+  t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
+    const result = spawn.call(this, options)
+    if (options.args.some(arg => arg.endsWith('/host/audit.py'))) {
+      stopped = this.kill('SIGSTOP')
+      this.once('exit', (_, signal) => { exitSignal = signal })
+      void setImmediate().then(() => controller.abort())
+    }
+    return result
+  })
+
+  const trial = await runExtensionTrial({ ...request, signal: controller.signal })
+  assert.equal(stopped, true)
+  assert.equal(trial.executed, false)
+  assert.equal(trial.error.code, 'AbortError')
+  assert.equal(exitSignal, 'SIGKILL')
+  assert.deepEqual(await readdir(temp), [])
 })
 
 test('rejects invalid metadata, mismatched samples, unsafe files and absent or ambiguous callables before launch', async t => {

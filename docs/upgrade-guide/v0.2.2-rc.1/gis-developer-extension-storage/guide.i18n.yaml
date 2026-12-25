@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.1/gis-developer-extension-storage/guide.md
+/:
+  en: ab0b916f5a27c148
+  zh: 93e08a65c505cb49
+/gis-developer-pack-startup:
+  en: 7fd7a8da940bd2a1
+  zh: 3254c03d953ccd5d
+/gis-developer-pack-startup/change:
+  en: 3404e2019b4f2d97
+  zh: 0641fe89510ddc8e
+/gis-developer-pack-startup/migration:
+  en: a6e904f3c0cfede1
+  zh: c6232b651787fc3b

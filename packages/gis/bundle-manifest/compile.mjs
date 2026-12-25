@@ -236,15 +236,18 @@ export function compileProfiles() {
  * @param selection - Compiled pack composition.
  * @param configs - Trusted deployment configurations keyed by selected plugin ID.
  * @param platform - Host that will launch the selected tools.
+ * @param devExtensions - Optional isolated storage supplied by the trusted launcher.
  * @returns Profile patch rows for the native launcher.
  */
-export function launcherPatch(selection, configs = {}, platform = process.platform) {
+export function launcherPatch(selection, configs = {}, platform = process.platform, devExtensions) {
   if (!isRecord(configs)) throw new Error('Invalid pack configuration')
   const base = compileProfiles()['gis-core']
   const preset = structuredClone(base.preset)
   const selected = [...selection.plugins, ...selection.deferred]
   const thematicIds = selected.filter(id => entries.get(id).source === 'lib').sort()
   const developerAuthorized = selection.enabledPacks.includes(developerPack)
+  if (devExtensions !== undefined && !developerAuthorized) throw new Error('Developer extension storage requires authorization')
+  const extensions = devExtensions?.extensions
   const policy = preset.plugins.find(row => row.id === 'gis-workbench-policy')
   let modelSkills = base.packProfile.modelSkills
   if (developerAuthorized) {
@@ -261,7 +264,8 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     bundled.config.skillsRoot = expression('process.env.GIS_SKILLS_ROOT ?? ' + JSON.stringify(join(root, 'skills')))
   }
   const patch = []
-  if (developerAuthorized) patch.push({ insert: [{ ...developerHost(), name: moduleURL(developerService) }] })
+  if (developerAuthorized) patch.push({ insert: [{ ...developerHost(), name: moduleURL(developerService),
+    ...(devExtensions && { config: { devExtensions } }) }] })
   const qgisHosts = Object.keys(source.qgisHosts)
   const presetRows = new Map(preset.plugins.map(row => [row.id, row]))
   for (const [id, config] of Object.entries(configs)) {
@@ -285,11 +289,20 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     })) })
   }
   for (const row of preset.plugins) {
+    let trusted
+    if (extensions && row.id === 'gis-io-convert') trusted = { extensions }
+    if (extensions && row.id === 'gis-ext-qgis-processing' && selection.enabledPacks.includes('gis-pack-qgis')) {
+      trusted = {
+        extensionStoreRoot: extensions.storeRoot, extensionPublicKeyPath: extensions.publicKeyPath,
+        extensionTrustDomain: extensions.trustDomain, extensionRevocationPublicKeyPath: extensions.revocationPublicKeyPath,
+      }
+    }
     if (Object.hasOwn(configs, row.id)) {
-      row.config = literalConfig(configs[row.id])
+      row.config = literalConfig(trusted ? { ...configs[row.id], ...trusted } : configs[row.id])
       delete row.disabled
     } else if (row.config) {
       row.config = builtInConfig(row.config, platform)
+      if (trusted) Object.assign(row.config, trusted)
     }
   }
   const bridge = structuredClone(base.patch[1].insert.find(row => row.id === 'gis-context-bridge').config)
@@ -301,7 +314,9 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     bridge.thematicActivation.resolvePlugin = expression(
       `async (_specifier, entry) => ctx.loader.unwrapExports(await import((${modules})[entry.id]))`)
   }
-  return [...patch, { id: 'gis-plugin-activation', config: activationConfig(selection.revision, [...coreIds, ...thematicIds]) },
+  const activation = activationConfig(selection.revision, [...coreIds, ...thematicIds])
+  if (extensions) activation.extensions = extensions
+  return [...patch, { id: 'gis-plugin-activation', config: activation },
     { id: 'preset-gis-core', config: preset }, { id: 'gis-context-bridge', config: bridge }]
 }
 
@@ -318,11 +333,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       .map(({ id, kind, requiresSeparateAuthorization = false }) => ({ id, kind, requiresSeparateAuthorization }))))
   } else if (action === '--compose' || action === '--patch') {
     const grant = '--authorize-geoai-dev'
-    const selected = compose(packs, args.filter(arg => arg !== grant), args.includes(grant))
+    const trusted = '--trusted-dev-extensions'
+    const withStorage = action === '--patch' && args.includes(trusted)
+    const selected = compose(packs, args.filter(arg => arg !== grant && !(withStorage && arg === trusted)), args.includes(grant))
     if (action === '--compose') console.log(JSON.stringify(selected))
     else {
       const configs = process.env.GIS_PACK_CONFIG ? JSON.parse(readFileSync(process.env.GIS_PACK_CONFIG, 'utf8')) : {}
-      console.log(dump(launcherPatch(selected, configs), { schema, lineWidth: 100, noRefs: true }))
+      const storage = withStorage ? JSON.parse(process.env.GIS_TRUSTED_DEV_EXTENSIONS) : undefined
+      if (withStorage && !isRecord(storage?.extensions)) throw new Error('Missing trusted developer extension storage')
+      console.log(dump(launcherPatch(selected, configs, process.platform, storage), { schema, lineWidth: 100, noRefs: true }))
     }
   } else if (action === '--pack-profiles') {
     console.log(JSON.stringify(Object.entries(profiles)

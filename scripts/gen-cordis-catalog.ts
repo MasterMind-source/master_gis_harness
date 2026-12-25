@@ -58,6 +58,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   gisBundleManifest: 'gis.md',
   gisCoordinate: 'gis.md',
   gisDataPreview: 'gis.md',
+  gisExtensionAuthoring: 'gis.md',
   gisMetadataIndex: 'gis.md',
   gisPluginActivation: 'gis.md',
   gisPluginCatalog: 'gis.md',

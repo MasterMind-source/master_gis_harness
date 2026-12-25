@@ -68,6 +68,8 @@ The foundation includes `gis-workflow-dag`. Each GIS Web profile supplies an act
 
 Web runtime guards require the configured datasets, frames and surfaces for 3D conversion, approved assets for spectral analysis, inputs for 3D Web, and a runtime manifest for format conversion. The asset registry requires an asset or import root. Set these values through the reviewed profile environment or supply the corresponding fields in the trusted plugin configuration.
 
+The [trusted launcher](../launcher-core/README.md#host-policy) supplies one local-authoring store and public key to extension activation, format conversion, and Processing when the QGIS pack is selected. These settings take precedence over consumer trust fields in `GIS_PACK_CONFIG`. Configure the format runtime manifest and approved Processing executable as required by each consumer.
+
 `gis-pack-geoai-dev` owns both GeoAI guide plugins. Its authorized launcher overlay admits all five GeoAI Skills on demand alongside five core Skills. The standard profiles select task-specific subsets. The compiler enforces a maximum of ten model Skills per profile and launcher overlay.
 
 [profiles.json](profiles.json) projects the five legacy profiles. Use `--check` to check file and dependency drift. Running the compiler without arguments regenerates descriptors, patches, `lib/index.json` and the SHA-256 that discovery uses to check the compact JSON inventory. `--pack-profiles` emits the four legacy distribution targets. See [offline verification](../../../scripts/gis-pack/README.md).

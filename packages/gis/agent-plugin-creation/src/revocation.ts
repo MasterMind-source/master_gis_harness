@@ -6,7 +6,7 @@ import { revocationFormat, RevocationReader, type Revocation, type RevocationChe
 import { canonical, fingerprint, receipt, ReleaseError, seal, sha } from './integrity.ts'
 
 export {
-  checkSnapshotAccess, releaseId, trustDomain, type Revocation, type RevocationCheckpoint, type RevocationIdentity,
+  checkSnapshotAccess, releaseId, RevocationReader, trustDomain, type Revocation, type RevocationCheckpoint, type RevocationIdentity,
   type SnapshotAccess, type SnapshotIdentity, type TrustDomain,
 } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
@@ -53,7 +53,9 @@ function persist(path: string, pin: RevocationCheckpoint, initial: boolean) {
   }
 }
 
-/** Authorized log writer. Every append verifies the pinned chain before and after publication. */
+/** Authorized log writer. Appends advance this shared instance after durable publication.
+ * Use the inherited refreshCheckpoint() to adopt a verified append from another writer.
+ */
 export class RevocationStore extends RevocationReader {
   /** Provision once. A partial write requires operator reconciliation.
    * @param path - New operator-owned log.

@@ -37,6 +37,8 @@ kind: package-bundle
 
 使用 `--include-dev --authorize-geoai-dev` 授权后，Web 聊天中的模型可检查硬件并请求表格和视觉方案。宿主通过 `approveOnce` 逐次批准受审 CPU 脚本，核对建议参数和冻结输入后调用 `approvedTrainer(host).run(config, experimentId, signal)` 进行视觉训练，再单独调用 `scoreHoldout`。只有宿主能调用 `./trainer` 的训练和评分入口。`geoai.plan_hardware` 使用实时沙箱观测，也接受供离线规划使用的显式 `HardwareProfile`。它报告 CUDA、ROCm、MPS 和 CPU 的检测状态、沙箱可运行性和隔离等级，并分别给出 CPU 和 GPU 的精度、批量、梯度累积、瓦片、线程和内存余量建议。训练器仅接受受审 GPU 驱动，拒绝用户脚本。每次经 `geoai.run_python` 运行 CPU 脚本都需要单独复核。 硬件计划为 CPU 实验提供审核执行设置和获准的 `geoai.lab` 算子路由。
 
+规划策略用 `genericOciGpuProbe` 报告通用沙箱探测状态，用 `approvedDirectUuidTrainer` 报告受审 CUDA 训练路径的状态。即使未观察到物理 GPU UUID 有租约冲突，训练器仍须核验租约、遥测、固定镜像和驱动。两项状态均仅供规划参考。
+
 `geoai.scaffold_vision` 生成 CPU 准备脚本，并在 GPU 符合条件时提供受审驱动的参数。审核设置 `cpuPrep.sandbox` 默认选择科学计算镜像，并包含请求中指定的内存和暂存限额。默认输入 `assets/vision.json` 包含米制投影 `crs` 和 `scenes`。目标检测、分割和变化检测任务每景提供 `id`、GDAL 顺序的 `affine`，以及一个数值 NPY 路径组成的 `rasters`。变化检测使用两个配准后的路径。检测样本提供带 `label` 和源图像像素多边形 `geometry` 的 `objects`。分割和变化检测提供对齐的整数 NPY `mask`，以 `-1` 标记忽略像素。变化标签为 0 和 1。脚本先按整景足迹划分，再输出 JSON 瓦片窗口、标签和质检结果。驱动清单仅含训练和验证瓦片。检测拼接评分用于核对标签往返。这三个驱动支持导出 ONNX、具名且值有限的 safetensors，或仅输出 JSON 指标。
 
 像元回归使用 `task` 值 `continuous_regression`，须声明目标物理单位 `unit`。每景提供 `id`、正北朝上的参考网格（`affine`、`width`、`height`）、有序的 `rasters` 和一个 `labels` 网格。每个栅格及标签分别指定 NPY 的 `path`、GDAL `affine` 和可选的 `nodata`。可选的二值 `mask` 与标签网格对齐。使用统一的米制投影坐标系，至少保留四个有效空间块。CPU 脚本先排除跨块的原始像元，再在各块内独立插值。

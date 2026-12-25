@@ -25,7 +25,6 @@ const installs = new Map(Object.entries({
 const extraHints = new Map([
   ['xpra', 'Install Xpra for interactive QGIS windows.'],
   ['xpra-html5', 'Install the HTML5 client to view interactive QGIS in a browser.'],
-  ['gdal_translate', 'Install the host CLI for manual raster conversion.'],
 ])
 
 function remediation(id, check) {
@@ -35,14 +34,10 @@ function remediation(id, check) {
       : check.kind === 'userns' ? [['Check user namespaces', 'unshare --user --map-root-user true']]
         : check.kind === 'proc' ? [['Check /proc', 'findmnt /proc && readlink /proc/self/ns/user']]
           : [['Recheck deployment', 'node scripts/gis-doctor/cli.mjs --human']]
-  const mac = id === 'gdal_translate' ? ['Homebrew', 'brew install gdal']
-    : ['Linux VM', 'brew install --cask multipass && multipass launch']
-  const windows = id === 'gdal_translate' ? ['Conda (PowerShell)', 'conda install -c conda-forge gdal']
-    : ['Linux in WSL2 (PowerShell)', 'wsl --install']
   return [
     ...linux.map(([label, command]) => ({ platform: 'linux', label, command })),
-    { platform: 'darwin', label: mac[0], command: mac[1] },
-    { platform: 'win32', label: windows[0], command: windows[1] },
+    { platform: 'darwin', label: 'Linux VM', command: 'brew install --cask multipass && multipass launch' },
+    { platform: 'win32', label: 'Linux in WSL2 (PowerShell)', command: 'wsl --install' },
   ]
 }
 
@@ -293,7 +288,7 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
         signal?.throwIfAborted()
         result.status = result.required ? 'fail' : 'warn'
         result.reason = error.code ? error.code + ': ' + error.message : error.message
-        result.hint = extraHints.get(id) ?? (check.kind === 'userns' || check.kind === 'proc'
+        result.hint = check.hint ?? extraHints.get(id) ?? (check.kind === 'userns' || check.kind === 'proc'
           ? 'Use a Linux host with /proc and permitted rootless user and mount namespaces.'
           : 'Verify the deployment paths and version bounds in env-spec.json, then retry.')
       }

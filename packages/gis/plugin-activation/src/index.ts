@@ -125,7 +125,7 @@ export default class GisPluginActivation extends Service {
   private mutating = false
   private readonly lifetime = new AbortController()
   private readonly extensions: ReturnType<typeof resolveOperatorConfig>
-  private readonly operatorCalls = new Set<Promise<OperatorResult>>()
+  private readonly extensionOperations = new Set<Promise<unknown>>()
 
   /** @param ctx - trusted DSH profile context. @param config - operator-managed logical mapping. */
   constructor(ctx: Context, config: Config) {
@@ -137,8 +137,11 @@ export default class GisPluginActivation extends Service {
     })).digest('hex')
     ctx.effect(() => async () => {
       this.lifetime.abort()
-      await Promise.all([...this.mounts.values()].map(owner => owner.dispose()))
-      await Promise.allSettled(this.operatorCalls)
+      try {
+        await Promise.all([...this.mounts.values()].map(owner => owner.dispose()))
+      } finally {
+        await Promise.allSettled(this.extensionOperations)
+      }
     }, 'settle GIS activation operations on disposal')
     if (this.extensions) {
       const tool = operatorTool((args, cwd, signal) => this.invokeOperator(args, cwd, signal))
@@ -176,17 +179,33 @@ export default class GisPluginActivation extends Service {
     if (this.lifetime.signal.aborted || signal?.aborted) throw new ActivationError('CANCELLED')
   }
 
+  /** Report whether approved extension inventory is configured for this Host.
+   * @returns Whether the Host supplied store settings, regardless of inventory health.
+   */
+  get approvedExtensionsConfigured(): boolean {
+    return this.extensions !== undefined
+  }
+
   /**
-   * Read one active selection map and authenticate every enabled snapshot before returning matches.
+   * Read the current enabled selection on each call. Each match passes snapshot and revocation verification.
    * @param filter - Optional kind and exact capability tag.
-   * @param signal - Cancellation of the discovery read.
+   * @param signal - Caller cancellation. Disposal also cancels and drains outstanding reads.
    * @returns Verified extension descriptors in ID order, or an empty list before store configuration.
+   * @throws A selection, verification or cancellation failure prevents returning any descriptors.
    */
   async listApprovedExtensions(filter: ApprovedExtensionFilter = {}, signal?: AbortSignal): Promise<ApprovedExtension[]> {
     this.check(signal)
     if (!this.extensions) return []
     const active = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
-    return this.extensions.store.list(filter, active)
+    const read = this.extensions.store.list(filter, active)
+    this.extensionOperations.add(read)
+    try {
+      const rows = await read
+      active.throwIfAborted()
+      return rows
+    } finally {
+      this.extensionOperations.delete(read)
+    }
   }
 
   /**
@@ -204,11 +223,11 @@ export default class GisPluginActivation extends Service {
     this.check(signal)
     if (!this.extensions) throw new ApprovedExtensionError('EXTENSIONS_NOT_CONFIGURED')
     const call = executeOperator(this.extensions, request, cwd, AbortSignal.any([signal, this.lifetime.signal]))
-    this.operatorCalls.add(call)
+    this.extensionOperations.add(call)
     try {
       return await call
     } finally {
-      this.operatorCalls.delete(call)
+      this.extensionOperations.delete(call)
     }
   }
 

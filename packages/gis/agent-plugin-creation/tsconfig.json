@@ -18,6 +18,12 @@
       "path": "../../core/tools"
     },
     {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
       "path": "../ext-qgis-processing"
     },
     {

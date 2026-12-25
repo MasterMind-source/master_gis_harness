@@ -54,8 +54,13 @@ const instructions = new Map<string, readonly [string, string]>([
  */
 export function workflowDiagnosticReport(code: string, location: WorkflowDiagnosticLocation = {},
   conflict?: WorkflowDiagnosticLocation): WorkflowDiagnosticReport {
-  const [summary, remediation] = instructions.get(code) ??
-    ['The workflow operation could not continue.', 'Review the current workflow and run status before trying again.']
+  const sourceBindingMissing = code === 'MISSING_REQUIRED_INPUT' && location.field === 'params.batch'
+    && location.file !== undefined && location.port !== undefined
+  const [summary, remediation] = sourceBindingMissing
+    ? ['A batch input port has no column declared as path or resource.',
+      'Check the source inputs mapping and declare the mapped column in columns. Use path for workspace-relative files or resource for resource identifiers.']
+    : instructions.get(code) ??
+      ['The workflow operation could not continue.', 'Review the current workflow and run status before trying again.']
   return { code, summary, remediation, location, ...(conflict && { conflict }) }
 }
 

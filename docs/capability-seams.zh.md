@@ -27,6 +27,8 @@ flowchart LR
   svc_gisCoordinate["ctx.gisCoordinate<br/>GIS coordinate"]
   pkg_gis_data_preview["gis-data-preview"]
   svc_gisDataPreview["ctx.gisDataPreview<br/>GIS data preview"]
+  pkg_gis_workbench_policy["gis-workbench-policy"]
+  svc_gisExtensionAuthoring["ctx.gisExtensionAuthoring<br/>GIS extension authoring"]
   pkg_gis_metadata_index["gis-metadata-index"]
   svc_gisMetadataIndex["ctx.gisMetadataIndex<br/>GIS metadata index"]
   pkg_gis_plugin_activation["gis-plugin-activation"]
@@ -388,6 +390,7 @@ flowchart LR
   pkg_gis_agent_planning --> svc_gisAgentPlanning
   pkg_gis_agent_planning --> svc_gisWorkflowDagTools
   pkg_gis_agent_plugin_creation --> svc_gisAgentPluginCreation
+  pkg_gis_agent_plugin_creation --> svc_gisExtensionAuthoring
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
   pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
@@ -399,6 +402,7 @@ flowchart LR
   pkg_gis_qgis_studio --> svc_gisQgisLayoutBridge
   pkg_gis_qgis_studio --> svc_gisQgisStudio
   pkg_gis_schema_clean --> svc_gisSchemaClean
+  pkg_gis_workbench_policy --> svc_gisExtensionAuthoring
   pkg_goal --> svc_goals
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
@@ -533,6 +537,7 @@ flowchart LR
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
+  svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
@@ -662,6 +667,7 @@ flowchart LR
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | 预检 GIS 组合清单。 |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | 在资源限制内执行坐标转换和重投影。 |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | 在侧栏预览已授权的图像、栅格及矢量数据。 |
+| `ctx.gisExtensionAuthoring` | `seam` | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | - | 为已授权的开发工作台绑定本地扩展编写与签名工具。 |
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | 按会话授权读取元数据。 |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | 预览插件组合的选择结果。 |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | 提供静态插件目录和独立的运行时状态。 |

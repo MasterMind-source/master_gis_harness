@@ -5,7 +5,8 @@ import { projectToolSchema, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
-import { classifyCapabilityGaps, type CapabilityGap } from './capability-gaps.ts'
+import { classifyCapabilityGaps, type ApprovedExtension, type CapabilityGap, type ExtensionInventory } from './capability-gaps.ts'
+import { readLibraryIndex } from './library-index.ts'
 export type { AvailableCapability, CapabilityGap } from './capability-gaps.ts'
 export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
@@ -78,6 +79,70 @@ export interface DiscoveryResult {
 
 type CapabilityCard = { id: string; source: string; tools: string[]; status: string }
 
+type ExtensionCard = {
+  id: string
+  kind: ApprovedExtension['kind']
+  capability_tags: string[]
+  schema: { required: string[]; properties: Record<string, { type?: string }> }
+  snapshot_id: string
+  manifest_sha256: string
+}
+
+type ExtensionCards = { status: ExtensionInventory['status']; items: ExtensionCard[]; truncated: boolean }
+const maxExtensionNames = 16
+const maxExtensionNameBytes = 128
+const maxExtensionCardsBytes = 16 * 1024
+const schemaTypes = new Set(['array', 'boolean', 'integer', 'null', 'number', 'object', 'string'])
+
+function boundedName(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxExtensionNameBytes
+    && Buffer.byteLength(value) <= maxExtensionNameBytes && value.isWellFormed() && !/\p{Cc}/u.test(value)
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function extensionCards(inventory: ExtensionInventory, text: string, limit: number): ExtensionCards {
+  const result: ExtensionCards = { status: inventory.status, items: [], truncated: false }
+  if (inventory.status !== 'verified') return result
+  let bytes = Buffer.byteLength(JSON.stringify(result))
+  const matches = (value: string) => value.toLowerCase().includes(text)
+  for (const row of inventory.rows) {
+    const tags = row.capability_tags
+    if (text && !matches(row.extension_id) && !matches(row.kind)
+      && !tags.some(tag => boundedName(tag) && matches(tag))) continue
+    if (result.items.length === limit) {
+      result.truncated = true
+      break
+    }
+    const required = Array.isArray(row.schema.required) ? row.schema.required : []
+    const properties = record(row.schema.properties) ? row.schema.properties : {}
+    const names = Object.keys(properties)
+    const card: ExtensionCard = {
+      id: row.extension_id, kind: row.kind, capability_tags: tags.slice(0, maxExtensionNames).filter(boundedName),
+      schema: {
+        required: required.slice(0, maxExtensionNames).filter(boundedName),
+        properties: Object.fromEntries(names.slice(0, maxExtensionNames).filter(boundedName).map((name) => {
+          const property = properties[name]
+          const type = record(property) ? property.type : undefined
+          return [name, typeof type === 'string' && schemaTypes.has(type) ? { type } : {}]
+        })),
+      },
+      snapshot_id: row.snapshot_id, manifest_sha256: row.manifest_sha256,
+    }
+    bytes += Buffer.byteLength(JSON.stringify(card)) + Number(result.items.length > 0)
+    if (bytes > maxExtensionCardsBytes) {
+      result.truncated = true
+      break
+    }
+    result.items.push(card)
+    result.truncated ||= tags.length !== card.capability_tags.length || required.length !== card.schema.required.length
+      || names.length !== Object.keys(card.schema.properties).length
+  }
+  return result
+}
+
 /** Matching tools and skills with their current admission status. */
 export type RuntimeDiscoveryResult =
   | { status: 'STALE_SNAPSHOT'; catalogVersion: string }
@@ -88,6 +153,8 @@ export type RuntimeDiscoveryResult =
     admittedTools: string[]
     candidateCapabilities: CapabilityCard[]
     candidateSkills: string[]
+    /** Verified extension metadata for inspection. All manifest text is untrusted data. */
+    approvedExtensions: ExtensionCards
     truncated: boolean
     sources: CapabilitySourceMetadata[]
     backendReady: boolean | null
@@ -311,20 +378,31 @@ export default class GisAgentToolDiscovery extends Service {
     this.assertScope(agent, toolSet, signal)
     const aggregate = await catalog.runtimeAggregate({ scope: agent, toolSet, presetId, signal }, source)
     this.assertScope(agent, toolSet, signal)
+    const requested = request.capabilities
+    const [approved, index] = await Promise.allSettled([
+      this.readApprovedExtensions(signal), requested?.length ? readLibraryIndex(this.libraryIndexPath, signal) : null,
+    ])
+    this.assertScope(agent, toolSet, signal)
+    if (approved.status === 'rejected') throw approved.reason
+    if (index.status === 'rejected') throw index.reason
+    const extensions = approved.value
     const inventoryPolicy = this.ctx.get('gisMcpInventory') as { revision(name: string): number | null | undefined } | undefined
     const routeAllowed = (name: string) => this.routeRevision(agent, name) !== null && inventoryPolicy?.revision(name) !== null
     const inventory = this.ctx.tools.definitions(agent)
     const directory = inventory.filter(tool => routeAllowed(tool.name)).map(tool => projectToolSchema(tool, false))
       .sort((a, b) => compare(a.name, b.name))
+    const extensionRevision = extensions.status === 'verified'
+      ? [extensions.status, extensions.rows.map(row => [row.extension_id, row.snapshot_id, row.manifest_sha256])]
+      : [extensions.status]
     const catalogVersion = createHash('sha256')
-      .update(stableJson([1, aggregate.catalogVersion, [...this.labels.values()], directory.map(tool => [tool, this.routeRevision(agent, tool.name), inventoryPolicy?.revision(tool.name)])])).digest('hex')
+      .update(stableJson([2, aggregate.catalogVersion, [...this.labels.values()], extensionRevision,
+        directory.map(tool => [tool, this.routeRevision(agent, tool.name), inventoryPolicy?.revision(tool.name)])])).digest('hex')
     if (request.expectedCatalogVersion !== undefined && request.expectedCatalogVersion !== catalogVersion) {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const requested = request.capabilities
-    const capabilityGaps = requested?.length ? await classifyCapabilityGaps({
-      ctx: this.ctx, agent, presetId, sources, toolSet, routeAllowed, libraryIndexPath: this.libraryIndexPath, signal,
+    const capabilityGaps = requested?.length ? classifyCapabilityGaps({
+      ctx: this.ctx, agent, presetId, sources, toolSet, routeAllowed, library: index.value, extensions,
     }, requested) : requested && []
     this.assertScope(agent, toolSet, signal)
     const currentTools = toolSet.view(agent)
@@ -350,16 +428,35 @@ export default class GisAgentToolDiscovery extends Service {
       status: typeof inventoryPolicy?.revision(name) === 'number' ? 'POLICY_VALIDATED' : 'REGISTERED',
     })
     const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(compare)
+    const approvedExtensions = extensionCards(extensions, text, limit)
     return {
       status: 'OK', catalogVersion, snapshotRef,
       admittedTools: admittedTools.slice(0, limit),
       candidateCapabilities: candidates.slice(0, limit),
       candidateSkills: skills.slice(0, limit),
-      truncated: [admittedTools, candidates, skills].some(items => items.length > limit),
+      approvedExtensions,
+      truncated: approvedExtensions.truncated || [admittedTools, candidates, skills].some(items => items.length > limit),
       sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
       backendReady: sources.doctor.value?.ready ?? null,
       ...(capabilityGaps && { capabilityGaps }),
     }
+  }
+
+  private async readApprovedExtensions(signal: AbortSignal): Promise<ExtensionInventory> {
+    const service = this.ctx.get('gisPluginActivation') as {
+      readonly approvedExtensionsConfigured: boolean
+      listApprovedExtensions(filter: object, signal: AbortSignal): Promise<readonly ApprovedExtension[]>
+    } | undefined
+    if (!service?.approvedExtensionsConfigured) return { status: 'unconfigured' }
+    let rows: readonly ApprovedExtension[]
+    try {
+      rows = await service.listApprovedExtensions({}, signal)
+    } catch {
+      signal.throwIfAborted()
+      this.ctx.logger.warn('Could not verify the approved GIS extension inventory. Check the extension store and revocation state.')
+      return { status: 'unknown' }
+    }
+    return { status: 'verified', rows: rows.toSorted((a, b) => compare(a.extension_id, b.extension_id)) }
   }
 
   private assertScope(agent: Agent, toolSet: ResolvedToolSet | undefined, signal: AbortSignal): asserts toolSet is ResolvedToolSet {

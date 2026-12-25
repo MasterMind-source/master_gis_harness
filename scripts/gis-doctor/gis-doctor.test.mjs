@@ -45,15 +45,19 @@ test('real host report has stable profile and executable identities', { skip: !l
   assert.ok(output.endsWith(report.restart))
 })
 
-test('missing host extras degrade a ready task and expose platform commands', { skip: !linux }, async t => {
+test('missing optional tools degrade a ready task and host PATH cannot satisfy the worker check', { skip: !linux }, async t => {
   const dir = await fixture(t)
   const spec = await loadEnvSpec()
   const extras = ['xpra', 'xpra-html5', 'gdal_translate']
   assert.ok(Object.values(spec.profiles).every(entry => extras.every(id => entry.optional.includes(id) && !entry.required.includes(id))))
+  assert.deepEqual(spec.checks.gdal_translate.paths, ['/usr/bin/gdal_translate', '/bin/gdal_translate'])
   spec.profiles.task = { required: ['python'], optional: extras }
   spec.checks.python = { kind: 'version', paths: [process.execPath] }
   for (const id of extras) spec.checks[id].paths = [join(dir, id)]
-  const report = await diagnose({ profile: 'task', spec })
+  const hostBin = join(dir, 'host-bin')
+  await mkdir(hostBin)
+  await writeFile(join(hostBin, 'gdal_translate'), '#!/bin/sh\necho GDAL 3.12.0\n', { mode: 0o700 })
+  const report = await diagnose({ profile: 'task', spec, env: { PATH: hostBin } })
   const [task] = report.profiles
   assert.equal(report.schemaVersion, 1)
   assert.equal(task.name, 'task')
@@ -66,8 +70,9 @@ test('missing host extras degrade a ready task and expose platform commands', { 
     assert.deepEqual([...new Set(result.remediation.map(fix => fix.platform))], ['linux', 'darwin', 'win32'])
   }
   assert.match(formatHuman(report, 'linux'), /xpra-html5 \(optional\)[\s\S]+sudo apt install xpra-html5/u)
-  assert.match(formatHuman(report, 'darwin'), /brew install gdal/u)
-  assert.match(formatHuman(report, 'win32'), /conda install -c conda-forge gdal/u)
+  assert.match(checks(report).gdal_translate.hint, /QGIS worker PATH \(\/usr\/bin:\/bin\).*gdal:cliprasterbyextent.*host PATH/u)
+  assert.match(formatHuman(report, 'darwin'), /gdal_translate \(optional\)[\s\S]+brew install --cask multipass/u)
+  assert.match(formatHuman(report, 'win32'), /gdal_translate \(optional\)[\s\S]+wsl --install/u)
   spec.checks.python.paths = [join(dir, 'missing-python')]
   const blocked = await diagnose({ profile: 'task', spec })
   assert.equal(blocked.profiles[0].ready, false)

@@ -30,7 +30,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" s
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" list
 ```
 
-向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查必需的 GDAL Python 绑定。Linux Xpra 组件和宿主 `gdal_translate` 命令行工具均为可选项。缺少可选项时报告 `degraded`，`ready` 由必需检查判定。失败检查提供对应平台的 `remediation`。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
+向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查必需的 GDAL Python 绑定。Linux Xpra 组件和两项 `gdal_translate` 检查均为可选项。手动转换使用宿主 PATH。原生 worker 检查使用 `/usr/bin:/bin`，QGIS 的 `gdal:cliprasterbyextent` 需要从此处调用该命令。缺少可选项时报告 `degraded`，`ready` 由必需检查判定。失败检查提供对应平台的 `remediation`。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
 
 启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器将检查时间和配置档就绪结果原子写入各实例的私有快照。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
 
@@ -44,6 +44,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 按[发行步骤](../../../scripts/gis-pack/README.zh.md)完成 `release-build`、`stage`、`sign`、`verify` 和 `install`。在 `root/policy.json` 中将 `directory`（即 `policy.directory`）设为 `install` 返回的绝对版本路径。启动器在列出、验证和启动实例前复核固定发行公钥、清单签名、运行文件和包摘要。开发包须单独安装，每次使用都要传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`，且不能与旗舰包组合。
 
 如需配置实例所选的 GIS 插件，将可选的 `pack-config.json` 直接放入实例私有目录 `instances/<id>` 的规范路径下。文件仅限所有者访问，且不存放凭据。`verify` 和 `start` 会把文件交给已验签的整合包编译器。以带 `gis-` 前缀的插件 ID 为键提供完整部署配置，设置和数据路径须符合所选整合包的授权。Web 宿主默认使用实例私有的 `assets` 和 `asset-imports` 目录。
+
+启动已验签且本次获授权的开发包时，宿主在支持 POSIX 所有权和权限的文件系统上创建或重新打开 `instances/<id>/dev-extensions`。权限为 `0700` 的密钥目录仅存放该实例权限为 `0600` 的 `ed25519-private.pem`。公钥 PEM、快照存储区及撤销日志和检查点的预留路径均位于密钥目录及所有会话工作区之外。`verify` 只读。若启动报 `UNSAFE_DEV_EXTENSION_STORAGE`，请先检查目录所有权、权限及公私钥是否配对，必要时从私有备份恢复可信文件后再重试。
 
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。新工作台默认使用已配置费率的 `deepseek-flash`，若未配置该模型的费率，则使用 `rates` 中的首个模型。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 

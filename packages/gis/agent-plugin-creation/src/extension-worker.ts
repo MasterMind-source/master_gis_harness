@@ -32,8 +32,8 @@ export interface ExtensionReadback {
  */
 export function verifyExtensionValue(descriptor: ExtensionCandidate, resultValue: ExtensionResult['value']): void {
   const { value } = extensionSchemas(descriptor)
-  if ((value && validateJsonSchemaValue(value, resultValue).length) || containsPrivateKey(canonical(resultValue)))
-    throw new SandboxError('OUTPUT_QC_FAILED')
+  if (containsPrivateKey(canonical(resultValue))) throw new SandboxError('SECRET_DENIED')
+  if (value && validateJsonSchemaValue(value, resultValue).length) throw new SandboxError('OUTPUT_QC_FAILED')
 }
 
 /** Verify the worker's result against its declared schema and the runner's output inventory.

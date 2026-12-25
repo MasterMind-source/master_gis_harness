@@ -29,7 +29,7 @@ export function addAuthoringFixture(checkout) {
   for (const name of ['zod', 'typescript']) put('node_modules/' + name + '/package.json', '{}')
 }
 
-export function fixture(t, bin = '') {
+export function fixture(t, bin = '', withDeveloper = false) {
   const root = mkdtempSync(join(tmpdir(), 'gis-signed-'))
   const checkout = join(root, 'checkout')
   const source = join(root, 'source')
@@ -50,8 +50,15 @@ export function fixture(t, bin = '') {
     writeFileSync(path, text)
   }
   const id = 'gis-pack-vector-data'
+  const dev = 'gis-pack-geoai-dev'
   put(join(archives, id + '.dspack'), 'archive')
-  put(join(archives, 'sha256.json'), JSON.stringify({ [id]: createHash('sha256').update('archive').digest('hex') }))
+  const index = { [id]: createHash('sha256').update('archive').digest('hex') }
+  if (withDeveloper) {
+    put(join(archives, dev + '.dspack'), 'developer')
+    index[dev] = createHash('sha256').update('developer').digest('hex')
+    addAuthoringFixture(checkout)
+  }
+  put(join(archives, 'sha256.json'), JSON.stringify(index))
   for (const [path, text] of Object.entries({
     'package.json': '{"type":"module"}',
     'apps/cli/package.json': '{"dependencies":{"engine":"1"}}',
@@ -73,6 +80,11 @@ export function fixture(t, bin = '') {
       ]))
       else {
         console.log('- id: gis-context-bridge')
+        if (process.argv.includes('--trusted-dev-extensions')) {
+          const storage = JSON.parse(process.env.GIS_TRUSTED_DEV_EXTENSIONS)
+          console.log('- id: extension-storage-fixture')
+          console.log('  config: ' + JSON.stringify(storage))
+        }
         if (process.env.GIS_PACK_CONFIG) {
           const config = JSON.parse(readFileSync(process.env.GIS_PACK_CONFIG, 'utf8'))
           console.log('  config: ' + JSON.stringify(config['gis-spatial-db']))
@@ -90,12 +102,12 @@ export function fixture(t, bin = '') {
     'skills/fixture/SKILL.md': 'fixture',
     'lib/recipes/example.json': '{}',
   })) put(join(checkout, path), text)
-  run(signer, 'stage', checkout, archives, source)
+  run(signer, 'stage', checkout, archives, source, ...withDeveloper ? ['--include-dev'] : [])
   return { root, checkout, source, store, marker }
 }
 
-export function installed(t, bin) {
-  const { source, store } = fixture(t, bin)
+export function installed(t, bin, withDeveloper) {
+  const { source, store } = fixture(t, bin, withDeveloper)
   run(signer, 'test-sign', source)
   return { release: { directory: installRelease(source, store, 'dev-test') }, domain: 'dev-test', authorize: false }
 }

@@ -12,6 +12,7 @@ import {
 } from '../src/lifecycle.ts'
 import { extensionRevocationPath, RevocationStore } from '../src/index.ts'
 import { canonical } from '../src/integrity.ts'
+import { RevocationReader } from '../src/revocation.ts'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const snapshotId = snapshot => snapshot.manifest.descriptor.snapshot_id
@@ -313,6 +314,36 @@ test('only active snapshots execute, resume checks the approved manifest, and au
   await assert.rejects(new ExtensionSnapshotStore(root, trust.pem).verifySnapshot(next), { code: 'REVOKED' })
   await rm(extensionRevocationPath(root))
   await assert.rejects(new ExtensionSnapshotStore(root, trust.pem).verifySnapshot(id), { code: 'REVOCATION_IO' })
+})
+
+test('snapshot stores adopt a verified checkpoint through their shared reader', async t => {
+  const { store, trust, root, keys, publish } = await fixture(t)
+  const id = snapshotId(await publish())
+  await store.activate('layer-qc', id)
+  const path = extensionRevocationPath(root)
+  const authority = createPublicKey(trust.pem)
+  const writer = RevocationStore.open(path, authority)
+  const reader = RevocationReader.open(path, authority)
+  const sharedTrust = { trustDomain: 'local-authoring', revocations: reader }
+  const first = new ExtensionSnapshotStore(root, trust.pem, sharedTrust)
+  const second = new ExtensionSnapshotStore(root, trust.pem, sharedTrust)
+  const writerView = new ExtensionSnapshotStore(root, trust.pem, { ...sharedTrust, revocations: writer })
+  const audit = { mode: 'historical-audit' }
+  assert.equal((await second.inspectSnapshot(id, audit)).revoked, false)
+  const key = createPrivateKey(await readFile(join(keys, 'ed25519-private.pem')))
+  const { checkpoint } = writer.revoke({ by: 'snapshotId', value: id }, key)
+  await assert.rejects(writerView.verifySnapshot(id), { code: 'REVOKED' })
+  await assert.rejects(first.verifySnapshot(id), { code: 'REVOCATION_INVALID' })
+  await assert.rejects(second.inspectSnapshot(id, audit), { code: 'REVOCATION_INVALID' })
+  assert.deepEqual(first.refreshRevocations(), checkpoint)
+  assert.deepEqual(reader.checkpoint, checkpoint)
+  const evidence = await second.inspectSnapshot(id, audit)
+  assert.equal(evidence.revoked, true)
+  assert.deepEqual(evidence.checkpoint, checkpoint)
+  await assert.rejects(first.verifySnapshot(id), { code: 'REVOKED' })
+  await assert.rejects(store.verifySnapshot(id), { code: 'REVOCATION_INVALID' })
+  assert.deepEqual(store.refreshRevocations(), checkpoint)
+  await assert.rejects(store.verifySnapshot(id), { code: 'REVOKED' })
 })
 
 test('domain is signed and hashed and a local key cannot re-sign as a publisher or test key', async t => {

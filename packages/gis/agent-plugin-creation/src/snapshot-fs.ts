@@ -69,30 +69,47 @@ export async function publishEntry(stage: string, target: string): Promise<void>
 
 /** @param path - Metadata file in an existing private directory.
  * @param bytes - Complete replacement contents.
- * @param recheck - Final synchronous authorization after flushing the replacement.
+ * @param recheck - Final authorization after flushing the replacement.
  * @returns When the replacement has been published.
  */
-export async function replaceMetadata(path: string, bytes: string, recheck?: () => void): Promise<void> {
+export async function replaceMetadata(path: string, bytes: string, recheck?: () => void | Promise<void>): Promise<void> {
   const temp = join(dirname(path), '.active-' + randomUUID())
   try {
     await writeNew(temp, bytes)
-    recheck?.()
+    await recheck?.()
     await publishEntry(temp, path)
   } finally {
-    await rm(temp, { force: true })
+    try {
+      await rm(temp, { force: true })
+    } catch (cause) {
+      throw new ReleaseError('PUBLICATION_UNKNOWN', cause)
+    }
   }
 }
 
 /** @param parent - Existing private directory.
  * @param build - Writes and publishes an exclusively owned temporary tree.
+ * @param cleanupError - Wrap a removal failure when the caller reports cleanup separately.
  * @returns The publication result after staging cleanup.
+ * @throws PUBLICATION_UNKNOWN retains precedence when both publication and removal fail, with both errors as its cause.
  */
-export async function withStage<T>(parent: string, build: (stage: string) => Promise<T>): Promise<T> {
+export async function withStage<T>(parent: string, build: (stage: string) => Promise<T>,
+  cleanupError?: (cause: unknown) => Error): Promise<T> {
   const stage = await mkdtemp(join(parent, '.stage-'))
+  let publicationError: ReleaseError | undefined
   try {
     return await build(stage)
+  } catch (error) {
+    if (error instanceof ReleaseError && error.code === 'PUBLICATION_UNKNOWN') publicationError = error
+    throw error
   } finally {
-    await removeStage(stage)
+    try {
+      await removeStage(stage)
+    } catch (cause) {
+      const cleanup = cleanupError ? cleanupError(cause) : cause
+      if (publicationError) throw new ReleaseError('PUBLICATION_UNKNOWN', new AggregateError([publicationError, cause]))
+      throw cleanup
+    }
   }
 }
 

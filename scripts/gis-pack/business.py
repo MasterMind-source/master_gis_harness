@@ -119,7 +119,8 @@ def inspect_package(raw):
     return metadata, payload
 
 
-def validate(archive_path, installed=None):
+def read_archive(archive_path):
+    """Read and check the archive envelope without resolving composition declarations."""
     with tarfile.open(archive_path, "r:") as archive:
         payload = members(archive)
     raw = payload.pop("manifest.json")
@@ -135,28 +136,43 @@ def validate(archive_path, installed=None):
         raise ValueError("Invalid pack version")
     if {name: digest(data) for name, data in payload.items()} != manifest["payload"]:
         raise ValueError("Payload hash mismatch")
+    return raw, manifest, payload
+
+
+def read_package(row, payload, installed):
+    """Verify package coordinates and compare shipped runtime files when an inventory is provided."""
+    name, version, path, sha = (row[key] for key in ("name", "version", "tarball", "sha256"))
+    if (set(row) != {"name", "version", "tarball", "sha256"} or not HEX.fullmatch(sha)
+            or path != tarball_path(name, version) or sha != digest(payload[path])):
+        raise ValueError(f"Invalid package entry for {name} {path}")
+    metadata, files = inspect_package(payload[path])
+    if (name, version) != (metadata["name"], metadata["version"]):
+        raise ValueError(f"Package coordinate mismatch for {name} {path}")
+    if installed is not None:
+        package = installed.get((name, version))
+        if package is None:
+            raise ValueError(f"Missing installed package {name}@{version}")
+        for entry, content in files.items():
+            if entry.startswith("package/lib/") and not entry.endswith((".tsbuildinfo", ".map", ".d.ts", ".pyc")):
+                target = package / entry.removeprefix("package/")
+                if not target.is_file() or target.read_bytes() != content:
+                    raise ValueError(f"Installed package mismatch for {name} {entry}")
+    return metadata, files
+
+
+def validate(archive_path, installed=None):
+    raw, manifest, payload = read_archive(archive_path)
+    balanced = manifest["type"] == "gis-composition"
     listed = set()
     names = set()
     pack = directory()["packs"].get(manifest["id"]) if balanced else None
     if balanced and (pack is None or manifest.get("composition") != pack):
         raise ValueError("Invalid GIS composition or plugin ownership")
     for row in manifest["packages"]:
-        name, version, path, sha = (row[key] for key in ("name", "version", "tarball", "sha256"))
-        if (set(row) != {"name", "version", "tarball", "sha256"} or name in names or path in listed
-                or not HEX.fullmatch(sha) or path != tarball_path(name, version) or sha != digest(payload[path])):
+        name, path = row["name"], row["tarball"]
+        if name in names or path in listed:
             raise ValueError("Invalid package entry")
-        metadata, files = inspect_package(payload[path])
-        if (name, version) != (metadata["name"], metadata["version"]):
-            raise ValueError("Package coordinate mismatch")
-        if installed is not None:
-            package = installed.get((name, version))
-            if package is None:
-                raise ValueError(f"Missing installed package {name}")
-            for entry, content in files.items():
-                if entry.startswith("package/lib/") and not entry.endswith((".tsbuildinfo", ".map", ".d.ts", ".pyc")):
-                    target = package / entry.removeprefix("package/")
-                    if not target.is_file() or target.read_bytes() != content:
-                        raise ValueError(f"Installed package mismatch for {name} {entry}")
+        metadata, files = read_package(row, payload, installed)
         if pack is not None:
             if name in mcp_packages():
                 if {dep for dep in dependencies(metadata) if dep.startswith(PREFIX + "mcp-")} != mcp_packages()[name]:
@@ -349,17 +365,35 @@ def balanced_digests(target, installed=None):
     return sums
 
 
+def installed_packages(runtime):
+    """Index staged workspace packages by exact package coordinate."""
+    installed = {}
+    for path in (runtime / "packages").glob("*/*/package.json"):
+        meta = json.loads(path.read_bytes())
+        coordinate = (meta["name"], meta["version"])
+        if coordinate in installed:
+            raise ValueError(f"Ambiguous installed package {coordinate[0]}@{coordinate[1]}")
+        installed[coordinate] = path.parent
+    return installed
+
+
+def check_staged_runtime(stage):
+    """Compare archived runtime bytes to the stage after the signer checks its files and pack index.
+
+    This path reads data only. Composition checks that call directory() require an authenticated runtime.
+    """
+    installed = installed_packages(stage / "runtime")
+    for archive in sorted((stage / "balanced").glob("*.dspack")):
+        _, manifest, payload = read_archive(archive)
+        if manifest["type"] != "gis-composition" or manifest["id"] != archive.stem:
+            raise ValueError(f"Unexpected balanced pack {archive.name}")
+        for row in manifest["packages"]:
+            read_package(row, payload, installed)
+
+
 def verify_balanced(target, *, runtime=False):
     """Check inner archive structure and hashes. The launcher authenticates the entire runtime first."""
-    installed = None
-    if runtime:
-        installed = {}
-        for path in (ROOT / "packages").glob("*/*/package.json"):
-            meta = json.loads(path.read_bytes())
-            coordinate = (meta["name"], meta["version"])
-            if coordinate in installed:
-                raise ValueError("Ambiguous installed package")
-            installed[coordinate] = path.parent
+    installed = installed_packages(ROOT) if runtime else None
     sums = balanced_digests(target, installed)
     if document(sums) != (target / "sha256.json").read_bytes():
         raise ValueError("Balanced pack digest mismatch")

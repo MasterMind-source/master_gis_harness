@@ -63,6 +63,52 @@ test('the default composition declares all core entries and its runtime closure 
   assert.deepEqual(forbidden.filter(entry => pending.has(entry.packageName)), [])
 })
 
+test('developer extension trust reaches activation, codecs and selected QGIS Processing', () => {
+  const storeRoot = '/var/lib/gis/dev-extensions/store'
+  const publicKeyPath = '/var/lib/gis/dev-extensions/ed25519-public.pem'
+  const extensions = { storeRoot, publicKeyPath, revocationPublicKeyPath: publicKeyPath, trustDomain: 'local-authoring' }
+  const storage = { extensions, keyDirectory: '/var/lib/gis/dev-extensions/keys' }
+  const qgisTrust = {
+    extensionStoreRoot: storeRoot, extensionPublicKeyPath: publicKeyPath, extensionTrustDomain: 'local-authoring',
+    extensionRevocationPublicKeyPath: publicKeyPath,
+  }
+  function rows(choices, configs = {}, storageConfig) {
+    const patch = launcherPatch(compose(packs, choices, true), configs, 'linux', storageConfig)
+    const preset = patch.find(row => row.id === 'preset-gis-core').config.plugins
+    const activation = patch.find(row => row.id === 'gis-plugin-activation').config
+    const io = preset.find(row => row.id === 'gis-io-convert')
+    const processing = preset.find(row => row.id === 'gis-ext-qgis-processing')
+    const author = patch.flatMap(row => row.insert ?? []).find(row => row.id === 'gis-agent-plugin-creation')
+    return { activation, io, processing, author }
+  }
+  const ordinary = rows([qgis])
+  assert.equal(ordinary.activation.extensions, undefined)
+  assert.equal(ordinary.io.config.extensions, undefined)
+  assert.equal(ordinary.processing.config.extensionStoreRoot, undefined)
+  assert.equal(ordinary.author, undefined)
+  assert.throws(() => rows([qgis], {}, storage), /requires authorization/u)
+
+  const developer = rows([dev], {}, storage)
+  assert.deepEqual(developer.author.config.devExtensions, storage)
+  assert.deepEqual(developer.activation.extensions, extensions)
+  assert.deepEqual(developer.io.config.extensions, extensions)
+  assert.deepEqual(developer.io.disabled, ordinary.io.disabled)
+  assert.deepEqual(developer.processing, ordinary.processing)
+
+  const mixed = rows([dev, qgis], {}, storage)
+  assert.deepEqual(mixed.processing.config, { ...ordinary.processing.config, ...qgisTrust })
+  assert.deepEqual(mixed.processing.disabled, ordinary.processing.disabled)
+  const ioConfig = { runtimeManifest: '/var/lib/gis/io.json', extensions: { storeRoot: 'deployment-override' } }
+  const processingConfig = { executable: '/usr/bin/qgis_process', extensionStoreRoot: 'deployment-override' }
+  const configured = rows([dev, qgis], { 'gis-io-convert': ioConfig, 'gis-ext-qgis-processing': processingConfig }, storage)
+  const literal = config => 'JSON.parse(' + JSON.stringify(JSON.stringify(config)) + ')'
+  assert.equal(configured.io.config.expression, literal({ ...ioConfig, extensions }))
+  assert.equal(configured.processing.config.expression, literal({ ...processingConfig, ...qgisTrust }))
+  assert.equal(configured.io.disabled, undefined)
+  assert.equal(configured.processing.disabled, undefined)
+  assert.doesNotMatch(JSON.stringify([mixed.activation, mixed.io, mixed.processing]), /keyDirectory/u)
+})
+
 test('the library index preserves canonical module exports, contracts and exclusive pack tiers', async () => {
   const { domains } = await compileLibraryIndex()
   const deferred = new Set(rows.flatMap(row => row.deferred ?? []))

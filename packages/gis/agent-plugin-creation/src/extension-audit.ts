@@ -1,14 +1,15 @@
 /** Candidate admission and Python AST checks over the exact staged snapshot bytes. */
 import { execFile } from 'node:child_process'
+import { addAbortListener } from 'node:events'
 import { mkdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { SandboxError, extensionSchemas } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { z } from 'zod'
 import {
   candidateSchema, extensionManifest, inspectExtensionPayload, type ExtensionCandidate, type ExtensionManifest,
 } from './extension-manifest.ts'
-import { extensionSchemas } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { canonical, digest, ReleaseError } from './integrity.ts'
 import { checkedDirectory, containsPrivateKey, scanPayload, withStage, writeNew, type ExtensionPayloadFile } from './snapshot-fs.ts'
 
@@ -28,11 +29,18 @@ const finding = z.strictObject({
   rule: z.enum(['NETWORK', 'PROCESS', 'DYNAMIC_CODE', 'DESERIALIZATION', 'NATIVE', 'SECRET', 'SYNTAX', 'ENTRYPOINT']),
   severity: z.literal('error'), file: z.string(), line: z.number().int().positive(), detail: z.string(),
 })
+const pythonAudit = z.strictObject({
+  findings: z.array(finding).max(128), security: z.boolean(), truncated: z.boolean(),
+})
 
-/** One-based source lines. Findings contain policy descriptions without candidate source text. */
+/** Host-only audit result with payload-relative filenames and one-based source lines. */
 export interface StaticAuditResult {
   passed: boolean
   findings: z.infer<typeof finding>[]
+  /** A security finding occurred anywhere in the payload. */
+  security?: true
+  /** The audit omitted details after reaching its finding limit. */
+  truncated?: true
 }
 
 /** Validate a candidate before any staging or sandbox work.
@@ -42,7 +50,7 @@ export interface StaticAuditResult {
 export function validateExtensionCandidate(descriptor: ExtensionCandidate): ExtensionCandidate {
   const parsed = candidateSchema.safeParse(descriptor)
   if (!parsed.success) throw new ReleaseError('INVALID_MANIFEST', parsed.error)
-  if (containsPrivateKey(canonical(parsed.data))) throw new ReleaseError('INVALID_MANIFEST')
+  if (containsPrivateKey(canonical(parsed.data))) throw new SandboxError('SECRET_DENIED')
   extensionSchemas(parsed.data)
   return parsed.data
 }
@@ -55,14 +63,25 @@ interface StagedCandidate {
   audit: StaticAuditResult
 }
 
-async function inspectPython(snapshotDirectory: string, entry: string, name: string): Promise<StaticAuditResult> {
+async function inspectPython(snapshotDirectory: string, entry: string, name: string, signal?: AbortSignal): Promise<StaticAuditResult> {
   try {
-    const { stdout } = await promisify(execFile)('/usr/bin/python3', [
+    signal?.throwIfAborted()
+    const auditProcess = promisify(execFile)('/usr/bin/python3', [
       '-I', '-S', '-B', join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name,
     ], { env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })
-    const findings = z.array(finding).parse(JSON.parse(stdout))
-    return { passed: findings.length === 0, findings }
+    // Wait for the killed child to close before removing the audit stage.
+    const cancel = signal && addAbortListener(signal, () => auditProcess.child.kill('SIGKILL'))
+    try {
+      const { stdout } = await auditProcess
+      signal?.throwIfAborted()
+      const { findings, security, truncated } = pythonAudit.parse(JSON.parse(stdout))
+      return { passed: findings.length === 0 && !security && !truncated, findings,
+        ...(security && { security }), ...(truncated && { truncated }) }
+    } finally {
+      cancel?.[Symbol.dispose]()
+    }
   } catch (error) {
+    signal?.throwIfAborted()
     throw new ReleaseError('AUDIT_UNAVAILABLE', error)
   }
 }
@@ -70,10 +89,12 @@ async function inspectPython(snapshotDirectory: string, entry: string, name: str
 /** @param source - Host-selected candidate directory.
  * @param descriptor - Validated metadata detached before any asynchronous work.
  * @param inspect - Consumer responsible for refusing a failed audit.
+ * @param signal - Cancels the audit subprocess and drains staging before settling.
  * @returns Consumer result after deleting the private stage, including on rejection.
  */
 export async function withCandidate<T>(source: string, descriptor: ExtensionCandidate,
-  inspect: (stage: StagedCandidate) => T | Promise<T>): Promise<T> {
+  inspect: (stage: StagedCandidate) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted()
   const directory = resolve(source)
   const { files, payload_sha256 } = await inspectExtensionPayload(directory)
   const module = descriptor.entrypoint.module.replaceAll('.', '/')
@@ -93,16 +114,19 @@ export async function withCandidate<T>(source: string, descriptor: ExtensionCand
     await mkdir(snapshotDirectory, { mode: 0o700 })
     await scanPayload(await checkedDirectory(directory), join(snapshotDirectory, 'payload'), files)
     await writeNew(join(snapshotDirectory, 'manifest.json'), bytes)
-    const audit = await inspectPython(snapshotDirectory, entry.path, descriptor.entrypoint.callable)
+    signal?.throwIfAborted()
+    const audit = await inspectPython(snapshotDirectory, entry.path, descriptor.entrypoint.callable, signal)
     return inspect({ root, snapshotDirectory, manifest, bytes, audit })
-  })
+  }, cause => new SandboxError('CLEANUP_FAILED', undefined, cause))
 }
 
 /** Audit without importing the extension, signing it or starting the sandbox.
  * @param source - Host-selected payload directory.
  * @param descriptor - Operator or codec metadata before approval.
+ * @param signal - Optional cancellation of the audit.
  * @returns Findings for the measured files. Invalid metadata, unsafe trees and scanner failures reject.
+ * @throws SandboxError with CLEANUP_FAILED if the private copy could not be removed.
  */
-export async function auditExtension(source: string, descriptor: ExtensionCandidate): Promise<StaticAuditResult> {
-  return withCandidate(source, validateExtensionCandidate(descriptor), stage => stage.audit)
+export async function auditExtension(source: string, descriptor: ExtensionCandidate, signal?: AbortSignal): Promise<StaticAuditResult> {
+  return withCandidate(source, validateExtensionCandidate(descriptor), stage => stage.audit, signal)
 }

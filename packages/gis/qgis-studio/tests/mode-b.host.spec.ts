@@ -11,7 +11,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { apply as applyLayoutBridge, inject as bridgeInject } from '../src/layout-bridge.ts'
 import { handoverTool } from '../src/tool.ts'
 import { AssetRegistry } from '../../asset-registry/src/registry.ts'
-import { QgisStudio, resolveQgisAssets } from '../src/index.ts'
+import { QgisStudio, resolveQgisAssets, StudioError } from '../src/index.ts'
 
 const view = { width: 256, height: 256, extent: [9, 19, 11, 21] as [number, number, number, number] }
 const pixel = { x: 128, y: 128 }
@@ -43,6 +43,33 @@ async function fixture(withRegistry = false, interactive = false, noLayout = fal
   const worker = await studio.open('owner', binding)
   return { studio, worker, binding }
 }
+
+it('limits project inspection and desktop probe guidance to tasks that require them', async () => {
+  const studio = new QgisStudio()
+  onTestFinished(() => studio.dispose())
+  const ctx = new Context()
+  ctx.provide('gisQgisStudio', studio)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolsService)
+  const bridge = ctx.plugin({ apply: applyLayoutBridge, inject: bridgeInject })
+  onTestFinished(() => bridge.dispose())
+  await bridge
+  const inspect = ctx.tools.get('gis.qgis.inspect')
+  if (!inspect) throw new Error('Layout bridge did not register project inspection')
+  const handover = handoverTool(studio)
+  expect(inspect.description).toContain('project open in this Session')
+  expect(inspect.description).toContain('standalone data files with file or format-specific tools')
+  expect(handover.description).toContain('Use only when the task requires an existing .qgz or .qgs project')
+  expect(handover.description).toContain('Use list_projects only when the task requires a project and its path is unknown')
+  expect(handover.description).toContain('Use mode_a_probe only when the task requests desktop editing')
+
+  const execution = {
+    agent: { session: { id: 'owner', header: { cwd: tmpdir() } } }, signal: new AbortController().signal,
+  } as ToolRunContext
+  await expect(inspect.execute({}, execution)).rejects.toSatisfy((error: unknown) =>
+    error instanceof StudioError && error.code === 'CLOSED' && error.message.includes('only if the task requires that project'))
+  await expect(handover.execute({ action: 'status' }, execution)).rejects.toThrow('Use file or format-specific tools for standalone data files.')
+})
 
 it('renders the saved canvas view for a project without a print layout', async () => {
   const { worker } = await fixture(false, false, true)
@@ -767,7 +794,7 @@ it('rejects a delayed revision 8 discard after queued edits persist revision 10 
   const discard = (args: object) => tool.execute({ action: 'discard_draft', projectId, leaseGeneration, ...args }, {
     agent: { session: { id: 'owner', header: { cwd: binding.workspaceRoot } } }, signal: new AbortController().signal,
   } as ToolRunContext)
-  await expect(discard({ projectRevision: 8 })).rejects.toThrow('INVALID_INPUT')
+  await expect(discard({ projectRevision: 8 })).rejects.toThrow('INVALID_INPUT. Check the required fields for this action and correct the arguments.')
   await expect(discard({ draft })).rejects.toThrow('INVALID_INPUT')
   await worker.sync(8, { ...edit, visible: true })
   const latest = { ...draft, revision: 10 }
@@ -777,7 +804,7 @@ it('rejects a delayed revision 8 discard after queued edits persist revision 10 
   ])
   const bytes = await readFile(file)
   expect(JSON.parse(bytes.toString('utf8'))).toMatchObject({ ...latest, operationCount: 3 })
-  await expect(discard({ draft, projectRevision: 8 })).rejects.toThrow('STALE')
+  await expect(discard({ draft, projectRevision: 8 })).rejects.toThrow('STALE. Reopen or inspect the project before retrying.')
   await expect(discard({ draft, projectRevision: 10 })).rejects.toThrow('STALE')
   await expect(discard({ draft: latest, projectRevision: 8 })).rejects.toThrow('STALE')
   await expect(discard({ draft: { ...latest, lease: leaseGeneration + 1 }, projectRevision: 10 })).rejects.toThrow('STALE')

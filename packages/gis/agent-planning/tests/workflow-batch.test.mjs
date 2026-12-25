@@ -160,11 +160,19 @@ test('missing keys, files, slot declarations and duplicate slots report their so
   tiles.inputs.red = 'file'
   refuses(batch, 'DUPLICATE_INPUT_BINDING', { port: 'red' })
   tiles.inputs = { nir: 'absent' }
-  refuses(batch, 'MISSING_REQUIRED_INPUT', { port: 'nir', path: 'absent' })
+  refuses(batch, 'MISSING_REQUIRED_INPUT', { source: 'tiles', port: 'nir', path: 'params.batch.sources.tiles.columns.absent' })
   tiles.inputs = {}
   refuses(batch, 'MISSING_REQUIRED_INPUT', { source: 'tiles' })
   delete tiles.columns.region
   refuses(batch, 'MISSING_BATCH_FIELD', { source: 'tiles', path: 'region' })
+})
+
+test('a required file binding rejects a string column and compiles when declared as path', () => {
+  const files = { columns: { id: 'string', file: 'string' }, inputs: { input_path: 'file' }, csv: 'id,file\na,one.tif' }
+  const batch = { keyFields: ['id'], sources: { files } }
+  refuses(batch, 'MISSING_REQUIRED_INPUT', { source: 'files', port: 'input_path', path: 'params.batch.sources.files.columns.file' })
+  files.columns.file = 'path'
+  assert.deepEqual(compile(batch).map(sample => sample.inputs), [{ input_path: 'one.tif' }])
 })
 
 test('invalid typed values, source paths and CSV syntax fail before fan-out', () => {

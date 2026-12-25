@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { defineTool, ToolArgsError, type ParameterSchemaSpec, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { workflowDagRequests, type WorkflowDagAction, type WorkflowDagInput, type WorkflowDagOperations } from './workflow-dag-contract.ts'
-import { gisWorkflowV2Schema } from './workflow-schema.ts'
+import { gisWorkflowV2Schema, workflowCsvBatchExample } from './workflow-schema.ts'
 
 /** Canonical V8 slot ID. */
 export const name = 'gis-workflow-dag'
@@ -21,7 +21,8 @@ const workflow = {
     `Set revision to 1 for a new graph. Pin the current assetSnapshotDigest from gis.asset.list when the review needs an asset snapshot. Use "none" for an unpinned graph. Budget fields are ${Object.keys(workflowShape.budget.shape).join(', ')}.`,
     'Each node has nodeId, kind and params. Tool nodes add toolName. Input, output and fan_out nodes use params.dataType. Label spatial inputs with declaredCrs and declaredUnit when the tool requires them.',
     'Each edge has edgeId, fromNodeId, fromPort, toNodeId and toPort. Connect tool ports by name. An input node emits output and an output node receives input.',
-    'For a file batch, use workspace-file[] on the input node and workspace-file on fan_out. Set params.batch with keyFields and sources. Each source declares columns, inputs, and csv or rows. Map each file input to a path column and use params.batch.outputs to set distinct output paths for the samples.',
+    `For a CSV file batch, use these nodes and edges with the workflow fields above. \`${JSON.stringify(workflowCsvBatchExample)}\``,
+    'Use csv or rows per source. Map file ports to path columns and resource ports to resource columns. Use params.batch.outputs for distinct sample output paths.',
     'A reduce node summarizes a batch. Connect fan_out.output to the tool input port, then connect the tool value port to reduce.input. For a numeric field set strategy to numeric-summary, strategyVersion to 2 and valueField to the field name. The reduce node exposes summary and chart ports.',
     'For scientific datasets, gis_format_decode accepts input_path, emits value as JSON and emits artifact_ref as workspace-file. GeoParquet returns row_count in value. Connect reduce.chart to map.statistics.chart.chart to render a summary. The chart tool emits outputs as chart-artifact[].',
   ].join(' '),

@@ -206,7 +206,9 @@ type StudioCode = NonNullable<z.infer<typeof wire.response>['error']> | 'CRASH' 
   | 'DRAFT_PENDING' | 'DRAFT_STALE' | 'DRAFT_FAILED'
 
 const guidance: Partial<Record<StudioCode, string>> = {
+  INVALID_INPUT: 'Check the required fields for this action and correct the arguments. Use file or format-specific tools for standalone data files.',
   INVALID_EXPRESSION: 'Use layer field names, literal values and comparison or boolean operators.',
+  CLOSED: 'Open the target .qgz or .qgs in this Session only if the task requires that project. Use file or format-specific tools for standalone data files.',
   DRAFT_PENDING: 'Recover or discard the saved draft before editing this project.',
   DRAFT_STALE: 'The draft belongs to a different saved version. Review the project or discard the draft.',
   DRAFT_FAILED: 'Check the project draft before resuming edits.',

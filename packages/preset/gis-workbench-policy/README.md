@@ -30,6 +30,8 @@ For workflow calls the guard also checks catalog ownership, read or write permis
 
 ## Dev Note
 
+With `authoring` enabled, the preset binds an available Host `gisExtensionAuthoring` provider through `bindWorkbench(scope)`. Its disposer runs when the provider or preset unloads. The preset also supplies the offline source trial.
+
 `producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. The reader checks invocation identity and status for each format. Callers supply authorized companion bytes for graph construction, access summaries with arc intervals and mesh summaries without invocation IDs. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.
 
 ## Model Experience
