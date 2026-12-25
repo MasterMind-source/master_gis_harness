@@ -7,7 +7,8 @@ import test from 'node:test'
 import {launcherPatch} from '../../packages/gis/bundle-manifest/compile.mjs'
 import {compilePacks, compose} from '../../packages/gis/bundle-manifest/packs.mjs'
 import profiles from '../../packages/gis/bundle-manifest/profiles.json' with {type:'json'}
-import {accounting,deploymentEnv,isolateLiveHost,liveOptions,stageData,writePackConfig} from './live-host.mjs'
+import {accounting,bindSpatialCatalog,deploymentEnv,isolateLiveHost,liveOptions,readSpatialCatalog,stageData,webPackConfig,writePackConfig} from './live-host.mjs'
+import {initializeDevExtensionStorage} from '../../packages/gis/launcher-core/src/dev-extensions.ts'
 
 test('GIS Host rejects missing, shared, linked and workspace-local broker paths',async t=>{
   const root = await mkdtemp(join(tmpdir(),'gis-broker-path-'))
@@ -219,4 +220,74 @@ test('pack deployment is created exclusively inside a private canonical instance
   assert.equal(await writePackConfig(instance,config),target)
   assert.equal((await stat(target)).mode & 0o777,0o600)
   assert.deepEqual(JSON.parse(await readFile(target,'utf8')),config)
+})
+
+test('Web classification overrides compile as a complete deployment row',async t=>{
+  const {root} = await fixture(t)
+  const id = 'gis-raster-classification'
+  const options = liveOptions(['--pack','terrain-hydro','--pack-config',JSON.stringify({[id]:{maxIntervalCells:65536}})])
+  const config = webPackConfig(root,options)
+  const selection = compose(compilePacks(profiles.deferredRemote),options.packs,false)
+  const patch = launcherPatch(selection,config)
+  const row = patch.find(item=>item.id === 'gis-context-bridge').config.thematicActivation.pluginConfigs[id]
+  const compiled = JSON.parse(JSON.parse(row.expression.slice('JSON.parse('.length,-1)))
+  assert.deepEqual(compiled,config[id])
+  assert.deepEqual(compiled.trustedRoots,[join(root,'work')])
+  assert.equal(compiled.python,'/usr/bin/python3')
+  assert.equal(compiled.maxCells,262144)
+  assert.equal(compiled.maxIntervalCells,65536)
+  assert(compiled.memoryBytes && compiled.maxFileBytes && compiled.maxTempBytes && compiled.maxRegions && compiled.timeoutMs)
+  assert.deepEqual(options.packConfig[id],{maxIntervalCells:65536})
+  assert.throws(()=>webPackConfig(root,{packConfig:{[id]:null}}),/UNSAFE_PACK_CONFIG/)
+})
+
+test('the authorized dev Host shares its provisioned store and public key with every selected consumer',async t=>{
+  const {root} = await fixture(t)
+  const options = liveOptions(['--include-dev','--authorize-geoai-dev','--pack','qgis','--session-2'])
+  assert.equal(options.session2,true)
+  const storage = initializeDevExtensionStorage(root,options.packs,options.authorizeGeoaiDev)
+  const selection = compose(compilePacks(profiles.deferredRemote),options.packs,true)
+  const patch = launcherPatch(selection,{},process.platform,storage)
+  const preset = patch.find(row=>row.id === 'preset-gis-core').config.plugins
+  const activation = patch.find(row=>row.id === 'gis-plugin-activation').config
+  const devHost = patch.flatMap(row=>row.insert ?? []).find(row=>row.id === 'gis-agent-plugin-creation')
+  const io = preset.find(row=>row.id === 'gis-io-convert').config
+  const qgis = preset.find(row=>row.id === 'gis-ext-qgis-processing').config
+  assert.deepEqual(devHost.config.devExtensions,storage)
+  assert.deepEqual(activation.extensions,storage.extensions)
+  assert.deepEqual(io.extensions,storage.extensions)
+  assert.equal(qgis.extensionStoreRoot,storage.extensions.storeRoot)
+  assert.equal(qgis.extensionPublicKeyPath,storage.extensions.publicKeyPath)
+  assert.equal(qgis.extensionRevocationPublicKeyPath,storage.extensions.revocationPublicKeyPath)
+  assert.equal((await stat(storage.keyDirectory)).mode & 0o777,0o700)
+  assert.equal((await stat(join(storage.keyDirectory,'ed25519-private.pem'))).mode & 0o777,0o600)
+})
+
+test('the spatial catalog admits only the observed Session while keeping the source template intact',async t=>{
+  const {root} = await fixture(t)
+  const path = join(root,'template.json')
+  const entry = {path:'data/sichuan.gpkg',sha256:'a'.repeat(64),revision:'r1',sessionIds:[],layers:{
+    stations:{table:'stations',primaryKey:'fid',columns:{fid:'int64'}},
+    subbasins:{table:'subbasins',primaryKey:'fid',columns:{fid:'int64'}},
+  }}
+  const catalog = {version:1,datasets:{sichuan:entry}}
+  await writeFile(path,JSON.stringify(catalog),{mode:0o600})
+  const args = ['--enable-tools','--pack','vector-data','--spatial-db-catalog',path]
+  const options = liveOptions(args)
+  const compiled = webPackConfig(root,options)['gis-spatial-db']
+  assert.equal(compiled.runtimeRoot,join(root,'work'))
+  assert.equal(compiled.workspaceRoot,join(root,'work'))
+  await assert.rejects(stat(compiled.catalog),{code:'ENOENT'})
+  const template = await readSpatialCatalog(options.spatialCatalog)
+  await assert.rejects(bindSpatialCatalog(root,template,'../wrong'),/SPATIAL_DB_SESSION/)
+  assert.deepEqual(await bindSpatialCatalog(root,template,'live-id'),{sessionId:'live-id',datasets:['sichuan']})
+  assert.deepEqual(JSON.parse(await readFile(compiled.catalog,'utf8')),
+    {version:1,datasets:{sichuan:{...entry,sessionIds:['live-id']}}})
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),catalog)
+  assert.equal((await stat(compiled.catalog)).mode & 0o777,0o600)
+  await assert.rejects(bindSpatialCatalog(root,template,'unexpected-id'),{code:'EEXIST'})
+  await assert.rejects(readSpatialCatalog(compiled.catalog),/SPATIAL_DB_CATALOG/)
+  await chmod(path,0o644)
+  await assert.rejects(readSpatialCatalog(path),/SPATIAL_DB_CATALOG/)
+  assert.throws(()=>liveOptions(['--pack','vector-data','--spatial-db-catalog',path]),/SPATIAL_DB_CATALOG/)
 })

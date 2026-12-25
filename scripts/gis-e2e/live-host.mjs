@@ -18,11 +18,15 @@ import { listen } from '../../packages/gis/launcher-core/lib/types/proxy.js'
 import { MESSAGES_TOOL_CHANGES_BETA } from '../../packages/llm/llm-deepseek/lib/types/messages-api.js'
 import { ToolNames } from '../../packages/llm/llm-deepseek/lib/types/tool-names.js'
 import { credentials, requireCredential } from '../../packages/gis/launcher-core/lib/types/credentials.js'
+import { readLiveTurn, sessionTransition } from './live-session.mjs'
 
 const developerPack = 'gis-pack-geoai-dev'
 const developerPartners = new Set(['gis-pack-terrain-hydro','gis-pack-remote-sensing','gis-pack-qgis'])
 const identifier = /^[a-zA-Z0-9_-]{1,128}$/u
 const toolIdentifier = /^[a-zA-Z0-9_.:-]{1,128}$/u
+const rasterClassification = 'gis-raster-classification'
+const spatialDb = 'gis-spatial-db'
+const spatialCatalogName = 'spatial-db-catalog.json'
 
 /** @param args - Runner flags. Use --pack with a name or archive basename and --pack-config with a JSON object.
  * @returns Per-launch choices, the explicit memory grant and the private deployment object.
@@ -32,6 +36,7 @@ export function liveOptions(args = []) {
     'include-dev':{type:'boolean'}, 'authorize-geoai-dev':{type:'boolean'},
     'enable-tools':{type:'boolean'}, 'authorize-memory':{type:'boolean'}, 'stage-data':{type:'string'}, 'stage-layout':{type:'string'},
     pack:{type:'string',multiple:true}, 'pack-config':{type:'string'},
+    'session-2':{type:'boolean'}, 'spatial-db-catalog':{type:'string'},
   }})
   const includeDev = values['include-dev'] === true
   const authorizeGeoaiDev = values['authorize-geoai-dev'] === true
@@ -64,9 +69,72 @@ export function liveOptions(args = []) {
     catch { throw new Error('UNSAFE_PACK_CONFIG') }
     if (!packConfig || typeof packConfig !== 'object' || Array.isArray(packConfig)) throw new Error('UNSAFE_PACK_CONFIG')
   }
+  const enableTools = values['enable-tools'] === true
+  const session2 = values['session-2'] === true
+  const spatialCatalog = values['spatial-db-catalog']
+  if (spatialCatalog !== undefined && (!enableTools || !spatialCatalog.trim() ||
+      !packs.some(id=>id === 'gis-pack-vector-data' || id === 'gis-pack-workbench-all'))) throw new Error('SPATIAL_DB_CATALOG')
   return {includeDev,authorizeGeoaiDev,authorizeMemory:values['authorize-memory'] === true,
-    enableTools:values['enable-tools'] === true,stageData,stageLayout,
-    explicitPack,packs,packConfig}
+    enableTools,session2,spatialCatalog,stageData,stageLayout,explicitPack,packs,packConfig}
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** @param root - Canonical private Web launch root. @param options - Parsed live deployment options.
+ * @returns Complete tool rows for the pack compiler, which replaces configured thematic rows wholesale.
+ */
+export function webPackConfig(root,{packConfig,spatialCatalog}) {
+  if (packConfig === undefined && spatialCatalog === undefined) return
+  const config = {...packConfig}
+  const workspace = join(root,'work')
+  if (Object.hasOwn(config,rasterClassification)) {
+    if (!isObject(config[rasterClassification])) throw new Error('UNSAFE_PACK_CONFIG')
+    config[rasterClassification] = {python:'/usr/bin/python3',trustedRoots:[workspace],maxFileBytes:2**24,
+      maxCells:262144,maxRegions:10000,maxTempBytes:2**26,memoryBytes:2**31,timeoutMs:30000,
+      ...config[rasterClassification]}
+  }
+  if (spatialCatalog !== undefined) {
+    if (Object.hasOwn(config,spatialDb) && !isObject(config[spatialDb])) throw new Error('UNSAFE_PACK_CONFIG')
+    config[spatialDb] = {python:'/usr/bin/python3',runtimeRoot:workspace,timeoutMs:30000,...config[spatialDb],
+      workspaceRoot:workspace,catalog:join(root,spatialCatalogName)}
+  }
+  return config
+}
+
+/** @param path - Operator-supplied spatial DB catalog with empty Session allowlists.
+ * @returns Parsed template. Data paths and layer metadata are retained for the spatial DB plugin to validate.
+ */
+export async function readSpatialCatalog(path) {
+  const canonical = resolve(path)
+  if (await realpath(canonical) !== canonical) throw new Error('SPATIAL_DB_CATALOG')
+  const handle = await open(canonical,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid()) ||
+        (info.mode & 0o077) !== 0 || info.size > 1048576) throw new Error('SPATIAL_DB_CATALOG')
+    const catalog = JSON.parse(await handle.readFile('utf8'))
+    if (catalog?.version !== 1 || !isObject(catalog.datasets) || !Object.keys(catalog.datasets).length ||
+        Object.entries(catalog.datasets).some(([id,dataset])=>!/^[a-z][a-z0-9_-]{0,63}$/u.test(id) ||
+          !isObject(dataset) || !Array.isArray(dataset.sessionIds) || dataset.sessionIds.length !== 0)) {
+      throw new Error('SPATIAL_DB_CATALOG')
+    }
+    return catalog
+  } finally { await handle.close() }
+}
+
+/** @param root - Private Web launch root. @param catalog - Validated catalog template.
+ * @param sessionId - Live Session ID read from the Web conversation before submitting Turn 1.
+ * @returns The Session and dataset IDs authorized by the private runtime copy.
+ */
+export async function bindSpatialCatalog(root,catalog,sessionId) {
+  if (typeof sessionId !== 'string' || !identifier.test(sessionId)) throw new Error('SPATIAL_DB_SESSION')
+  const datasets = Object.fromEntries(Object.entries(catalog.datasets).map(([id,dataset])=>[id,{...dataset,sessionIds:[sessionId]}]))
+  const text = JSON.stringify({...catalog,datasets})+'\n'
+  if (Buffer.byteLength(text) > 1048576) throw new Error('SPATIAL_DB_CATALOG')
+  await writeFile(join(root,spatialCatalogName),text,{mode:0o600,flag:'wx'})
+  return {sessionId,datasets:Object.keys(datasets)}
 }
 
 /** @param root - Canonical private instance root. @param config - Host deployment object.
@@ -277,6 +345,7 @@ function requireMemoryGrant(mode,options) {
   if (mode === 'web' && options.explicitPack && !options.authorizeMemory) {
     throw Object.assign(new Error('Pass --authorize-memory for an explicit live Web pack'),{code:'MEMORY_GRANT_REQUIRED'})
   }
+  if (mode !== 'web' && (options.session2 || options.spatialCatalog !== undefined)) throw new Error('WEB_OPTIONS_REQUIRED')
 }
 
 function checkUsage(usage,cap) {
@@ -336,7 +405,7 @@ const save = (name, data) => writeFile(join(root, name), JSON.stringify(data,nul
 const abort = new AbortController()
 const attempts = []
 const turns = []
-let app, ready, closing, release, options, webFailure, webExit
+let app, ready, closing, release, options, webFailure, webExit, spatialCatalog
 
 const hashText = text=>createHash('sha256').update(text).digest('hex')
 const messages = value=>Array.isArray(value) ? value : [{type:'text',text:value}]
@@ -461,7 +530,14 @@ async function webTransport(body,key,signal,beta,{requestId,sessionId}) {
     const previous = current.attempts.at(-1)
     const continues = previous?.stop === 'tool_use' && latestToolCallIds.some(id=>previous.calls.includes(id))
     const retainsPrompt = previous && historyHashes.includes(cursor.promptHash)
-    if (!current.reply && (userHashes.includes(cursor.promptHash) || continues || retainsPrompt)) item.turnIndex = cursor.turnIndex
+    const starts = !previous && historyHashes.includes(cursor.promptHash)
+    if (!current.reply && (starts || userHashes.includes(cursor.promptHash) || continues || retainsPrompt)) {
+      item.turnIndex = cursor.turnIndex
+      if (starts && cursor.transition) Object.assign(cursor.transition,{promptMatched:true,injectedInventoryHints:0})
+    } else if (!previous && cursor.transition) {
+      webFailure = new Error('SESSION_2_PROMPT')
+      throw webFailure
+    }
   }
   const start = performance.now()
   const source = await upstream(request,key,signal,options.enableTools && beta).catch(()=>{
@@ -561,15 +637,19 @@ async function start() {
     let runtime
     if (options.explicitPack || options.includeDev || options.enableTools || options.packConfig !== undefined) {
       if (!directory) throw new Error('PACKS')
-      const configPath = await writePackConfig(root,options.packConfig)
+      if (options.spatialCatalog !== undefined) {
+        if (resolve(options.spatialCatalog) === file) throw new Error('SPATIAL_DB_CATALOG')
+        spatialCatalog = await readSpatialCatalog(options.spatialCatalog)
+      }
+      const configPath = await writePackConfig(root,webPackConfig(root,options))
       release = await prepareTestRelease(resolve(import.meta.dirname,'../..'),resolve(directory),options)
       const {verified,overlay} = release.prepare({directory:release.directory},options.packs,options.authorizeGeoaiDev,'dev-test',
-        configPath,root)
+        configPath,root,'launch')
       runtime = verified.runtime
       await writeFile(join(root,'packs.yml'),overlay.patch,{mode:0o600,flag:'wx'})
     }
     const auth = await standaloneProxy(rates,budgetCap)
-    return {...auth,token:ready.token,runtime,deployment}
+    return {...auth,token:ready.token,runtime,deployment,session2:options.session2}
   }
   if (!directory) throw new Error('PACKS')
   release = await prepareTestRelease(resolve(import.meta.dirname,'../..'), resolve(directory),options)
@@ -615,12 +695,15 @@ async function request(body) {
     const usage = await app.dispatch({action:'usage'})
     const cursor = turns.at(-1)
     if (body.beginTurn) {
-      const {sessionId,turnIndex,prompt} = body.beginTurn
+      const {sessionId,turnIndex,prompt,session2} = body.beginTurn
       if (typeof sessionId !== 'string' || !identifier.test(sessionId) ||
           !Number.isSafeInteger(turnIndex) || turnIndex < 1 || turns.length >= 15 ||
-          (cursor && (cursor.sessionId !== sessionId || turnIndex !== cursor.turnIndex+1 || !webTurn(attempts,cursor).reply)) ||
-          typeof prompt !== 'string' || !prompt.trim() || usage.pending) throw new Error('TURN_CURSOR')
-      turns.push({sessionId,turnIndex,promptHash:hashText(prompt.trim()),previous:new Set(attempts.map(a=>a.requestId))})
+          typeof prompt !== 'string' || !prompt.trim()) throw new Error('TURN_CURSOR')
+      const transition = sessionTransition(cursor,{sessionId,turnIndex,session2},{enabled:options.session2,pending:usage.pending,
+        reply:cursor && webTurn(attempts,cursor).reply,native:cursor?.sessionId !== sessionId && cursor && await readLiveTurn(root,cursor)})
+      const spatialDbGrant = !cursor && spatialCatalog ? await bindSpatialCatalog(root,spatialCatalog,sessionId) : undefined
+      turns.push({sessionId,turnIndex,sessionNumber:transition ? 2 : cursor?.sessionNumber ?? 1,
+        transition,spatialDbGrant,promptHash:hashText(prompt.trim()),previous:new Set(attempts.map(a=>a.requestId))})
       return {sessionId,turnIndex}
     }
     if (!cursor || body.sessionId !== cursor.sessionId || body.turnIndex !== cursor.turnIndex) throw new Error('TURN_CURSOR')
@@ -629,7 +712,7 @@ async function request(body) {
         usage.budgetCap - usage.committed < reservation(accounting(process.env).rate)) {
       throw Object.assign(new Error('BUDGET'),{code:'BUDGET'})
     }
-    return {...turn,pending:usage.pending > 0}
+    return {...turn,pending:usage.pending > 0,native:await readLiveTurn(root,cursor)}
   }
   const payload = JSON.stringify({...body,model,stream:false})
   if ([...secrets].some(value=>payload.includes(value))) throw new Error('LEAK')
@@ -676,6 +759,7 @@ async function close() {
     if (mode === 'web') {
       await save('attempts.json',attempts.map(({requestId,sessionId,turnIndex,bodySha256,status,stop,latencyMs})=>
         ({requestId,sessionId,turnIndex,bodySha256,status,stop,latencyMs})))
+      for (const cursor of turns) cursor.native = await readLiveTurn(root,cursor)
       await save('session.json',sessionEvidence(turns,attempts,rows,usage))
     }
   } finally { db.close() }
@@ -683,7 +767,7 @@ async function close() {
 
 /** @param turns - Started Web turn cursors. @param attempts - In-memory Web provider exchanges.
  * @param rows - Final proxy WAL rows. @param usage - Final ledger counters.
- * @returns Session evidence containing only identifiers, outcomes and ledger measurements.
+ * @returns Private Session evidence with canonical calls, structured arguments and Host receipts.
  */
 export function sessionEvidence(turns,attempts,rows,usage) {
   const byId = new Map(rows.map(row=>[row.requestId,row]))
@@ -698,12 +782,23 @@ export function sessionEvidence(turns,attempts,rows,usage) {
   return {sessionId:turns[0]?.sessionId ?? null,usage,turns:turns.map(cursor=>{
     const current = webTurn(attempts,cursor).attempts
     const outcomes = toolOutcomes(current)
+    const {native,transition,spatialDbGrant} = cursor
+    const calls = new Map(native?.toolCalls.map(call=>[call.toolCallId,call]))
     const requests = current.map(attempt=>{
       const {requestId,status,promptTokens,completionTokens,totalTokens,estimatedCost,inlineImageCount,inlineImageBytes} = byId.get(attempt.requestId)
-      return {requestId,toolCalls:[...new Set(attempt.calls)].map(toolCallId=>({toolCallId,outcome:outcomes.get(toolCallId) ?? null})),
+      return {requestId,toolCalls:[...new Set(attempt.calls)].map(toolCallId=>{
+        const call = calls.get(toolCallId)
+        return {toolCallId,outcome:outcomes.get(toolCallId) ?? null,
+          ...(call && {name:call.name,action:call.action,arguments:call.arguments})}
+      }),
         usage:{status,promptTokens,completionTokens,totalTokens,estimatedCost},inlineImageCount,inlineImageBytes}
     })
-    return {turnIndex:cursor.turnIndex,requests}
+    return {turnIndex:cursor.turnIndex,requests,
+      ...(cursor.sessionNumber === 2 && {sessionId:cursor.sessionId}),
+      ...(transition && {sessionEntry:transition}),
+      ...(spatialDbGrant && {spatialDbGrant}),
+      ...(native && {native:{settled:native.settled,reason:native.reason,toolCalls:native.toolCalls,
+        pendingToolCalls:native.pendingToolCalls,pendingApprovals:native.pendingApprovals}})}
   })}
 }
 

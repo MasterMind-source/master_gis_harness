@@ -4,15 +4,138 @@ import {spawnSync} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
 import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname,join} from 'node:path'
 import test from 'node:test'
 import {DatabaseSync} from 'node:sqlite'
-import {executedTools,reviewMatches,runWeb,webLaunch} from './g8-web.mjs'
+import {executedTools,extensionApprovalMatches,reviewMatches,runWeb,webLaunch,webTurnPlan} from './g8-web.mjs'
 import {isolateLiveHost,liveOptions,sessionEvidence,toolOutcomes,webReply,webRequest,webTurn} from './live-host.mjs'
+import {projectLiveTurn,readLiveTurn,sessionTransition} from './live-session.mjs'
+import {logPath} from '../../packages/session/session-persistence-jsonl/lib/types/format.js'
 import {Ledger} from '../../packages/gis/launcher-core/lib/types/ledger.js'
 import {ResourceBroker} from '../../packages/gis/sandbox-runner/lib/types/resource-broker.js'
 
 const digest = 'a0123456789bcdef'.repeat(4)
+
+const event = (type,data)=>({type,data})
+const startTurn = turn=>event('turn/start',{turn})
+const endTurn = turn=>event('turn/end',{turn,reason:{kind:'completed'}})
+const toolCall = (callId,name,args)=>event('tool/call',{callId,name,arguments:JSON.stringify(args),turn:1,step:1})
+const toolResult = (toolCallId,receipt)=>event('tool/result',{turn:1,step:1,
+  message:{toolCallId,isError:false,content:[{type:'text',text:JSON.stringify(receipt)}]}})
+
+test('private Session evidence joins canonical tool names and structured arguments to Host receipts and WAL calls',async t=>{
+  const root = await mkdtemp(join(tmpdir(),'gis-native-log-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const cwd = join(root,'work'), sessionId = 'live-session'
+  const path = logPath(join(root,'home','sessions'),cwd,sessionId,'none')
+  const draft = {sources:[{columns:{id:'string',file:'path'}}]}
+  const calls = [toolCall('create','gis.workflow.create',{workflow:draft}),toolResult('create',{success:true}),
+    toolCall('validate','gis.workflow.validate',{workflow:draft}),toolResult('validate',{success:true,readback:{valid:true}}),
+    toolCall('list','gis.qgis.handover',{action:'list_projects'}),toolResult('list',{ok:true}),
+    toolCall('probe','gis.qgis.handover',{action:'mode_a_probe'}),toolResult('probe',{ok:false}),
+    toolCall('inspect','gis.qgis.inspect',{projectId:'example'}),toolResult('inspect',{ok:true})]
+  const cursor = {sessionId,turnIndex:1,previous:new Set()}
+  assert.equal(await readLiveTurn(root,cursor),undefined)
+  await mkdir(dirname(path),{recursive:true})
+  const records = [{type:'session',id:sessionId,cwd,version:4},startTurn(1),...calls,endTurn(1),
+    startTurn(2),toolCall('other','read_file',{path:'other.txt'})]
+  await writeFile(path,records.map(record=>JSON.stringify(record)).join('\n')+'\n{"type":')
+  const native = await readLiveTurn(root,cursor)
+  assert.equal(native.settled,true)
+  assert.deepEqual(native.toolCalls.map(({name,action})=>[name,action]),[
+    ['gis.workflow.create','create'],['gis.workflow.validate','validate'],['gis.qgis.handover','list_projects'],
+    ['gis.qgis.handover','mode_a_probe'],['gis.qgis.inspect',undefined],
+  ])
+  assert.deepEqual(native.toolCalls[1].arguments,{workflow:draft})
+  assert.equal(native.toolCalls[1].result.receipt.readback.valid,true)
+  const attempts = [{sessionId,turnIndex:1,requestId:'r1',calls:['create','validate'],results:[]}]
+  const rows = [{sessionId,requestId:'r1',inlineImageCount:0,inlineImageBytes:0}]
+  const evidence = sessionEvidence([{...cursor,native}],attempts,rows,{requests:1})
+  assert.deepEqual(evidence.turns[0].requests[0].toolCalls[0],{
+    toolCallId:'create',outcome:null,name:'gis.workflow.create',action:'create',arguments:{workflow:draft},
+  })
+  const isProbe = call=>call.name === 'gis.qgis.inspect' || ['list_projects','mode_a_probe'].includes(call.action)
+  assert.equal(evidence.turns[0].native.toolCalls.filter(isProbe).length,3)
+  assert.equal(projectLiveTurn([startTurn(1),...calls.slice(0,4),endTurn(1)],1).toolCalls.filter(isProbe).length,0)
+  const retry = projectLiveTurn([startTurn(1),toolCall('retry','gis_extension_run_operator',{extension_id:'local'}),
+    event('tool/result',{message:{toolCallId:'retry',isError:true,
+      content:[{type:'text',text:'Error: EXTENSION_REVOKED — Select an approved replacement.'}]}}),endTurn(1)],1)
+  assert.deepEqual(retry.toolCalls[0].result,{isError:true,code:'EXTENSION_REVOKED'})
+})
+
+test('Session 2 is a one-time explicit transition after Host and proxy settlement',()=>{
+  const previous = {sessionId:'first',turnIndex:3,sessionNumber:1}
+  const next = {sessionId:'second',turnIndex:1,session2:true}
+  const audit = {id:'ask',toolName:'gis_extension_author',callId:'one'}
+  const call = toolCall('one','gis_extension_author',{extension_id:'local'})
+  const events = [startTurn(3),call,event('approval/asked',audit)]
+  const done = projectLiveTurn([...events,event('approval/decided',{id:'ask',outcome:'allowed-once'}),
+    toolResult('one',{success:true}),endTurn(3)],3)
+  const state = {enabled:true,reply:{stop:'end_turn'},native:done,pending:0}
+  assert.deepEqual(sessionTransition(previous,next,state),{previousSessionId:'first',sessionId:'second',turnIndex:1,
+    sameInstance:true,priorTurnSettled:true,pendingToolCalls:0,pendingApprovals:0,pendingRequests:0})
+  for (const rejected of [{enabled:false},{reply:undefined},{pending:1},{native:projectLiveTurn(events,3)},
+    {native:projectLiveTurn([...events,toolResult('one',{success:true}),endTurn(3)],3)},
+    {native:projectLiveTurn([...events,event('approval/decided',{id:'ask',outcome:'rejected'}),endTurn(3)],3)}]) {
+    assert.throws(()=>sessionTransition(previous,next,{...state,...rejected}),/SESSION_2_ENTRY/)
+  }
+  assert.throws(()=>sessionTransition(previous,{...next,session2:false},state),/SESSION_2_ENTRY/)
+  assert.throws(()=>sessionTransition(previous,{...next,turnIndex:2},state),/SESSION_2_ENTRY/)
+  assert.throws(()=>sessionTransition(previous,{...next,sessionId:'first'},state),/TURN_CURSOR/)
+  assert.throws(()=>sessionTransition({...previous,sessionNumber:2},next,state),/SESSION_2_ENTRY/)
+  assert.equal(sessionTransition(previous,{sessionId:'first',turnIndex:4},state),undefined)
+  assert.throws(()=>sessionTransition(undefined,{sessionId:'first',turnIndex:2},state),/TURN_CURSOR/)
+})
+
+test('extension approvals require the pending native call, explicit action, and matching bound EN or ZH metadata',()=>{
+  const check = (action,operation,args,target)=>{
+    const extensionId = 'local-operator'
+    const expected = {action,extensionId}
+    const name = action === 'author' ? 'gis_extension_author' : 'gis_extension_manage'
+    const call = {toolCallId:'ext-call',name,arguments:{extension_id:extensionId,...args}}
+    const meta = {...target,binding:digest}
+    const en = 'GIS extension '+action+' '+extensionId+' — approve '+(action === 'author' ? 'sign and enable' : action)+'? '
+    const zh = '是否批准 GIS 扩展 '+extensionId+' 的'+operation+'操作？'
+    const audit = {id:'ext-ask',toolName:name,callId:call.toolCallId,reason:en+JSON.stringify(meta)}
+    const card = zh+JSON.stringify(meta)
+    assert.deepEqual(extensionApprovalMatches(audit.reason,audit,call,expected),meta)
+    assert.deepEqual(extensionApprovalMatches(card,audit,call,expected),meta)
+    assert.equal(extensionApprovalMatches(card,audit,{...call,name:'shell'},expected),undefined)
+    assert.equal(extensionApprovalMatches(card,{...audit,toolName:'other'},call,expected),undefined)
+    assert.equal(extensionApprovalMatches(card,{...audit,callId:'other'},call,expected),undefined)
+    assert.equal(extensionApprovalMatches(card,{...audit,outcome:'already-decided'},call,expected),undefined)
+    assert.equal(extensionApprovalMatches(card,audit,call,{...expected,extensionId:'other'}),undefined)
+    assert.equal(extensionApprovalMatches(zh+'{}',audit,call,expected),undefined)
+    assert.equal(extensionApprovalMatches(zh+JSON.stringify({...meta,binding:'b'.repeat(64)}),audit,call,expected),undefined)
+    const unbound = JSON.stringify({...meta,binding:'invalid'})
+    assert.equal(extensionApprovalMatches(zh+unbound,{...audit,reason:en+unbound},call,expected),undefined)
+    const stale = {...call,arguments:{...call.arguments,...(action === 'author' ? {version:'other'} : {expectedSnapshotId:'c'.repeat(64)})}}
+    assert.equal(extensionApprovalMatches(card,audit,stale,expected),undefined)
+  }
+  check('author','签名并启用',{candidate:{kind:'operator'},version:'1.0.0'},{
+    expectedSnapshotId:null,kind:'operator',version:'1.0.0',candidateDigest:digest,
+    descriptor_sha256:digest,payload_sha256:digest,keyFingerprint:digest,
+  })
+  check('revoke','revoke',{action:'revoke',expectedSnapshotId:digest},{expectedSnapshotId:digest,irreversible:true})
+  check('setEnabled','setEnabled',{action:'setEnabled',expectedSnapshotId:digest,enabled:false},{expectedSnapshotId:digest,enabled:false})
+  check('rollback','rollback',{action:'rollback',expectedSnapshotId:digest,snapshotId:digest},{expectedSnapshotId:digest,snapshotId:digest})
+})
+
+test('the CLI plan forwards the exact Session 2 prompt and requires an explicit transition',async()=>{
+  const second = '请用新会话完成这个文件任务。'
+  const steps = [{prompt:'请处理文件。'},{prompt:second,session:2}]
+  assert.throws(()=>webTurnPlan(JSON.stringify(steps),false),/SESSION_2_ENTRY/)
+  assert.throws(()=>webTurnPlan(JSON.stringify(steps.slice(0,1)),true),/SESSION_2_ENTRY/)
+  assert.throws(()=>webTurnPlan(JSON.stringify([...steps,steps[1]]),true),/SESSION_2_ENTRY/)
+  const run = webTurnPlan(JSON.stringify(steps),true)
+  const seen = []
+  await run({
+    newSession:()=>seen.push('new'),
+    turn:prompt=>{ seen.push(prompt); return {native:{toolCalls:[{result:{}}]}} },
+    snap:()=>{},
+  })
+  assert.deepEqual(seen,[steps[0].prompt,'new',second])
+})
 
 test('request observations retain the original user prompt across a later context message',()=>{
   const prompt = '请看看这份数据。'
@@ -133,6 +256,7 @@ test('Web uses the verified runtime and pack patch together for signed launches'
   assert(args.some(arg=>arg.endsWith('pin-browse-picker.overlay.yml')))
   assert.equal(env.GIS_AUTHORIZE_GEOAI_DEV,undefined)
   assert.equal(env.GIS_QGIS_PROCESSING_SHA256,undefined)
+  assert.equal(env.TMPDIR,process.env.TMPDIR)
   assert.equal(env.GIS_RESOURCE_BROKER_DB,deployment.GIS_RESOURCE_BROKER_DB)
   assert.equal(webLaunch(root,auth,'L1_OCI').env.GIS_SANDBOX_MODE,'L1_OCI')
   assert.throws(()=>webLaunch(root,auth,'none'),/SANDBOX_MODE/)

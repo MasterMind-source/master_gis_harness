@@ -26,7 +26,15 @@ G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVID
 
 Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
 
-Web 工具任务默认使用已签名的旗舰测试发行版。将 `TMPDIR` 设为独立于证据目录和工作区的现有临时目录，并留出足够空间存放签名测试发行版及其安装副本。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。单独传入任一参数都会失败。开发授权不会开启工具调用。Web 运行器将这些参数作为 `isolateLiveHost()` 返回函数的可选第五个参数，传给[隔离启动器](live-host.mjs)。
+Web 工具任务默认使用已签名的旗舰测试发行版。将 `TMPDIR` 设为独立于证据目录和工作区的现有临时目录，并留出足够空间存放签名测试发行版及其安装副本。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。模型需要调用工具时，再传入 `--enable-tools`。[隔离启动器](live-host.mjs) 为开发 Host、插件激活、编解码器和可选的 QGIS Processing 配置同一个受信扩展存储和公钥。
+
+在 `session.json` 的逐轮 `native.toolCalls` 中查看真实工具名、动作、结构化参数和 JSON 回执。统计 QGIS 探测或核验 `gis.workflow.create` 与 `gis.workflow.validate` 时，先将调用与模型请求关联。证据包含工具输入和回执，应保存在私有目录。
+
+执行地形可视性和区间分类时，传入 `--pack terrain-hydro --authorize-memory --enable-tools`。传入 `--pack-config '{"gis-raster-classification":{"maxIntervalCells":262144}}'`，使用运行器以工作区为范围的默认配置启用分类。签名包编译器会完整替换已提供配置的专题插件行。Web 运行器先补全分类配置，再交给编译器。
+
+执行空间查询时，传入 `--pack vector-data --authorize-memory --enable-tools --spatial-db-catalog <template.json>`。准备一个私有的版本 1 [目录](../../packages/gis/spatial-db/README.zh.md)，每个已批准数据集的 `sessionIds` 均为空数组。使用相对于暂存工作区的路径，并填写 SHA-256 摘要、修订标识、图层主键和字段类型。运行器在提交首轮前写入一份仅授权当前真实 Session ID 的私有目录副本，并在 `session.json` 记录授权。模板保留原样。
+
+验证开发扩展流程时，传入 `--session-2 --include-dev --authorize-geoai-dev --authorize-memory --enable-tools`，将 `GIS_E2E_WEB_TURNS` 设为 JSON 对象数组，每项含 `prompt` 字符串。给第二个会话的首个提示添加 `"session":2`。上一轮完成且待处理请求、工具调用和审批均为零后，运行器在同一个 Web Host 中新建会话。运行器记录不同的 Session ID 和重置为 1 的轮次，原样提交提示且注入的扩展清单提示为零。要回应特定扩展卡片，在对应轮次添加 `approval`，例如 `{"action":"author","extensionId":"local-example","decision":"allow"}`。撤销轮次使用 `action:"revoke"`。运行器核对本地化卡片、Host 审计和绑定调用，并在 `web-approvals.json` 中记录自动点击及 Host 决定。
 
 证据目录须使用不含隐藏段的新路径。可选的 `--stage-data <srcDir>` 将公开数据缓存复制到工作区中新建的 `data/` 目录。源目录本身可以隐藏。凭据须放在缓存目录之外。暂存时拒绝路径穿越、链接、隐藏条目和已有目标目录。使用 QGIS Processing 时，将 `GIS_QGIS_PROCESSING_SHA256` 设为可信可执行文件的 64 位小写十六进制摘要。可选的 `GIS_SCIENTIFIC_MEMORY_TIER_GIB` 仅接受 `6`。
 
