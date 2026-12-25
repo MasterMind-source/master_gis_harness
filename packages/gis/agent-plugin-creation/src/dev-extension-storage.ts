@@ -1,4 +1,5 @@
 /** Launcher-owned local authoring authority. Never provision missing keys or reset a used revocation log. */
+import { extensionFiles } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { lstat, readdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
@@ -30,22 +31,26 @@ const devConfig = z.strictObject({
 
 type Storage = z.output<typeof storage>
 
+const { assertPrivatePermissions } = extensionFiles
+const invalidKey = () => new ReleaseError('KEY_INVALID')
+
 async function checkKeys(settings: Storage, uid: number) {
   const { root, keyDirectory, keyFingerprint, extensions: { storeRoot, publicKeyPath } } = settings
-  if (await checkedDirectory(root) !== root) throw new ReleaseError('KEY_INVALID')
+  if (await checkedDirectory(root) !== root) throw invalidKey()
   for (const directory of [root, storeRoot, keyDirectory]) {
     const stat = await lstat(directory)
-    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o7777) !== 0o700) throw new ReleaseError('KEY_INVALID')
+    assertPrivatePermissions({ stat, kind: 'directory', mode: 0o700, mask: 0o7777, owner: uid, invalid: invalidKey })
   }
   for (const file of [publicKeyPath, join(keyDirectory, 'ed25519-private.pem')]) {
     const stat = await lstat(file)
-    if (stat.uid !== uid || stat.size > 4096 || (stat.mode & 0o7777) !== 0o600) throw new ReleaseError('KEY_INVALID')
+    assertPrivatePermissions({ stat, kind: 'file', mode: 0o600, mask: 0o7777, owner: uid, invalid: invalidKey })
+    if (stat.size > 4096) throw invalidKey()
   }
   const pem = (await readMetadata(publicKeyPath, { mode: 0o600, maxBytes: 4096 })).toString('utf8')
   const key = extensionVerificationKey(pem, 'local-authoring')
   const authority = await readExtensionSigningKey(keyDirectory)
   if (fingerprint(key, 'public') !== keyFingerprint || fingerprint(authority, 'private') !== keyFingerprint)
-    throw new ReleaseError('KEY_INVALID')
+    throw invalidKey()
   return { key, pem, authority }
 }
 
@@ -68,11 +73,14 @@ async function openStore(settings: Storage, uid: number) {
 /** Pin one local OS principal and one writer per authorized Host across workbench bindings.
  * @param config - Trusted Host row. Changes require a fresh binding.
  * @returns Live authorization checks and shared storage, or no provider without the launcher grant.
+ * @throws WindowsPrivatePermissionError when an authorized grant requires private storage on Windows.
  */
 export function devAuthority(config: unknown) {
   const parsed = devConfig.safeParse(config)
+  if (!parsed.success) return
+  assertPrivatePermissions()
   const uid = process.getuid?.()
-  if (!parsed.success || uid === undefined) return
+  if (uid === undefined) return
   const { devExtensions: settings, authoringTimeoutMs } = parsed.data
   const pin = digest(parsed.data)
   let opening: ReturnType<typeof openStore> | undefined

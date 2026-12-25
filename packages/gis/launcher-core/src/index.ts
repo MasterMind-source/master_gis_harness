@@ -2,18 +2,33 @@
 /** One serial command owner for instance settings, host processes and the shared budget. */
 import { randomUUID } from 'node:crypto'
 import { linkSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { record, Refusal, units } from './common.ts'
 import { credentials, requireCredential } from './credentials.ts'
+import { discoverReleases, type ReleaseLocations } from './discovery.ts'
 import { doctor } from './doctor.ts'
 import { instanceId, instances, modeOf } from './instances.ts'
 import { Ledger, reservation, type Rate } from './ledger.ts'
 import { compose, packOptions } from './packs.ts'
-import type { Domain } from './release.ts'
+import { inspectRelease, type Domain } from './release.ts'
 import { listen, probeModel } from './proxy.ts'
 import { supervise } from './supervisor.ts'
 
-export { installRelease, verifyRelease } from './release.ts'
+export { discoverReleases, type ReleaseLocations, type ReleaseCandidate } from './discovery.ts'
+export type { Release } from './packs.ts'
+export { offlinePricing, resolveModelRate, type PricingTable, type Rate } from './pricing.ts'
+export { inspectRelease, installRelease, trustedPython, verifyRelease, type Domain } from './release.ts'
+
+function hostLocations(root: string): ReleaseLocations {
+  const { GIS_LAUNCHER_RELEASE_DIR: environment, GIS_LAUNCHER_RESOURCES: resources,
+    GIS_LAUNCHER_SIBLING: sibling, GIS_LAUNCHER_SYSTEM_DATA: systemData } = process.env
+  return {
+    ...(environment !== undefined && { environment }),
+    ...(resources !== undefined && { resources }),
+    sibling: sibling ?? dirname(process.execPath),
+    systemData: systemData ?? dirname(root),
+  }
+}
 
 function location(value: unknown) {
   if (typeof value !== 'string' || !isAbsolute(value)) throw new Refusal('CHECK_RELEASE_PATHS')
@@ -32,7 +47,15 @@ function parsePolicy(source: string | undefined) {
   catch { throw new Refusal('INVALID_POLICY') }
 }
 
-function policy(input: Record<string, unknown>) {
+function timeoutMs(value: unknown, fallback: number): number {
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1_000 || value > 600_000) {
+    throw new Refusal('INVALID_TIMEOUT')
+  }
+  return value
+}
+
+function policy(input: Record<string, unknown>, environment?: string) {
   const rates: Record<string, Rate> = Object.create(null) as Record<string, Rate>
   for (const [model, value] of Object.entries(record(input.rates ?? {}))) {
     if (!/^[a-z0-9.-]{1,80}$/u.test(model)) throw new Refusal('INVALID_MODEL')
@@ -45,10 +68,15 @@ function policy(input: Record<string, unknown>) {
     rates, concurrency: units(input.concurrency ?? 4, 1),
     cap: input.budgetCap == null ? null : units(input.budgetCap),
     minBytes: units(input.minBytes ?? 2 ** 30),
-    configured: ['directory', 'checkout', 'publicKey', 'trustDomain'].some(key => key in input),
+    probeTimeoutMs: timeoutMs(input.probeTimeoutMs, 30_000),
+    startupTimeoutMs: timeoutMs(input.startupTimeoutMs, 60_000),
+    configured: environment !== undefined || ['directory', 'digest', 'checkout', 'publicKey', 'trustDomain'].some(key => key in input),
     release: () => {
       if ('checkout' in input || 'publicKey' in input || 'trustDomain' in input) throw new Refusal('CHECK_RELEASE_PATHS')
-      return { directory: location(input.directory) }
+      const directory = location('directory' in input ? input.directory : environment)
+      const digest = 'digest' in input ? input.digest : basename(directory)
+      if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/u.test(digest)) throw new Refusal('CHECK_RELEASE_PATHS')
+      return { directory, digest }
     },
   }
 }
@@ -65,6 +93,7 @@ function publishPolicy(path: string, config: ReturnType<typeof policy>) {
   const source = JSON.stringify({
     ...(config.configured ? config.release() : {}), rates: config.rates,
     budgetCap: config.cap, concurrency: config.concurrency, minBytes: config.minBytes,
+    probeTimeoutMs: config.probeTimeoutMs, startupTimeoutMs: config.startupTimeoutMs,
   }) + '\n'
   const temp = path + '.' + randomUUID()
   try {
@@ -81,6 +110,8 @@ const restartMessage = 'Restart the entire launcher to apply policy.json. '
 
 /** Serve serialized local IPC. Call close on signals, EOF and application exit.
  * Use `configure` with a first-run `policy` object and an existing host credential.
+ * Before setup, `list.releaseCandidates` contains verified versions. Submit the selected directory and digest
+ * together in `configure.policy`. The persisted binding is checked before every verify and start.
  * `probe` checks the requested model offline unless `live: true` requests one metered call.
  * A null `connected` means no call was made. Check `usage` for pending debits after a failed live probe.
  * Only start and live probes open the writer and listener. Later edits require a full launcher restart.
@@ -116,7 +147,8 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
   const path = join(root, 'policy.json')
   const directory = join(root, 'host')
   let source = readPolicy(path)
-  let config = policy(parsePolicy(source))
+  const locations = hostLocations(root)
+  let config = policy(parsePolicy(source), source === undefined ? undefined : locations.environment)
   let runtime: { ledger: Ledger; proxy: Awaited<ReturnType<typeof listen>> } | undefined
 
   function restartWarning() {
@@ -145,10 +177,13 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
   }
   async function probe(model: unknown, live = false) {
     requireCurrent()
-    if (config.configured) config.release()
+    if (config.configured) {
+      const { directory, digest } = config.release()
+      inspectRelease(directory, domain, digest)
+    } else if (locations.environment !== undefined) discoverReleases(locations, domain)
     if (typeof model !== 'string' || !Object.hasOwn(config.rates, model)) throw new Refusal('CONFIGURE_TARIFF')
     await requireCredential(credential, model)
-    if (live) await probeModel(await startProxy(), model)
+    if (live) await probeModel(await startProxy(), model, config.probeTimeoutMs)
     else requireCurrent()
     return { credential: true, rate: true, connected: live ? true : null }
   }
@@ -179,10 +214,19 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         requireCurrent()
         if (source !== undefined) throw new Refusal('POLICY_ALREADY_CONFIGURED')
         const fields = record(msg.policy)
-        if (Object.keys(fields).some(key => !['directory', 'rates', 'budgetCap', 'concurrency', 'minBytes'].includes(key))) {
+        if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'budgetCap', 'concurrency', 'minBytes',
+          'probeTimeoutMs', 'startupTimeoutMs'].includes(key))) {
           throw new Refusal('INVALID_POLICY')
         }
-        const initial = policy(fields)
+        let selection = { ...fields }
+        if (!('directory' in fields)) {
+          const candidates = discoverReleases(locations, domain)
+          if (candidates.length > 1 && !('digest' in fields)) throw new Refusal('RELEASE_SELECTION_REQUIRED')
+          const chosen = 'digest' in fields ? candidates.find(item => item.digest === fields.digest) : candidates[0]
+          if (!chosen && 'digest' in fields) throw new Refusal('RELEASE_DIGEST_MISMATCH')
+          if (chosen) selection = { ...fields, directory: chosen.directory, digest: chosen.digest }
+        }
+        const initial = policy(selection)
         if (initial.configured) {
           try {
             if (!packOptions(initial.release(), domain).length) throw new Refusal('PACK_SET_INVALID')
@@ -210,7 +254,9 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         return diagnosis
       }
       case 'list': return { selected: store.selected(), instances: store.list(), running: [...running.keys()],
-        cleanupFailed: [...failed], usage: usage(), packOptions: config.configured ? packOptions(config.release(), domain) : [] }
+        cleanupFailed: [...failed], usage: usage(),
+        releaseCandidates: config.configured ? [] : discoverReleases(locations, domain),
+        packOptions: config.configured ? packOptions(config.release(), domain) : [] }
       case 'usage': return usage()
     }
     if (msg.action === 'start') requireCurrent()
@@ -240,7 +286,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         try {
           const host = supervise({
             dir, release, authorize, domain, packConfigPath, memory, config: settings, defaultModel, minBytes: config.minBytes,
-            url: proxy.url, session, graceMs: 5000, readyMs: 60_000,
+            url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
           })
           const live = { ...host, token: session.token }
           running.set(id, live)

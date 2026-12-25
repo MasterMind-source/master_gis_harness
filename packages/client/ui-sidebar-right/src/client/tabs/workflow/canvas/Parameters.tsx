@@ -37,7 +37,7 @@ function Field({ field, value, disabled, t, update }: {
     <label>
       <span>{field.name}</span>
       {choices ? <select defaultValue={option === undefined ? '' : JSON.stringify(option)} disabled={disabled}
-        required={required} onChange={event => update(choices.find(choice => JSON.stringify(choice) === event.currentTarget.value))}>
+        required={required} onChange={(event) => { update(choices.find(choice => JSON.stringify(choice) === event.currentTarget.value)) }}>
         <option value="">{field.default === undefined ? '—' : JSON.stringify(field.default)}</option>
         {choices.map((choice) => {
           const key = JSON.stringify(choice)

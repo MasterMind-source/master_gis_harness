@@ -56,7 +56,9 @@ async function harness(gateway = false, selectionTurnBytes = 32_768, selectionPo
     profile: 'gis-core', modelSkillAllowlist: [], selectionTurnBytes }, async () => [], () => () => [])
   const controller = await createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => model })
   const agent = await loop.create(sessionId, model, { cwd: root })
-  const preview = new GisDataPreview(ctx, GisDataPreview.Config({ workspaceRoot: root, python, selectionPolicy }))
+  const preview = new GisDataPreview(ctx, GisDataPreview.Config({
+    workspaceRoot: root, python, ...(selectionPolicy && { selectionPolicy }),
+  }))
   const scope = { sessionId, workspaceRoot: root }
   if (gateway) {
     ctx.effect(() => ctx.typert.lookups.register('workspaceFileScope', {
@@ -87,7 +89,7 @@ async function harness(gateway = false, selectionTurnBytes = 32_768, selectionPo
   const readSelections = (): unknown[] => {
     const messages = adapter.requests.at(-1)?.messages ?? []
     const context = messages.findLast(message => message.role === 'user' && message.source?.kind === 'gis-agent-context'
-      && Array.isArray(message.content) && message.content.some(block => block.type === 'text'
+      && message.content.some(block => block.type === 'text'
         && block.text.startsWith('GIS preview selections')))
     const block = context?.content[0]
     if (!block || typeof block === 'string' || block.type !== 'text') throw new Error('No selection at pre-step')
@@ -127,7 +129,7 @@ it('applies configured detail limits when minting and reading preview receipts',
     geometry: { type: 'Point', coordinates: [10, 20] },
   }))
   await writeFile(join(h.root, path), JSON.stringify({ type: 'FeatureCollection', features }))
-  const intent = { kind: 'vector', path, sha256: await h.sha(path), layer: 0, fids: ['1', '2'] } as const
+  const intent: SelectionIntent = { kind: 'vector', path, sha256: await h.sha(path), layer: 0, fids: ['1', '2'] }
   const summary = await h.send(intent)
   expect(summary).toMatchObject({ featureCount: 2, detailReference: { offset: 0 } })
   expect(summary).not.toHaveProperty('featureSet')
@@ -156,7 +158,7 @@ it('summarizes a thousand verified FIDs and reissues separately authorized detai
   expect(await h.preview.inspect(h.scope, path, batch, signal)).toMatchObject({ ok: true, value: { features: [
     { fid: '1000', attributes: { label: 'record 1000' } }, { fid: '1', attributes: { label: 'record 1' } },
   ] } })
-  for (const [fids, code] of [[['1001'], 'STALE'], [['1', '1'], 'VIEW_REQUEST'], [Array(1001).fill('1'), 'VIEW_REQUEST']] as const) {
+  for (const [fids, code] of [[['1001'], 'STALE'], [['1', '1'], 'VIEW_REQUEST'], [Array<string>(1001).fill('1'), 'VIEW_REQUEST']] as const) {
     expect(await h.preview.inspect(h.scope, path, { ...batch, fids: [...fids] }, signal)).toEqual({ ok: false, code })
   }
   expect(await h.preview.inspect(h.scope, path, { ...batch, revision: '0'.repeat(64) }, signal))
@@ -187,7 +189,7 @@ it('bounds vector details with a validated host policy and the serialized UTF-8 
   await writeFile(join(h.root, path), JSON.stringify({ type: 'FeatureCollection', features: [1, 2].map(id => ({
     type: 'Feature', id, properties, geometry: { type: 'Point', coordinates: [10, 20] },
   })) }))
-  const intent = { kind: 'vector', path, sha256: await h.sha(path), layer: 0, fids: ['1', '2'] }
+  const intent: SelectionIntent = { kind: 'vector', path, sha256: await h.sha(path), layer: 0, fids: ['1', '2'] }
   const scope = {
     sessionId, deployment: h.root, workspaceRoot: h.root, live: () => true,
     inspect: (path: string, request: Parameters<GisDataPreview['inspect']>[2]) => h.preview.inspect(h.scope, path, request, signal),

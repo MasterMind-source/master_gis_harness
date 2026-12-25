@@ -137,7 +137,7 @@ describe('agent/request-projection', () => {
         && event.data.requestId === request.requestId)
       expect(settlement).toBeDefined()
       expect(projectModelMessages(events.slice(0, settlement!.seq)).messages).toEqual(request.messages)
-      expect(request.messages.filter(message => message.source.kind === 'request-state')).toHaveLength(1)
+      expect(request.messages.filter(message => message.source?.kind === 'request-state')).toHaveLength(1)
     }
     expect(requests.map(request => JSON.stringify(request.messages).includes('Selected asset permitted')))
       .toEqual([true, true, false, true, false, false])

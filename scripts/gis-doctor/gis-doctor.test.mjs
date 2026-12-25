@@ -30,17 +30,18 @@ test('real host report has stable profile and executable identities', { skip: !l
   ])
   const core = checks(report)
   assert.equal(core.proc.status, 'ok')
-  assert.equal(core.python.resolvedRealpath, await realpath(python))
-  assert.match(core.python.version, /^\d+\.\d+\.\d+$/u)
-  assert.match(core.python.sha256, /^[a-f0-9]{64}$/u)
+  assert.equal(core.workerPython.resolvedRealpath, await realpath(python))
+  assert.match(core.workerPython.version, /^\d+\.\d+\.\d+$/u)
+  assert.match(core.workerPython.sha256, /^[a-f0-9]{64}$/u)
   for (const entry of report.profiles) {
     assert.equal(entry.ready, entry.checks.every(check => !check.required || check.status === 'ok'))
     for (const check of entry.checks.filter(check => check.status !== 'ok')) assert(check.reason && check.hint)
   }
   const output = formatHuman(report)
   assert.match(output, /gis-core — (ready|blocked)/u)
-  assert.match(output, /Sandbox — bwrap ok .*userns ok/u)
-  assert.match(output, /Local engines — python ok .*gdal .*proj .*qgis /u)
+  assert.match(output, /Sandbox — bwrap .*userns /u)
+  assert.match(output, /Python — Host Python ok .*Worker Python .*GPU Python warn/u)
+  assert.match(output, /Local engines — gdal .*proj .*qgis /u)
   assert.match(report.restart, /SIGTERM.*drain.*port is free.*dsh --profile <profile>.*Authenticate.*fresh session/u)
   assert.ok(output.endsWith(report.restart))
 })
@@ -49,10 +50,11 @@ test('missing optional tools degrade a ready task and host PATH cannot satisfy t
   const dir = await fixture(t)
   const spec = await loadEnvSpec()
   const extras = ['xpra', 'xpra-html5', 'gdal_translate']
-  assert.ok(Object.values(spec.profiles).every(entry => extras.every(id => entry.optional.includes(id) && !entry.required.includes(id))))
+  assert.ok(Object.values(spec.profiles).every(entry =>
+    extras.every(id => entry.optional.includes(id) && !entry.required.includes(id))))
   assert.deepEqual(spec.checks.gdal_translate.paths, ['/usr/bin/gdal_translate', '/bin/gdal_translate'])
-  spec.profiles.task = { required: ['python'], optional: extras }
-  spec.checks.python = { kind: 'version', paths: [process.execPath] }
+  spec.profiles.task = { required: ['workerPython'], optional: extras }
+  spec.checks.workerPython = { kind: 'version', label: 'Worker Python', paths: [process.execPath] }
   for (const id of extras) spec.checks[id].paths = [join(dir, id)]
   const hostBin = join(dir, 'host-bin')
   await mkdir(hostBin)
@@ -73,12 +75,12 @@ test('missing optional tools degrade a ready task and host PATH cannot satisfy t
   assert.match(checks(report).gdal_translate.hint, /QGIS worker PATH \(\/usr\/bin:\/bin\).*gdal:cliprasterbyextent.*host PATH/u)
   assert.match(formatHuman(report, 'darwin'), /gdal_translate \(optional\)[\s\S]+brew install --cask multipass/u)
   assert.match(formatHuman(report, 'win32'), /gdal_translate \(optional\)[\s\S]+wsl --install/u)
-  spec.checks.python.paths = [join(dir, 'missing-python')]
+  spec.checks.workerPython.paths = [join(dir, 'missing-python')]
   const blocked = await diagnose({ profile: 'task', spec })
   assert.equal(blocked.profiles[0].ready, false)
-  assert.equal(checks(blocked).python.required, true)
-  assert.equal(checks(blocked).python.status, 'fail')
-  assert.match(formatHuman(blocked), /fail python \(required\)[\s\S]+sudo dnf install python3\.14/u)
+  assert.equal(checks(blocked).workerPython.required, true)
+  assert.equal(checks(blocked).workerPython.status, 'fail')
+  assert.match(formatHuman(blocked), /fail Worker Python \(required\)[\s\S]+sudo dnf install python3\.14/u)
 })
 
 test('plugin config wins over environment and records both paths', { skip: !linux }, async t => {
@@ -95,7 +97,7 @@ test('plugin config wins over environment and records both paths', { skip: !linu
   assert.equal(result.webPython.resolvedRealpath, await realpath(python))
   assert.equal(result.webBwrap.configuredSource, 'env.GIS_3D_WEB_BWRAP')
   assert.equal(result.webBwrap.resolvedRealpath, await realpath(bwrap))
-  assert.equal(result.python.configuredPath, python)
+  assert.equal(result.workerPython.configuredPath, python)
 })
 
 test('missing and invalid overrides fail closed and leave files untouched', { skip: !linux }, async t => {
@@ -106,10 +108,11 @@ test('missing and invalid overrides fail closed and leave files untouched', { sk
   const report = await diagnose({
     profile, env: { GIS_BACKEND_PYTHON: file, GIS_3D_WEB_PYTHON: './python', GIS_3D_WEB_BWRAP: missing },
   })
-  assert.match(formatHuman(report), /blocked.*webBwrap fail.*webUserns skip.*python fail/su)
+  assert.match(formatHuman(report), /blocked.*webBwrap fail.*webUserns skip/su)
+  assert.match(formatHuman(report), /fail Worker Python/u)
   const result = checks(report)
-  assert.equal(result.python.status, 'fail')
-  assert.match(result.python.reason, /EACCES/u)
+  assert.equal(result.workerPython.status, 'fail')
+  assert.match(result.workerPython.reason, /EACCES/u)
   assert.match(result.webPython.reason, /normalized absolute/u)
   assert.match(result.webBwrap.reason, /ENOENT/u)
   assert.equal(result.webUserns.status, 'skip')
@@ -152,7 +155,7 @@ test('cancellation settles the in-flight probe before returning', { skip: !linux
   const path = join(dir, 'python')
   await writeFile(path, '#!/usr/bin/sh\nprintf "%s" "$$" > "$0.pid"\nexec /usr/bin/sleep 30\n', { mode: 0o700 })
   const spec = await loadEnvSpec()
-  spec.profiles.cancel = { required: ['python'], optional: [] }
+  spec.profiles.cancel = { required: ['workerPython'], optional: [] }
   const stop = new AbortController()
   const report = assert.rejects(diagnose({
     profile: 'cancel', spec, env: { GIS_BACKEND_PYTHON: path }, signal: stop.signal,
@@ -175,4 +178,52 @@ test('cancellation settles the in-flight probe before returning', { skip: !linux
     stop.abort()
     await report
   }
+})
+
+test('Python roles resolve independently and GPU rejects the wrong architecture and ABI', { skip: !linux }, async t => {
+  const machine = { arm64: 'aarch64', x64: 'x86_64' }[process.arch]
+  if (!machine) return t.skip('GPU builds target amd64 or arm64')
+  const dir = await fixture(t)
+  const host = join(dir, 'host-python')
+  const worker = join(dir, 'worker-python')
+  const gpu = join(dir, 'gpu')
+  const gpuBin = join(gpu, 'bin')
+  const executable = join(gpuBin, 'python3.12')
+  await mkdir(gpuBin, { recursive: true })
+  const pythonFixture = (version, release) => ({
+    version, implementation: 'cpython', machine, soabi: `cpython-${release}-${machine}-linux-gnu`,
+    extensionSuffix: `.cpython-${release}-${machine}-linux-gnu.so`, pythonPlatform: `linux-${machine}`,
+  })
+  const probe = (path, evidence) =>
+    writeFile(path, `#!/bin/sh
+cat <<'EOF'
+${JSON.stringify(evidence)}
+EOF
+`, { mode: 0o700 })
+  await probe(host, pythonFixture('3.11.2', '311'))
+  await probe(worker, pythonFixture('3.14.1', '314'))
+  const evidence = { ...pythonFixture('3.12.13', '312'), prefix: gpu }
+  await probe(executable, evidence)
+  const env = { GIS_HOST_PYTHON: host, GIS_BACKEND_PYTHON: worker, GIS_GPU_PYTHON_ROOT: gpu }
+  const spec = await loadEnvSpec()
+  spec.profiles.fixture = { required: ['hostPython', 'workerPython'], optional: ['gpuPython'] }
+  const run = () => diagnose({ profile: 'fixture', spec, env })
+  const report = await run()
+  const { hostPython, workerPython, gpuPython } = checks(report)
+  assert.deepEqual([hostPython.version, workerPython.version, gpuPython.version], ['3.11.2', '3.14.1', '3.12.13'])
+  assert.deepEqual([hostPython.configuredPath, workerPython.configuredPath, gpuPython.configuredPath], [host, worker, executable])
+  assert.equal(gpuPython.configuredSource, 'env.GIS_GPU_PYTHON_ROOT')
+  assert.equal(gpuPython.soabi, evidence.soabi)
+  assert.equal(gpuPython.status, 'ok')
+  assert.match(formatHuman(report), /Host Python ok.*Worker Python ok.*GPU Python ok/u)
+  for (const mismatch of [{ machine: 'other' }, { soabi: 'cpython-311' }]) {
+    await probe(executable, { ...evidence, ...mismatch })
+    const report = await run()
+    assert.equal(report.profiles[0].ready, true)
+    assert.equal(checks(report).gpuPython.status, 'warn')
+    assert.match(checks(report).gpuPython.reason, /architecture or CPython ABI mismatch/u)
+  }
+  const missing = checks(await diagnose({ profile: 'fixture', spec, env: { ...env, GIS_GPU_PYTHON_ROOT: '' } }))
+  assert.equal(missing.gpuPython.status, 'warn')
+  assert.equal(missing.workerPython.status, 'ok')
 })

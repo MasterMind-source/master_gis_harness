@@ -171,7 +171,7 @@ function NodeInspector({ runId, runVersion, node, artifacts, inspectNode, openAr
           </div>
           <Button size="sm" variant="outline"
             disabled={!openArtifact || artifact.publicationState === 'intent_recorded' || artifact.publicationState === 'rolled_back'}
-            onClick={() => { openArtifact?.(artifact) }}>{t('jump')}</Button>
+            onClick={() => { void openArtifact?.(artifact) }}>{t('jump')}</Button>
         </li>)}
       </ul>
     </>}

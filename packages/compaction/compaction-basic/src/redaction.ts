@@ -5,15 +5,15 @@ import type { ContentBlock, ImageBlock, LlmImageRequestPricing, Message, ToolSch
 import { fileHandleText } from '@deepseek-ai/dsh-llm'
 
 const REDACTED = '[redacted]'
-const PRIVATE_PATH = /\b[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run)\//iu
-const QUOTED_PATH = /(["'\x60])((?:[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run)\/)[^\r\n]*?)\1/giu
-const BARE_PATH = /(?:\b[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run)\/)[^\s"'\x60<>,;)\]}]*/giu
+const PRIVATE_PATH = /\b[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run|run\/user\/\d+)\//iu
+const QUOTED_PATH = /(["'\x60])((?:[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run|run\/user\/\d+)\/)[^\r\n]*?)\1/giu
+const BARE_PATH = /(?:\b[A-Z]:[\\/]+Users[\\/]+|\/(?:root|home|Users|var\/run|run\/user\/\d+)\/)[^\s"'\x60<>,;)\]}]*/giu
 const PEM = /-----BEGIN [A-Z0-9][A-Z0-9 -]*-----[\s\S]*?(?:-----END [A-Z0-9][A-Z0-9 -]*-----|$)/giu
 const AUTH_HEADER = /((?:^|[\s"'])\b(?:proxy[-_])?authorization["']?[ \t]*:[ \t]*)(?:bearer|basic|digest|negotiate)[ \t]+[^\r\n"'<>]+/giu
 const HEADER_LINE = /^([ \t]*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key)[ \t]*:[ \t]*)\S[^\r\n]*/gimu
 const FIELD = new RegExp(
-  String.raw`(?:^|(?<=[^\w-]))(["']?)((?:(?:one[- ]time|single[- ]use|[\w-]+)[ \t]+(?:key|token|secret|nonce|credential)s?)|[\w-]+)`
-  + String.raw`\1[ \t]*(?:[:=]\s*|\r?\n\s*)`,
+  String.raw`(?:^|(?<=[^\w-]))(\*{1,2}|__|["'\x60]?)((?:(?:one[- ]time|single[- ]use|[\w-]+)[ \t]+(?:key|token|secret|nonce|credential)s?)|[\w-]+)`
+  + String.raw`(?:\1[ \t]*(?:[:=]|\r?\n)|[:=]\1)\s*`,
   'giu',
 )
 const FIELD_VALUE = new RegExp(
@@ -50,6 +50,21 @@ function mask(value: string): string {
   return REDACTED + breaks(value)
 }
 
+// Embedded JSON can span blocks and include quoted brackets or nested arrays.
+function fieldValue(tail: string): string | undefined {
+  if (!tail.startsWith('[')) return FIELD_VALUE.exec(tail)?.[0]
+  let depth = 0
+  let quoted = false
+  for (let i = 0; i < tail.length; i++) {
+    const char = tail[i]
+    if (quoted && char === '\\') i++
+    else if (char === '"') quoted = !quoted
+    else if (!quoted && char === '[') depth++
+    else if (!quoted && char === ']' && --depth === 0) return tail.slice(0, i + 1)
+  }
+  return tail
+}
+
 function redactText(text: string): string {
   const withoutHeaders = text
     .replace(PEM, mask)
@@ -63,7 +78,7 @@ function redactText(text: string): string {
     if (match.index < cursor || key === undefined || !sensitiveKey(key)) continue
     const valueStart = match.index + match[0].length
     const tail = withoutHeaders.slice(valueStart)
-    const value = FIELD_VALUE.exec(tail)?.[0]
+    const value = fieldValue(tail)
     if (value === undefined) continue
     result += withoutHeaders.slice(cursor, valueStart) + JSON.stringify(REDACTED) + breaks(value)
     cursor = valueStart + value.length
@@ -99,11 +114,12 @@ function redactValue(value: unknown, schema = false): unknown {
 }
 
 function redactRecord(value: object, schema: boolean, sensitiveSchema = false): Record<string, unknown> {
-  const fields = Object.entries(value).filter(([key]) => !sensitiveSchema || !SCHEMA_VALUES.has(key))
+  const fields: [string, unknown][] = Object.entries(value).filter(([key]) => !sensitiveSchema || !SCHEMA_VALUES.has(key))
   return Object.fromEntries(fields.map(([key, field]) => {
     if (schema && (key === 'properties' || key === 'patternProperties') && field !== null && typeof field === 'object') {
       // Schema property names declare fields. Keep definitions and remove credential examples.
-      return [key, Object.fromEntries(Object.entries(field).map(([property, definition]) => [
+      const definitions: [string, unknown][] = Object.entries(field)
+      return [key, Object.fromEntries(definitions.map(([property, definition]) => [
         property, definition !== null && typeof definition === 'object'
           ? redactRecord(definition, true, sensitiveKey(property))
           : redactValue(definition, true),
@@ -124,7 +140,8 @@ function redactRecord(value: object, schema: boolean, sensitiveSchema = false): 
  */
 export function redactCompactionContent(content: readonly ContentBlock[]): ContentBlock[] {
   const blocks = content.filter((block) => {
-    if (String(block.type) === 'gis-agent-context') return false
+    const type: string = block.type
+    if (type === 'gis-agent-context') return false
     const source = 'source' in block ? block.source : undefined
     return !(source && typeof source === 'object' && 'kind' in source && source.kind === 'gis-agent-context')
   })

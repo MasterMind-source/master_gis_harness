@@ -152,8 +152,9 @@ export async function installContext(ctx: Context, config: Config,
     candidates: readonly ContextCandidate[]
   }>()
   const previousTools = new WeakMap<Agent, { names: string[]; changed: boolean; turn: number; step: number }>()
+  const active = () => ctx.fiber.state === FiberState.ACTIVE
   const liveWorkspace = (session: Session, workspaceRoot: string) =>
-    ctx.fiber.state === FiberState.ACTIVE && ctx.sessions.get(session.id) === session
+    active() && ctx.sessions.get(session.id) === session
     && session.header.cwd === workspaceRoot && ctx.sandboxPolicy.resolve({ session }).workspaceRoot === workspaceRoot
 
   ctx.on('agent/request-projection', ({ agent, turn, step, signal }: RequestProjectionContext, next) => {
@@ -167,11 +168,11 @@ export async function installContext(ctx: Context, config: Config,
       function granted(candidate: ContextCandidate | null) {
         const grant = config.authorize?.(session, candidate, signal)
         if (grant === undefined || typeof grant === 'boolean') return grant !== false
-        void grant.catch(() => ctx.logger.warn('Could not revalidate GIS access for this request.'))
+        void grant.catch(() => { ctx.logger.warn('Could not revalidate GIS access for this request.') })
         return false
       }
       const workspace = config.authorizeRequestState
-        ? config.authorizeRequestState(session, signal) === true : granted(null)
+        ? config.authorizeRequestState(session, signal) : granted(null)
       return workspace && current.candidates.every(granted)
     }
     try {
@@ -226,7 +227,7 @@ export async function installContext(ctx: Context, config: Config,
   const counts = new WeakMap<Session, number>()
   ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next) => {
     let decision = await next()
-    if (decision.kind === 'reject' || signal.aborted || ctx.fiber.state !== FiberState.ACTIVE) return decision
+    if (decision.kind === 'reject' || signal.aborted || !active()) return decision
     if (!decision.messages.length && (step === 1 || messages.length > 0)) return decision
     const { session } = agent
     const workspaceRoot = session.header.cwd
@@ -308,7 +309,7 @@ export async function installContext(ctx: Context, config: Config,
       signal.throwIfAborted()
       refusal = Math.max(1, counts.get(session) ?? 0)
     }
-    if (ctx.fiber.state !== FiberState.ACTIVE) return decision
+    if (!active()) return decision
     const prior = projection.stateOf(session)
     signal.throwIfAborted()
     const admission = admissions.get(agent)

@@ -116,4 +116,5 @@ POSIX 存储使用宿主控制的私有父目录和同一文件系统中的暂�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
+- Windows 私有权限采用 Option-1。访问私有签名密钥和快照存储时，宿主无法确认所有权和访问权限，因此拒绝操作并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。原生 Windows ACL 验证延期至 Windows 真机与 CI 阶段。
 - 宿主管理证据范围、授权、密钥、最新检查点和安装。日志上限为 1 MiB，要求私有路径和单写者。模板仅在沙箱内计算源文件指纹。静态检查覆盖已知模式，仍须保留沙箱隔离，并独立审查科学适用性和法律合规性。

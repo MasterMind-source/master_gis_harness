@@ -32,6 +32,20 @@ fn node(script: &Path, args: &[&std::ffi::OsStr]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+fn spawn_test(trusted: &Path, root: &Path) -> Result<Core, String> {
+    // Only the fixture builder uses PATH. Pin its actual executable for every private-pipe launch.
+    static PIN: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
+    let (path, digest) = PIN.get_or_init(|| {
+        let path = PathBuf::from(node(Path::new("-p"), &["process.execPath".as_ref()]));
+        let digest = Sha256::digest(fs::read(&path).unwrap())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        (path, digest)
+    });
+    Core::spawn_test(trusted, root, path, digest)
+}
+
 fn build(trusted: &Path, action: &str, extra: Option<&Path>) -> String {
     let mut args = vec![std::ffi::OsStr::new(action), trusted.as_os_str()];
     args.extend(extra.map(Path::as_os_str));
@@ -124,7 +138,7 @@ fn private_session_retains_selection_and_closes_wal() {
             "CHECK_LAUNCHER_PATHS"
         );
     }
-    let mut core = Core::spawn_test(&trusted, &root).unwrap();
+    let mut core = spawn_test(&trusted, &root).unwrap();
     let create = json!({"action":"create","mode":"native","engine":"docker","id":"north","packs":["gis-pack-vector-data"]});
     data(&mut core, create.clone());
     data(&mut core, json!({"action":"select","id":"north"}));
@@ -174,8 +188,21 @@ fn only_typed_actions_cross_the_pipe() {
     assert!(serde_json::from_value::<Request>(json!({"action":"configure","policy":{
         "directory":"/signed/version","rates":{"flash":{"context":100,"input":1,"output":2}},"budgetCap":500
     }})).is_ok());
+    let digest = "ab".repeat(32);
+    let selected = json!({"action":"configure","policy":{
+        "directory":"/signed/version","digest":digest,"rates":{},"budgetCap":null
+    }});
+    let request = serde_json::from_value::<Request>(selected.clone()).unwrap();
+    assert_eq!(serde_json::to_value(request).unwrap(), selected);
     for message in [
         json!({"action":"shutdown"}),
+        json!({"action":"list","node":"/fake/node"}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"digest":42}}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"digest":null}}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"digest":"latest"}}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"python":"/fake/python"}}),
+        json!({"action":"configure","policy":{"directory":"/signed/version","rates":{},"trustDomain":"dev-test"}}),
+        json!({"action":"start","id":"a","authorizeGeoaiDev":false,"digest":digest}),
         json!({"action":"start","id":"a"}),
         json!({"action":"start","id":"a","authorizeGeoaiDev":false,"env":{"GIS_SCIENTIFIC_MEMORY_TIER_GIB":"6"}}),
         json!({"action":"gis-doctor","mode":"native","doctorSnapshot":"/tmp/forged"}),
@@ -230,7 +257,7 @@ fn trusted_launcher_environment() {
           console.log(JSON.stringify({result}))
         }"#,
     );
-    let spawned = Core::spawn_test(&trusted, root.path());
+    let spawned = spawn_test(&trusted, root.path());
     if case == "valid" {
         let mut core = spawned.unwrap();
         assert_eq!(data(&mut core, json!({"action":"usage"})), true);
@@ -258,7 +285,7 @@ fn refuses_external_navigation_and_stops_on_invalid_readiness() {
           console.log(JSON.stringify({result}))
         }"#,
     );
-    let mut core = Core::spawn_test(&trusted, root.path()).unwrap();
+    let mut core = spawn_test(&trusted, root.path()).unwrap();
     assert_eq!(
         error(
             &mut core,
@@ -285,7 +312,7 @@ fn broken_frame_closes_session_without_echoing_contents() {
         &trusted,
         "process.stdin.once('data',()=>console.log('private junk'))",
     );
-    let mut core = Core::spawn_test(&trusted, root.path()).unwrap();
+    let mut core = spawn_test(&trusted, root.path()).unwrap();
     assert_eq!(
         error(&mut core, json!({"action":"list"})),
         "IPC_UNAVAILABLE"
@@ -324,7 +351,7 @@ fn signed_launch_stop_and_exit_while_running() {
         "SIGNATURE_INVALID"
     );
     release_core.shutdown().unwrap();
-    let mut core = Core::spawn_test(&trusted, &root).unwrap();
+    let mut core = spawn_test(&trusted, &root).unwrap();
     data(
         &mut core,
         json!({"action":"create","id":"city","mode":"native","engine":"docker","packs":["gis-pack-vector-data","gis-pack-cartography"]}),
@@ -396,7 +423,7 @@ fn shutdown_reports_uncertain_cleanup() {
         &trusted,
         "process.stdin.on('data',()=>{process.exitCode=1})",
     );
-    let mut core = Core::spawn_test(&trusted, root.path()).unwrap();
+    let mut core = spawn_test(&trusted, root.path()).unwrap();
     assert_eq!(core.shutdown().unwrap_err(), "CHECK_CLEANUP_LOG");
     assert_eq!(core.shutdown().unwrap_err(), "CHECK_CLEANUP_LOG");
 }

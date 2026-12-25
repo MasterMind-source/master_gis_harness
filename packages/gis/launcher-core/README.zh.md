@@ -24,6 +24,8 @@ kind: package-reference
 
 使用 Node 24.9+ 和 Python 3.13+。将 `GIS_LAUNCHER_TRUSTED_DIR` 指向独立安装的只读启动器，将 `root` 设为私有数据目录的绝对路径。实例 ID 使用小写 ASCII 字母、数字、下划线和短横线，以字母或数字开头，避开设备名。
 
+验签、宿主 Python 检查、Windows 通用凭据读取和沙箱控制均使用 `trustedPython`。自选解释器和 Windows 需要同时提供 `GIS_LAUNCHER_PYTHON` 规范绝对路径及 `GIS_LAUNCHER_PYTHON_SHA256` 小写十六进制摘要。Unix 默认校验 `/usr/bin/python3` 解析后的系统解释器及其上级目录的所有权和权限。
+
 ```sh
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" select '{"id":"map"}'
@@ -48,6 +50,10 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 启动已验签且本次获授权的开发包时，宿主在支持 POSIX 所有权和权限的文件系统上创建或重新打开 `instances/<id>/dev-extensions`。权限为 `0700` 的密钥目录仅存放该实例权限为 `0600` 的 `ed25519-private.pem`。公钥 PEM、快照存储区及撤销日志和检查点的预留路径均位于密钥目录及所有会话工作区之外。`verify` 只读。若启动报 `UNSAFE_DEV_EXTENSION_STORAGE`，请先检查目录所有权、权限及公私钥是否配对，必要时从私有备份恢复可信文件后再重试。
 
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。新工作台默认使用已配置费率的 `deepseek-flash`，若未配置该模型的费率，则使用 `rates` 中的首个模型。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
+
+`list.usage.offlinePricing` 提供 `deepseek-flash` 和 `deepseek-v4-pro` 的版本化美元估算费率。桌面端预填这些估算值，并将核对后的数值保存到 `policy.json`。如需覆盖估算值或使用表外模型，请填写该模型的全部三个费率字段。每次请求都需要与模型 ID 完全匹配的已保存费率。更新离线表会保留原有费率与历史费用。
+
+在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 
 libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
 
@@ -80,5 +86,6 @@ Web 宿主以内联方式发送图片，图片编码累计上限为 20 MiB，代
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办工作
 
+- Windows 私有权限采用 Option-1。打开或创建开发扩展私有存储时，宿主无法确认所有权和访问权限，因此拒绝操作并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。原生 Windows ACL 验证延期至 Windows 真机与 CI 阶段。
 - 仅开放经公网 IPv4 访问的固定 DeepSeek Messages 端点，暂不支持 Files API 或自动对账。手工结算前须用提供商记录核对待定请求。发生故障时一并保留数据库和 WAL。
 - 清理失败时查看 `instances/<id>/logs` 中的实例日志，其中只含生命周期元数据。OCI 回收按实例工作区内的任务挂载识别归属。部署前须在目标系统验证原生密钥库、引擎和进程回收。

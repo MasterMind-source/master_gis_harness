@@ -6,8 +6,9 @@ import { chmod, lstat, mkdir, open, readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { isPayloadPath } from './extension-manifest.ts'
 import { ReleaseError } from './extension-integrity.ts'
+import { assertPrivatePermissions, WindowsPrivatePermissionError } from './private-permissions.ts'
 
-export { isPayloadPath }
+export { assertPrivatePermissions, isPayloadPath, WindowsPrivatePermissionError }
 
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
@@ -52,21 +53,25 @@ function sameEntry(before: Stats, after: Stats): boolean {
 }
 
 /** @param path - Metadata file in a checked directory.
- * @param options - Optional exact mode, read limit, and permission to hold a replaced inode.
+ * @param options - Optional exact private POSIX mode, read limit, and permission to hold a replaced inode.
  * @returns Complete bytes from a checked regular file.
+ * @throws WindowsPrivatePermissionError when a private mode is required on Windows.
  */
 export async function readMetadata(path: string, { mode, replaceable = false, maxBytes }: {
   mode?: number
   replaceable?: boolean
   maxBytes?: number
 } = {}): Promise<Buffer> {
+  if (mode !== undefined) assertPrivatePermissions()
   const initial = await lstat(path)
   if (!singleFile(initial)) throw new ReleaseError('INVALID_PAYLOAD')
   const handle = await open(path, readFlags)
   try {
     const before = await handle.stat()
-    if (!before.isFile() || (replaceable ? before.nlink > 1 : !singleFile(before) || !sameEntry(initial, before))
-      || (mode !== undefined && (before.mode & 0o777) !== mode)) throw new ReleaseError('INVALID_PAYLOAD')
+    if (!before.isFile() || (replaceable ? before.nlink > 1 : !singleFile(before) || !sameEntry(initial, before)))
+      throw new ReleaseError('INVALID_PAYLOAD')
+    if (mode !== undefined) assertPrivatePermissions({ stat: before, kind: 'file', mode,
+      invalid: () => new ReleaseError('INVALID_PAYLOAD') })
     if (maxBytes !== undefined && before.size > maxBytes) throw new ReleaseError('INVALID_PAYLOAD')
     let bytes: Buffer
     if (maxBytes === undefined) {
@@ -95,7 +100,7 @@ export async function snapshotIO<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action()
   } catch (error) {
-    if (error instanceof ReleaseError || !errno(error)) throw error
+    if (error instanceof ReleaseError || error instanceof WindowsPrivatePermissionError || !errno(error)) throw error
     throw new ReleaseError('SNAPSHOT_IO', error)
   }
 }

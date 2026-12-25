@@ -166,7 +166,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
           if (!atlasQaPolicy || (args.atlasQaPolicy !== undefined && !args.atlas)) {
             throw new CartographyError('INVALID_ATLAS_QA_POLICY', 'Choose smart, even or all and an integer maxPages from 1 to 24.')
           }
-          const preview: { readonly selectionPolicy: SelectionPolicy } | undefined = ctx.get('gisDataPreview')
+          const preview = ctx.get('gisDataPreview') as { readonly selectionPolicy: SelectionPolicy } | undefined
           const selectionPolicy = preview?.selectionPolicy
           const changes = tweaks(args, selectionPolicy)
           const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)

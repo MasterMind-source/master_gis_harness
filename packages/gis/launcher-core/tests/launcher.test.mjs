@@ -91,6 +91,7 @@ function probes(os, answers = {}) {
   return {
     calls, os, node: '24.18.0', arch: os === 'darwin' ? 'arm64' : 'x64', free: () => 2048,
     run(cmd, ...args) {
+      if (args.at(-1)?.includes('import sqlite3,sys') && Object.hasOwn(answers, 'sqlite3')) return answers.sqlite3
       if (args.at(-1)?.includes('from osgeo import gdal')) {
         calls.push('osgeo.gdal')
         if (Object.hasOwn(answers, 'osgeo.gdal')) return answers['osgeo.gdal']
@@ -242,7 +243,7 @@ test('Linux native probes Python, GDAL, bwrap, keyring, version and disk indepen
   assert.ok(doctor('native', '/', 10, probes('linux', { docker: null, podman: null })).ready)
   const bindings = probes('linux', { 'osgeo.gdal': null })
   assert.deepEqual(doctor('native', '/', 10, bindings).checks.filter(row => !row.ok).map(row => row.name), ['gdal'])
-  const broken = probes('linux', { '/usr/bin/bwrap': null, '/usr/bin/python3': null, 'osgeo.gdal': null, gdbus: null })
+  const broken = probes('linux', { '/usr/bin/bwrap': null, sqlite3: null, 'osgeo.gdal': null, gdbus: null })
   broken.node = '24.8.0'
   assert.deepEqual(doctor('native', '/', 4096, broken).checks.filter(row => !row.ok).map(row => row.name),
     ['node', 'disk', 'keyring', 'python', 'bwrap', 'gdal'])

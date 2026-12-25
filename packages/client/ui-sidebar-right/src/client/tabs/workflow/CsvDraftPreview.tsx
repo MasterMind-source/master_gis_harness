@@ -91,7 +91,7 @@ function preview(table: z.infer<typeof tableDeclaration>, locations: readonly Wo
       const result = rowDeclaration.safeParse(record)
       retain(result.success
         ? { line: index + 1, cells: declared.map(name => result.data[name] ?? null) }
-        : { line: index + 1, cells: [], malformed: JSON.stringify(record) ?? String(record) })
+        : { line: index + 1, cells: [], malformed: JSON.stringify(record) })
     }
   }
   return { columns, rows, limited, unreadable }
@@ -211,7 +211,7 @@ export function CsvDraftPreview({ nodes, failure, checked, previewRows, onPrevie
   return <section className={css.preview} aria-label={t('csvDraftPreview')}>
     <h3>{t('csvDraftPreview')}</h3>
     {onPreviewRowsChange && <label>{t('csvPreviewRows')}{' '}
-      <select value={rowCount} onChange={event => onPreviewRowsChange(previewRowCount.parse(Number(event.currentTarget.value)))}>
+      <select value={rowCount} onChange={(event) => { onPreviewRowsChange(previewRowCount.parse(Number(event.currentTarget.value))) }}>
         {rowOptions.map(count => <option key={count} value={count}>{count}</option>)}
       </select>
     </label>}

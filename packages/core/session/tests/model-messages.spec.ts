@@ -104,9 +104,10 @@ describe('model history', () => {
       expect(eviction.handle).toMatchObject({
         valid: true, executionAuthorized: false, requiresReadBack: true,
         sha256: createHash('sha256').update(payload).digest('hex'),
-        language: expect.any(String), symbolsOrIntent: expect.any(String), outputSummary: expect.any(String),
-        relativePath: expect.stringMatching(/^events\//u), readBackRef: expect.any(String),
       })
+      const { language, symbolsOrIntent, outputSummary, relativePath, readBackRef } = eviction.handle
+      for (const field of [language, symbolsOrIntent, outputSummary, readBackRef]) expect(field).toBeTypeOf('string')
+      expect(relativePath).toMatch(/^events\//u)
       expect(readBackHistoricalPayload(eviction, seq => events[seq])).toEqual({ ok: true, payload })
       const block = bySeq.get(eviction.seq)!.content[eviction.blockIndex]!
       expect(Object.isFrozen(block)).toBe(true)
@@ -223,7 +224,7 @@ describe('model history', () => {
       expect(next.evictions[0]!.handle).toMatchObject({
         valid: false, invalidReason: expected, requiresReadBack: true, executionAuthorized: false,
       })
-      expect(next.bySeq.get(message.seq)?.content[0]).toMatchObject({ text: expect.stringContaining('"valid":false') })
+      expect(next.bySeq.get(message.seq)?.content[0]).toHaveProperty('text', expect.stringContaining('"valid":false'))
       expect(next.evictions[1]!.handle.valid).toBe(true)
       const read = vi.fn(() => message)
       for (const item of [eviction, next.evictions[0]!]) expect(readBackHistoricalPayload(item, read).ok).toBe(false)

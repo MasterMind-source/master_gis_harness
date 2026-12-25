@@ -1,0 +1,6 @@
+{
+  "targetArch": "amd64",
+  "scientificRequirementsSha256": "006c57f0451d9dcea40265a7ca20272034eb4169c2ad3f52cff3b17aed4e8673",
+  "gpuWheelsSha256": "452829fd4ef89c3506cefaced2bc9af726197b2629d6bab0a124b8a595b53a6c",
+  "gpuBaseId": "sha256:30aa7e485be76a0e6236fd09b258ed5e835276dd44ec8c885aeb98f41ebca717"
+}

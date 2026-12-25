@@ -183,7 +183,7 @@ function parameterCanvas() {
     ] },
   ] }
   const validate = vi.fn<NonNullable<WorkflowPanelController['validateDraft']>>(async (_run, next) =>
-    ok({ ...computeApprovalDigests(next), revision: next.revision, dirtyNodes: [], ports: run.ports ?? [] }))
+    ok({ ...compileGisWorkflowV2(next).approvalDigests, revision: next.revision, dirtyNodes: [], ports: run.ports ?? [] }))
   const save = vi.fn<NonNullable<WorkflowPanelController['saveDraft']>>(async (_run, next) => ok(next.revision))
   const props = { workflow: graph, t, disabled: false, validateDraft: validate, saveDraft: save, refresh: vi.fn(),
     execute: vi.fn(), renderApproval: () => null, renderEvidence: () => null }
@@ -195,14 +195,14 @@ function parameterCanvas() {
 
 it('edits declared scalar parameters, keeps omitted defaults and reviews all four digests before saving', async () => {
   const { graph, run, validate, save, view } = parameterCanvas()
-  const output = view.getByRole<HTMLInputElement>('textbox', { name: 'output' })
-  expect(output.required).toBe(true)
+  const output = view.getByRole('textbox', { name: 'output' })
+  expect(output).toHaveProperty('required', true)
   const form = output.closest('form')
   if (!form) throw new Error('Expected a parameter form')
   expect(view.getByText('Distance in meters')).toBeTruthy()
-  expect(view.getByRole<HTMLInputElement>('spinbutton', { name: 'segments' }).placeholder).toBe('8')
-  expect(view.getByRole<HTMLInputElement>('textbox', { name: 'input' }).disabled).toBe(true)
-  expect(view.getByRole<HTMLSelectElement>('combobox', { name: 'fixed' }).disabled).toBe(true)
+  expect(view.getByRole('spinbutton', { name: 'segments' })).toHaveProperty('placeholder', '8')
+  expect(view.getByRole('textbox', { name: 'input' })).toHaveProperty('disabled', true)
+  expect(view.getByRole('combobox', { name: 'fixed' })).toHaveProperty('disabled', true)
   fireEvent.change(output, { target: { value: 'next.gpkg' } })
   fireEvent.change(view.getByRole('spinbutton', { name: 'distance_m' }), { target: { value: '12.5' } })
   fireEvent.change(view.getByRole('combobox', { name: 'dissolve' }), { target: { value: 'false' } })
@@ -217,21 +217,21 @@ it('edits declared scalar parameters, keeps omitted defaults and reviews all fou
     output: 'next.gpkg', distance_m: 12.5, dissolve: false, cap: 'round', fixed: false, custom: { keep: true },
   })
   const gate = within(await view.findByRole('region', { name: en.revisionGate }))
-  const digests = computeApprovalDigests(candidate)
+  const digests = compileGisWorkflowV2(candidate).approvalDigests
   expect(digests.paramsDigest).not.toBe(run.paramsDigest)
   for (const [key, digest] of Object.entries(digests)) {
     const label = en[key as keyof typeof digests]
     expect(gate.getByText(label).nextElementSibling?.textContent).toBe(digest)
   }
   const saveButton = gate.getByRole<HTMLButtonElement>('button', { name: 'Save revision' })
-  await waitFor(() => { expect(saveButton.disabled).toBe(false) })
+  await waitFor(() => { expect(saveButton).toHaveProperty('disabled', false) })
   fireEvent.click(saveButton)
   await waitFor(() => { expect(save).toHaveBeenCalledExactlyOnceWith(run, candidate) })
 })
 
 it('rejects invalid JSON and wired or frozen edits, and fences an accepted JSON edit by the observed lease', async () => {
   const { graph, run, validate, save, props, view } = parameterCanvas()
-  const raw = view.getByLabelText<HTMLTextAreaElement>('Node parameters (JSON)')
+  const raw = view.getByLabelText('Node parameters (JSON)')
   const form = raw.closest('form')
   if (!form) throw new Error('Expected a raw parameter form')
   const details = form.closest('details')
@@ -249,14 +249,14 @@ it('rejects invalid JSON and wired or frozen edits, and fences an accepted JSON 
   const next = { ...current, custom: { keep: false } }
   fireEvent.change(raw, { target: { value: JSON.stringify(next) } })
   fireEvent.click(apply)
-  const saveButton = view.getByRole<HTMLButtonElement>('button', { name: 'Save revision' })
-  await waitFor(() => { expect(saveButton.disabled).toBe(false) })
-  expect(validate).toHaveBeenCalledExactlyOnceWith(run, expect.objectContaining({ revision: 2,
-    nodes: expect.arrayContaining([expect.objectContaining({ nodeId: 'buffer', params: next })]) }))
+  const saveButton = view.getByRole('button', { name: 'Save revision' })
+  await waitFor(() => { expect(saveButton).toHaveProperty('disabled', false) })
+  expect(validate).toHaveBeenCalledExactlyOnceWith(run, expect.objectContaining({ revision: 2 }))
+  expect(validate.mock.calls[0]?.[1].nodes).toContainEqual(expect.objectContaining({ nodeId: 'buffer', params: next }))
   view.rerender(<WorkflowCanvas {...props} run={{ ...run, leaseGeneration: run.leaseGeneration + 1 }} />)
   expect(view.getByRole('alert').textContent).toContain(en.STALE_REVISION_OR_LEASE)
-  expect(saveButton.disabled).toBe(true)
-  expect(view.getByRole<HTMLInputElement>('textbox', { name: 'output' }).disabled).toBe(true)
+  expect(saveButton).toHaveProperty('disabled', true)
+  expect(view.getByRole('textbox', { name: 'output' })).toHaveProperty('disabled', true)
   fireEvent.click(saveButton)
   expect(save).not.toHaveBeenCalled()
 })
@@ -333,9 +333,9 @@ it('changes the CSV row limit without hiding formula warnings or editing the dra
   const view = render(<WorkflowCanvas run={csvFixture(graph)} workflow={graph} t={t} disabled={false}
     validateDraft={undefined} saveDraft={undefined} refresh={vi.fn()} execute={vi.fn()}
     renderApproval={() => null} renderEvidence={() => null} />)
-  const limit = view.getByRole<HTMLSelectElement>('combobox', { name: 'CSV preview rows' })
-  expect(limit.value).toBe('8')
-  expect(Array.from(limit.options, option => Number(option.value))).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
+  const limit = view.getByRole('combobox', { name: 'CSV preview rows' })
+  expect(limit).toHaveProperty('value', '8')
+  expect(Array.from(limit.querySelectorAll('option'), option => Number(option.value))).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
   fireEvent.change(limit, { target: { value: '1' } })
   expect(view.queryByRole('cell', { name: 'three.gpkg' })).toBeNull()
   expect(view.getByRole('cell', { name: /^=2\+2/u })).toBeTruthy()

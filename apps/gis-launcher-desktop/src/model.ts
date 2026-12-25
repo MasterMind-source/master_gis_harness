@@ -6,6 +6,17 @@ export type PackOption = {
 }
 export type Mode = 'native' | 'oci'
 export type Instance = { id: string; mode: Mode; engine: 'docker' | 'podman'; packs: string[] }
+type Rate = { context: number; input: number; output: number }
+type PricingTable = { schemaVersion: number; version: number; currency: string; rates: Partial<Record<string, Rate>> }
+
+/** Verified installed release returned by the core. */
+export type ReleaseCandidate = {
+  directory: string
+  digest: string
+  version: string | null
+  source: 'directory' | 'environment' | 'resources' | 'sibling' | 'systemData'
+}
+
 export type Usage = {
   requests: number
   promptTokens?: number
@@ -17,6 +28,7 @@ export type Usage = {
   overruns: number
   failed: boolean
   fullLauncherRestartRequired?: boolean
+  offlinePricing?: PricingTable
 }
 export type Snapshot = {
   selected: string | null
@@ -25,6 +37,7 @@ export type Snapshot = {
   cleanupFailed: string[]
   usage: Usage
   packOptions: PackOption[]
+  releaseCandidates: ReleaseCandidate[]
 }
 type Remediation = { platform: string; label: string; command: string }
 export type Doctor = {
@@ -49,7 +62,8 @@ type Command =
 /** First-run release and tariff settings. The host resolves credentials separately. */
 export type InitialPolicy = {
   directory: string
-  rates: Record<string, { context: number; input: number; output: number }>
+  digest: string
+  rates: Record<string, Rate>
   budgetCap: number | null
 }
 
@@ -63,6 +77,52 @@ export type Setup = {
   probe?: Probe
   modelComplete?: boolean
   workspace?: Omit<Instance, 'packs'>
+}
+
+/** @param candidate - One verified release from the current list.
+ * @returns The select value bound to both the directory and the digest.
+ */
+export function releaseValue(candidate: Pick<ReleaseCandidate, 'directory' | 'digest'>) {
+  return JSON.stringify([candidate.directory, candidate.digest])
+}
+
+/** @param table - Offline tariff snapshot supplied by launcher-core.
+ * @param model - Exact provider model ID.
+ * @returns Prefill values when the table recognizes the model and uses a supported schema.
+ */
+export function rateDefaults(table: PricingTable | undefined, model: string) {
+  return table?.schemaVersion === 1 && table.currency === 'USD' && Object.hasOwn(table.rates, model)
+    ? table.rates[model] : undefined
+}
+
+/** Build the first-run policy from a verified choice and the rates reviewed in the form.
+ * @param snapshot - Host snapshot while collecting first-run choices.
+ * @param draft - Release selection, tariff fields and confirmation for a model without an offline tariff.
+ * @returns Only the selected release binding, one model's tariff and the shared budget.
+ */
+export function initialPolicy(snapshot: Pick<Snapshot, 'releaseCandidates' | 'usage'>, draft: {
+  release: string
+  model: string
+  rate: Rate
+  budgetCap: number | null
+  confirmed: boolean
+}): InitialPolicy {
+  const selected = snapshot.releaseCandidates.find(candidate => releaseValue(candidate) === draft.release)
+  if (!selected) throw new Error('RELEASE_SELECTION_REQUIRED')
+  const { model, rate: { context, input, output }, budgetCap, confirmed } = draft
+  if (!/^[a-z0-9.-]{1,80}$/u.test(model)) throw new Error('INVALID_MODEL')
+  if (!rateDefaults(snapshot.usage.offlinePricing, model) && !confirmed) throw new Error('CONFIRM_MODEL_TARIFF')
+  if ([context, input, output, context * Math.max(input, output)].some(value => !Number.isSafeInteger(value) || value < 1)
+    || (budgetCap !== null && (!Number.isSafeInteger(budgetCap) || budgetCap < 0))) throw new Error('INVALID_UNITS')
+  return { directory: selected.directory, digest: selected.digest, rates: { [model]: { context, input, output } }, budgetCap }
+}
+
+/** @param setting - Polling delay in milliseconds from the renderer's local preferences.
+ * @returns A delay between one and thirty seconds, with a five-second default for absent or invalid preferences.
+ */
+export function pollDelay(setting: string | null) {
+  const milliseconds = setting && /^[0-9]{1,5}$/u.test(setting) ? Number(setting) : 0
+  return milliseconds >= 1_000 && milliseconds <= 30_000 ? milliseconds : 5_000
 }
 
 /** @param snapshot - Current authenticated pack options from the host.
@@ -83,6 +143,49 @@ export function restartNotice(usage: Pick<Usage, 'fullLauncherRestartRequired'>)
   return usage.fullLauncherRestartRequired
     ? 'policy.json 已更改。请退出并重新打开整个启动器。单独重启实例不足以应用新策略，代理与账本仍使用原预算。'
     : ''
+}
+
+const messages: Record<string, string> = {
+  INVALID_INSTANCE: 'ID 用小写字母或数字开头，可含短横线和下划线，请避开设备名',
+  DUPLICATE_ID: '此 ID 已存在，请使用其他名称',
+  INVALID_SETTINGS: '请至少选择一个支持的整合包',
+  DEVELOPER_GRANT_REQUIRED: '旗舰与开发包互斥。开发包需逐次确认',
+  CHECK_RELEASE_PATHS: '无法读取指定发行目录，请核对安装位置和 GIS_LAUNCHER_RELEASE_DIR',
+  RELEASE_SELECTION_REQUIRED: '请选择一个已验签的发行版。若列表已更新，请重新选择',
+  RELEASE_DIGEST_MISMATCH: '发行版与所选摘要不一致，请重新安装可信发行版并重新选择',
+  INCOMPLETE_RELEASE: '发行版缺少必需文件，请重新安装完整的签名发行版',
+  CHECK_LAUNCHER_NODE: 'Node.js 解释器未通过可信校验，请核对发布方指定的二进制文件和摘要',
+  CHECK_LAUNCHER_PYTHON: 'Python 解释器未通过可信校验，请核对发布方指定的绝对路径和摘要',
+  CHECK_LAUNCHER_PATHS: '请检查 Node.js、核心程序路径和私有目录后重启',
+  CONFIGURE_TARIFF: '请在 policy.json 中配置模型费率后重启',
+  CONFIRM_MODEL_TARIFF: '离线表没有此模型的费率，请输入并确认上下文上限和费率',
+  INVALID_MODEL: '请输入有效的模型 ID，仅可使用小写字母、数字、点和短横线',
+  INVALID_UNITS: '请检查整数费率、上下文长度和预算上限',
+  CREDENTIAL_UNAVAILABLE: '找不到可用的系统凭据。请核对当前用户的 gis-launcher-core / deepseek 凭据后重试',
+  POLICY_ALREADY_CONFIGURED: '已有 policy.json。请在宿主机核对发行目录和费率，再完整重启启动器',
+  FULL_LAUNCHER_RESTART_REQUIRED: restartNotice({ fullLauncherRestartRequired: true }),
+  PROBE_FAILED: '模型连通探测失败。重试前请检查网络、模型可用性与代理用量中的待结算费用',
+  BUDGET: '剩余预算不足以预留本次探测费用',
+  CHECK_CLEANUP_LOG: '清理结果不确定。请检查实例日志和残留进程后重启',
+  CHECK_SBOM_AND_COMPILER: '检查 Python 版本、包清单和编译器',
+  WORKBENCH_FAILED: '工作台窗口无法打开，已停止实例。请检查系统 WebView',
+  CLOSE_VIEW: '实例已停止，请手动关闭工作台窗口',
+  INSTANCE_BUSY: '实例正在运行或清理失败，请检查状态和日志',
+  USE_OCI: '此平台请选择 OCI',
+  IPC_UNAVAILABLE: '与核心的连接已中断，操作结果未知。检查实例日志、私有目录和占用情况后重启',
+  SIGNATURE_INVALID: '签名无效，请核对固定公钥和发布包',
+  HASH_INVALID: '整合包摘要不匹配，请恢复可信发布包',
+  PACK_SET_INVALID: '所选整合包不在完整签名集合内，请检查发布目录',
+  UNSAFE_RELEASE: '发行目录校验失败。请重新安装可信发行版，并使用 install 返回的原始路径',
+}
+
+/** @param error - A core refusal code or an error raised in the renderer.
+ * @returns A Chinese report without private exception details.
+ */
+export function launcherMessage(error: unknown) {
+  const value = error instanceof Error ? error.message : error
+  const code = typeof value === 'string' && /^[A-Z_]{1,80}$/u.test(value) ? value : 'IPC_UNAVAILABLE'
+  return Object.hasOwn(messages, code) ? messages[code] : '请检查配置和实例日志 · ' + code
 }
 
 const groupTitles = {

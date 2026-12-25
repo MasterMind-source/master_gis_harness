@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseEnv, promisify } from 'node:util'
-import { hostEnv, Refusal } from './common.ts'
+import { hostEnv, Refusal, trustedPython } from './common.ts'
 
 const execute = promisify(execFile)
 const service = 'gis-launcher-core'
@@ -31,8 +31,9 @@ finally:
  * @returns The current user's secret, or a credential refusal.
  */
 export async function windowsCredential(target: string): Promise<string> {
+  const python = trustedPython()
   try {
-    const result = await execute('python.exe', ['-I', '-B', '-c', readGeneric, target], {
+    const result = await execute(python, ['-I', '-B', '-S', '-c', readGeneric, target], {
       env: hostEnv(), windowsHide: true, timeout: 5000, maxBuffer: 8192, encoding: 'utf8',
     })
     return result.stdout

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
-import { hostEnv, privateDir, Refusal } from './common.ts'
+import { hostEnv, privateDir, Refusal, trustedPython } from './common.ts'
 import { reap } from './containers.ts'
 import type { DevExtensionStorage } from './dev-extensions.ts'
 import { doctor } from './doctor.ts'
@@ -126,7 +126,7 @@ export function supervise(launch: Launch): {
     GIS_RESOURCE_BROKER_DB: resourceBrokerPath(),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
-    ...(process.platform === 'darwin' ? { GIS_HOST_PYTHON: 'python3' } : {}),
+    GIS_HOST_PYTHON: trustedPython(),
   }
   const bridge = pathToFileURL(join(verified.runtime, 'packages/gis/launcher-core/lib/bridge.js')).href
   const bin = join(verified.runtime, 'apps/cli/lib/bin.js')

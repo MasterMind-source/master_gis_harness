@@ -3,7 +3,8 @@
   "profiles": {
     "gis-core": {
       "required": [
-        "python",
+        "hostPython",
+        "workerPython",
         "gdal",
         "proj",
         "proc",
@@ -19,11 +20,12 @@
         "schemaProj",
         "qgis"
       ],
-      "optional": ["xpra", "xpra-html5", "gdal_translate"]
+      "optional": ["gpuPython", "xpra", "xpra-html5", "gdal_translate"]
     },
     "gis-terrain-hydro": {
       "required": [
-        "python",
+        "hostPython",
+        "workerPython",
         "gdal",
         "proj",
         "proc",
@@ -38,6 +40,7 @@
         "grass"
       ],
       "optional": [
+        "gpuPython",
         "flowPython",
         "flowGdal",
         "flowProj",
@@ -49,7 +52,8 @@
     },
     "gis-remote-sensing": {
       "required": [
-        "python",
+        "hostPython",
+        "workerPython",
         "gdal",
         "proj",
         "proc",
@@ -62,6 +66,7 @@
         "prlimit"
       ],
       "optional": [
+        "gpuPython",
         "qgis",
         "xpra",
         "xpra-html5",
@@ -70,7 +75,8 @@
     },
     "gis-3d-survey": {
       "required": [
-        "python",
+        "hostPython",
+        "workerPython",
         "gdal",
         "proj",
         "proc",
@@ -88,6 +94,7 @@
         "webMv"
       ],
       "optional": [
+        "gpuPython",
         "qgis",
         "xpra",
         "xpra-html5",
@@ -96,7 +103,8 @@
     },
     "gis-dev-authoring": {
       "required": [
-        "python",
+        "hostPython",
+        "workerPython",
         "gdal",
         "proj",
         "proc",
@@ -113,6 +121,7 @@
         "qgis"
       ],
       "optional": [
+        "gpuPython",
         "grass",
         "flowPython",
         "pysheds",
@@ -137,7 +146,24 @@
       "paths": ["/usr/bin/gdal_translate", "/bin/gdal_translate"],
       "hint": "Install gdal_translate on the QGIS worker PATH (/usr/bin:/bin) to enable gdal:cliprasterbyextent. An executable elsewhere on the host PATH only helps with manual conversion."
     },
-    "python": {
+    "hostPython": {
+      "kind": "python",
+      "label": "Host Python",
+      "config": ["hostPythonPath"],
+      "env": ["GIS_HOST_PYTHON"],
+      "paths": ["/usr/bin/python3"]
+    },
+    "gpuPython": {
+      "kind": "python",
+      "label": "GPU Python",
+      "rootConfig": ["gpuPythonRoot"],
+      "rootEnv": ["GIS_GPU_PYTHON_ROOT"],
+      "minVersion": "3.12",
+      "maxVersionExclusive": "3.13",
+      "hint": "Set GIS_GPU_PYTHON_ROOT to the standalone Linux CPython 3.12 installation used to stage the GPU image."
+    },
+    "workerPython": {
+      "label": "Worker Python",
       "kind": "python",
       "config": [
         "pythonPath"
@@ -201,7 +227,7 @@
     },
     "gdal": {
       "kind": "gdal",
-      "dependency": "python",
+      "dependency": "workerPython",
       "minVersion": "3.0",
       "maxVersionExclusive": "4"
     },

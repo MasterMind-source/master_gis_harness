@@ -53,7 +53,7 @@ interface WorkflowHost {
  * @returns Current state read through the workflow Host's Session-scoped operations.
  */
 export function readWorkflowState(ctx: Context, session: Session): GisWorkflowState | undefined {
-  const host: WorkflowHost | undefined = ctx.get('gisWorkflowDag')
+  const host = ctx.get('gisWorkflowDag') as WorkflowHost | undefined
   if (!host) return undefined
   const runs = host.listRuns(session.id)
   const current = runs.find(run => run.queued || ['running', 'awaiting_approval', 'ready', 'paused'].includes(run.state))

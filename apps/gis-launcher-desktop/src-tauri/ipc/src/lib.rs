@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread::{self, JoinHandle},
@@ -25,8 +25,22 @@ const ENTRY_DIR: &str = "packages/gis/launcher-core/src";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InitialPolicy {
     directory: String,
+    #[serde(default, deserialize_with = "selection_digest", skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
     rates: BTreeMap<String, ModelRate>,
     budget_cap: Option<u64>,
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn selection_digest<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let value = String::deserialize(input)?;
+    if !is_digest(&value) {
+        return Err(serde::de::Error::custom("invalid release digest"));
+    }
+    Ok(Some(value))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,8 +131,11 @@ struct Build {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
@@ -211,30 +228,144 @@ fn verify_build(trusted: &Path, digest: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Native installation roots. Builds and signed releases occupy separate subdirectories.
+#[derive(Default)]
+pub struct Locations {
+    pub resources: Option<PathBuf>,
+    pub sibling: Option<PathBuf>,
+    pub system_data: Option<PathBuf>,
+}
+
+fn checked_build(path: &Path, digest: Option<&str>) -> Result<PathBuf, String> {
+    if !path.is_absolute() || !frozen(path)?.is_dir() {
+        return Err(PATHS.into());
+    }
+    let trusted = path.canonicalize().map_err(|_| PATHS)?;
+    verify_build(&trusted, digest)?;
+    Ok(trusted)
+}
+
+fn discover_build(
+    config: Option<PathBuf>,
+    environment: Option<PathBuf>,
+    locations: &Locations,
+    digest: &str,
+) -> Result<PathBuf, String> {
+    if let Some(path) = config.or(environment) {
+        return checked_build(&path, Some(digest));
+    }
+    [&locations.resources, &locations.sibling, &locations.system_data]
+        .into_iter()
+        .flatten()
+        .find_map(|base| checked_build(&base.join("trusted"), Some(digest)).ok())
+        .ok_or_else(|| PATHS.to_owned())
+}
+
+const NODE: &str = "CHECK_LAUNCHER_NODE";
+
+fn trusted_node(path: &Path, pin: &str) -> Result<PathBuf, String> {
+    if !path.is_absolute() || !is_digest(pin) {
+        return Err(NODE.into());
+    }
+    let info = fs::symlink_metadata(path).map_err(|_| NODE)?;
+    if !info.is_file() {
+        return Err(NODE.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if info.mode() & 0o111 == 0 || info.mode() & 0o6022 != 0 {
+            return Err(NODE.into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if info.file_attributes() & 0x400 != 0 || path.extension() != Some("exe".as_ref()) {
+            return Err(NODE.into());
+        }
+    }
+    let canonical = path.canonicalize().map_err(|_| NODE)?;
+    let mut file = fs::File::open(&canonical).map_err(|_| NODE)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let n = file.read(&mut buffer).map_err(|_| NODE)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    if hex(&hash.finalize()) != pin {
+        return Err(NODE.into());
+    }
+    Ok(canonical)
+}
+
 impl Core {
-    /// Launch only the release whose descriptor digest was pinned by the desktop builder.
+    /// Launch only the build pinned by the desktop builder. Explicit paths never fall through.
+    pub fn discover(
+        config: Option<PathBuf>,
+        locations: &Locations,
+        root: &Path,
+        digest: &str,
+    ) -> Result<Self, String> {
+        let trusted = discover_build(
+            config,
+            env::var_os("GIS_LAUNCHER_TRUSTED_DIR").map(PathBuf::from),
+            locations,
+            digest,
+        )?;
+        let node = env::var_os("GIS_LAUNCHER_NODE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let name = if cfg!(windows) { "node.exe" } else { "node" };
+                locations.sibling.as_ref().map(|dir| dir.join(name))
+            })
+            .ok_or(NODE)?;
+        let pin = option_env!("GIS_LAUNCHER_NODE_SHA256").ok_or(NODE)?;
+        Self::spawn_installed(&trusted, root, locations, &node, pin)
+    }
+
+    /// Launch an explicitly provisioned production build.
     pub fn spawn(trusted: &Path, root: &Path, digest: &str) -> Result<Self, String> {
-        Self::spawn_installed(trusted, root, Some(digest))
+        Self::discover(Some(trusted.into()), &Locations::default(), root, digest)
     }
 
-    /// Start the explicit dev-test build for IPC tests.
-    pub fn spawn_test(trusted: &Path, root: &Path) -> Result<Self, String> {
-        Self::spawn_installed(trusted, root, None)
+    /// Start the explicit dev-test build with a test-owned Node pin.
+    pub fn spawn_test(trusted: &Path, root: &Path, node: &Path, pin: &str) -> Result<Self, String> {
+        let trusted = checked_build(trusted, None)?;
+        Self::spawn_installed(&trusted, root, &Locations::default(), node, pin)
     }
 
-    fn spawn_installed(trusted: &Path, root: &Path, digest: Option<&str>) -> Result<Self, String> {
-        if !root.is_absolute() || !trusted.is_absolute() {
+    fn spawn_installed(
+        trusted: &Path,
+        root: &Path,
+        locations: &Locations,
+        node: &Path,
+        pin: &str,
+    ) -> Result<Self, String> {
+        if !root.is_absolute() {
             return Err(PATHS.into());
         }
-        if !frozen(trusted)?.is_dir() {
-            return Err(PATHS.into());
-        }
-        let trusted = trusted.canonicalize().map_err(|_| PATHS)?;
-        verify_build(&trusted, digest)?;
         let cli = trusted.join(ENTRY_DIR).join("cli.ts");
-        let mut command = Command::new("node");
+        let mut command = Command::new(trusted_node(node, pin)?);
         command.env_clear();
+        for (key, path) in [
+            ("GIS_LAUNCHER_RESOURCES", &locations.resources),
+            ("GIS_LAUNCHER_SIBLING", &locations.sibling),
+            ("GIS_LAUNCHER_SYSTEM_DATA", &locations.system_data),
+        ] {
+            if let Some(path) = path {
+                command.env(key, path);
+            }
+        }
+        if let Some(digest) = option_env!("GIS_LAUNCHER_PYTHON_SHA256") {
+            command.env("GIS_LAUNCHER_PYTHON_SHA256", digest);
+        }
         for name in [
+            "GIS_LAUNCHER_RELEASE_DIR",
+            "GIS_LAUNCHER_PYTHON",
             "PATH",
             "HOME",
             "LANG",
@@ -257,9 +388,7 @@ impl Core {
         // Only the native host supplies deployment settings. Core owns all instance paths.
         if let Some(digest) = env::var_os("GIS_QGIS_PROCESSING_SHA256") {
             let value = digest.to_str().ok_or("INVALID_QGIS_DIGEST")?;
-            if value.len() != 64
-                || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
+            if !is_digest(value) {
                 return Err("INVALID_QGIS_DIGEST".into());
             }
             command.env("GIS_QGIS_PROCESSING_SHA256", digest);
@@ -276,7 +405,7 @@ impl Core {
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let mut child = command
-            .current_dir(&trusted)
+            .current_dir(trusted)
             .arg("--no-global-search-paths")
             .arg(cli)
             .arg(root)
@@ -440,4 +569,90 @@ fn workbench(id: &str, result: &Value) -> Option<String> {
         return None;
     }
     Some(format!("http://127.0.0.1:{port}/?token={token}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn trusted_build_priority_and_exclusive_overrides() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let base = scratch.path().canonicalize().unwrap();
+        let bases = ["resources", "sibling", "system"].map(|name| base.join(name));
+        let locations = Locations {
+            resources: Some(bases[0].clone()),
+            sibling: Some(bases[1].clone()),
+            system_data: Some(bases[2].clone()),
+        };
+        let files = [
+            "packages/gis/launcher-core/src/cli.ts",
+            "packages/gis/launcher-core/src/index.ts",
+            "node_modules/@deepseek-ai/dsh-gis-sandbox-runner/hardware.mjs",
+            "packages/gis/sandbox-runner/hardware/release-spki.txt",
+        ];
+        let entries: BTreeMap<_, _> = files.iter().map(|name| (name, sha256(b"fixture"))).collect();
+        let seal = json!({"format":"gis-launcher.v1","domain":"release","files":entries}).to_string();
+        let pin = sha256(seal.as_bytes());
+        let find = |config, env| discover_build(config, env, &locations, &pin);
+        assert_eq!(find(None, None).unwrap_err(), PATHS);
+        let mut directories = Vec::new();
+        for dir in bases.iter().rev() {
+            let trusted = dir.join("trusted");
+            for name in files {
+                let path = trusted.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, b"fixture").unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+                for parent in path.ancestors().skip(1).take_while(|p| *p != dir) {
+                    directories.push(parent.to_owned());
+                }
+            }
+            let descriptor = trusted.join("launcher.json");
+            fs::write(&descriptor, &seal).unwrap();
+            fs::set_permissions(descriptor, fs::Permissions::from_mode(0o400)).unwrap();
+            for path in &directories {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();
+            }
+            assert_eq!(find(None, None).unwrap(), trusted);
+        }
+        let sibling = bases[1].join("trusted");
+        let system = bases[2].join("trusted");
+        assert_eq!(find(None, Some(system.clone())).unwrap(), system);
+        assert_eq!(find(Some(sibling.clone()), Some(system.clone())).unwrap(), sibling);
+        for bad in [PathBuf::new(), base.join("missing"), base.clone()] {
+            assert_eq!(find(Some(bad.clone()), Some(system.clone())).unwrap_err(), PATHS);
+            assert_eq!(find(None, Some(bad)).unwrap_err(), PATHS);
+        }
+        assert_eq!(discover_build(None, None, &locations, "wrong").unwrap_err(), PATHS);
+        for path in directories {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn node_requires_an_absolute_executable_and_independent_pin() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("node.exe");
+        let pin = sha256(b"pinned");
+        assert_eq!(trusted_node(Path::new("node"), &pin).unwrap_err(), NODE);
+        assert_eq!(trusted_node(&path, &pin).unwrap_err(), NODE);
+        assert_eq!(trusted_node(scratch.path(), &pin).unwrap_err(), NODE);
+        fs::write(&path, b"pinned").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            assert_eq!(trusted_node(&path, &pin).unwrap_err(), NODE);
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let link = scratch.path().join("link");
+            symlink(&path, &link).unwrap();
+            assert_eq!(trusted_node(&link, &pin).unwrap_err(), NODE);
+        }
+        assert_eq!(trusted_node(&path, &pin).unwrap(), path.canonicalize().unwrap());
+        assert_eq!(trusted_node(&path, "").unwrap_err(), NODE);
+        fs::write(&path, b"replaced").unwrap();
+        assert_eq!(trusted_node(&path, &pin).unwrap_err(), NODE);
+    }
 }

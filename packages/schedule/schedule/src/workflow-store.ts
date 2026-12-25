@@ -297,7 +297,7 @@ export class GisWorkflowStore {
   // Both finalization and export check the plan under the caller's transaction.
   protected completedReceipts(runId: WorkflowRunId, compiled: CompiledGisWorkflowV2): WorkflowStepReceipt[] | undefined {
     return readCompletedReceipts(this.db, runId, compiled,
-      (plan, batches, step) => this.verifyReduction(runId, plan, batches, step))
+      (plan, batches, step) => { this.verifyReduction(runId, plan, batches, step) })
   }
 
   private insertNode(runId: WorkflowRunId, revision: number, nodeId: string, fingerprint: string, state: string) {

@@ -47,6 +47,23 @@ test('local key custody has exact permissions, a separate public PEM and stable 
   assert.notEqual(initializeDevExtensionStorage(instance(t), [dev], true).keyFingerprint, storage.keyFingerprint)
 })
 
+test('the launcher refuses private storage owned by a different UID', posix, t => {
+  const root = instance(t)
+  const foreignUid = statSync(root).uid + 1
+  t.mock.method(process, 'getuid', () => foreignUid)
+  assert.throws(() => initializeDevExtensionStorage(root, [dev], true), unsafe)
+  assert.deepEqual(readdirSync(root), [])
+})
+
+test('the launcher rejects developer key custody on Windows before accessing storage', t => {
+  const root = instance(t)
+  t.mock.property(process, 'platform', 'win32')
+  const unverified = { code: 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED' }
+  assert.throws(() => initializeDevExtensionStorage(root, [dev], true), unverified)
+  assert.throws(() => initializeDevExtensionStorage(join(root, 'missing'), [dev], true), unverified)
+  assert.deepEqual(readdirSync(root), [])
+})
+
 const violations = [
   ['key directory permissions', storage => chmodSync(storage.keyDirectory, 0o750)],
   ['key file permissions', (_storage, path) => chmodSync(path, 0o640)],

@@ -27,16 +27,18 @@ export function overlaps(first: string, second: string): boolean {
 
 /** @param path - Directory with an existing checked parent.
  * @returns When the directory exists with owner-only access.
+ * @throws WindowsPrivatePermissionError before creation when private access cannot be verified on Windows.
  */
 export async function ensurePrivateDirectory(path: string): Promise<void> {
+  extensionFiles.assertPrivatePermissions()
   try {
     await mkdir(path, { mode: 0o700 })
     await syncDirectory(dirname(path))
   } catch (error) {
     if (errno(error) !== 'EEXIST') throw error
   }
-  const stat = await lstat(path)
-  if (!stat.isDirectory() || (stat.mode & 0o777) !== 0o700) throw new ReleaseError('INVALID_PAYLOAD')
+  extensionFiles.assertPrivatePermissions({ stat: await lstat(path), kind: 'directory', mode: 0o700,
+    invalid: () => new ReleaseError('INVALID_PAYLOAD') })
 }
 
 /** @param path - New file in a checked directory.

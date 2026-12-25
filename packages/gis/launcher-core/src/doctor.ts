@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { statfsSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { probeHardwareProfile, type HardwareProbeHost, type HardwareProfile } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
-import { hostEnv } from './common.ts'
+import { hostEnv, Refusal, trustedPython } from './common.ts'
 import { windowsTarget } from './credentials.ts'
 
 const local: HardwareProbeHost & { node: string; free(path: string): number } = {
@@ -95,9 +95,14 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     windows ? { 'Credential Manager': 'control.exe /name Microsoft.CredentialManager' } : mac ? { Keychain: 'security unlock-keychain' }
       : linuxInstall('libsecret', 'libsecret-tools'))
   }
-  check('python', available(windows ? 'python.exe' : linux ? '/usr/bin/python3' : 'python3',
-    '-I', '-B', '-c', 'import sqlite3,sys; sys.exit(sys.version_info < (3,13))'),
-  'Install host Python 3.13+ with SQLite for W2 verification and sandbox control.', windows
+  let python: string | undefined
+  try { python = trustedPython() }
+  catch (error) {
+    if (!(error instanceof Refusal)) throw error
+  }
+  check('python', python !== undefined && available(python,
+    '-I', '-B', '-S', '-c', 'import sqlite3,sys; sys.exit(sys.version_info < (3,13))'),
+  'Install Python 3.13+ with SQLite and check GIS_LAUNCHER_PYTHON and its SHA-256 pin.', windows
     ? { winget: 'winget install --id Python.Python.3.13 --exact' } : mac ? { Homebrew: 'brew install python' } : linuxInstall('python3'))
   const engines = (['docker', 'podman'] as const).map((engine) => {
     const installed = available(engine, '--version')

@@ -401,7 +401,7 @@ function metricsPage(run: Registration, limit: number, cursor?: string): Trainin
     const { lines, offset } = page(fd, size, resume ? start : 0)
     const rows = lines.filter(Boolean).map(line => trainingRow(line, run.info))
     run.file = current
-    return { rows, cursor: prefix + offset, reset: !resume, more: offset < size }
+    return { rows, cursor: `${prefix}${offset}`, reset: !resume, more: offset < size }
   }, identity)
 }
 
@@ -524,7 +524,7 @@ export class TrainingMonitor {
    * @returns Disposer and synchronous event probe.
    */
   watch(input: TrainingOptions, source: TrainingSource): TrainingWatch {
-    if ('kind' in input && input.kind === 'sessions' && 'ctx' in source) {
+    if ('kind' in input && 'ctx' in source) {
       return this.subscribe(source.ctx, capacity.parse(input.metricsMiB))
     }
     if ('ctx' in source) throw new Error('Training source unavailable')

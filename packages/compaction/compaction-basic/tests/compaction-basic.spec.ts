@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
+import { redactCompactionContent } from '@deepseek-ai/dsh-compaction-basic/src/redaction.ts'
 import { compactSurfaceRegion, selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
 import { frameSummary } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
@@ -1426,7 +1427,8 @@ it('prices the actual projected tool pair across turns, exemptions and revocatio
   }))
   expect(measure().baseline.kind).toBe('estimated')
   await turn()
-  expect(tool(3)).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('"invalidReason":"revoked"') }] })
+  expect(tool(3)).toMatchObject({ content: [{ type: 'text' }] })
+  expect(tool(3)?.content[0]).toHaveProperty('text', expect.stringContaining('"invalidReason":"revoked"'))
   const revoked = measure()
   restore()
   expect(session.projectModelMessages({ historicalCodePolicy }).evictions[0]!.handle.valid).toBe(false)
@@ -1474,6 +1476,24 @@ async function summarizerHarness(
 }
 
 describe('default one-shot summarizer', () => {
+  const formatted: ContentBlock[] = [
+    { type: 'text', text: '**nonce**: forbidden-bold\n**nonce:** forbidden-label\n`nonce`: `forbidden-inline`' },
+    { type: 'text', text: '```json\n{"nonces": ["forbidden-one]",' },
+    { type: 'text', text: '["forbidden-two", "forbidden-three"]], "public": "Keep EPSG:4326"}\n```' },
+    { type: 'text', text: 'See /run/user/1000/forbidden-bus and "/run/user/42/private forbidden-file".' },
+  ]
+
+  it('removes Markdown nonces, embedded arrays and private runtime paths on every pass', () => {
+    let blocks = formatted
+    for (let pass = 0; pass < 3; pass++) {
+      const next = redactCompactionContent(blocks)
+      expect(JSON.stringify(next)).not.toMatch(/forbidden-|\/run\/user\//u)
+      expect(JSON.stringify(next)).toContain('Keep EPSG:4326')
+      if (pass > 0) expect(next).toEqual(blocks)
+      blocks = next
+    }
+  })
+
   it('masks multiline and split secrets before summarization and checkpoint publication', async () => {
     const ctx = createContext()
     onTestFinished(() => ctx.fiber.dispose())
@@ -1490,6 +1510,7 @@ describe('default one-shot summarizer', () => {
       { type: 'text', text: '-----BEGIN CERTIFICATE-----\nforbidden-cert\n-----END CERTIFICATE-----' },
       { type: 'text', text: '{"keys":["forbidden-one","forbidden-two"],"projection":"EPSG:4326"}' },
       { type: 'text', text: 'Authorization: bearer\nforbidden-wrapped' },
+      ...formatted,
       tagged,
     ]
     session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: blocks }), { surfaceOp: 'append' })
@@ -1578,11 +1599,11 @@ describe('default one-shot summarizer', () => {
       expect(durable).not.toContain(secret)
     }
     expect(result.summary).toEqual([{ type: 'text', text: 'Keep maps. nonce: "[redacted]" at [redacted]' }])
-    expect(after[result.summarySeq]).toMatchObject({
-      type: 'compaction/summary',
-      data: { llmStreamCall: true, rawOutput: expect.arrayContaining([
-        { type: 'tool-call', id: 'ignored-call', name: 'ignored', arguments: '{"clientSecret":"[redacted]"}' },
-      ]) },
+    const checkpoint = after[result.summarySeq]
+    expect(checkpoint).toMatchObject({ type: 'compaction/summary', data: { llmStreamCall: true } })
+    if (checkpoint?.type !== 'compaction/summary') throw new Error('Missing checkpoint')
+    expect(checkpoint.data.rawOutput).toContainEqual({
+      type: 'tool-call', id: 'ignored-call', name: 'ignored', arguments: '{"clientSecret":"[redacted]"}',
     })
     expect(after.slice(0, before.length)).toEqual(before)
     expect(original.data.content[0]).toEqual({ type: 'text', text: input })

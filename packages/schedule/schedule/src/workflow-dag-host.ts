@@ -231,7 +231,8 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   private async parameterFields(sessionId: SessionId, workflow: GisWorkflowV2, signal?: AbortSignal) {
     const lifetime = signal ? AbortSignal.any([signal, this.stopped.signal]) : this.stopped.signal
     lifetime.throwIfAborted()
-    const agent = this.ctx.get('gisPluginActivation') && this.ctx.agents.get(sessionId)
+    if (!this.ctx.get('gisPluginActivation')) return
+    const agent = this.ctx.agents.get(sessionId)
     if (!agent) return
     const fields = await describeWorkflowParameters(this.ctx, agent, workflow, lifetime)
     lifetime.throwIfAborted()

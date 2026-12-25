@@ -188,10 +188,10 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
 /** Send one billable Messages request through normal admission and settlement. Discard all response data.
  * @param proxy - Launcher-owned loopback listener.
  * @param model - Model with a validated tariff.
+ * @param timeout - Validated probe lifetime in milliseconds for both grant and HTTP request.
  * @returns Once the ledger has committed the final usage. Uncertain calls retain their reservation.
  */
-export async function probeModel(proxy: Awaited<ReturnType<typeof listen>>, model: string): Promise<void> {
-  const timeout = 30_000
+export async function probeModel(proxy: Awaited<ReturnType<typeof listen>>, model: string, timeout: number): Promise<void> {
   const grant = proxy.issue('@probe', timeout)
   let status
   try {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
+import { extensionFiles, revocationFormat } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import {
   chmod, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile,
 } from 'node:fs/promises'
@@ -11,11 +12,15 @@ import {
   ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
 } from '../src/lifecycle.ts'
 import { extensionRevocationPath, RevocationStore } from '../src/index.ts'
+import { devAuthority } from '../src/dev-extension-storage.ts'
+import { readExtensionSigningKey } from '../src/extension-key.ts'
 import { canonical } from '../src/integrity.ts'
 import { RevocationReader } from '../src/revocation.ts'
+import { ensurePrivateDirectory, readMetadata, snapshotIO } from '../src/snapshot-fs.ts'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const snapshotId = snapshot => snapshot.manifest.descriptor.snapshot_id
+const windowsPrivate = { code: 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED', message: /native Windows ACL verification is deferred/iu }
 
 async function removeFixture(path) {
   const stat = await lstat(path)
@@ -56,6 +61,68 @@ async function fixture(t) {
   return { root, parent, source, keys, trust, store, input, publish: (changes = {}) =>
     store.publishSnapshot({ ...input, ...changes }, source, keys) }
 }
+
+test('the private permission check requires the requested POSIX kind, mode and owner', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'extension-permissions-'))
+  t.after(() => removeFixture(root))
+  const file = join(root, 'private')
+  const alias = join(root, 'alias')
+  await writeFile(file, '', { mode: 0o600 })
+  await symlink(file, alias)
+  const { assertPrivatePermissions } = extensionFiles
+  const invalid = () => new Error('permission denied')
+  const policy = { kind: 'file', mode: 0o600, owner: 'current', invalid }
+  const stat = await lstat(file)
+  assert.doesNotThrow(() => assertPrivatePermissions({ ...policy, stat }))
+  assert.throws(() => assertPrivatePermissions({ ...policy, stat, owner: stat.uid + 1 }), /permission denied/u)
+  await chmod(file, 0o644)
+  const readable = await lstat(file)
+  const symlinkStat = await lstat(alias)
+  for (const unsafe of [readable, symlinkStat]) {
+    assert.throws(() => assertPrivatePermissions({ ...policy, stat: unsafe }), /permission denied/u)
+  }
+  assert.throws(() => assertPrivatePermissions({ ...policy, stat }, 'win32'), windowsPrivate)
+})
+
+test('private storage callers refuse Windows before accessing or creating entries', async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'extension-permissions-'))
+  t.after(() => removeFixture(root))
+  const keys = join(root, 'keys')
+  const storeRoot = join(root, 'store')
+  const publicKeyPath = join(root, 'ed25519-public.pem')
+  const revocationPath = extensionRevocationPath(storeRoot)
+  const { publicKey } = generateKeyPairSync('ed25519')
+  const config = { devExtensions: { root, keyDirectory: keys, keyFingerprint: sha('key'), revocationPath,
+    revocationCheckpointPath: revocationPath + '.checkpoint',
+    extensions: { storeRoot, publicKeyPath, revocationPublicKeyPath: publicKeyPath, trustDomain: 'local-authoring' } } }
+  t.mock.property(process, 'platform', 'win32')
+  assert.equal(devAuthority({}), undefined)
+  assert.throws(() => devAuthority(config), windowsPrivate)
+  await assert.rejects(initializeExtensionSigningKey(keys, storeRoot), windowsPrivate)
+  await assert.rejects(readExtensionSigningKey(keys), windowsPrivate)
+  await assert.rejects(snapshotIO(() => ensurePrivateDirectory(storeRoot)), windowsPrivate)
+  await assert.rejects(readMetadata(publicKeyPath, { mode: 0o600 }), windowsPrivate)
+  assert.throws(() => revocationFormat.checkHostDirectory(revocationPath), windowsPrivate)
+  assert.throws(() => RevocationReader.open(revocationPath, publicKey), windowsPrivate)
+  assert.deepEqual(await readdir(root), [])
+})
+
+test('an existing private store directory rejects group access and symbolic links', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'extension-permissions-'))
+  t.after(() => removeFixture(root))
+  const store = join(root, 'store')
+  await ensurePrivateDirectory(store)
+  assert.equal((await lstat(store)).mode & 0o777, 0o700)
+  const alias = join(root, 'alias')
+  await symlink(store, alias)
+  await assert.rejects(ensurePrivateDirectory(alias), { code: 'INVALID_PAYLOAD' })
+  await chmod(store, 0o750)
+  await assert.rejects(ensurePrivateDirectory(store), { code: 'INVALID_PAYLOAD' })
+})
 
 test('content-addressed publication is immutable, idempotent, and independent of activation', async t => {
   const { store, root, source, publish } = await fixture(t)

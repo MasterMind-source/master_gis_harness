@@ -3,13 +3,9 @@ import { chmodSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { privateDir, Refusal, units } from './common.ts'
+import { offlinePricing, reservation, type PricingTable, type Rate } from './pricing.ts'
 
-/** Per-token prices in the same units as the deployment cap. */
-export interface Rate {
-  input: number
-  output: number
-  context: number
-}
+export { reservation, type Rate } from './pricing.ts'
 
 /** The provider's input count includes cache reads and writes. */
 export interface Usage {
@@ -23,14 +19,6 @@ export type RequestMetadata = Readonly<{
   inlineImageCount: number
   inlineImageBytes: number
 }>
-
-/** Validate prices and the maximum debit before allocating any launcher resources.
- * @param rate - Operator's context bound and per-token prices.
- * @returns Worst-case debit in the budget's integer units.
- */
-export function reservation(rate: Rate): number {
-  return units(units(rate.context, 1) * Math.max(units(rate.input, 1), units(rate.output, 1)))
-}
 
 function ledgerFile(directory: string, create: boolean) {
   if (create) privateDir(directory)
@@ -171,7 +159,7 @@ export class Ledger {
   /** Inspect prior charges without creating a database or starting a writer during onboarding.
    * @param directory - Private launcher host directory.
    * @param cap - Budget from the launcher policy.
-   * @returns Historical usage or empty counters for a new root.
+   * @returns Historical usage or empty counters for a new root, with the offline tariff snapshot for first-run clients.
    */
   static history(directory: string, cap: number | null): ReturnType<Ledger['summary']> {
     return readLedger(directory, db => Ledger.#totals(db, cap, false))
@@ -193,7 +181,7 @@ export class Ledger {
   }
 
   /** Include unsettled reservations from prior processes.
-   * @returns Budget, committed amount, request counts, provider-reported token totals and write failure state.
+   * @returns Shared budget, usage counters, write failure state and the offline tariff snapshot.
    */
   summary(): {
     budgetCap: number | null
@@ -205,13 +193,14 @@ export class Ledger {
     requests: number
     overruns: number
     failed: boolean
+    offlinePricing: PricingTable
   } {
     return Ledger.#totals(this.#db, this.#cap, this.#failed)
   }
 
   static #totals(db: DatabaseSync | undefined, budgetCap: number | null, failed: boolean) {
     if (!db) return { budgetCap, committed: 0, pending: 0, promptTokens: 0, completionTokens: 0,
-      totalTokens: 0, requests: 0, overruns: 0, failed }
+      totalTokens: 0, requests: 0, overruns: 0, failed, offlinePricing }
     const row = db.prepare(`SELECT coalesce(sum(coalesce(estimatedCost,reserved)),0) AS committed,
       coalesce(sum(promptTokens),0) AS promptTokens, coalesce(sum(completionTokens),0) AS completionTokens,
       coalesce(sum(totalTokens),0) AS totalTokens,
@@ -220,7 +209,7 @@ export class Ledger {
     if (!row) throw new Refusal('LEDGER_UNAVAILABLE', 503)
     return { budgetCap, committed: units(row.committed), pending: units(row.pending),
       promptTokens: units(row.promptTokens), completionTokens: units(row.completionTokens), totalTokens: units(row.totalTokens),
-      requests: units(row.requests), overruns: units(row.overruns), failed }
+      requests: units(row.requests), overruns: units(row.overruns), failed, offlinePricing }
   }
 
   /** Release ownership after all requests have drained. */

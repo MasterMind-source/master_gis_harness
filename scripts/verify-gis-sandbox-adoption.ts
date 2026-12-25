@@ -32,7 +32,7 @@ const launcherReleaseCalls = new Map([
       + '{ ...opts, cwd: runtime, env: ' + packCompilerEnv + ' })',
   ]],
   ['launcher-core/src/release.ts', [
-    "execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3', "
+    'execFileSync(trustedPython(), '
       + "['-I', '-B', '-S', '-c', inspect, join(runtime, 'scripts/gis-pack'), join(root, 'balanced')], "
       + "{ cwd: runtime, env: { ...hostEnv(), GIS_PACK_NODE: process.execPath }, stdio: 'pipe', timeout: 60_000, windowsHide: true })",
   ]],
@@ -242,6 +242,7 @@ for (const env of ['process.env', '{ ...hostEnv(), GIS_PACK_CONFIG: process.env.
   assert.deepEqual(findings.map(issue => issue.kind), ['process', 'missing host site ' + patchCall])
 }
 for (const [file, command, replacement] of [
+  ['launcher-core/src/release.ts', 'execFileSync(trustedPython(),', "execFileSync('python3',"],
   ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],
   ['qgis-studio/src/assets.ts', "['-IB', helper,", "['-IB', otherHelper,"],
   ['qgis-studio/src/mode-a-probe.ts', "['--version']", "['--other']"],

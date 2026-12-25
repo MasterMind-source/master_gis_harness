@@ -23,6 +23,8 @@ Run multiple workbenches under one local budget. Each instance keeps a separate 
 
 Use Node 24.9+ and Python 3.13+. Point `GIS_LAUNCHER_TRUSTED_DIR` at the separately installed read-only launcher and set `root` to an absolute private data directory. Use lowercase ASCII letters, digits, underscores and hyphens for instance IDs. Start with a letter or digit and avoid device names.
 
+Release verification, the host Python check, Windows generic credential reads and sandbox control use `trustedPython`. Windows and custom interpreters require a canonical absolute `GIS_LAUNCHER_PYTHON` path and lowercase hexadecimal `GIS_LAUNCHER_PYTHON_SHA256` digest. Unix defaults to checking ownership and permissions of the system interpreter resolved from `/usr/bin/python3` and its parent directories.
+
 ```sh
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" create '{"id":"map","mode":"native","packs":["gis-pack-vector-data","gis-pack-cartography-pro"]}'
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" select '{"id":"map"}'
@@ -46,6 +48,10 @@ Place an optional `pack-config.json` directly under the canonical private `insta
 Starting a verified developer pack with its per-launch grant creates or reopens `instances/<id>/dev-extensions` on a Host filesystem with POSIX ownership and permissions. The `0700` key directory holds only the instance's `0600` `ed25519-private.pem`. The public PEM, snapshot store, and paths reserved for the revocation log and checkpoint sit outside the key directory and all Session workspaces. `verify` is read-only. If startup reports `UNSAFE_DEV_EXTENSION_STORAGE`, stop and check the directory ownership, permissions, and key pairing before retrying. Restore the trusted files from a private backup if necessary.
 
 Set `rates` by model with positive integer `context` (provider upper bound on combined tokens), `input` and `output` (billionths of the chosen currency per token). New workbenches default to `deepseek-flash` if it has a rate, otherwise to the first model in `rates`. Count cached tokens at the input rate. Set `budgetCap` in the same integer currency units or omit it for uncapped accounting. The ledger reserves the full context at the higher rate. Configure conservative bounds. The default `concurrency` is four and `minBytes` is 1 GiB.
+
+`list.usage.offlinePricing` supplies the versioned USD estimates for `deepseek-flash` and `deepseek-v4-pro`. The desktop prefills those estimates and saves the reviewed numbers in `policy.json`. To override an estimate or use an unlisted model, supply all three rate fields for that model. Requests require a saved tariff for the exact model ID. Updating the offline table leaves saved rates and existing charges intact.
+
+In `policy.json` or first-run `configure`, `probeTimeoutMs` limits the live probe and its single-use grant to 30000 ms by default. `startupTimeoutMs` limits the wait for DSH readiness to 60000 ms by default. Both accept integers from 1000 through 600000 ms. Invalid values raise `INVALID_TIMEOUT`.
 
 Use service `gis-launcher-core`, account `deepseek` with libsecret or macOS Keychain. Windows uses a current-user DPAPI-protected PowerShell PSCredential at `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml`. If the file is absent, the launcher reads the generic Windows Credential Manager entry `gis-launcher-core/deepseek` through Python. Use an interactive login. A failed lookup blocks forwarding. On Linux, `--authorize-memory` explicitly allows this process to read `DEEPSEEK_API_KEY` from the host-configured local env file in memory without exposing it to child containers. For a shared configuration with `API_KEY`, the configured `API_MODEL` must match the request and `API_BASE_URL` must resolve to `https://api.deepseek.com/`. Never mount the launcher root or its `host` directory in compute containers.
 
@@ -75,5 +81,6 @@ Changing pack composition can change the request prefix.
 
 ## Known Limitations and Deferred Work
 
+- Windows private permissions follow Option-1. Opening or creating private developer extension storage fails closed with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` because the Host cannot establish private ownership and access. Native Windows ACL verification is deferred to the Windows hardware and CI phase.
 - Only the fixed DeepSeek Messages endpoint over public IPv4 is enabled. The launcher has no Files API or automatic reconciliation. Inspect pending requests against provider records before manual settlement. Preserve the database and WAL together after a fault.
 - Check the instance log under `instances/<id>/logs` for cleanup failures. It stores lifecycle metadata only. OCI recovery recognizes task mounts inside that workspace. Verify native keyrings, engines and process teardown on each target OS before deployment.

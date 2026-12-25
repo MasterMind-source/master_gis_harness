@@ -3,28 +3,32 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject 
 import { lstat, readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import type { ExtensionPublicKey } from './extension-manifest.ts'
-import { assertExtensionKeyDomain } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { assertExtensionKeyDomain, extensionFiles } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { fingerprint, ReleaseError } from './integrity.ts'
 import { checkedDirectory, errno, overlaps, publishEntry, readMetadata, snapshotIO, syncDirectory, withStage, writeNew } from './snapshot-fs.ts'
 
 export { assertExtensionKeyDomain }
 
 const privateFile = 'ed25519-private.pem'
+const { assertPrivatePermissions, WindowsPrivatePermissionError } = extensionFiles
 
 /** @param directory - Existing dedicated key directory with a trusted parent.
  * @returns The permission-checked local signing key for Host use.
+ * @throws WindowsPrivatePermissionError when private key storage cannot be verified on Windows.
  */
 export async function readExtensionSigningKey(directory: string): Promise<KeyObject> {
+  assertPrivatePermissions()
   try {
     const root = await checkedDirectory(directory)
-    if (((await lstat(root)).mode & 0o777) !== 0o700) throw new ReleaseError('KEY_INVALID')
+    assertPrivatePermissions({ stat: await lstat(root), kind: 'directory', mode: 0o700,
+      invalid: () => new ReleaseError('KEY_INVALID') })
     const entries = await readdir(root)
     if (entries.length !== 1 || entries[0] !== privateFile) throw new ReleaseError('KEY_INVALID')
     const key = createPrivateKey(await readMetadata(join(root, privateFile), { mode: 0o600 }))
     assertExtensionKeyDomain(fingerprint(key, 'private'), 'local-authoring')
     return key
   } catch (error) {
-    if (error instanceof ReleaseError && error.code === 'KEY_INVALID') throw error
+    if (error instanceof WindowsPrivatePermissionError || (error instanceof ReleaseError && error.code === 'KEY_INVALID')) throw error
     throw new ReleaseError('KEY_INVALID', error)
   }
 }
@@ -38,8 +42,10 @@ function publicIdentity(privateKey: KeyObject): ExtensionPublicKey {
  * @param directory - Dedicated key directory. Its parent must already exist and be Host-controlled.
  * @param storeRoot - Extension store reserved for public data.
  * @returns Public SPKI PEM and its SHA-256 fingerprint. An invalid existing key is refused.
+ * @throws WindowsPrivatePermissionError before provisioning when private storage cannot be verified on Windows.
  */
 export async function initializeExtensionSigningKey(directory: string, storeRoot: string): Promise<ExtensionPublicKey> {
+  assertPrivatePermissions()
   const root = resolve(directory)
   if (overlaps(root, resolve(storeRoot))) throw new ReleaseError('KEY_INVALID')
   const parent = dirname(root)

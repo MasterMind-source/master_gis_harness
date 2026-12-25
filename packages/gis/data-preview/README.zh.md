@@ -27,6 +27,8 @@ kind: package-bundle
 
 在 Web 配置档的 Bundle 列表中加入 `@deepseek-ai/dsh-gis-data-preview`。其补丁会挂载 Typert 提供者和原生右侧边栏客户端。两个内置 GIS 配置档均包含此 Bundle。可用 `GIS_BACKEND_PYTHON` 指定在隔离模式（`-I`）下可导入 Pillow、NumPy 和 GDAL/OGR 的绝对 Python 路径，可用 `GIS_WORKSPACE_ROOT` 指定允许 Session 使用的规范化绝对工作区根目录。默认使用 `/usr/bin/python3` 和启动目录。
 
+使用 `selectionPolicy.maxDetailFeatures` 将每页详情限制为 1–32 个要素（默认 8 个），使用 `selectionPolicy.maxDetailAttributes` 将每个要素的详情限制为 1–24 个属性（默认 6 个）。
+
 ## Implementation
 
 矢量选区过大时，宿主会附上摘要。在同一预览中点击“从第几个要素起添加详情”，可为后续每页签发新凭据并将其加入草稿。GIS 上下文桥按 `selectionTurnBytes` 同时限制单条附件和整轮选区。选区过期后，从输入框移除已过期的附件，再在预览中点击“清除并重选”。发送时宿主重新核对文件哈希与工作区版本。三维查看器以米为单位回传局部坐标，保留三位小数。
@@ -43,7 +45,7 @@ Session 所有者可在工程选择器中打开和切换工作区内获准使用
 
 `gisDataPreview.preview` 使用经鉴权的 `workspaceFileScope` 查找，不接受客户端自定根目录。读取同时受部署和 Session 根目录约束。宿主从卷根目录逐级排查符号链接，按完整精度比较路径与已打开句柄的设备和文件标识。Windows 预览容器使用沙箱的 2 GiB 内存上限。限界内存读取后生成独立、权限为 0600 的私有临时快照；成功、拒绝、取消及渲染失败后均移除快照。存在 GeoPackage 事务附属文件时拒绝读取。
 
-静态缩略图的输入上限为 16 MiB，图片上限为 1600 万像素，GeoTIFF 仅支持 GTiff 驱动和 1–32 个波段，GeoPackage 上限为 8 层、2000 要素、40000 顶点。多层数据须有已知且一致的 CRS。渲染限时 10 秒，标准输出上限 1 MiB，标准错误上限 8 KiB，输出 PNG 上限 512 KiB，缩略图不超过 960 × 640。每个服务同时只允许一个请求。页签导航取消过时请求并抑制迟到结果。
+静态缩略图的输入上限为 16 MiB，图片上限为 1600 万像素，GeoTIFF 仅支持 GTiff 驱动和 1–32 个波段，GeoPackage 上限为 8 层、2000 要素、40000 顶点。多层数据须有已知且一致的 CRS。渲染限时 10 秒，标准输出上限 1 MiB，标准错误上限 8 KiB，输出 PNG 上限 512 KiB，缩略图不超过 960 × 640。每个服务的缩略图和数据集请求共用 4 个并发 worker 名额和 64 个排队名额。队列满时，新请求返回 `QUEUE_LIMIT`。页签导航取消过时请求并抑制迟到结果。
 
 静态缩略图展示源文件实际字节哈希和 Session 身份。PNG 和 JPEG 的这些信息位于证据详情。仅当持久化的成功 Tool 调用/结果配对匹配 Session、调用、工具、绝对路径和当前哈希时，才展示调用身份及已记录 QC。记录缺失、过大、失败或不匹配均保持未核实。QC 仅展示原记录，不由预览重新计算或背书。
 

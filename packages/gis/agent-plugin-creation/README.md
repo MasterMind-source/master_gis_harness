@@ -108,4 +108,5 @@ Binding or removing the provider changes the tool declaration prefix. Approvals 
 
 ## Known Limitations and Deferred Work
 
+- Windows private permissions follow Option-1. Access to private signing keys and snapshot storage fails closed with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` because the Host cannot establish private ownership and access. Native Windows ACL verification is deferred to the Windows hardware and CI phase.
 - The Host owns scoped evidence, authorization, key custody, the latest checkpoint and installation. The 1 MiB log requires a private path and one writer. The template supports only a sandboxed source fingerprint. Static checks cover known patterns. Keep sandbox isolation and review scientific and legal suitability independently.

@@ -1,7 +1,7 @@
 //! Local launcher window and unprivileged workbench windows. Only the main window can call core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use gis_launcher_ipc::{Core, Reply, Request};
+use gis_launcher_ipc::{Core, Locations, Reply, Request};
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, sync::Mutex};
 use tauri::{
@@ -27,10 +27,11 @@ impl Host {
 }
 
 fn connect(app: &AppHandle) -> Result<Core, String> {
-    // Provision this directory with release-build, separately from the pack store and data root.
-    let trusted = env::var_os("GIS_LAUNCHER_TRUSTED_DIR")
-        .map(PathBuf::from)
-        .ok_or("CHECK_LAUNCHER_PATHS")?;
+    let locations = Locations {
+        resources: app.path().resource_dir().ok(),
+        sibling: env::current_exe().ok().and_then(|path| path.parent().map(PathBuf::from)),
+        system_data: app.path().app_data_dir().ok(),
+    };
     let root = match env::var_os("GIS_LAUNCHER_ROOT") {
         Some(path) => PathBuf::from(path),
         None => app
@@ -40,7 +41,12 @@ fn connect(app: &AppHandle) -> Result<Core, String> {
             .join("core"),
     };
     let digest = option_env!("GIS_LAUNCHER_BUILD_SHA256").ok_or("CHECK_LAUNCHER_PATHS")?;
-    Core::spawn(&trusted, &root, digest)
+    Core::discover(
+        option_env!("GIS_LAUNCHER_BUILD_DIR").map(PathBuf::from),
+        &locations,
+        &root,
+        digest,
+    )
 }
 
 fn open_workbench(app: &AppHandle, id: &str, url: String) -> Result<(), ()> {

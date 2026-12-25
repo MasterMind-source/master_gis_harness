@@ -4,8 +4,10 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { hostEnv, record, Refusal } from './common.ts'
+import { hostEnv, record, Refusal, trustedPython } from './common.ts'
 import { fingerprint, publisher } from './release-pin.ts'
+
+export { trustedPython } from './common.ts'
 
 /** Only a separately selected test entry may use the public fixture key. */
 export type Domain = 'release' | 'dev-test'
@@ -69,6 +71,7 @@ function bytes(path: string, frozen: boolean) {
 // The inventory covers every byte and dependency edge. Only relative package links to real directories are portable.
 function inventory(root: string, domain: Domain, frozen: boolean, destination?: string) {
   const files: Record<string, string> = Object.create(null) as Record<string, string>
+  let version: string | null = null
   function visit(name: string) {
     const path = join(root, name)
     const out = destination && join(destination, name)
@@ -97,6 +100,10 @@ function inventory(root: string, domain: Domain, frozen: boolean, destination?: 
       if (/^\s*-----BEGIN (?:[A-Z]+ )?(?:PUBLIC|PRIVATE) KEY-----/u.test(data.subarray(0, 128).toString())) {
         throw new Refusal('UNSAFE_RELEASE')
       }
+      if (name === 'runtime/package.json') {
+        const label = record(JSON.parse(data.toString('utf8'))).version
+        if (typeof label === 'string' && /^[0-9][a-zA-Z0-9.+-]{0,79}$/u.test(label)) version = label
+      }
       const executable = process.platform !== 'win32' && (stat.mode & 0o111) !== 0
       files[name] = (executable ? 'x:' : '') + hash(data)
       if (out) {
@@ -117,7 +124,7 @@ function inventory(root: string, domain: Domain, frozen: boolean, destination?: 
   const runtimePin = files['runtime/packages/gis/sandbox-runner/hardware/release-spki.txt']
   if (runtimePin !== hash(Buffer.from(publisher + '\n'))) throw new Refusal('HASH_INVALID')
   const payload = { format: 'gis-release-manifest.v2', trustDomain: domain, keyId: pin(domain).keyId, files }
-  return { index, data: Buffer.from(JSON.stringify(payload) + '\n') }
+  return { index, version, data: Buffer.from(JSON.stringify(payload) + '\n') }
 }
 
 /** Produce the canonical signing input from a staged distribution.
@@ -140,7 +147,7 @@ function validate(root: string, domain: Domain, frozen: boolean) {
   const { data, digest } = authenticate(root, domain, frozen)
   const actual = inventory(root, domain, frozen)
   if (!actual.data.equals(data)) throw new Refusal('HASH_INVALID')
-  return { digest, index: actual.index, runtime: join(root, 'runtime') }
+  return { digest, version: actual.version, index: actual.index, runtime: join(root, 'runtime') }
 }
 
 /** Verify an unpacked distribution without executing any of its contents.
@@ -155,6 +162,8 @@ export function verifyRelease(directory: string, domain: Domain = 'release'): st
 // Windows directory mode bits do not reflect FILE_ATTRIBUTE_READONLY. Check attributes before any runtime import.
 const inspect = `import os, stat, sys
 from pathlib import Path
+if sys.version_info < (3, 13):
+    raise RuntimeError('Python 3.13 or newer required')
 if os.name == 'nt':
     pending = [Path(sys.argv[2]).parent]
     while pending:
@@ -173,10 +182,11 @@ verify_balanced(Path(sys.argv[2]), runtime=True)`
 function inner(root: string) {
   const runtime = join(root, 'runtime')
   try {
-    execFileSync(process.platform === 'win32' ? 'python.exe' : 'python3',
+    execFileSync(trustedPython(),
       ['-I', '-B', '-S', '-c', inspect, join(runtime, 'scripts/gis-pack'), join(root, 'balanced')],
       { cwd: runtime, env: { ...hostEnv(), GIS_PACK_NODE: process.execPath }, stdio: 'pipe', timeout: 60_000, windowsHide: true })
-  } catch {
+  } catch (error) {
+    if (error instanceof Refusal) throw error
     throw new Refusal('CHECK_SBOM_AND_COMPILER')
   }
 }
@@ -242,16 +252,35 @@ export function installRelease(source: string, store: string, domain: Domain = '
   }
 }
 
+/**
+ * Authenticate a frozen installation without importing or executing any release code.
+ * @param directory - Canonical content-addressed installation.
+ * @param domain - Signing domain of the trusted launcher.
+ * @param digest - Previously selected manifest hash, if available.
+ * @returns Verified inventory and signed package version, or null for an absent version label.
+ */
+export function inspectRelease(directory: string, domain: Domain, digest?: string): ReturnType<typeof validate> {
+  try {
+    if (!isAbsolute(directory) || realpathSync(directory) !== directory) throw new Refusal('UNSAFE_RELEASE')
+    checkStore(dirname(directory))
+    const result = validate(directory, domain, true)
+    if (digest !== undefined && result.digest !== digest) throw new Refusal('RELEASE_DIGEST_MISMATCH')
+    if (basename(directory) !== result.digest) throw new Refusal('UNSAFE_RELEASE')
+    return result
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    throw new Refusal('CHECK_RELEASE_PATHS')
+  }
+}
+
 /** Recheck installed bytes before handing paths to any compiler or host process.
  * @param directory - Content-addressed version in the trusted installation store.
  * @param domain - Trusted build selection.
+ * @param digest - Selected manifest hash, checked before running any release code.
  * @returns Authenticated runtime, pack index and audit digest.
  */
-export function openRelease(directory: string, domain: Domain = 'release'): ReturnType<typeof validate> {
-  if (!isAbsolute(directory) || realpathSync(directory) !== directory) throw new Refusal('UNSAFE_RELEASE')
-  checkStore(dirname(directory))
-  const result = validate(directory, domain, true)
-  if (basename(directory) !== result.digest) throw new Refusal('UNSAFE_RELEASE')
+export function openRelease(directory: string, domain: Domain = 'release', digest?: string): ReturnType<typeof validate> {
+  const result = inspectRelease(directory, domain, digest)
   inner(directory)
   return result
 }

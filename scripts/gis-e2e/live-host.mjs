@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { execFileSync, fork } from 'node:child_process'
-import { chmodSync, constants, createReadStream, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, constants, createReadStream, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { safePath } from '../../packages/gis/metadata-index/lib/types/source.js'
 import { Ledger, reservation } from '../../packages/gis/launcher-core/lib/types/ledger.js'
+import { offlinePricing, resolveModelRate } from '../../packages/gis/launcher-core/lib/types/pricing.js'
+import { trustedPython } from '../../packages/gis/launcher-core/lib/types/common.js'
 import { upstream } from '../../packages/gis/launcher-core/lib/types/transport.js'
 import { listen } from '../../packages/gis/launcher-core/lib/types/proxy.js'
 import { MESSAGES_TOOL_CHANGES_BETA } from '../../packages/llm/llm-deepseek/lib/types/messages-api.js'
@@ -241,15 +243,37 @@ export async function stageData(source, workspace, excluded, layout = 'data') {
   return join(ws,layout)
 }
 
-// The default tariff counts test units. Operator prices and cap use the same integer currency units.
-/** @param env - Optional operator rates and cap. @returns Integer tariff and finite or unlimited cap. */
-export function accounting(env) {
+function verifiedMode(env) {
+  if (env.GIS_E2E_V14 === undefined) return false
+  if (env.GIS_E2E_V14 !== '1') throw new Error('GIS_E2E_V14')
+  return true
+}
+
+function pinnedNode(env) {
+  const file = env.GIS_LAUNCHER_NODE ?? process.execPath
+  const pin = env.GIS_LAUNCHER_NODE_SHA256
+  if (file !== process.execPath || realpathSync(file) !== file || (lstatSync(file).mode & 0o6022) !== 0 ||
+      !/^[a-f0-9]{64}$/u.test(pin) || createHash('sha256').update(readFileSync(file)).digest('hex') !== pin) {
+    throw new Error('CHECK_LAUNCHER_NODE')
+  }
+  return file
+}
+
+/** Resolve test units by default, or bind the model to the launcher's versioned tariff.
+ * @param env - Optional operator rates, V14 opt-in and cap.
+ * @param model - Required exact model ID for the offline USD table.
+ * @returns Integer tariff and finite or unlimited cap.
+ */
+export function accounting(env, model) {
   const {GIS_E2E_INPUT_RATE:input, GIS_E2E_OUTPUT_RATE:output, GIS_E2E_BUDGET_CAP:cap} = env
   const priced = input !== undefined || output !== undefined
   if (priced && (cap === undefined || ![input,output].every(value=>/^[0-9]+$/u.test(value)))) {
     throw new Error('BUDGET')
   }
-  const rate = {context:1048576,input:priced ? Number(input) : 1,output:priced ? Number(output) : 2}
+  const verified = verifiedMode(env)
+  if (verified && priced) throw new Error('BUDGET')
+  const rate = verified ? resolveModelRate(model)
+    : {context:1048576,input:priced ? Number(input) : 1,output:priced ? Number(output) : 2}
   const ceiling = 4 * reservation(rate)
   const budgetCap = cap === undefined ? ceiling : cap === '' || cap === null ? null : Number(cap)
   if (budgetCap !== null && (!Number.isSafeInteger(budgetCap) || budgetCap < 0 || budgetCap > ceiling ||
@@ -280,15 +304,26 @@ export function isolateLiveHost(env = process.env) {
     if (/KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|ENV_FILE|^DEEPSEEK_|^API_/i.test(name) ||
         (file && value?.includes(file))) delete env[name]
   }
-  const {rate,budgetCap} = accounting(env)
-  let remaining = budgetCap
+  const verified = verifiedMode(env)
+  const pricing = verified ? {GIS_E2E_V14:'1',GIS_E2E_BUDGET_CAP:env.GIS_E2E_BUDGET_CAP,
+    GIS_E2E_INPUT_RATE:env.GIS_E2E_INPUT_RATE,GIS_E2E_OUTPUT_RATE:env.GIS_E2E_OUTPUT_RATE} : undefined
+  const defaults = verified ? undefined : accounting(env)
+  let remaining = defaults?.budgetCap
   const deployment = deploymentEnv(env)
   return async (root, directory, mode, model, args = []) => {
     requireMemoryGrant(mode,liveOptions(args))
     if (file && args.some(arg=>arg.includes(file))) throw new Error('STAGE_PATH')
+    if (verified && (mode === 'activation' || !directory)) throw new Error('PACKS')
+    const {rate,budgetCap} = defaults ?? accounting(pricing,model)
+    if (remaining === undefined) remaining = budgetCap
+    const settings = verified ? {
+      GIS_E2E_V14:'1', GIS_LAUNCHER_NODE_SHA256:env.GIS_LAUNCHER_NODE_SHA256,
+      GIS_LAUNCHER_PYTHON:env.GIS_LAUNCHER_PYTHON, GIS_LAUNCHER_PYTHON_SHA256:env.GIS_LAUNCHER_PYTHON_SHA256,
+    } : {GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output)}
     const child = fork(new URL(import.meta.url), [root,directory,mode,model,...args], {
+      execPath:verified ? pinnedNode(env) : process.execPath,
       env:{PATH:env.PATH,HOME:env.HOME,TMPDIR:env.TMPDIR,...deployment,GIS_LAUNCHER_ENV_FILE:file,
-        GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output),GIS_E2E_BUDGET_CAP:remaining === null ? '' : String(remaining)},
+        ...settings,GIS_E2E_BUDGET_CAP:remaining === null ? '' : String(remaining)},
       execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
     })
     const exit = once(child,'exit')
@@ -364,13 +399,17 @@ function checkUsage(usage,cap) {
  */
 export async function prepareTestRelease(checkout, archives, options = liveOptions()) {
   if (options.includeDev === true && options.authorizeGeoaiDev !== true) throw new Error('DEVELOPER_GRANT_REQUIRED')
+  const verified = verifiedMode(process.env)
+  const executable = verified ? pinnedNode(process.env) : process.execPath
+  const pins = verified ? { GIS_LAUNCHER_PYTHON:process.env.GIS_LAUNCHER_PYTHON,
+    GIS_LAUNCHER_PYTHON_SHA256:process.env.GIS_LAUNCHER_PYTHON_SHA256 } : {}
   const scratch = mkdtempSync(join(tmpdir(), 'gis-e2e-release-'))
   const trusted = join(scratch, 'trusted')
   const source = join(scratch, 'source')
-  const store = join(scratch, 'store')
+  const store = join(scratch, verified ? 'releases' : 'store')
   const tool = join(trusted, 'scripts/gis-pack/sign.mjs')
-  const node = (...args) => execFileSync(process.execPath, ['--no-global-search-paths', ...args],
-    { encoding: 'utf8', stdio: 'pipe', env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR } }).trim()
+  const node = (...args) => execFileSync(executable, ['--no-global-search-paths', ...args],
+    { encoding: 'utf8', stdio: 'pipe', env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ...pins } }).trim()
   function cleanup() {
     function unlock(dir) {
       chmodSync(dir, 0o700)
@@ -388,9 +427,14 @@ export async function prepareTestRelease(checkout, archives, options = liveOptio
     node(tool, 'test-verify', source)
     const directory = node(tool, 'test-install', source, store)
     const entry = pathToFileURL(join(trusted, 'packages/gis/launcher-core/src/test-launcher.ts'))
-    const { testLauncher } = await import(entry.href)
+    const launcher = await import(entry.href)
     const { prepare } = await import(new URL('./packs.ts',entry).href)
-    return { directory, testLauncher, prepare, cleanup }
+    const installed = { directory, testLauncher:launcher.testLauncher, prepare, cleanup }
+    if (!verified) return installed
+    const candidates = launcher.discoverReleases({resources:scratch},'dev-test')
+    if (candidates.length !== 1 || candidates[0].directory !== directory) throw new Error('RELEASE_SELECTION_REQUIRED')
+    assert.deepEqual(launcher.offlinePricing,offlinePricing)
+    return {...installed,candidate:candidates[0]}
   } catch (error) {
     cleanup()
     throw error
@@ -604,6 +648,12 @@ async function start() {
   if (!process.send || !['native','oci','activation','switch','web'].includes(mode)) throw new Error('HOST')
   options = liveOptions(args)
   requireMemoryGrant(mode,options)
+  const verified = verifiedMode(process.env)
+  if (verified) {
+    if (mode === 'activation' || !directory) throw new Error('PACKS')
+    pinnedNode(process.env)
+    trustedPython()
+  }
   const file = process.env.GIS_LAUNCHER_ENV_FILE
   try {
     const lookup = credentials(true)
@@ -626,24 +676,37 @@ async function start() {
   } finally {
     delete process.env.GIS_LAUNCHER_ENV_FILE
   }
-  const {rate,budgetCap} = accounting(process.env)
+  const {rate,budgetCap} = accounting(process.env,model)
   const rates = {[model]:rate}
   if (mode==='activation') return standaloneProxy(rates,budgetCap)
   const deployment = deploymentEnv(process.env,await realpath(root))
+  async function install() {
+    if (!directory) throw new Error('PACKS')
+    release = await prepareTestRelease(resolve(import.meta.dirname,'../..'),resolve(directory),options)
+    if (!verified) return {directory:release.directory}
+    const {directory:installed,digest,source} = release.candidate
+    const python = trustedPython()
+    await save('launcher-verification.json',{
+      domain:'dev-test',source,releaseDigest:digest,nodeSha256:process.env.GIS_LAUNCHER_NODE_SHA256,
+      pythonSha256:createHash('sha256').update(readFileSync(python)).digest('hex'),
+      pricingVersion:offlinePricing.version,currency:offlinePricing.currency,model,rate,
+    })
+    return {directory:installed,digest}
+  }
   if (mode==='web') {
     const ws = join(root,'work')
     await mkdir(ws,{mode:0o700})
     if (options.stageData) await stageData(options.stageData,ws,file,options.stageLayout)
     let runtime
-    if (options.explicitPack || options.includeDev || options.enableTools || options.packConfig !== undefined) {
+    if (verified || options.explicitPack || options.includeDev || options.enableTools || options.packConfig !== undefined) {
       if (!directory) throw new Error('PACKS')
       if (options.spatialCatalog !== undefined) {
         if (resolve(options.spatialCatalog) === file) throw new Error('SPATIAL_DB_CATALOG')
         spatialCatalog = await readSpatialCatalog(options.spatialCatalog)
       }
       const configPath = await writePackConfig(root,webPackConfig(root,options))
-      release = await prepareTestRelease(resolve(import.meta.dirname,'../..'),resolve(directory),options)
-      const {verified,overlay} = release.prepare({directory:release.directory},options.packs,options.authorizeGeoaiDev,'dev-test',
+      const selection = await install()
+      const {verified,overlay} = release.prepare(selection,options.packs,options.authorizeGeoaiDev,'dev-test',
         configPath,root,'launch')
       runtime = verified.runtime
       await writeFile(join(root,'packs.yml'),overlay.patch,{mode:0o600,flag:'wx'})
@@ -651,10 +714,10 @@ async function start() {
     const auth = await standaloneProxy(rates,budgetCap)
     return {...auth,token:ready.token,runtime,deployment,session2:options.session2}
   }
-  if (!directory) throw new Error('PACKS')
-  release = await prepareTestRelease(resolve(import.meta.dirname,'../..'), resolve(directory),options)
-  await save('policy.json', {directory:release.directory, concurrency:1, rates, budgetCap})
+  const policy = {...await install(),concurrency:1,rates,budgetCap}
+  if (!verified) await save('policy.json',policy)
   app = await release.testLauncher(root,true,{credential,transport:upstream})
+  if (verified) await app.dispatch({action:'configure',policy})
   if (mode==='switch') return {model}
   await app.dispatch({action:'create', id, mode, engine:'docker', packs:options.packs})
   const instance = join(root,'instances',id)
@@ -709,7 +772,7 @@ async function request(body) {
     if (!cursor || body.sessionId !== cursor.sessionId || body.turnIndex !== cursor.turnIndex) throw new Error('TURN_CURSOR')
     const turn = webTurn(attempts,cursor)
     if (!usage.pending && !turn.reply && usage.budgetCap !== null &&
-        usage.budgetCap - usage.committed < reservation(accounting(process.env).rate)) {
+        usage.budgetCap - usage.committed < reservation(accounting(process.env,model).rate)) {
       throw Object.assign(new Error('BUDGET'),{code:'BUDGET'})
     }
     return {...turn,pending:usage.pending > 0,native:await readLiveTurn(root,cursor)}

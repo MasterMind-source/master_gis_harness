@@ -1,38 +1,77 @@
-"""Serialize GIS image builds and sample host pressure independently of Docker."""
+"""Build GIS images for an explicitly locked Linux architecture under bounded resources."""
 
+import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-here = Path(__file__).resolve().parent
-if len(sys.argv) != 3:
-    sys.exit("Usage: docker/build.py gis-oci-{cpu,saga,gpu,eval,sci} OUTPUT_DIRECTORY")
-image, output = sys.argv[1:]
-if image not in ("gis-oci-cpu", "gis-oci-saga", "gis-oci-gpu", "gis-oci-eval", "gis-oci-sci"):
-    sys.exit("Unsupported image")
-out = Path(output).resolve()
-out.mkdir(exist_ok=True, parents=True)
-env = dict(
-    os.environ,
-    DOCKER_BUILDKIT="0",
-    GOMAXPROCS="1",
-    MAKEFLAGS="-j1",
-    OMP_NUM_THREADS="1",
-    OPENBLAS_NUM_THREADS="1",
-    UV_CONCURRENT_BUILDS="1",
-    UV_CONCURRENT_INSTALLS="1",
-    UV_CONCURRENT_DOWNLOADS="1",
-    UV_OFFLINE="1",
-    RAYON_NUM_THREADS="1",
-    XZ_DEFAULTS="-T1",
-    ZSTD_NBTHREADS="1",
+HERE = Path(__file__).resolve().parent
+ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}
+IMAGES = ("gis-oci-cpu", "gis-oci-saga", "gis-oci-gpu", "gis-oci-eval", "gis-oci-sci")
+THREAD_VARS = (
+    "GOMAXPROCS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "UV_CONCURRENT_BUILDS",
+    "UV_CONCURRENT_INSTALLS", "UV_CONCURRENT_DOWNLOADS", "RAYON_NUM_THREADS", "ZSTD_NBTHREADS",
 )
+SAMPLE_INTERVAL = 0.2
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", choices=IMAGES)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--target-arch", choices=tuple(ARCHES.values()), help="defaults to the Linux host architecture")
+    parser.add_argument("--memory-gib", type=int, choices=range(1, 33), metavar="1..32",
+                        help="memory cap for Docker and staging (default: 3 for sci, 5 otherwise)")
+    parser.add_argument("--host-headroom-gib", type=int, choices=range(1, 17), default=1, metavar="1..16",
+                        help="available host memory reserved above the cap (default: 1)")
+    parser.add_argument("--cpus", type=int, choices=range(1, 9), default=1, metavar="1..8",
+                        help="CPU quota for Docker and staging (default: 1)")
+    parser.add_argument("--threads", type=int, choices=range(1, 17), default=1, metavar="1..16",
+                        help="worker threads per staging tool (default: 1)")
+    args = parser.parse_args()
+    host_arch = ARCHES.get(platform.machine())
+    args.requested_target_arch = args.target_arch
+    args.target_arch = args.target_arch or host_arch
+    if args.target_arch is None:
+        parser.error("Unknown host architecture; specify --target-arch")
+    args.host_arch = host_arch
+    args.memory_gib = args.memory_gib or (3 if args.image == "gis-oci-sci" else 5)
+    return args
+
+
+def load_lock(arch, sci, gpu_base):
+    path = HERE / "build-locks" / f"{arch}.json"
+    try:
+        data = path.read_bytes()
+        entry = json.loads(data)
+        if not isinstance(entry, dict) or entry.get("targetArch") != arch:
+            raise ValueError(f"expected targetArch={arch}")
+        for key, prefix in (("scientificRequirementsSha256", ""), ("gpuWheelsSha256", ""), ("gpuBaseId", "sha256:")):
+            if not isinstance(entry.get(key), str) or not re.fullmatch(prefix + "[0-9a-f]{64}", entry[key]):
+                raise ValueError(f"missing or invalid {key}")
+        if sci:
+            name = "requirements.lock" if arch == "amd64" else f"requirements.{arch}.lock"
+            requirements = (HERE / "gis-oci-sci" / name).read_bytes()
+            if hashlib.sha256(requirements).hexdigest() != entry["scientificRequirementsSha256"]:
+                raise ValueError(f"SHA-256 mismatch for {name}")
+        else:
+            requirements = None
+        if gpu_base:
+            wheels = HERE / "gis-oci-gpu/wheels.txt"
+            if hashlib.sha256(wheels.read_bytes()).hexdigest() != entry["gpuWheelsSha256"]:
+                raise ValueError(f"SHA-256 mismatch for {wheels.name}")
+    except (OSError, ValueError) as error:
+        sys.exit(f"Missing or invalid {arch} build lock {path.name}: {error}")
+    return entry, requirements, dict(file=str(path.relative_to(HERE)), sha256=hashlib.sha256(data).hexdigest())
 
 
 def sample():
@@ -47,105 +86,123 @@ def sample():
     )
 
 
-lock = os.open(here, os.O_RDONLY)
-fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-gpu = image == "gis-oci-gpu"
-evaluation = image == "gis-oci-eval"
-sci = image == "gis-oci-sci"
-tag = image + (":v9" if sci else ":v7")
-if gpu or evaluation:
-    base = subprocess.check_output(["docker", "image", "inspect", "gis-oci-cpu:v7", "--format", "{{.Id}}"], text=True).strip()
-    if base != "sha256:30aa7e485be76a0e6236fd09b258ed5e835276dd44ec8c885aeb98f41ebca717":
-        sys.exit("Revalidate the Fedora CPU image before changing the GPU base")
-if image == "gis-oci-saga":
-    # Docker can still fetch a missing FROM image with --pull=false.
-    subprocess.run(["docker", "image", "inspect", "debian:bookworm-slim"], stdout=subprocess.DEVNULL, check=True)
-start = time.time()
-initial = sample()
-memory_gib = 3 if sci else 5
-if initial["availableKiB"] < (memory_gib + 1) * 1024**2:
-    sys.exit(f"Need {memory_gib + 1} GiB available before starting a {memory_gib} GiB build")
-peaks = initial.copy()
-with tempfile.TemporaryDirectory(dir="/var/tmp", prefix=image + "-") as temp:
-    context = Path(temp) / "context"
-    context.mkdir()
-    if sci:
-        shutil.copyfile(here / image / "requirements.lock", context / "requirements.lock")
-    build = [
-        "docker",
-        "build",
-        *(["--platform=linux/amd64"] if sci else []),
-        "--network=default" if sci else "--network=none",
-        "--pull=false",
-        f"--memory={memory_gib}g",
-        f"--memory-swap={memory_gib}g",
-        "--cpu-period=100000",
-        "--cpu-quota=100000",
-        "--force-rm",
-        "-t",
-        tag,
-        *([] if gpu or evaluation or sci else ["-t", image + ":latest"]),
-        "-f",
-        str(here / "gis-oci-gpu/Dockerfile.evaluate" if evaluation else here / image / "Dockerfile"),
-        str(context),
-    ]
-    staging = [] if sci else [
-        [
-            "systemd-run",
-            "--user",
-            "--scope",
-            "-p",
-            "CPUQuota=100%",
-            "-p",
-            "MemoryMax=5G",
-            "-p",
-            "MemorySwapMax=0",
-            "python3",
-            "-IB",
-            *([str(here / "gis-oci-gpu/stage.py")] if gpu or evaluation else [str(here / "stage.py"), image]),
-            temp,
-            *(["evaluate"] if evaluation else []),
-        ],
-    ]
-    for cmd in [*staging, build]:
-        print(*cmd, flush=True)
-        with subprocess.Popen(cmd, env=env) as proc:
-            while proc.poll() is None:
-                now = sample()
-                for key in peaks:
-                    peaks[key] = (min if key == "availableKiB" else max)(peaks[key], now[key])
-                time.sleep(0.2)
-            if proc.returncode:
-                sys.exit(proc.returncode)
+def inspect_image(tag, target):
     info = json.loads(subprocess.check_output(["docker", "image", "inspect", tag]))[0]
-    listing = subprocess.check_output(["docker", "images", "--format", "{{json .}}", image], text=True)
-    print(listing)
-    result = dict(
-        image=image,
-        id=info["Id"],
-        tags=info["RepoTags"],
-        bytes=info["Size"],
-        dockerImages=[json.loads(row) for row in listing.splitlines()],
-        startEpoch=start,
-        seconds=round(time.time() - start, 2),
-        command=build,
-        hostStart=initial,
-        hostPeak=peaks,
-        intervalSeconds=0.2,
-    )
-    if sci:
-        smoke = [
-            "docker", "run", "--rm", "--network", "none", "--read-only",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", tag, "python3", "-c",
-            (here / image / "smoke.py").read_text(),
-        ]
-        print(*smoke[:-1], '"$(cat docker/gis-oci-sci/smoke.py)"', flush=True)
-        observed = subprocess.check_output(smoke, text=True).strip()
-        print(observed, flush=True)
-        result.update(repoDigests=info["RepoDigests"], smokeCommand=smoke, smoke=json.loads(observed))
-    else:
-        result["staging"] = json.loads((Path(temp) / "staging.json").read_text())
+    actual = f"{info['Os']}/{info['Architecture']}"
+    if actual != target:
+        sys.exit(f"{tag} has platform {actual}; expected {target}")
+    return info
+
+
+def monitor(cmd, env, peaks):
+    print(*cmd, flush=True)
+    with subprocess.Popen(cmd, env=env) as proc:
+        while proc.poll() is None:
+            now = sample()
+            for key in peaks:
+                peaks[key] = (min if key == "availableKiB" else max)(peaks[key], now[key])
+            time.sleep(SAMPLE_INTERVAL)
+        if proc.returncode:
+            sys.exit(proc.returncode)
+
+
+def build_image(args, lock, requirements, lock_report):
+    image = args.image
+    gpu = image == "gis-oci-gpu"
+    evaluation = image == "gis-oci-eval"
+    sci = image == "gis-oci-sci"
+    target = f"linux/{args.target_arch}"
+    tag = image + (":v9" if sci else ":v7")
+    base = None
     if gpu or evaluation:
-        result.update(base=base, repoDigests=info["RepoDigests"], digest=info["Id"], concurrency=1,
-                      cpuQuota=1, memoryGiB=5, swapGiB=0)
-    (out / ("gpu_image_build.json" if gpu else image + ".json")).write_text(json.dumps(result, indent=2) + "\n")
+        base = inspect_image("gis-oci-cpu:v7", target)["Id"]
+        if base != lock["gpuBaseId"]:
+            sys.exit("Revalidate the Fedora CPU image before changing the GPU base")
+    if image == "gis-oci-saga":
+        # A missing FROM image can be fetched even with --pull=false.
+        inspect_image("debian:bookworm-slim", target)
+
+    start = time.time()
+    initial = sample()
+    minimum_gib = args.memory_gib + args.host_headroom_gib
+    if initial["availableKiB"] < minimum_gib * 1024**2:
+        sys.exit(f"Need {minimum_gib} GiB available before starting a {args.memory_gib} GiB build")
+    peaks = initial.copy()
+    env = dict(os.environ, DOCKER_BUILDKIT="0", UV_OFFLINE="1", XZ_DEFAULTS=f"-T{args.threads}")
+    env.update({name: str(args.threads) for name in THREAD_VARS})
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix=image + "-") as temp:
+        context = Path(temp) / "context"
+        context.mkdir()
+        if sci:
+            (context / "requirements.lock").write_bytes(requirements)
+        build = [
+            "docker", "build", f"--platform={target}",
+            "--network=default" if sci else "--network=none",
+            "--pull=false", f"--memory={args.memory_gib}g", f"--memory-swap={args.memory_gib}g",
+            "--cpu-period=100000", f"--cpu-quota={args.cpus * 100000}",
+            "--force-rm", "-t", tag,
+            *([] if gpu or evaluation or sci else ["-t", image + ":latest"]),
+            "-f", str(HERE / "gis-oci-gpu/Dockerfile.evaluate" if evaluation else HERE / image / "Dockerfile"),
+            str(context),
+        ]
+        if not sci:
+            stage_script = ([str(HERE / "gis-oci-gpu/stage.py")] if gpu or evaluation else [str(HERE / "stage.py"), image])
+            stage = [
+                "systemd-run", "--user", "--scope",
+                "-p", f"CPUQuota={args.cpus * 100}%",
+                "-p", f"MemoryMax={args.memory_gib}G", "-p", "MemorySwapMax=0",
+                "python3", "-IB", *stage_script, temp,
+                *(["evaluate"] if evaluation else []),
+                *(["--target-arch", args.target_arch] if gpu or evaluation else []),
+            ]
+            monitor(stage, dict(env, MAKEFLAGS=f"-j{args.threads}"), peaks)
+        monitor(build, env, peaks)
+        info = inspect_image(tag, target)
+        listing = subprocess.check_output(["docker", "images", "--format", "{{json .}}", image], text=True)
+        print(listing)
+        result = dict(
+            image=image, id=info["Id"], tags=info["RepoTags"], bytes=info["Size"],
+            dockerImages=[json.loads(row) for row in listing.splitlines()],
+            startEpoch=start, seconds=round(time.time() - start, 2), command=build,
+            requestedTargetArch=args.requested_target_arch, targetArch=args.target_arch, platform=target, architectureLock=lock_report,
+            memoryGiB=args.memory_gib, swapGiB=0, cpuQuota=args.cpus,
+            hostHeadroomGiB=args.host_headroom_gib, minimumHostAvailableGiB=minimum_gib,
+            threads=args.threads, stagingThreads=None if sci else args.threads,
+            hostStart=initial, hostPeak=peaks, intervalSeconds=SAMPLE_INTERVAL,
+        )
+        if sci:
+            smoke = [
+                "docker", "run", "--rm", f"--platform={target}", "--network", "none", "--read-only",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=128m", info["Id"], "python3", "-c",
+                (HERE / image / "smoke.py").read_text(),
+            ]
+            print(*smoke[:-1], '"$(cat docker/gis-oci-sci/smoke.py)"', flush=True)
+            observed = subprocess.check_output(smoke, text=True).strip()
+            print(observed, flush=True)
+            result.update(repoDigests=info["RepoDigests"], smokeCommand=smoke, smoke=json.loads(observed))
+        else:
+            result["staging"] = json.loads((Path(temp) / "staging.json").read_text())
+        if gpu or evaluation:
+            result.update(base=base, repoDigests=info["RepoDigests"], digest=info["Id"], concurrency=1)
+        return result
+
+
+def main():
+    args = parse_args()
+    lock, requirements, report = load_lock(
+        args.target_arch, args.image == "gis-oci-sci", args.image in ("gis-oci-gpu", "gis-oci-eval"))
+    if args.image in ("gis-oci-cpu", "gis-oci-saga") and args.target_arch != args.host_arch:
+        sys.exit(f"{args.image} stages host binaries and requires a native {args.target_arch} host")
+    fd = os.open(HERE, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = build_image(args, lock, requirements, report)
+        args.output.mkdir(exist_ok=True, parents=True)
+        name = "gpu_image_build.json" if args.image == "gis-oci-gpu" else args.image + ".json"
+        (args.output / name).write_text(json.dumps(result, indent=2) + "\n")
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    main()

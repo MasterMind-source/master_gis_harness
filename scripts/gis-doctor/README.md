@@ -32,6 +32,8 @@ Set `DSH_FS_READ_ROOTS` to `GIS_WORKSPACE_ROOT` as in the repository launch exam
 
 The [environment specification](env-spec.json) records profile requirements, version ranges and ordered absolute fallbacks. Use `--env-spec <path>` to supply an alternate specification. Use `--config <json>` with a JSON file or inline JSON object to pass deployment values. For example, set `profiles.gis-3d-survey.plugins.gis-3d-web.pythonPath` to the Python executable from that plugin's Cordis config. Each probe checks the profile's settings first, then top-level settings, then the environment variables in the specification. Use normalized absolute paths for all overrides. Failed explicit overrides require correction before retrying.
 
+The JSON report identifies Host Python as `hostPython` and Worker Python as `workerPython`. Set `GIS_HOST_PYTHON` for the sandbox launcher or `GIS_BACKEND_PYTHON` for the default worker that supplies GDAL. The optional `gpuPython` check probes the standalone Linux CPython 3.12 under `GIS_GPU_PYTHON_ROOT`, the same root used during GPU image staging. It reports the interpreter architecture and ABI.
+
 QGIS accepts a binary path or a prefix. A prefix resolves `bin/qgis_process` first, followed by `bin/qgis` if the first file is absent. Schema Clean's PROJ database override selects the file to hash for evidence. The GDAL probe reports OSR's actual search paths. The JSON report records each file's selected path, configuration source, canonical path and SHA-256.
 
 Import `diagnose()` from [index.mjs](index.mjs) to consume structured diagnostics. The minimum checks cover host capabilities. Individual plugins can require additional assets, packages or exact backend versions.

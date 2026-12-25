@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
   assertExtensionKeyDomain, authentic, canonical, fingerprint, ReleaseError, sha, trustDomain, type TrustDomain,
 } from './extension-integrity.ts'
+import { assertPrivatePermissions, WindowsPrivatePermissionError } from './private-permissions.ts'
 
 /** Locate the revocation log beside the extension store.
  * @param root - Private extension store. Its trusted parent owns the log and checkpoint.
@@ -56,14 +57,17 @@ export type RevocationCheckpoint = z.infer<typeof checkpointSchema>
 const maximum = 1024 * 1024
 
 function checkPath(path: string) {
+  assertPrivatePermissions()
   if (!isAbsolute(path) || resolve(path) !== path || realpathSync(dirname(path)) !== dirname(path))
     throw new ReleaseError('REVOCATION_INVALID')
 }
 
 function checkFile(fd: number) {
+  assertPrivatePermissions()
   const info = fstatSync(fd)
-  if (!info.isFile() || info.nlink !== 1 || info.size > maximum || (info.mode & 0o077) !== 0)
-    throw new ReleaseError('REVOCATION_INVALID')
+  assertPrivatePermissions({ stat: info, kind: 'file', mode: 0, mask: 0o077,
+    invalid: () => new ReleaseError('REVOCATION_INVALID') })
+  if (info.nlink !== 1 || info.size > maximum) throw new ReleaseError('REVOCATION_INVALID')
 }
 
 function read(path: string) {
@@ -75,7 +79,7 @@ function read(path: string) {
       return readFileSync(fd)
     } finally { closeSync(fd) }
   } catch (error) {
-    if (error instanceof ReleaseError) throw error
+    if (error instanceof ReleaseError || error instanceof WindowsPrivatePermissionError) throw error
     throw new ReleaseError('REVOCATION_IO', error)
   }
 }
@@ -110,10 +114,11 @@ function hostFloor(path: string) {
 }
 
 function checkHostDirectory(journal: string) {
+  assertPrivatePermissions()
   try {
     const dir = lstatSync(dirname(journal))
-    if (!dir.isDirectory() || (dir.mode & 0o077) !== 0 || (process.getuid && dir.uid !== process.getuid()))
-      throw new ReleaseError('REVOCATION_INVALID')
+    assertPrivatePermissions({ stat: dir, kind: 'directory', mode: 0, mask: 0o077, owner: 'current',
+      invalid: () => new ReleaseError('REVOCATION_INVALID') })
   } catch (error) {
     if (error instanceof ReleaseError) throw error
     throw new ReleaseError('REVOCATION_IO', error)
@@ -151,6 +156,7 @@ export class RevocationReader {
    * @param key - Independently pinned revocation public key.
    * @param minCheckpoint - Independently retained chain prefix required on reopen.
    * @returns A reader pinned to the current durable checkpoint. Never initializes missing files.
+   * @throws WindowsPrivatePermissionError when the private log cannot be verified on Windows.
    */
   static open<T extends RevocationReader>(
     this: new (path: string, key: KeyObject, pin: RevocationCheckpoint, minimum?: RevocationCheckpoint) => T,

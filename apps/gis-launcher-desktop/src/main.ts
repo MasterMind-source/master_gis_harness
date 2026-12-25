@@ -1,6 +1,7 @@
 /** Single-window instance editor. Live snapshots refresh runtime state without overwriting drafts. */
-import { authorize, developerNotice, doctorCard, groups, invalid, onboardingStep, packDetails, restartNotice, send, usageCard,
-  type Doctor, type Instance, type Mode, type PackOption, type Setup, type Snapshot } from './model.ts'
+import { authorize, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep, packDetails,
+  pollDelay, rateDefaults, releaseValue, restartNotice, send, usageCard,
+  type Doctor, type Instance, type Mode, type PackOption, type ReleaseCandidate, type Setup, type Snapshot } from './model.ts'
 
 function el(id: string) {
   const element = document.getElementById(id)
@@ -28,39 +29,13 @@ let setup: Setup | undefined
 let policyDraft: Setup['policy']
 let shownStep: ReturnType<typeof onboardingStep> = null
 let shownSetup: Setup | undefined
+let updateReleaseOptions: (() => void) | undefined
 let current: string | null = null
 let diagnosis: Doctor | undefined
 let busy = false
 let stale = false
 let verified = ''
 let generation = 0
-
-const messages: Record<string, string> = {
-  INVALID_INSTANCE: 'ID 用小写字母或数字开头，可含短横线和下划线，请避开设备名',
-  DUPLICATE_ID: '此 ID 已存在，请使用其他名称',
-  INVALID_SETTINGS: '请至少选择一个支持的整合包',
-  DEVELOPER_GRANT_REQUIRED: '旗舰与开发包互斥。开发包需逐次确认',
-  CHECK_RELEASE_PATHS: '请核对 install 返回的签名发行版绝对路径',
-  CHECK_LAUNCHER_PATHS: '请检查 Node.js、核心程序路径和私有目录后重启',
-  CONFIGURE_TARIFF: '请在 policy.json 中配置模型费率后重启',
-  INVALID_UNITS: '请检查整数费率、上下文长度和预算上限',
-  CREDENTIAL_UNAVAILABLE: '找不到可用的系统凭据。请核对当前用户的 gis-launcher-core / deepseek 凭据后重试',
-  POLICY_ALREADY_CONFIGURED: '已有 policy.json。请在宿主机核对发行目录和费率，再完整重启启动器',
-  FULL_LAUNCHER_RESTART_REQUIRED: restartNotice({ fullLauncherRestartRequired: true }),
-  PROBE_FAILED: '模型连通探测失败。重试前请检查网络、模型可用性与代理用量中的待结算费用',
-  BUDGET: '剩余预算不足以预留本次探测费用',
-  CHECK_CLEANUP_LOG: '清理结果不确定。请检查实例日志和残留进程后重启',
-  CHECK_SBOM_AND_COMPILER: '检查 Python 版本、包清单和编译器',
-  WORKBENCH_FAILED: '工作台窗口无法打开，已停止实例。请检查系统 WebView',
-  CLOSE_VIEW: '实例已停止，请手动关闭工作台窗口',
-  INSTANCE_BUSY: '实例正在运行或清理失败，请检查状态和日志',
-  USE_OCI: '此平台请选择 OCI',
-  IPC_UNAVAILABLE: '与核心的连接已中断，操作结果未知。检查实例日志、私有目录和占用情况后重启',
-  SIGNATURE_INVALID: '签名无效，请核对固定公钥和发布包',
-  HASH_INVALID: '整合包摘要不匹配，请恢复可信发布包',
-  PACK_SET_INVALID: '所选整合包不在完整签名集合内，请检查发布目录',
-  UNSAFE_RELEASE: '发行目录校验失败。请重新安装可信发行版，并使用 install 返回的原始路径',
-}
 
 function defaultMode(): Mode {
   return /Linux/.test(navigator.platform) ? 'native' : 'oci'
@@ -135,7 +110,7 @@ function controls() {
       || (pack.requiresSeparateAuthorization && other.kind === 'flagship'))
   }
   el('count').textContent = '已选 ' + String(packs.length)
-  el('verification').textContent = failed ? messages.CHECK_CLEANUP_LOG
+  el('verification').textContent = failed ? launcherMessage('CHECK_CLEANUP_LOG')
     : unknown.length ? '存在无法编辑的整合包，请在核心中核对 · ' + unknown.join('、')
       : verified || '共享底层自动包含。启动时重新验签，开发权限仅当次有效。'
   button('new').disabled = locked
@@ -245,7 +220,7 @@ function setupForm(title: string, submit: string, onSubmit: () => void) {
   actions.append(next)
   form.append(fields, actions)
   form.onsubmit = (event) => { event.preventDefault(); onSubmit() }
-  return { fields, actions, heading }
+  return { fields, actions, heading, next }
 }
 
 function setupInput(fields: HTMLElement, title: string, value = '', type = 'text') {
@@ -271,6 +246,41 @@ function setupButton(actions: HTMLElement, title: string, click: () => void) {
   actions.prepend(control)
 }
 
+const releaseSources: Record<ReleaseCandidate['source'], string> = {
+  directory: '指定目录', environment: '环境配置', resources: '应用资源', sibling: '应用同级目录', systemData: '系统数据目录',
+}
+
+function setupRelease(fields: HTMLElement, submit: HTMLButtonElement) {
+  const label = part('label', '已验签的发行版')
+  const select = document.createElement('select')
+  const empty = part('p', '请先安装签名发行版。若安装在自定义目录，请设置 GIS_LAUNCHER_RELEASE_DIR 后重启启动器', 'warn')
+  label.style.gridColumn = '1 / -1'
+  label.style.flexWrap = 'wrap'
+  empty.style.gridColumn = '1 / -1'
+  select.style.width = '100%'
+  select.required = true
+  label.append(select)
+  fields.append(label, empty)
+  let lastOptions = ''
+  updateReleaseOptions = () => {
+    const candidates = state?.releaseCandidates ?? []
+    const nextOptions = JSON.stringify(candidates)
+    if (lastOptions === nextOptions) return
+    lastOptions = nextOptions
+    const selected = select.value || (select.options.length === 0 && policyDraft ? releaseValue(policyDraft.fields) : '')
+    const options = candidates.map(candidate => new Option(
+      (candidate.version ?? '版本未标注') + ' · ' + releaseSources[candidate.source] + ' · ' + candidate.directory,
+      releaseValue(candidate),
+    ))
+    select.replaceChildren(new Option(candidates.length ? '请选择发行版' : '未找到已验签的发行版', ''), ...options)
+    select.value = options.some(option => option.value === selected) ? selected : ''
+    empty.hidden = candidates.length > 0
+    submit.disabled = candidates.length === 0
+  }
+  updateReleaseOptions()
+  return select
+}
+
 function showSetup() {
   if (!state) return
   const step = onboardingStep(state, setup)
@@ -279,23 +289,38 @@ function showSetup() {
   for (const element of [document.querySelector('main > header'), settings, editor.parentElement]) {
     if (element instanceof HTMLElement) element.hidden = Boolean(step)
   }
-  if (!step || step === shownStep && setup === shownSetup && !wasHidden) return
+  if (!step) return
+  if (step === shownStep && setup === shownSetup && !wasHidden) {
+    updateReleaseOptions?.()
+    return
+  }
   const changedStep = shownStep !== step || wasHidden
   shownStep = step
   shownSetup = setup
+  updateReleaseOptions = undefined
   const { fields, actions, heading } = (() => {
     if (step === 'policy') {
       const form = setupForm('首次设置 · 策略与预算', '继续到模型凭据', () => {
-        policyDraft = { model: model.value, fields: { directory: directory.value.trim(),
-          rates: { [model.value]: { context: context.valueAsNumber, input: rateIn.valueAsNumber, output: rateOut.valueAsNumber } },
-          budgetCap: budget.value ? budget.valueAsNumber : null } }
-        setup = { policy: policyDraft }
-        controls()
+        if (!state) return
+        try {
+          const fields = initialPolicy(state, { release: release.value, model: model.value,
+            rate: { context: context.valueAsNumber, input: rateIn.valueAsNumber, output: rateOut.valueAsNumber },
+            budgetCap: budget.value ? budget.valueAsNumber : null, confirmed: confirm.checked })
+          policyDraft = { model: model.value, fields }
+          setup = { policy: policyDraft }
+          el('error').textContent = ''
+          controls()
+        } catch (error) {
+          report('核对策略', error)
+        }
       })
-      const rate = policyDraft?.fields.rates[policyDraft.model]
-      const directory = setupInput(form.fields, '已安装签名发行版的绝对路径', policyDraft?.fields.directory)
-      const model = setupInput(form.fields, 'DeepSeek 模型 ID', policyDraft?.model)
+      const release = setupRelease(form.fields, form.next)
+      const table = state.usage.offlinePricing
+      const model = setupInput(form.fields, 'DeepSeek 模型 ID', policyDraft?.model ?? 'deepseek-flash')
       model.pattern = '[a-z0-9.\\-]{1,80}'
+      const rateHint = part('p', '', 'hint')
+      form.fields.append(rateHint)
+      const rate = policyDraft?.fields.rates[policyDraft.model] ?? rateDefaults(table, model.value)
       const context = setupInput(form.fields, '上下文上限（Token）', String(rate?.context ?? ''), 'number')
       const rateIn = setupInput(form.fields, '输入费率（十亿分之一货币单位 / Token）', String(rate?.input ?? ''), 'number')
       const rateOut = setupInput(form.fields, '输出费率（十亿分之一货币单位 / Token）', String(rate?.output ?? ''), 'number')
@@ -305,6 +330,28 @@ function showSetup() {
         field.max = String(Number.MAX_SAFE_INTEGER)
       }
       budget.required = false
+      const confirmation = part('label', '我已核对并确认此模型的上下文上限和费率')
+      confirmation.style.gridColumn = '1 / -1'
+      const confirm = document.createElement('input')
+      confirm.type = 'checkbox'
+      confirmation.prepend(confirm)
+      form.fields.append(confirmation)
+      function showRateHint(known: boolean) {
+        rateHint.textContent = known ? '离线费率表 v' + String(table?.version) + ' · USD，可按实际费率修改'
+          : '离线表没有此模型的费率，请填写并确认上下文上限和费率'
+        confirmation.hidden = known
+        confirm.required = !known
+        confirm.checked = false
+      }
+      showRateHint(Boolean(rateDefaults(table, model.value)))
+      model.oninput = () => {
+        const defaults = rateDefaults(table, model.value)
+        context.value = String(defaults?.context ?? '')
+        rateIn.value = String(defaults?.input ?? '')
+        rateOut.value = String(defaults?.output ?? '')
+        showRateHint(Boolean(defaults))
+      }
+      for (const field of [context, rateIn, rateOut]) field.oninput = () => { confirm.checked = false }
       return form
     }
     if (step === 'model' && setup?.policy) {
@@ -331,7 +378,8 @@ function showSetup() {
         : '保存服务 gis-launcher-core、账户 deepseek 的凭据。'
       const keyring = part('p', provision + target + ' 启动器从系统密钥库读取凭据，离线检查同时核对模型费率。')
       if (/Linux/.test(navigator.platform)) {
-        keyring.append(document.createElement('br'), part('code', "secret-tool store --label='DeepSeek for GIS Launcher' service gis-launcher-core account deepseek"))
+        keyring.append(document.createElement('br'), part('code',
+          "secret-tool store --label='DeepSeek for GIS Launcher' service gis-launcher-core account deepseek"))
       }
       form.fields.append(keyring)
       if (progress.probe) {
@@ -411,9 +459,7 @@ async function diagnose() {
 }
 
 function report(action: string, error: unknown) {
-  const value = error instanceof Error ? error.message : error
-  const code = typeof value === 'string' && /^[A-Z_]{1,80}$/.test(value) ? value : 'IPC_UNAVAILABLE'
-  el('error').textContent = action + '失败 · ' + (messages[code] ?? '请检查配置和实例日志 · ' + code)
+  el('error').textContent = action + '失败 · ' + launcherMessage(error)
 }
 
 function refreshFailed(error: unknown) {
@@ -534,7 +580,14 @@ async function poll() {
   } catch (error) {
     if (epoch === generation) refreshFailed(error)
   } finally {
-    setTimeout(poll, 5000)
+    setTimeout(poll, pollMs)
   }
 }
-setTimeout(poll, 5000)
+
+function pollPreference() {
+  try { return window.localStorage.getItem('gis-launcher.poll-ms') }
+  catch (_error) { return null /* The WebView may disable local preferences. */ }
+}
+
+const pollMs = pollDelay(pollPreference())
+setTimeout(poll, pollMs)

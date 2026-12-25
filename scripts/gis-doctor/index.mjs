@@ -14,7 +14,7 @@ const cleanEnv = {
 }
 
 const installs = new Map(Object.entries({
-  python: ['python3.14'], webPythonSandbox: ['python3.14'],
+  hostPython: ['python3'], workerPython: ['python3.14'], python: ['python3.14'], webPythonSandbox: ['python3.14'],
   gdal: ['python3-gdal'], proj: ['proj-data', 'proj-data'],
   qgis: ['qgis'], grass: ['grass'], bwrap: ['bubblewrap'], webBwrap: ['bubblewrap'],
   mv: ['coreutils'], webMv: ['coreutils'], sha256sum: ['coreutils'], timeout: ['coreutils'],
@@ -28,9 +28,11 @@ const extraHints = new Map([
 ])
 
 function remediation(id, check) {
-  const [fedora, debian = fedora] = installs.get(id) ?? installs.get(check.kind) ?? []
+  const packages = installs.get(id) ?? (check.rootConfig ? [] : installs.get(check.kind))
+  const [fedora, debian = fedora] = packages ?? []
   const linux = fedora ? [['Fedora', 'sudo dnf install ' + fedora], ['Debian / Ubuntu', 'sudo apt install ' + debian]]
-    : check.kind === 'pysheds' ? [['CPython 3.14 venv', 'python3.14 -m venv .gis-python && .gis-python/bin/python -m pip install "pysheds>=0.5,<0.6"']]
+    : check.kind === 'pysheds' ? [['CPython 3.14 venv',
+      'python3.14 -m venv .gis-python && .gis-python/bin/python -m pip install "pysheds>=0.5,<0.6"']]
       : check.kind === 'userns' ? [['Check user namespaces', 'unshare --user --map-root-user true']]
         : check.kind === 'proc' ? [['Check /proc', 'findmnt /proc && readlink /proc/self/ns/user']]
           : [['Recheck deployment', 'node scripts/gis-doctor/cli.mjs --human']]
@@ -51,6 +53,22 @@ print(json.dumps(dict(version=gdal.VersionInfo("RELEASE_NAME"), ogrDrivers=ogr.G
     projVersion=".".join(str(get()) for get in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro)),
     projSearchPaths=osr.GetPROJSearchPaths())))
 `
+
+const pythonProbe = `
+import json, platform, sys, sysconfig
+print(json.dumps(dict(
+    version=platform.python_version(), implementation=sys.implementation.name, machine=platform.machine(),
+    soabi=sysconfig.get_config_var("SOABI"), extensionSuffix=sysconfig.get_config_var("EXT_SUFFIX"),
+    pythonPlatform=sysconfig.get_platform(), prefix=sys.prefix)))
+`
+
+function recordPython(details, output) {
+  const { prefix, ...runtime } = JSON.parse(output)
+  Object.assign(details, runtime)
+  if (details.implementation !== 'cpython') throw new Error('Expected CPython')
+  details.version = versionOf(details.version)
+  return prefix
+}
 
 function isPath(path) {
   return typeof path === 'string' && isAbsolute(path) && resolve(path) === path && path !== '/' && !path.includes('\0')
@@ -114,12 +132,12 @@ function versionOf(text) {
   return version
 }
 
-async function command(path, args, signal) {
+async function command(path, args, signal, env = cleanEnv) {
   signal?.throwIfAborted()
   return new Promise((accept, reject) => {
     const stop = () => child.kill('SIGKILL')
     const child = execFile(path, args, {
-      env: cleanEnv, cwd: '/', timeout: 8000, maxBuffer: 256 * 1024, killSignal: 'SIGKILL',
+      env, cwd: '/', timeout: 8000, maxBuffer: 256 * 1024, killSignal: 'SIGKILL',
     }, (error, stdout, stderr) => {
       signal?.removeEventListener('abort', stop)
       if (signal?.aborted) reject(signal.reason)
@@ -186,13 +204,13 @@ async function probe(profile, id, spec, previous, options, details) {
       details.configuredSource = dependency.configuredSource
       details.resolvedRealpath = executable
       details.sandboxPath = path
-      details.version = await command(bwrap, [
+      const output = await command(bwrap, [
         ...sandboxArgs, '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib',
         '--symlink', 'usr/lib64', '/lib64', '--dev', '/dev', '--proc', '/proc',
         '--tmpfs', '/tmp', ...(system ? [] : ['--ro-bind', executable, path]), '--chdir', '/tmp',
-        '--', path, '-I', '-B', '-c',
-        'import platform, sys; assert sys.implementation.name == "cpython"; print(platform.python_version())',
+        '--', path, '-I', '-B', '-c', pythonProbe,
       ], signal)
+      recordPython(details, output)
       return
     }
     case 'gdal':
@@ -212,7 +230,34 @@ async function probe(profile, id, spec, previous, options, details) {
       ], signal)
       details.version = versionOf(details.version)
       return
-    case 'python':
+    case 'python': {
+      const root = settings(profile, spec.rootConfig, spec.rootEnv, config, env)
+      if (spec.rootConfig) {
+        details.configuredSource = root?.source ?? 'env-spec.rootEnv'
+        if (!root || !isPath(root.value)) throw new Error('GPU Python requires a normalized absolute installation root')
+        await locate([join(root.value, 'bin', 'python3.12')], true, details)
+        const canonicalRoot = await realpath(root.value)
+        if (!details.resolvedRealpath.startsWith(canonicalRoot + '/')) {
+          throw new Error('GPU Python executable resolves outside the installation root')
+        }
+        const executable = join(canonicalRoot, 'bin', 'python3.12')
+        const output = await command(executable, ['-I', '-S', '-B', '-c', pythonProbe], signal, {
+          ...cleanEnv, LD_LIBRARY_PATH: join(canonicalRoot, 'lib'),
+        })
+        const prefix = recordPython(details, output)
+        const machine = { arm64: 'aarch64', x64: 'x86_64' }[process.arch]
+        const soabi = `cpython-312-${machine}-linux-gnu`
+        if (!machine || prefix !== canonicalRoot || details.machine !== machine
+          || details.pythonPlatform !== `linux-${machine}` || details.soabi !== soabi || details.extensionSuffix !== `.${soabi}.so`) {
+          throw new Error('GPU Python architecture or CPython ABI mismatch')
+        }
+      } else {
+        details.configuredSource = selected?.source ?? 'env-spec.paths'
+        const path = await locate(selected ? [selected.value] : spec.paths, true, details)
+        recordPython(details, await python(pythonProbe, path))
+      }
+      return
+    }
     case 'version': {
       details.configuredSource = selected?.source ?? prefix?.source ?? 'env-spec.paths'
       if (!selected && prefix && !isPath(prefix.value)) {
@@ -222,10 +267,6 @@ async function probe(profile, id, spec, previous, options, details) {
       const paths = selected ? [selected.value] : prefix
         ? spec.paths.map(path => join(prefix.value, 'bin', path.split('/').at(-1))) : spec.paths
       const path = await locate(paths, true, details)
-      if (spec.kind === 'python') {
-        details.version = await python('import platform; print(platform.python_version())', path)
-        return
-      }
       const bwrap = previous.get('bwrap')
       const output = spec.sandbox ? await command(bwrap.configuredPath, [
         ...readonlyArgs(), '--clearenv', ...Object.entries({
@@ -268,7 +309,7 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
       signal?.throwIfAborted()
       const check = spec.checks[id]
       if (!check) throw new Error('Unknown check ' + id)
-      const result = { id, required: required.includes(id), status: 'ok' }
+      const result = { id, ...(check.label ? { label: check.label } : {}), required: required.includes(id), status: 'ok' }
       const prerequisites = [check.dependency, ...(check.requires ?? []),
         ...(check.sandbox ? ['bwrap', 'userns'] : [])].filter(Boolean)
       const unavailable = prerequisites.find(dep => previous.get(dep)?.status !== 'ok')
@@ -295,7 +336,9 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
       if (result.status !== 'ok') {
         const target = unavailable ?? id
         result.remediation = remediation(target, spec.checks[target] ?? check)
-        if (id === 'pysheds' && !unavailable) result.hint = 'Use a CPython 3.14 venv and set GIS_FLOW_PYTHON to its absolute Python executable.'
+        if (id === 'pysheds' && !unavailable) {
+          result.hint = 'Use a CPython 3.14 venv and set GIS_FLOW_PYTHON to its absolute Python executable.'
+        }
       }
       previous.set(id, result)
     }
@@ -312,15 +355,18 @@ export async function diagnose({ profile = 'all', config = {}, env = process.env
 export function formatHuman(report, platform = process.platform) {
   const lines = report.profiles.map(({ name, ready, degraded, checks }) => {
     const issues = checks.filter(check => check.status !== 'ok')
-      .flatMap(check => [`  ${check.status} ${check.id} (${check.required ? 'required' : 'optional'}) — ${check.reason}. ${check.hint}`,
+      .flatMap(check => [
+        `  ${check.status} ${check.label ?? check.id} (${check.required ? 'required' : 'optional'}) — ${check.reason}. ${check.hint}`,
         ...(check.remediation ?? []).filter(fix => fix.platform === platform).map(fix => `    ${fix.label}\n    ${fix.command}`)])
     const ok = checks.filter(check => check.status === 'ok').length
     const status = ids => checks.filter(check => ids.includes(check.id))
-      .map(check => [check.id, check.status, check.version].filter(Boolean).join(' ')).join(', ')
+      .map(check => [check.label ?? check.id, check.status, check.version].filter(Boolean).join(' ')).join(', ')
     const sandbox = status(['bwrap', 'userns', 'webBwrap', 'webUserns'])
-    const engines = status(['python', 'gdal', 'proj', 'qgis', 'grass', 'pysheds'])
+    const runtimes = status(['hostPython', 'workerPython', 'gpuPython'])
+    const engines = status(['gdal', 'proj', 'qgis', 'grass', 'pysheds'])
     return [`${name} — ${ready ? degraded ? 'ready, optional features degraded' : 'ready' : 'blocked'} (${ok}/${checks.length} checks OK)`,
-      sandbox && '  Sandbox — ' + sandbox, engines && '  Local engines — ' + engines, ...issues].filter(Boolean).join('\n')
+      runtimes && '  Python — ' + runtimes, sandbox && '  Sandbox — ' + sandbox,
+      engines && '  Local engines — ' + engines, ...issues].filter(Boolean).join('\n')
   })
   return [...lines, report.restart].join('\n')
 }

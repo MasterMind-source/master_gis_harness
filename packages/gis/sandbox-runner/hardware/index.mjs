@@ -21,6 +21,32 @@ const localEndpoint = /^(?:unix|npipe):\/\//u
 const nvidiaId = /^(?:GPU-|MIG-)[a-f0-9-]{36}$/iu
 const tierRank = { hw_mig: 3, exclusive_uuid: 2, shared_soft: 1 }
 
+/** Windows cannot establish private ownership and ACLs with Node filesystem metadata. */
+export class WindowsPrivatePermissionError extends Error {
+  /** Stable refusal for an operation requiring private filesystem access. */
+  code = 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED'
+
+  constructor() {
+    super('Private ownership and permissions are unverified. Native Windows ACL verification is deferred to Windows hardware and CI.')
+    this.name = 'WindowsPrivatePermissionError'
+  }
+}
+
+/** Require private permissions using the caller's lstat or open-handle stat.
+ * @param {Parameters<typeof import('./index.d.mts').assertPrivatePermissions>[0]} [entry] - Kind, mode, optional UID, and refusal.
+ * Omit for a platform check before I/O.
+ * @param {NodeJS.Platform} [platform] - Filesystem platform. Defaults to the Host platform.
+ * @throws {WindowsPrivatePermissionError} On Windows. Invalid POSIX metadata raises the supplied refusal.
+ */
+export function assertPrivatePermissions(entry, platform = process.platform) {
+  if (platform === 'win32') throw new WindowsPrivatePermissionError()
+  if (entry === undefined) return
+  const { stat, kind, mode, mask = 0o777, owner, invalid } = entry
+  const uid = owner === 'current' ? process.getuid?.() : owner
+  if (!(kind === 'directory' ? stat.isDirectory() : stat.isFile()) || stat.isSymbolicLink()
+    || (stat.mode & mask) !== mode || (owner !== undefined && stat.uid !== uid)) throw invalid()
+}
+
 /**
  * @param {import('./index.d.mts').HardwareFactSource} profile - Measured fact fields.
  * @param {string} readbackHash - SHA-256 of the serialized full profile.

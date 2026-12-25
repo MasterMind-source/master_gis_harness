@@ -91,7 +91,7 @@ function useSessionTraining(
     async function refresh(api: TrainingRemote, owner: SessionId) {
       try {
         const { runs, metricsMiB } = await api.listTrainingRuns(owner, signal)
-        if (signal.aborted) return
+        signal.throwIfAborted()
         const selected = runs.find(run => run.runId === requested) ?? defaultRun(runs)
         if (selected?.runId !== buffer.current?.runId) {
           buffer.current = selected && { runId: selected.runId, history: new TrainingHistory() }

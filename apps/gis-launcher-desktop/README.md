@@ -19,16 +19,24 @@ Choose an instance, select packs and start the workbench in a private window. St
 <a id="host-setup"></a>
 ## Host setup
 
-Set `GIS_LAUNCHER_TRUSTED_DIR` to the absolute read-only directory produced by [release-build](../../scripts/gis-pack/README.md). Before starting Node, the desktop checks the built-in digest of `launcher.json`, the entry files, dependencies and permissions. Provide Node 24.9+ and Python 3.13+ on a trusted PATH. Use a separate private data directory for `GIS_LAUNCHER_ROOT`, which defaults to `core` under the OS application data directory. On first launch, enter the signed version path returned by `install`, the model tariff and an optional shared budget. Store the credential in the system keyring as described in [Host policy](../../packages/gis/launcher-core/README.md#host-policy). The wizard checks the credential and tariff offline and offers a separate billable connection probe. Choose an instance ID for its managed workspace, then select a scenario.
+Set `GIS_LAUNCHER_TRUSTED_DIR` to the absolute read-only directory produced by [release-build](../../scripts/gis-pack/README.md). The desktop checks the built-in digest of `launcher.json`, the entry files, dependencies and permissions before starting a pinned Node.js executable. Use a separate private data directory for `GIS_LAUNCHER_ROOT`, which defaults to `core` under the OS application data directory.
+
+On first launch, select a verified signed release. For an installation outside the discovery locations, set `GIS_LAUNCHER_RELEASE_DIR` to the version directory returned by `install` and restart. The wizard saves the directory and its verified digest together. It prefills the versioned offline USD estimates for known models. Review or override the rates, explicitly confirm rates for an unlisted model, and set an optional shared budget. Store the credential in the system keyring as described in [Host policy](../../packages/gis/launcher-core/README.md#host-policy). The wizard checks the credential and tariff offline and offers a separate billable connection probe. Choose an instance ID for its managed workspace, then select a scenario.
 
 The renderer lists the packs and presets from the authenticated release and shows each scenario’s `lib/` domain dependencies. Verify saves the composition and displays the signed release manifest digest returned by the core. Start saves and verifies again. GeoAI and plugin creation require a release staged with `--include-dev` and a fresh grant for each verify or start. Flagship excludes development. Doctor identifies required checks and optional capabilities and offers copyable commands for the host. Use OCI on Windows and macOS.
 
 The shell displays requests, prompt tokens, completion tokens and total tokens across all instances. Pending reservations count toward committed amounts. Only host policy sets a cap. After editing `policy.json`, quit and reopen the entire launcher. Restarting an instance leaves the shared proxy and ledger on the old budget. Missing token totals display as unavailable. A failed cleanup requires inspection of instance logs and remaining processes or containers before relaunch.
 
+The desktop reads its status polling delay at startup from the WebView local storage key `gis-launcher.poll-ms`. The key accepts 1000 to 30000 whole milliseconds and defaults to 5000 when absent or invalid.
+
 <a id="build"></a>
 ## Build
 
 Run from this directory and build the renderer before Cargo embeds it. Export `GIS_LAUNCHER_BUILD_SHA256` in the desktop build environment using the digest the publisher supplied independently from `release-build`. A missing pin or changed files cause `CHECK_LAUNCHER_PATHS` at launch. Reinstall the matching trusted directory and desktop executable.
+
+Before compiling with Cargo, set the required `GIS_LAUNCHER_NODE_SHA256` to the independently verified lowercase hexadecimal SHA-256 digest of the target Node.js executable. At runtime, set `GIS_LAUNCHER_NODE` to its absolute path or place `node` (`node.exe` on Windows) beside the desktop executable. A missing or mismatched pin causes `CHECK_LAUNCHER_NODE`.
+
+On Windows or when overriding Python, set `GIS_LAUNCHER_PYTHON_SHA256` at build time in the same digest format and `GIS_LAUNCHER_PYTHON` at runtime to the matching canonical absolute Python 3.13+ executable path. Unix defaults to the protected, root-owned system interpreter resolved from `/usr/bin/python3`. Verification failure raises `CHECK_LAUNCHER_PYTHON` without searching `PATH`.
 
 ```sh
 node build.mjs

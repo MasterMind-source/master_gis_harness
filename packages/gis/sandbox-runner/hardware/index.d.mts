@@ -1,4 +1,29 @@
 /** Host inventory, sandbox verification and workload placement. */
+import type { Stats } from 'node:fs'
+
+/** Windows cannot establish private ownership and ACLs with Node filesystem metadata. */
+export class WindowsPrivatePermissionError extends Error {
+  /** Stable refusal for an operation requiring private filesystem access. */
+  readonly code: 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED'
+  constructor()
+}
+
+type PrivateEntry = {
+  stat: Stats
+  kind: 'directory' | 'file'
+  mode: number
+  mask?: number
+  owner?: 'current' | number
+  invalid: () => Error
+}
+
+/** Require private permissions using the caller's lstat or open-handle stat.
+ * @param entry - Kind, mode, optional UID, and refusal. Omit for a platform check before I/O.
+ * @param platform - Filesystem platform. Defaults to the Host platform.
+ * @throws WindowsPrivatePermissionError on Windows, or the supplied refusal for invalid POSIX metadata.
+ */
+export function assertPrivatePermissions(entry?: PrivateEntry, platform?: NodeJS.Platform): void
+
 export type GpuBackend = 'cuda' | 'rocm' | 'mps'
 export type HardwareBackend = GpuBackend | 'cpu'
 export type IsolationTier = 'hw_mig' | 'exclusive_uuid' | 'shared_soft' | 'cpu_only' | 'unavailable'

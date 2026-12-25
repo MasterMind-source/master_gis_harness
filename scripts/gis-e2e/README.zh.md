@@ -52,6 +52,8 @@ node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4
 
 获准在 Linux 真实运行后，先构建仓库，将 `GIS_TEST_PACKS` 指向已签名的均衡整合包目录，`GIS_E2E_EVIDENCE` 指向仓库外尚未创建的私有目录。将 `--mock` 换为 `--live`，在末尾追加模型名和提供方要求的单次响应 Token 长度。启动器独立进程验签旗舰包、认证本地工作台，并通过宿主专用代理发送每次 Messages 请求。运行真实测试表、G8 和延迟激活时，将 `GIS_LAUNCHER_ENV_FILE` 设为证据目录外普通文件的规范绝对路径。仅代理读取密钥。缺少凭据或凭据不可用时，运行停止并报告 `UNVERIFIED`。测试表宿主在同一工作区执行工具，直接调用预览服务。串行测试表的账本默认上限为 8,388,608 个测试单位，可用 `GIS_E2E_BUDGET_CAP` 调低。按货币计费时，同时设置该上限以及每个 Token 的 `GIS_E2E_INPUT_RATE` 和 `GIS_E2E_OUTPUT_RATE`，均以十亿分之一货币单位的整数表示。上限不得超过按较高单价预留四次完整上下文的费用。保留工作区、JSONL 会话、请求耗时、调用记录、扫描计数及 SQLite 数据库供独立核验。测试单位不能用于估算提供方费用。模拟运行使用合成响应并移除临时文件。两种模式均串行运行，失败时返回非零退出码。
 
+场景 3 使用 `GIS_E2E_V14=1` 和独立核验的 `GIS_LAUNCHER_NODE_SHA256`，在签名测试发行版中启用发现与摘要绑定。自选 Python 时同时设置 `GIS_LAUNCHER_PYTHON` 和 `GIS_LAUNCHER_PYTHON_SHA256`。代理按模型 ID 使用版本化离线美元费率，拒绝显式输入输出费率。`GIS_E2E_BUDGET_CAP` 以十亿分之一美元为单位，默认允许四次完整上下文预留。`launcher-verification.json` 记录已核验的摘要、计价版本和费率。
+
 ## 准备公开场景输入
 
 使用安装了 GDAL、NumPy 及所选场景驱动的 Python 3。S3 需要 NetCDF 和 Parquet 驱动，S4 需要 COG 驱动，S5 需要在 `PATH` 中提供支持 LAS/LAZ 的 `pdal`。

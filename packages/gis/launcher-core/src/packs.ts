@@ -9,11 +9,13 @@ import { openRelease, type Domain } from './release.ts'
 /** Absolute immutable version path returned by installRelease. */
 export interface Release {
   directory: string
+  /** Bound at selection. Legacy callers pin the digest through the version directory name. */
+  digest?: string
 }
 
 function installed(release: Release, domain: Domain) {
-  if (Object.keys(release).some(key => key !== 'directory')) throw new Refusal('CHECK_RELEASE_PATHS')
-  return openRelease(release.directory, domain)
+  if (Object.keys(release).some(key => key !== 'directory' && key !== 'digest')) throw new Refusal('CHECK_RELEASE_PATHS')
+  return openRelease(release.directory, domain, release.digest)
 }
 
 const compiler = 'packages/gis/bundle-manifest/compile.mjs'

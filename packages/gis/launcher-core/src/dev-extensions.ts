@@ -3,6 +3,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } fr
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
   readdirSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
+import { assertPrivatePermissions, WindowsPrivatePermissionError } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { Refusal } from './common.ts'
 import { isPackSigningKey } from './release.ts'
 
@@ -24,21 +25,20 @@ export interface DevExtensionStorage {
   }
 }
 
-function checkOwner(info: Stats, mode: number) {
-  if (!process.getuid || info.uid !== process.getuid() || (info.mode & 0o7777) !== mode) {
-    throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
-  }
+function unsafeStorage() {
+  return new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
 }
 
 function checkDirectory(path: string) {
-  const info = lstatSync(path)
-  if (!info.isDirectory() || realpathSync(path) !== path) throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
-  checkOwner(info, 0o700)
+  assertPrivatePermissions({ stat: lstatSync(path), kind: 'directory', mode: 0o700, mask: 0o7777,
+    owner: 'current', invalid: unsafeStorage })
+  if (realpathSync(path) !== path) throw unsafeStorage()
 }
 
 function checkFile(path: string, info: Stats) {
-  if (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path) throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
-  checkOwner(info, 0o600)
+  assertPrivatePermissions({ stat: info, kind: 'file', mode: 0o600, mask: 0o7777,
+    owner: 'current', invalid: unsafeStorage })
+  if (info.nlink !== 1 || realpathSync(path) !== path) throw unsafeStorage()
 }
 
 function readKey(path: string) {
@@ -75,11 +75,13 @@ function provision(instanceRoot: string, root: string) {
 }
 
 /** Open or atomically provision local authoring storage after the Host verifies the selected release.
+ * Revocation files are reserved for the store writer.
  * @param instanceRoot - Existing canonical, owner-only instance directory outside Session workspaces.
  * @param packs - Selections verified against the installed pack index.
  * @param authorized - Explicit developer grant for this launch.
  * @returns Host paths and public consumer settings, or undefined without an authorized developer selection.
- * @throws Unsafe or incomplete existing key storage stops launch. Revocation files are reserved for the store writer.
+ * @throws WINDOWS_PRIVATE_PERMISSION_UNVERIFIED before storage access on Windows.
+ * Unsafe or incomplete storage raises UNSAFE_DEV_EXTENSION_STORAGE.
  */
 export function initializeDevExtensionStorage(instanceRoot: string, packs: readonly string[],
   authorized: boolean): DevExtensionStorage | undefined {
@@ -91,6 +93,7 @@ export function initializeDevExtensionStorage(instanceRoot: string, packs: reado
   const revocationPath = storeRoot + '.revocations.jsonl'
   const revocationCheckpointPath = revocationPath + '.checkpoint'
   try {
+    assertPrivatePermissions()
     checkDirectory(instanceRoot)
     if (!lstatSync(root, { throwIfNoEntry: false })) provision(instanceRoot, root)
     for (const path of [root, keyDirectory, storeRoot]) checkDirectory(path)
@@ -117,6 +120,7 @@ export function initializeDevExtensionStorage(instanceRoot: string, packs: reado
       extensions: { storeRoot, publicKeyPath, trustDomain: 'local-authoring', revocationPublicKeyPath: publicKeyPath } }
   } catch (error) {
     if (error instanceof Refusal) throw error
-    throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
+    if (error instanceof WindowsPrivatePermissionError) throw new Refusal(error.code)
+    throw unsafeStorage()
   }
 }

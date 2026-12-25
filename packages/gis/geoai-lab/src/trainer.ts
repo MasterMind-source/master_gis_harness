@@ -220,7 +220,7 @@ export function approvedTrainer(host: {
   report: Source['report']
 }): ApprovedTrainer {
   const { root, image, trainerSha256, timeoutMs, owner } = host
-  const configured = host.monitoring?.metricsMiB
+  const { metricsMiB: configured } = { ...host.monitoring }
   const capacity = metricsCapacity.parse(configured)
   function register(kind: 'cpu' | 'gpu', model: keyof typeof driverRegistry | 'yolo_detect') {
     if (!owner) return

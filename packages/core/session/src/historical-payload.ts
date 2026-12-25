@@ -29,7 +29,7 @@ export const DEFAULT_HISTORICAL_CODE_POLICY: HistoricalCodePolicy = Object.freez
  */
 export function resolveHistoricalCodePolicy(input: unknown = {}): HistoricalCodePolicy {
   if (!input || typeof input !== 'object' || Array.isArray(input)
-    || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) {
+    || ![Object.prototype, null].includes(Reflect.getPrototypeOf(input))) {
     throw new TypeError('historicalCodePolicy must be an object')
   }
   const fields: Record<string, unknown> = { ...input }

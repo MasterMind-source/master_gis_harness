@@ -16,11 +16,11 @@ import * as lab from '@deepseek-ai/dsh-gis-geoai-lab'
 import { approvedTrainer, driverRegistry, reviewedGpu } from '@deepseek-ai/dsh-gis-geoai-lab/trainer'
 import { BatchQueue } from '../src/batch-queue.ts'
 import { BatchHost } from '../src/batch-host.ts'
-import { advice, type Advisor, type TrainingJobSource } from '../src/training-monitor.ts'
+import { advice, TrainingMonitor, type Advisor, type TrainingJobSource } from '../src/training-monitor.ts'
 import { Context } from '@deepseek-ai/cordis'
 
-vi.mock(import('node:fs'), async (original) => {
-  const fs = await original()
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
   return { ...fs, readSync: vi.fn(fs.readSync) }
 })
 
@@ -446,8 +446,12 @@ it('returns only bounded scalar telemetry across CPU staging, append, publicatio
   run.publish(dest)
   const result = read(page?.cursor)
   expect(result).toMatchObject({ reset: true, rows: [first, second], more: false })
-  expect(current()).toEqual({ kind: 'cpu', model: 'reviewed_cpu', runId: expect.any(String),
-    status: 'completed', startedAt: expect.any(Number), finishedAt: expect.any(Number) })
+  const completed = current()
+  const { runId, startedAt, finishedAt } = completed
+  expect(runId).toBeTypeOf('string')
+  expect(startedAt).toBeTypeOf('number')
+  expect(finishedAt).toBeTypeOf('number')
+  expect(completed).toEqual({ kind: 'cpu', model: 'reviewed_cpu', runId, status: 'completed', startedAt, finishedAt })
   expect(JSON.stringify([result, current()])).not.toContain('/')
   const published = join(dest, 'metrics.jsonl')
   for (const row of [
@@ -553,7 +557,7 @@ it.each(['success', 'oversize', 'json'] as const)('binds pinned CPU runs and sep
     expect(spec.outputBytes).toBe(3 * 2 ** 20)
     const entry = { sha256: 'a'.repeat(64), device: 1, inode: 1 }
     const fd = openSync(stage, 'r')
-    const output = process.platform === 'linux' ? '/proc/self/fd/' + fd : stage
+    const output = process.platform === 'linux' ? `/proc/self/fd/${fd}` : stage
     const result = await inspect({
       signal, input: directory, output, inputs: {}, prepare: vi.fn(), readback: vi.fn(), artifact: vi.fn(), sourceHashes: vi.fn(),
       async run() {
@@ -624,7 +628,7 @@ it('mounts the GeoAI Session methods with the real BatchHost and withdraws them 
     const plugin = await ctx.plugin(lab, { workspaceRoot: directory, metricsMiB: 12, inputBytes: 4096, outputBytes: 4096,
       stdoutBytes: 4096, memoryBytes: 2 ** 29, timeoutMs: 5000 })
     const monitor = ctx.get('gisTrainingMonitor')
-    if (!monitor || !('listTrainingRuns' in monitor) || typeof monitor.listTrainingRuns !== 'function') {
+    if (!(monitor instanceof TrainingMonitor)) {
       throw new Error('Missing training subscription')
     }
     const id = SessionId('live')

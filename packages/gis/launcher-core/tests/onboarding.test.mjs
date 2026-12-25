@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { load } from 'js-yaml'
-import { testLauncher } from '../src/index.ts'
+import { offlinePricing, resolveModelRate, testLauncher, trustedPython } from '../src/index.ts'
+import { reservation } from '../src/ledger.ts'
 import { prepare } from '../src/packs.ts'
 import { installed } from './release-fixture.mjs'
 
@@ -34,6 +35,79 @@ function setup(t) {
   }
   return { root, provider, calls, path: join(root, 'policy.json'), host: join(root, 'host') }
 }
+
+test('offline pricing declares versioned USD tariffs for the current DeepSeek models', () => {
+  assert.deepEqual(offlinePricing, { schemaVersion: 1, version: 1, currency: 'USD', rates: {
+    'deepseek-flash': { context: 1_048_576, input: 140, output: 280 },
+    'deepseek-v4-pro': { context: 1_048_576, input: 1_740, output: 3_480 },
+  } })
+  assert.equal(resolveModelRate('deepseek-flash'), offlinePricing.rates['deepseek-flash'])
+  assert.equal(resolveModelRate('deepseek-v4-pro'), offlinePricing.rates['deepseek-v4-pro'])
+  assert.throws(() => resolveModelRate('deepseek-future'), { code: 'CONFIGURE_TARIFF' })
+  assert.throws(() => resolveModelRate('constructor'), { code: 'CONFIGURE_TARIFF' })
+  assert.throws(() => resolveModelRate('DeepSeek Flash', rate), { code: 'INVALID_MODEL' })
+  assert.deepEqual(resolveModelRate('deepseek-future', rate), rate)
+  assert.deepEqual(resolveModelRate('deepseek-flash', rate), rate)
+  assert.equal(resolveModelRate('deepseek-flash').input, 140)
+  for (const override of [null, {}, { input: 1 }, { ...rate, output: 0 }, { ...rate, input: 1.5 },
+    { ...rate, context: Number.MAX_SAFE_INTEGER }]) {
+    assert.throws(() => resolveModelRate('deepseek-flash', override), { code: override === null ? 'INVALID_OBJECT' : 'INVALID_UNITS' })
+  }
+})
+
+for (const [label, model, override] of [
+  ['offline estimate', 'deepseek-flash', undefined],
+  ['known model override', 'deepseek-v4-pro', { context: 100, input: 7, output: 3 }],
+  ['explicit unknown model rates', 'deepseek-future', rate],
+]) {
+  test(label + ' controls proxy reservation and settlement after first-run setup', async t => {
+    const { root, provider, path, calls } = setup(t)
+    const app = await testLauncher(root, false, provider)
+    try {
+      const snapshot = await app.dispatch({ action: 'list' })
+      assert.deepEqual(snapshot.usage.offlinePricing, offlinePricing)
+      await assert.rejects(app.probe(model), { code: 'CONFIGURE_TARIFF' })
+      const chosen = override ?? snapshot.usage.offlinePricing.rates[model]
+      const budgetCap = chosen.context * Math.max(chosen.input, chosen.output)
+      assert.equal(reservation(chosen), budgetCap)
+      const rates = { [model]: chosen }
+      await app.dispatch({ action: 'configure', policy: { rates, budgetCap } })
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).rates, rates)
+      assert.deepEqual(await app.probe(model, true), { credential: true, rate: true, connected: true })
+      assert.equal((await app.dispatch({ action: 'usage' })).committed, 3 * chosen.input + chosen.output)
+      await assert.rejects(app.probe(model, true), { code: 'BUDGET' })
+      assert.equal(calls.length, 1)
+      assert.equal((await app.dispatch({ action: 'usage' })).pending, 0)
+    } finally { await app.close() }
+  })
+}
+
+test('first-run policy applies bounded probe and startup timeouts and persists the defaults', async t => {
+  for (const overrides of [{}, { probeTimeoutMs: 1000, startupTimeoutMs: 600000 }]) {
+    const { root, provider, path } = setup(t)
+    const app = await testLauncher(root, false, provider)
+    try {
+      for (const field of ['probeTimeoutMs', 'startupTimeoutMs']) {
+        for (const value of [999, 600001, 1500.5, '30000', null]) {
+          await assert.rejects(app.dispatch({ action: 'configure', policy: { ...policy, [field]: value } }),
+            { code: 'INVALID_TIMEOUT' })
+        }
+      }
+      assert.equal(existsSync(path), false)
+      await app.dispatch({ action: 'configure', policy: { ...policy, ...overrides } })
+      const saved = JSON.parse(readFileSync(path, 'utf8'))
+      assert.equal(saved.probeTimeoutMs, overrides.probeTimeoutMs ?? 30000)
+      assert.equal(saved.startupTimeoutMs, overrides.startupTimeoutMs ?? 60000)
+      const timeout = t.mock.method(AbortSignal, 'timeout')
+      try {
+        await app.dispatch(probe)
+        assert.ok(timeout.mock.calls.some(call => call.arguments[0] === saved.probeTimeoutMs))
+      } finally { timeout.mock.restore() }
+    } finally { await app.close() }
+    writeFileSync(path, JSON.stringify({ ...policy, startupTimeoutMs: -1 }))
+    await assert.rejects(testLauncher(root, false, provider), { code: 'INVALID_TIMEOUT' })
+  }
+})
 
 test('first configuration validates credentials before publishing policy and starting the writer or listener', async t => {
   const { root, provider, calls, path, host } = setup(t)
@@ -161,6 +235,7 @@ async function workbench(t, fields, memory = false) {
     writeFileSync('launch.json', JSON.stringify({
       patch: process.argv[process.argv.indexOf('--patch') + 1],
       snapshot: process.env.GIS_DOCTOR_SNAPSHOT,
+      python: process.env.GIS_HOST_PYTHON,
       profile: process.argv[process.argv.indexOf('--profile') + 1],
     }))
     console.log('dsh web: http://127.0.0.1:3210/?token=fixture')
@@ -175,6 +250,21 @@ async function workbench(t, fields, memory = false) {
   }
   return { app, calls, start }
 }
+
+test('the signed child receives the verified interpreter and the configured readiness deadline',
+  { skip: process.platform !== 'linux' }, async t => {
+    const startupTimeoutMs = 45123
+    const { app, start } = await workbench(t, { startupTimeoutMs })
+    const timer = t.mock.method(globalThis, 'setTimeout')
+    try {
+      const launch = await start('map')
+      assert.equal(launch.python, trustedPython())
+      assert.ok(timer.mock.calls.some(call => call.arguments[1] === startupTimeoutMs))
+    } finally {
+      timer.mock.restore()
+      await app.close()
+    }
+  })
 
 test('first chat uses the single probed model from the signed workbench launch patch',
   { skip: process.platform !== 'linux' }, async t => {
