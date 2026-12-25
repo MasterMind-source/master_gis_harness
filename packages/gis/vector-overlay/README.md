@@ -53,7 +53,7 @@ A fields keep their names. Retained B fields use `overlay_`. Field identifiers m
 
 ### Controlled runtime installation
 
-This III-A release uses an explicit mode-B controlled-system-runtime exception: the tarball contains the adapter and Python worker; matching signed OS packages supply QGIS native Processing, Python bindings, OGR/GPKG, GEOS and PROJ. Operators provision this approved runtime in a managed image; the plugin never installs or upgrades it. The tested Fedora 43 x86_64 installation has QGIS/python3-qgis 3.44.12-1.fc43, GDAL/python3-gdal 3.11.5-1.fc43, GEOS 3.14.1-1.fc43, PROJ 9.6.2-2.fc43 and Python 3.14.5-1.fc43. It is not a self-contained QGIS distribution.
+The tarball contains the adapter and Python worker. Install compatible signed system packages for QGIS native Processing, Python bindings, OGR/GPKG, GEOS and PROJ in the managed image. The operator provisions and updates the runtime. The tested Fedora 43 x86_64 installation has QGIS/python3-qgis 3.44.12-1.fc43, GDAL/python3-gdal 3.11.5-1.fc43, GEOS 3.14.1-1.fc43, PROJ 9.6.2-2.fc43 and Python 3.14.5-1.fc43.
 
 Installed RPM metadata declares QGIS a composite GPL-2.0-or-later/component license set, GDAL MIT, GEOS LGPL-2.1-only, PROJ MIT and Python Python-2.0.1. Preserve the distribution notices and meet source/relinking obligations when redistributing an image. Complete transitive license and ABI closure is UNVERIFIED; these metadata facts are not legal approval.
 
@@ -78,11 +78,11 @@ Ordinary failures publish nothing. `CLEANUP_OWNERSHIP` preserves staging when ow
 
 ### Verification
 
-Set `GIS_PYTEST_PYTHON` to an interpreter with pytest installed. Run `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests` in the task environment. The pytest interpreter invokes `/usr/bin/python3` for QGIS/OGR. `tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` performs strict package compilation, the real package-local tsdown build, post-build typechecking, npm packing, extraction and native/Loader execution against read-only built Host peers. Build and test instances remain task-local; shared artifacts and lockfiles are unchanged.
+Set `GIS_PYTEST_PYTHON` to an interpreter with pytest installed. Run `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests` from the repository root. The pytest interpreter invokes `/usr/bin/python3` for QGIS/OGR. `tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` compiles the package, builds it with tsdown, checks the output types, and creates and extracts the npm archive in an isolated test directory. Native and Loader tests run against the extracted artifact with read-only links to installed, built Host dependencies.
 
 The authored [SDK scenario](../../../snapshots/sdk/gis-vector-overlay/snapshot.yml) starts the real `dsh --profile sdk-minimal` process with scenario-only patches and replays its persisted Session without API credentials. It checks all four Tool registrations, executes intersection then union, compares the complete workspace, and independently checks exact OGR geometries, schema, int64/null attributes and lineage. Before comparison, original output hashes and SQLite integrity are verified; only comparison copies stabilize the GeoPackage timestamp and paired SQLite transaction counters. Actual Session/output files are unchanged.
 
-Run `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>` to build/pack the adapter, replay that Session and check corpus ownership/fixed points using task-owned dependency links. This Linux-only test requires the exact managed runtime above and existing built Host dependencies; it does not download dependencies. The runner removes its temporary dependency projection and retains logs, hashes, tarball and generated package-local `lib/` for inspection.
+Run `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>` to build and pack the adapter, replay the Session, and check that it belongs to the package’s corpus and that normalization is stable. This Linux-only test requires the exact managed runtime above and installed, built Host dependencies. It links the dependencies in an isolated test directory, removes the temporary links, and retains logs, hashes, the tarball, and generated `lib/` for inspection.
 
 -----
 
@@ -132,6 +132,6 @@ Tool schemas remain stable across calls. Parameters, paths, hashes and execution
 - Linux descriptor and hard-link semantics are required; Windows and macOS are UNVERIFIED. The approved QGIS system runtime is an explicit deployment prerequisite.
 - Checks cover exact synthetic geometries. Scientific and operational suitability require independent checks on representative data.
 - No repair, reprojection, arbitrary Processing, other CRS, Z/M/curves, points/lines, date/binary/list fields, measurements or topology-rule validation is provided. Geographic antimeridian and spherical topology are outside this planar API.
-- Pairwise QC and in-memory Processing bound practical data scale. Resource settings do not establish kernel memory/CPU/disk quotas. Repository-wide integration gates remain separate from the package tests.
+- Pairwise QC and in-memory Processing bound practical data scale. Deployment must set any required kernel memory, CPU, or disk quotas separately.
 
 <a id="dev-note"></a>

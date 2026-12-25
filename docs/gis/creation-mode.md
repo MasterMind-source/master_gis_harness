@@ -25,8 +25,8 @@ Use Creation Mode to trial a Python operator, custom codec, or QGIS Processing a
 ## Isolated development instance and signing keys
 
 1. Use a trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev.dspack` directly and grant `--authorize-geoai-dev` separately for verification and startup. The developer pack and `gis-pack-workbench-all.dspack` are mutually exclusive even with this grant. Add `gis-pack-qgis.dspack` for QGIS scripts and models. [Integrated pack selection](operations.md#activate-domain-tools)
-2. Before release signing, pass `--check-runtime` to `sign` or `test-sign` to compare staged `.dspack` runtime files with the staged copies of the built `lib/` files under `runtime/packages`. The verifier reads bytes without executing unsigned code. Restage any reported differences before signing. [Release staging and signing](../../scripts/gis-pack/README.md)
-3. Start the authorized developer instance. The host creates or reopens the instance-isolated POSIX `0700` key directory with exactly one `0600` Ed25519 private key. The public key, snapshot store, and revocation log and checkpoint paths sit outside the key directory and the session workspaces. The same instance trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
+2. Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command to compare archive runtime files with the staged `lib/` copies under `runtime/packages`. The verifier reads bytes without executing unsigned code. Restage any reported differences before signing. [Release staging and signing](../../scripts/gis-pack/README.md)
+3. Start the authorized developer instance on a host that verifies POSIX ownership and permissions. The host creates or reopens the instance-isolated `0700` key directory with exactly one `0600` Ed25519 private key. The public key, snapshot store, and revocation log and checkpoint paths sit outside the key directory and the session workspaces. The same instance trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
 
 Publisher releases, developer-test integrated packs, and locally signed extensions are three trust domains with separate Ed25519 keys. Test keys are for test releases only. Executable extensions require their own trial and approval. Immutable styles and rule data have a separate asset pin. [Asset pinning](#pin-hot-plug-assets)
 
@@ -38,29 +38,29 @@ Publisher releases, developer-test integrated packs, and locally signed extensio
 2. The host runs a static audit and isolated offline trial on the exact candidate. Inspect the receipt for the declared ranges, retention, or buffer and centroid outputs. The original receipt binds the sample, candidate payload, audit, execution, and independent readback. Keep it with the candidate for approval. The host removes private trial staging on exit.
 3. For a recoverable error, the host permits at most 1 self-repair in the same turn for the same extension ID and kind when the diagnostics return `selfRepair: 'once'`. Stop immediately on cleanup, trust, revocation, or security failures, or if the audit was truncated. A terminal refusal exhausts the turn's repair budget.
 
-### Signed QGIS scripts and models
-
-Pin the active signed script and `.model3` snapshots in the configured offline environment. Review all four workflow approval digests before running. Run the 100 m buffer script and centroid model on the original Minjiang sub-basins. Write separate GeoPackages and independently reopen and count the geometries. [Workflow approval basics](operations.md#use-the-workbench-and-review-approvals)
-
-> Run the approved 100 m buffer script and center-point model on the original Minjiang sub-basins. Save the two outputs separately and report their feature counts.
-
-**Expected result.** The script produces 64 valid buffer polygons and the model produces 64 centroid points.
-
-![Approved QGIS script and model outputs for Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
-
 <a id="approve-and-activate-extensions"></a>
 
 ## Single-use approval, signing, and discovery
 
 1. Check the bound card and select **Allow once**. The approval binds the host OS reviewer identity, session, open turn, call, action, exact candidate digest, selected snapshot, and signing key fingerprint. A rejected, cancelled, or consumed approval cannot authorize signing.
 2. The host consumes the approval once and rechecks authorization, the original trial receipt, descriptor, payload digests, and key pins. It signs locally and mounts the active snapshot only if the expected selection still matches. Verify that the mounted snapshot matches the locally signed revision and reviewed trial receipt.
-3. Open a fresh session on the same instance and give the assistant no snapshot hints. Use `gis_discover_capabilities` to discover the active installation and `gis_extension_run_operator` to run it. Reopen results independently. [Extension architecture](../../packages/gis/agent-plugin-creation/README.md)
+3. Open a fresh session on the same instance and use `gis_discover_capabilities` to find the active installation without supplying snapshot hints. Run Python operators with `gis_extension_run_operator`, passing the approved `extension_id` and `snapshot_id`. Run custom codecs with `gis_format_decode`, using `codec_extension_id` and the approved `snapshot_id`. Run QGIS scripts and models with `gis_ext_qgis_processing.run`, passing the approved `extension_id` and `snapshot_id` and selecting `qgis_script` or `qgis_model` as `algorithmId`. Reopen the outputs independently. [Extension architecture](../../packages/gis/agent-plugin-creation/README.md)
 
 > Find the local GIS extension that was just installed in the workbench and run it on `data/sichuan-stations.csv`. Save the summary JSON to a new output directory and report the counts by station kind.
 
 **Expected result.** The fresh session auto-discovers the mounted snapshot. The summary matches independent OGR counts of 843 Sichuan stations across 5 classes.
 
 ![Local Python extension trial, publication status, and snapshot hashes](../assets/manual/extension-creation-publish.png)
+
+### Signed QGIS scripts and models
+
+After approval, signing, and mounting, pin the active script and `.model3` snapshots in the configured offline environment. Review all four workflow approval digests before running. Run the 100 m buffer script and centroid model on the original Minjiang sub-basins. Write separate GeoPackages and independently reopen and count the geometries. [Workflow approval basics](operations.md#use-the-workbench-and-review-approvals)
+
+> Run the approved 100 m buffer script and center-point model on the original Minjiang sub-basins. Save the two outputs separately and report their feature counts.
+
+**Expected result.** The script produces 64 valid buffer polygons and the model produces 64 centroid points.
+
+![Approved QGIS script and model outputs for Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
 
 <a id="lifecycle-and-revocation"></a>
 
@@ -81,7 +81,7 @@ For a zero-write check after revocation, record the selected ID and revocation r
 
 ## Immutable data asset pinning
 
-Pin approved styles and rule data to an immutable asset snapshot so later runs resolve the same versions. Check the asset digest on the workflow approval card. An asset pin authorizes reuse of the reviewed data version. Executable payloads require the separate authoring, trial, and signing approval. [Pinned asset readback](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+Pin approved styles and rule data to an immutable snapshot so later runs resolve the same asset version by digest. Check the asset digest on the workflow approval card. File access, tool execution, and workflow runs each require their own authorization. Executable payloads require separate authoring, trial, and signing approval. [Pinned asset readback](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
 
 <a id="recover-from-common-errors"></a>
 

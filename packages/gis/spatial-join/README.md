@@ -25,7 +25,7 @@ The Session receipt includes the producer and schema versions, success flag, Ses
 
 Mount the named exports through native Cordis Loader, with Tools, native executor and local subprocess provider already mounted. The bundled patch is disabled until an operator supplies every Config property. Set `python` to the worker’s sandbox-approved interpreter, such as `/usr/bin/python3`, with QGIS, osgeo and Qt installed. An unsupported path fails with `CONFIG`. Set `workspaceRoot` to a canonical authorization directory. All Session workspaces must be within that root. Required positive integer budgets are `maxFileBytes` (each source), `maxOutputBytes`, `maxFeatures` (each source), `maxFields`, `maxPairs`, `maxCandidates` (including independent QC), `maxOutputRows`, and `timeoutMs`. Upper ceilings are 128 MiB per file, 1000000 matched pairs and candidates per pass, 100000 output rows, 100000 features per source, 128 fields, and 300000 ms. Each caller limit may only tighten its corresponding Config value.
 
-The host checks directories from the volume root, including the Windows drive. On Windows use a Linux OCI worker with QGIS. Configure `QT_QPA_PLATFORM=offscreen` for direct worker tests; the native engine sets it for its managed worker. Readiness is established by an actual QGIS query in the isolated test runner, never a hardcoded version claim. See [deployment.json](deployment.json) for the external platform dependency exception and redistribution limitations. The package does not contain a mode-B self-contained QGIS runtime.
+The host checks directories from the volume root, including the Windows drive. On Windows use a Linux OCI worker with QGIS. Configure `QT_QPA_PLATFORM=offscreen` for direct worker tests; the native engine sets it for its managed worker. Readiness is established by an actual QGIS query in the isolated test runner, never a hardcoded version claim. See [deployment.json](deployment.json) for external system runtime requirements and redistribution limitations. Deploy QGIS separately.
 
 The Tool accepts two explicit `{input,layer}` references, a `mode`, directed `predicate`, new `output`, and the mode-specific arguments in [CONTRACT.md](CONTRACT.md). Paths are Session-relative single closed `.gpkg` files under authorized existing parents. URLs, traversal, compound data sources and symlink components are refused. No implicit reprojection, geometry repair, first match, field renaming, backend fallback or network access occurs.
 
@@ -35,14 +35,14 @@ The complete receipt is limited to 192 KiB, including metadata, before publicati
 
 ## Verification
 
-Use an approved Python with QGIS/osgeo/pytest:
+Use an approved Python with QGIS, osgeo, and pytest. Set `PYTHON` to the interpreter path and `READ_ONLY_HOST` to the built Host checkout. Set `TEST_OUTPUT` to an absolute path for an isolated test output directory outside the source tree.
 
 ```sh
 QT_QPA_PLATFORM=offscreen "$PYTHON" -m pytest -q packages/gis/spatial-join/tests
-QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py --host "$READ_ONLY_HOST" --output "$TASK_OUTPUT"
+QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py --host "$READ_ONLY_HOST" --output "$TEST_OUTPUT"
 ```
 
-The isolated runner uses its own `sys.executable`, task-local copied sources, read-only links to built Host peers, strict TypeScript declaration checking, the ordinary package-local `tsdown.config.ts` build, npm pack, SHA-256 equality checks between source/packed/unpacked `backend.py`, and native Tools.execute/Loader tests against the unpacked artifact. It writes logs, package hash and actual QGIS/GDAL/GEOS/PROJ query results outside the source tree. There is no package-manager install or mutation of shared dependencies. Native tests cover cancellation, deadline, reload disposal, source changes and publication races. A full product-profile recorded Session and Windows distribution are unverified. Numerical evidence concerns the bounded spatial relation rules, not general scientific suitability, source data accuracy or a legal compliance certification.
+The isolated runner uses its own `sys.executable`, sources copied into an isolated test directory, read-only links to built Host peers, strict TypeScript declaration checking, the ordinary package-local `tsdown.config.ts` build, npm pack, SHA-256 equality checks between source/packed/unpacked `backend.py`, and native Tools.execute/Loader tests against the unpacked artifact. It writes logs, package hash and actual QGIS/GDAL/GEOS/PROJ query results outside the source tree. There is no package-manager install or mutation of shared dependencies. Native tests cover cancellation, deadline, reload disposal, source changes and publication races. A full product-profile recorded Session and Windows distribution are unverified. Numerical evidence concerns the bounded spatial relation rules, not general scientific suitability, source data accuracy or a legal compliance certification.
 
 ## Dev Note
 

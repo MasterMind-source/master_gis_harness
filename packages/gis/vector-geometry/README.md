@@ -37,7 +37,7 @@ The native bundle entry in [cordis.patch.yml](cordis.patch.yml) is disabled unti
 | `maxMemoryBytes` | Child virtual-address-space ceiling, not resident memory | 1536 MiB minimum; 2 GiB tested/ceiling; BLAS/OMP threads fixed to one |
 | `timeoutMs` | Whole-call wall deadline | 30,000 tested; 300,000 ceiling |
 
-Runtime availability does not authorize a workspace. Tool calls require the native Session identity and cwd. No tool argument can select a program or backend. See [runtime-requirements.json](runtime-requirements.json) for the Mode B external system-runtime exception, ABI/dependency and license scope. The artifact contains adapter/backend/types/bundle/notices; it does not contain native GIS binaries or an automated runtime installer.
+Runtime availability does not authorize a workspace. Tool calls require the native Session identity and cwd. No tool argument can select a program or backend. See [runtime-requirements.json](runtime-requirements.json) for external system runtime requirements, ABI dependencies, and license scope. The artifact contains the adapter, backend, types, bundle, and notices. Provision the native GIS binaries separately.
 
 ### Operation semantics
 
@@ -81,11 +81,11 @@ The three tool definitions expose fixed structured parameters and structured out
 <details>
 <summary>Verification and release evidence</summary>
 
-Use the same explicit Python for both professional tests and isolated packaging tests:
+Set `PYTHON` to the approved interpreter for both geometry and packaging tests and `READ_ONLY_HOST` to the built Host checkout. Set `TEST_OUTPUT` to the absolute path of an isolated test output directory outside the source tree.
 
 ```sh
-<approved-python> -m pytest packages/gis/vector-geometry/tests -q
-<approved-python> packages/gis/vector-geometry/test-isolated.py --host <read-only-built-host> --output <task-output>/isolated
+"$PYTHON" -m pytest packages/gis/vector-geometry/tests -q
+"$PYTHON" packages/gis/vector-geometry/test-isolated.py --host "$READ_ONLY_HOST" --output "$TEST_OUTPUT"
 ```
 
 The isolated script performs package-only strict TypeScript/declaration compilation, ESM bundling, npm packing and extraction, then actual native Cordis `ctx.tools.register`/`ctx.tools.execute` calls from the packed artifact. Tests include analytic rectangles/holes/3–4–5 lines, simplification oracles and deviation negative controls, meaningful invalid bowtie repair (two area-4 triangles), all repair families, source bytes/FIDs/null/binary/Unicode attributes, CRS/unit/dimension/type failures, path protection, overwrite races, busy/cancellation/deadline/disposal and inode-safe cleanup. The public [Natural Earth Luxembourg subset](tests/data/sources.json) exercises all three operations again; independent translated shoelace and segment-length sums validate area/perimeter. It is generalized cartography, not a surveyed truth dataset.
@@ -118,4 +118,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- Native verification covers Fedora x86_64. Windows OCI verification is pending. Native dependency redistribution and complete transitive legal/ABI review remain unverified; preserve system RPM notices/source obligations when provisioning the approved runtime. This is a bounded Mode B adapter with a documented external-runtime exception, not a self-contained portable binary release. A process timeout plus budgets does not constitute an adversarial OS sandbox. Trusted workspace ownership is still required against arbitrary same-user malicious mutation after the final checks. The package does not freeze source database triggers or execute arbitrary SQL. No Shapely dependency exists. Existing `vector.buffer`, overlay, topology and spatial-join owners are untouched. Formal integration, full profile/PluginManager/HMR, survey/scientific and business certification remain outside the verified package test scope.
+- Native verification covers Fedora x86_64. Windows OCI verification is pending. Native dependency redistribution and complete transitive legal/ABI review remain unverified; preserve system RPM notices/source obligations when provisioning the approved runtime. The package requires the external system runtime. A process timeout plus budgets does not constitute an adversarial OS sandbox. Trusted workspace ownership is still required against arbitrary same-user malicious mutation after the final checks. The package does not freeze source database triggers or execute arbitrary SQL. No Shapely dependency exists. Full profile composition, PluginManager installation, HMR, and suitability for survey, scientific, or business use remain unverified.

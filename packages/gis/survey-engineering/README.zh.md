@@ -68,4 +68,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅处理已知测站的二维局部平面坐标。
+- 工具接收已批准的二维 LOCAL 格网坐标，要求测站和定向已知。实地距离和尺度改正、CRS 变换、自由设站、高程、线路、断面、多期变形及外业精度需另行验证。

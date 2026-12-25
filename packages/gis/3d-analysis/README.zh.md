@@ -66,4 +66,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 网格和模型包距离、投影及混合框架、闭合体积、实体相交和有限线段遮挡需分别验证。WKT 首版无 GIS 插件依赖。
+- 网格和模型包距离、投影及混合框架、闭合体积、实体相交和有限线段遮挡需分别验证。WKT 点距离计算无 GIS 插件依赖。

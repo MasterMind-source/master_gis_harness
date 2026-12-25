@@ -69,4 +69,4 @@ The schema joins the enabled request tools. Result summaries enter normal tool h
 
 ## Known Limitations and Deferred Work
 
-- Additional WhiteboxTools algorithms, backend builds, CRS profiles, data types and platforms require separate validation. Scientific and business validation remain `UNVERIFIED`. Use `DSH_GIS_WHITEBOX_BACKEND_READY=1` and `GIS_WHITEBOX_RUNTIME` pointing to the verified deployment directory for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)
+- Additional WhiteboxTools algorithms, backend builds, CRS profiles, data types and platforms require independent verification. Scientific and business validation remain `UNVERIFIED`. Use `DSH_GIS_WHITEBOX_BACKEND_READY=1` and `GIS_WHITEBOX_RUNTIME` pointing to the verified deployment directory for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)

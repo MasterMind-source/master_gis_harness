@@ -66,4 +66,4 @@ The enabled schema joins the request's tool set. Results enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-- The first release validates pre-noded lines at zero snap tolerance. Automatic noding, snapping, explicit cross-level connector arcs, static turn-table import, U-turn prohibitions and routing are deferred. The turns table is empty. Cost uses source speeds and planar distance. Scientific validation remains `UNVERIFIED`. Set `DSH_GIS_NETWORK_BACKEND_DIR` to the installed NetworkX directory to enable the keyless replay scenario. [SDK replay](../../../snapshots/sdk/gis-network-build/snapshot.yml)
+- The tool validates pre-noded lines at zero snap tolerance. Automatic noding, snapping, explicit cross-level connector arcs, static turn-table import, U-turn prohibitions and routing are deferred. The turns table is empty. Cost uses source speeds and planar distance. Scientific validation remains `UNVERIFIED`. Set `DSH_GIS_NETWORK_BACKEND_DIR` to the installed NetworkX directory to enable the keyless replay scenario. [SDK replay](../../../snapshots/sdk/gis-network-build/snapshot.yml)

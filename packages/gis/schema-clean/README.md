@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Inspect GeoPackage vector fields, declared CRS, units and two-dimensional geometry, then check explicit field and value rules without editing the source. Clean attributes only through an explicit mapping and ordered operation list, publishing a new GeoPackage after a full reopen and readback check. Existing `dataset.inspect` stays owned by the QGIS implementation. This package does not install a profile or certify topology, location or business meaning.
+Use `dataset.schema_validate` to check GeoPackage vector fields, declared CRS, units, two-dimensional geometry, and explicit field and value rules without editing the source. Use `dataset.attributes.clean` to apply an explicit mapping and ordered operations to attributes. It publishes a new GeoPackage after reopening it and checking every record. Profile installation and certification of topology, location, or business meaning are outside this package's scope.
 
 ## Table of Contents
 

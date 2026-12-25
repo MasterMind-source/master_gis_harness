@@ -69,4 +69,4 @@ The schema joins the enabled request tool set. Summaries enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-- Other algorithms, CRS profiles, remote data and platforms require separate acceptance. The adapter requires the approved local CLI runtime. Scientific and business validation are `UNVERIFIED`. The keyless SDK replay uses `DSH_GIS_SAGA_BACKEND_READY=1` and passes the verified deployment directory as `GIS_SAGA_RUNTIME`. [SDK replay](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)
+- Other algorithms, CRS profiles, remote data and platforms require independent verification. The adapter requires the approved local CLI runtime. Scientific and business validation are `UNVERIFIED`. The keyless SDK replay uses `DSH_GIS_SAGA_BACKEND_READY=1` and passes the verified deployment directory as `GIS_SAGA_RUNTIME`. [SDK replay](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)

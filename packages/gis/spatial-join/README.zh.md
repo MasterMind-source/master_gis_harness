@@ -26,7 +26,7 @@ kind: package-bundle
 
 在 Cordis Loader 中先挂载工具、原生执行器和本地子进程，再将 `python` 设为沙箱允许且装有 QGIS、osgeo 和 Qt 的工作进程解释器，例如 `/usr/bin/python3`。不支持的路径会返回 `CONFIG`。将 `workspaceRoot` 设为规范化的授权目录。每份文件上限为 128 MiB，每轮候选和匹配对各一百万，输入每侧及输出最多十万行，字段最多 128 个，超时最多 300 秒。调用方只能收紧配额。
 
-宿主从卷根目录逐级核验路径，在 Windows 上保留盘符并使用带 QGIS、osgeo 和 Qt 的 Linux OCI 工作进程。直接测试时设置 `QT_QPA_PLATFORM=offscreen`，原生引擎自行配置。平台与分发限制见[部署说明](deployment.json)。
+宿主从卷根目录逐级核验路径，在 Windows 上保留盘符并使用带 QGIS、osgeo 和 Qt 的 Linux OCI 工作进程。直接测试时设置 `QT_QPA_PLATFORM=offscreen`，原生引擎自行配置。外部系统运行时要求和分发限制见[部署说明](deployment.json)。请单独部署 QGIS。
 
 提供两份明确的文件与图层引用、模式、有方向的谓词、新输出和[模式参数](CONTRACT.md)。使用会话内相对路径及已关闭的 GeoPackage，拒绝链接、路径穿越和远程地址。明确字段、稳定键、边界、多匹配、空值及左连接策略。不会自动重投影或修复几何。
 
@@ -37,14 +37,14 @@ kind: package-bundle
 <a id="verification"></a>
 ## 验证
 
-使用部署方批准且提供 QGIS、osgeo 和 pytest 的解释器。
+使用部署方批准且装有 QGIS、osgeo 和 pytest 的 Python 解释器。将 `PYTHON` 设为该解释器路径，`READ_ONLY_HOST` 设为已构建的 Host 检出目录，`TEST_OUTPUT` 设为源码树外独立测试输出目录的绝对路径。
 
 ```sh
 QT_QPA_PLATFORM=offscreen "$PYTHON" -m pytest -q packages/gis/spatial-join/tests
-QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py --host "$READ_ONLY_HOST" --output "$TASK_OUTPUT"
+QT_QPA_PLATFORM=offscreen "$PYTHON" packages/gis/spatial-join/test-isolated.py --host "$READ_ONLY_HOST" --output "$TEST_OUTPUT"
 ```
 
-隔离脚本复制源码，以只读链接使用宿主依赖，检查声明、打包并比较后端哈希。从解压产物执行原生工具，覆盖取消、时限、卸载、来源变化与发布冲突。证据写在源码目录之外。
+脚本将源码复制到独立测试目录，以只读链接使用宿主依赖，检查声明、打包并比较后端哈希。从解压产物执行原生工具，覆盖取消、时限、卸载、来源变化与发布冲突。证据写在源码目录之外。
 
 <a id="dev-note"></a>
 ## 开发备注

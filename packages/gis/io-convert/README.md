@@ -64,11 +64,11 @@ Every field is explicit; deployment can lower the caps. Staging checks reserve `
 
 ### Runtime deployment
 
-The package contains the native plugin and two Python source modules, not Python, NumPy, GDAL, PROJ, GEOS or their dynamic dependencies. The tested assembly uses Fedora 43 x86_64 system RPM libraries with a task-private Python environment. Its system prerequisites are inseparable deployment dependencies, not bundled payload. A Python path or version alone does not establish runtime readiness.
+The package contains the native plugin and two Python source modules, not Python, NumPy, GDAL, PROJ, GEOS or their dynamic dependencies. The tested assembly uses Fedora 43 x86_64 system RPM libraries with an isolated Python environment. Its system prerequisites are inseparable deployment dependencies, not bundled payload. A Python path or version alone does not establish runtime readiness.
 
 Run `lib/runtime.py --output /absolute/deployment/runtime-manifest.json` using the configured interpreter in `-I -B` mode. The inventory and the conversion worker select the same GDAL drivers and use the system Netlib backend when FlexiBLAS supplies it. The Linux inventory requires `/proc/self/maps`, `/usr/bin/rpm` and `/usr/share/proj`. It records interpreter/ELF/osgeo hashes, loaded NumPy extension identity, actual driver capabilities, OS/ABI versions, PROJ resource hashes, RPM NEVRA/source RPM/license declarations and license-text hashes. It copies the measured license texts into a sibling `<manifest-stem>-licenses` directory. Verify with `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json`; each native call repeats identity verification before conversion.
 
-Retain the manifest, copied license texts, exact system package inventory and private dependency lock beside the deployment. Reassemble the same compatible packages and paths and verify again after any update. The inventory declares `licenseReview: UNVERIFIED` and `distributionReady: false`: installed package declarations do not establish redistribution approval. Missing source/notice obligations or organization review must be resolved before distribution. The local development candidate is **NOT_READY for production distribution**.
+Retain the manifest, copied license texts, exact system package inventory and dependency lock beside the deployment. Reassemble the same compatible packages and paths and verify again after any update. The inventory declares `licenseReview: UNVERIFIED` and `distributionReady: false`. Production distribution requires redistribution approval, including compliance with source and notice obligations and completion of organizational review.
 
 ### Supported conversions
 
@@ -144,7 +144,7 @@ The native executor supplies the authenticated Session, call ID and cancellation
 | [src/runtime.py](src/runtime.py) | Measured runtime identity and license inventory. |
 | [tests/test_backend.py](tests/test_backend.py) | Real GDAL semantic/refusal/public-data tests. |
 | [tests/native.test.mjs](tests/native.test.mjs) | Real native services, execution, denial, runtime drift and unload. |
-| [test-isolated.py](test-isolated.py) | Private host dependency assembly, build and C test. |
+| [test-isolated.py](test-isolated.py) | Isolated Host dependency setup, build, and native execution tests against the packed artifact. |
 
 The receipt identifies every source and generated dataset file by path, role, bytes and SHA256; it records runtime/driver identity, bounded metadata and full-content QC hashes. `receipt.json` is an accompanying manifest and does not recursively hash itself. `scientificValidation` remains `UNVERIFIED`. Tests use synthetic data and unmodified, hashed upstream fixtures with [source and license records](tests/data/public/sources.json); Operational and scientific validation remain unverified. The official GeoJSON point is a CRS-required refusal case; official `byte.tif` exercises both raster profiles.
 
@@ -214,7 +214,7 @@ Switching the active snapshot leaves the tool definition stable. Returned values
 
 <a id="known-limitations-and-deferred-work"></a>
 
-This development candidate has the following limits.
+The following limits apply to the tested runtime and packaging.
 
 - Only Linux `/proc` and filesystem support for exclusive atomic directory publication are tested.
 - Only GDAL 3.11.5 and the six fixed profiles are validated; the complete system runtime must be separately deployed and verified.
@@ -222,7 +222,7 @@ This development candidate has the following limits.
 - GDAL configuration is not process confinement; OS-level deployment isolation remains necessary for untrusted files.
 - Snapshots are checked during reading and before/after publication; root/output paths are checked against pinned descriptors after commit. Arbitrary concurrent OS writers can still rename paths or modify sources after the last check; deployment must exclude concurrent namespace mutation. Detected post-commit changes return `RECOVERY_REQUIRED` and retain results for inspection at the pinned directory and receipt, without blind retry. The guarantee concerns the verified snapshot and cannot freeze sources.
 - Runtime redistribution/license approval is unresolved; the package has no production-ready runtime bundle.
-- Native C covers real registration/call/disposal with a real Session and execution carrier, not an LLM conversation replay or public profile launch.
+- The native packaged execution tests cover registration, tool calls, and disposal with a native Session and execution carrier. LLM conversation replay and public profile launch remain unverified.
 - The scientific builtins support rectilinear or affine grids, aligned point coordinates and numeric series. Curvilinear grids, HDF5 external storage and Zarr shards require a supported layout or an approved codec. Custom codecs receive one regular file and can accept archives through their own schema.
 
 <a id="dev-note"></a>

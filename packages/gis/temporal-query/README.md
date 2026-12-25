@@ -57,4 +57,4 @@ The stable tool schema joins the enabled tools for the request. Result pages ent
 
 ## Known Limitations and Deferred Work
 
-- The first release supports attribute queries over approved local SQLite files. GeoPackage geometry stays outside the returned attributes. Spatial predicates, CRS conversion, artifact publication and PostGIS remain deferred. The Host checks all timestamp rows within the scan cap before returning a page. Query results describe the timestamps supplied by the source.
+- The tool supports attribute queries over approved local SQLite files. GeoPackage geometry stays outside the returned attributes. Spatial predicates, CRS conversion, artifact publication and PostGIS remain deferred. The Host checks all timestamp rows within the scan cap before returning a page. Query results describe the timestamps supplied by the source.

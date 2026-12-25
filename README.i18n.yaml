@@ -3,41 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: 182c8233ba00b596
-  zh: 31de50afac286149
+  en: aaa865573ce36074
+  zh: 2a63a8f7c813090d
 /master-gis-harness/core-capabilities:
-  en: 5b0eb8bd3bde8a29
-  zh: 458ddc2a6ec95be9
+  en: 5ad717cf2350d991
+  zh: 7baa77e10796b3ea
 /master-gis-harness/core-capabilities/1-spatial-agent-loop-task-planning:
-  en: f86f65705cef4d73
-  zh: 185d73c1db8dde80
+  en: d8b16403e0156c73
+  zh: ea4cdfc16e568005
 /master-gis-harness/core-capabilities/2-spatial-data-formats-core-operators-cartography:
-  en: 591df92022931642
-  zh: df26fe46d7779495
+  en: bcee32c0d67c7d40
+  zh: 345c5cbe8f5753da
 /master-gis-harness/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
   en: 721b51a817445d7a
   zh: ec78c0c04784e492
 /master-gis-harness/core-capabilities/4-geoai-modeling-training-evaluation:
   en: a34ca006919d1b69
-  zh: 435678b9cce7e963
+  zh: c83dcda2797dffab
 /master-gis-harness/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
-  en: 0da8ba736f4756ee
-  zh: b60b8d0dd40f8030
+  en: 4c4fea55209e8014
+  zh: 0c8807f3119cfdb5
 /master-gis-harness/integrated-packs-and-manuals:
-  en: b649bd1477d036e5
-  zh: 4edc868fc7b36e99
+  en: 7087ac0efa1b6b48
+  zh: e5316e6b2ac2d0cc
 /master-gis-harness/quick-start:
-  en: 662a4df063f66366
-  zh: b03d2963b547603e
+  en: dd44eefca1cdc77c
+  zh: dd9184868487228d
 /master-gis-harness/quick-start/source-launch-on-linux-x86-64:
   en: 16c95a97b91d3ae7
   zh: cb4a4239f7ca5766
-/master-gis-harness/live-showcase:
-  en: f3a934c56b587e2f
-  zh: 94abdbbefcfad7be
+/master-gis-harness/live-gis-showcase:
+  en: 0de4870e098da31c
+  zh: 449545171b7041a7
 /master-gis-harness/safety-and-runtime-limits:
-  en: 86083470111c8fb8
-  zh: dfc4eac4c3065863
+  en: 8bed0fe254378941
+  zh: 39dfecd0ef32d7f5
 /master-gis-harness/workbench-components:
   en: 1e118a8f2e83dedb
   zh: 7cb2d31c14c2ac46

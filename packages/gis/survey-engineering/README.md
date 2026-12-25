@@ -63,4 +63,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-- The first release handles approved two-dimensional LOCAL grid coordinates with a known station and orientation. Ground distance and scale corrections, CRS changes, free stationing, elevations, alignments, sections, multi-epoch deformation and field accuracy require separate validation.
+- The tool accepts approved two-dimensional LOCAL grid coordinates with a known station and orientation. Ground distance and scale corrections, CRS changes, free stationing, elevations, alignments, sections, multi-epoch deformation and field accuracy require separate validation.

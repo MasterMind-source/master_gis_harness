@@ -61,4 +61,4 @@ Keep the tool set stable across turns to preserve the reusable tool-schema prefi
 
 ## Known Limitations and Deferred Work
 
-- Mesh and model-package distance, projected or mixed frames, closed volume, solid intersection and finite-segment visibility need separate verification. No GIS plugin is required to use the WKT slice.
+- Mesh and model-package distance, projected or mixed frames, closed volume, solid intersection and finite-segment visibility need separate verification. No GIS plugin is required to use the WKT point-distance operation.

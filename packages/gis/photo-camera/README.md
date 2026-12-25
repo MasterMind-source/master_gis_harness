@@ -55,4 +55,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- The first release covers JPEG EXIF observations. MakerNotes, calibration and control-data imports, other formats, deployment compatibility outside the tested Linux environment, and scientific validation remain open. This package does not adjust imagery.
+- The tool reads JPEG EXIF observations. MakerNotes, calibration and control-data imports, other formats, deployment compatibility outside the tested Linux environment, and scientific validation remain open. This package does not adjust imagery.

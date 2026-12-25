@@ -61,4 +61,4 @@ The route tool does not change cache settings. Its summary and references appear
 
 ## Known Limitations and Deferred Work
 
-- This release covers single origin-to-destination routes on a prenoded directed graph. Coordinate snapping, waypoints, graph construction, turn restrictions, time-dependent traffic, routing access rules and route geometry export are deferred. Engineering checks confirm traversal of the supplied topology and costs. Road legality, scientific suitability and travel accuracy remain unverified.
+- The tool computes single origin-to-destination routes on a prenoded directed graph. Coordinate snapping, waypoints, graph construction, turn restrictions, time-dependent traffic, routing access rules and route geometry export are deferred. Engineering checks confirm traversal of the supplied topology and costs. Road legality, scientific suitability and travel accuracy remain unverified.

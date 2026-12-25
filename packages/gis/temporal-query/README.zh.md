@@ -62,4 +62,4 @@ SQLite 查询工作进程申请一个 CPU 线程。工作流声明从已批准�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 首版支持已批准的本地 SQLite 属性查询。GeoPackage 几何不进入属性结果。空间谓词、CRS 转换、产物发布和 PostGIS 留待后续。Host 在返回结果前核对扫描上限内的所有时间字段，结果描述数据源提供的时间戳。
+- 工具支持已批准的本地 SQLite 属性查询。GeoPackage 几何不进入属性结果。空间谓词、CRS 转换、产物发布和 PostGIS 留待后续。Host 在返回结果前核对扫描上限内的所有时间字段，结果描述数据源提供的时间戳。

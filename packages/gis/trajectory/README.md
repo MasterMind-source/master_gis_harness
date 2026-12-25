@@ -57,4 +57,4 @@ The enabled tool schema joins the request's tool set. The bounded result enters 
 
 ## Known Limitations and Deferred Work
 
-- This release prepares projected WGS84 UTM points with structural QC. Distance, speed, explicit exclusion, MovingPandas stop detection and relations to regions are deferred. Keep source accuracy, sampling method, gaps and projection limitations with downstream analysis.
+- The tool prepares projected WGS84 UTM points with structural QC. Distance, speed, explicit exclusion, MovingPandas stop detection and relations to regions are deferred. Keep source accuracy, sampling method, gaps and projection limitations with downstream analysis.

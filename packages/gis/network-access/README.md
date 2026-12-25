@@ -61,4 +61,4 @@ The tool uses ordinary Session history and introduces no cache settings.
 
 ## Known Limitations and Deferred Work
 
-- This release accepts a pre-resolved facility node. Coordinate snapping, multiple facilities, complete or partial arc exports, coverage polygons, restricted turns and live traffic costs are deferred. Engineering checks cover graph reachability and artifact integrity. Real travel rules and coverage remain unverified.
+- The tool accepts a pre-resolved facility node. Coordinate snapping, multiple facilities, complete or partial arc exports, coverage polygons, restricted turns and live traffic costs are deferred. Engineering checks cover graph reachability and artifact integrity. Real travel rules and coverage remain unverified.

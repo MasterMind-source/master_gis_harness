@@ -76,4 +76,4 @@ Schema 加入已启用的请求工具集合。摘要进入普通工具历史。
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 其他算法、CRS、远程数据和平台需要分别验证。适配器要求已批准的本地 CLI 运行时。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_SAGA_BACKEND_READY=1`，并通过 `GIS_SAGA_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)
+- 其他算法、CRS、远程数据和平台需独立验证。适配器要求已批准的本地 CLI 运行时。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_SAGA_BACKEND_READY=1`，并通过 `GIS_SAGA_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-saga-gis/snapshot.yml)

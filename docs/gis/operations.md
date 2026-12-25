@@ -33,7 +33,7 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 
 ## Prerequisites and integrated packs
 
-Use Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, choose Native with Bubblewrap and local GIS libraries or OCI with a container engine and the required Linux images. Use OCI on Windows and macOS. [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
+Use Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, choose Native with Bubblewrap and local GIS libraries or OCI with a container engine and the required Linux images. Use OCI on Windows and macOS for standard instances. Native Windows cannot satisfy the developer instance’s POSIX private-key checks. Launch that instance on a host that verifies POSIX ownership and permissions. [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
 
 Obtain the trusted GIS Launcher separately from the signed release. Verification checks the pinned publisher, manifest signature, runtime files, and pack digests. Prepare a rate table and optional shared spending cap, a provider credential for the system credential store, and a writable instance workspace. Run the Launcher's **Environment check** or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. Resolve required failures before starting, and check optional findings for the features you plan to use. [Release installation](../../scripts/gis-pack/README.md) · [Host policy and doctor](../../packages/gis/launcher-core/README.md)
 
@@ -56,7 +56,7 @@ Select signed `.dspack` files by task. GIS tools start unloaded and are discover
 | Physical | `gis-pack-ext-engines.dspack` | GRASS GIS, SAGA GIS, WhiteboxTools, and OTB adapters. |
 | Physical | `gis-pack-qgis.dspack` | QGIS Studio, layout bridge, Processing, and the QGIS Desktop MCP distribution. |
 | Physical | `gis-pack-photogrammetry.dspack` | Camera inspection, COLMAP, and OpenDroneMap reconstruction. |
-| Physical | `gis-pack-geoai-dev.dspack` | GeoAI and Creation Mode. Direct opt-in in a separately authorized developer instance. |
+| Physical | `gis-pack-geoai-dev.dspack` | GeoAI and Creation Mode. Opt in on a host that verifies POSIX key ownership and permissions, using a separately authorized developer instance. |
 | Scenario | `gis-pack-scenario-accessibility.dspack` | `gis-pack-vector-data` + `gis-pack-spatial-analytics`. |
 | Scenario | `gis-pack-scenario-aerial-reconstruction.dspack` | `gis-pack-photogrammetry` + `gis-pack-3d-pointcloud`. |
 | Scenario | `gis-pack-scenario-change-detection.dspack` | `gis-pack-remote-sensing` + `gis-pack-terrain-hydro`. |
@@ -66,7 +66,7 @@ Select signed `.dspack` files by task. GIS tools start unloaded and are discover
 | Flagship | `gis-pack-workbench-all.dspack` | All 10 ordinary domain packs above, plus the foundation that accompanies every selection. Excludes developer authoring and free-code execution. |
 | Alias | `gis-pack-cartography.dspack` | Compatibility alias for `gis-pack-cartography-pro`. |
 
-The 20 entries comprise 12 physical packs, 6 scenarios, 1 flagship, and 1 alias. For the starter parcel map, select the parcel scenario and use the `EPSG:32654` entrance points, flood polygons, and DEM with a PyQGIS/GDAL renderer that supports Chinese glyphs. For New York recovery, select the foundation and stage NYC Open Data parcels and Hudson elevation in NAD83 / UTM zone 18N (`EPSG:26918`). Keep verified originals and backups separate. [Starter map inputs](../../packages/gis/map-production/README.md)
+The full catalog contains 12 physical packs, 6 scenarios, 1 flagship, and 1 alias. Pack composition automatically includes `gis-pack-foundation`. For the starter parcel map, select the parcel scenario and use the `EPSG:32654` entrance points, flood polygons, and DEM with a PyQGIS/GDAL renderer that supports Chinese glyphs. For New York recovery, stage NYC Open Data parcels and Hudson elevation in NAD83 / UTM zone 18N (`EPSG:26918`). Keep verified originals and backups separate. [Starter map inputs](../../packages/gis/map-production/README.md)
 
 <a id="set-up-the-workbench"></a>
 
@@ -76,8 +76,8 @@ Install the signed release through the separately obtained Launcher and complete
 
 1. **Policy and budget (策略与预算).** Set the installed release directory, model ID `deepseek-flash`, rate table, and optional shared spending cap.
 2. **Model credential (模型凭据).** Save credentials in the system credential store and run the offline check. The separate connection probe sends a billable request.
-3. **Workspace (工作区).** Create an instance workspace and select Native or OCI. Keep inputs and outputs inside that workspace.
-4. **Scenario preset (场景预设).** Select integrated packs and clear required failures in **Environment check (环境体检)**. Click **Save and verify signature (保存并验签)**, then **Start workbench (启动工作台)**. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
+3. **Workspace (工作区).** Enter the instance ID, select Native or OCI, and choose the container engine for OCI. Keep inputs and outputs inside the resulting workspace.
+4. **Scenario preset (场景预设).** Choose one scenario and click **Create workspace (创建工作区)**. If the release has no scenarios, open the instance editor from the wizard. Use the editor to adjust packs and resolve required failures in **Environment check (环境体检)**. Click **Save and verify signature (保存并验签)**, then **Start workbench (启动工作台)**. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
 
 **Expected result.** The Web workbench opens on the instance workspace with Flash selected.
 
@@ -147,7 +147,7 @@ For developer operations, see [extension signing and activation](creation-mode.m
 | Expired map or table selection | The draft refers to a timed-out selection. | Clear the attachment, reselect the feature, and attach it again. [Selection recovery](visualization-studio.md#recover-from-common-errors) |
 | Stale or unknown readiness | Current environment check is missing. | Rerun **Environment check** or `gis-doctor` and follow the reported remediation. |
 | `EXTENSION_REVOKED` or missing store root | The snapshot was revoked under lock or the extension store could not be resolved (`unknown`). | Confirm revocation or restore the trusted store root. Approve a replacement for a revoked snapshot. [Extension recovery](creation-mode.md#recover-from-common-errors) |
-| Pack runtime mismatch before signing | Staged `.dspack` files diverge from built `lib/` files. | Run the signing command with `--check-runtime` to compare bytes without executing unsigned code. Restage flagged files before signing. |
+| Pack runtime mismatch before signing | The archive runtime files differ from the staged `lib/` copies under `runtime/packages`. | Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command. It compares bytes without executing unsigned code. Restage the reported files before signing. |
 | Heavy raster refused admission | Available RAM falls below the threshold or another job holds the exclusive lease. | Check available RAM and wait for the active lease to clear. [Runtime limits](#boundaries-and-advanced-tips) |
 
 ### New York terrain and parcel recovery
@@ -166,9 +166,9 @@ For developer operations, see [extension signing and activation](creation-mode.m
 
 ## Runtime boundaries and next steps
 
-- **Model-visible skills.** Across the 20 integrated packs, 13 of the 27 cataloged skills are model-visible. Other skills are operator-only (such as `gis-environment-diagnosis`), deferred, or policy-restricted.
-- **Heavy raster admission.** A heavy raster worker reserves 6 GiB under an exclusive lease and requires 1 GiB of additional free host RAM.
-- **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` and `gis-pack-workbench-all.dspack` are mutually exclusive even with developer authorization.
-- **Deferred remote sensing and cloud connectors.** Fifteen deferred remote-sensing domains lack live readback evidence. Google Earth Engine and OGC Processes/WPS are 2 separate cloud connectors outside the 20 local integrated packs. Each requires separate authorization and service setup.
+- **Model-visible skills.** The union of model-visible skills in the launcher’s pack-scoped profiles contains 13 skills. Across all profiles, that union contains 26, with at most 10 in any single profile. `skill-gis-environment-diagnosis` is operator-only.
+- **Memory tiers.** Standard tiers are 1, 2, and 4 GiB. The explicitly selected 6 GiB tier requires the `sci` image in OCI, reserves an exclusive lease, and requires 1 GiB of additional free host RAM.
+- **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` and `gis-pack-workbench-all.dspack` are mutually exclusive even with developer authorization. The developer instance requires host-side POSIX private-key ownership and permissions checks.
+- **Remote sensing and cloud connectors.** Fifteen deferred remote-sensing domains lack live readback evidence. The two cloud connectors appear separately from the local integrated packs. Google Earth Engine is a disabled candidate. OGC requires separate authorization and service setup. Its verified scope is synchronous Processes over loopback HTTPS. WPS remains unverified.
 
 Continue with [visualization and cartography](visualization-studio.md), [Creation Mode](creation-mode.md), [workflows and delivery](workflows.md), [GeoAI](geoai.md), or [domain recipes](domain-recipes.md).

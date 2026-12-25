@@ -22,7 +22,7 @@ Attach a map or table selection to the conversation, review a rendered map, or p
 
 ## Prerequisites and integrated packs
 
-Use an authorized, writable workspace and register inputs and output directories before rendering. For QGIS, use a trusted `.qgs` or `.qgz` project with readable local layers and install required glyphs in the rendering environment, for example Noto Sans CJK SC. [Workbench prerequisites](operations.md#choose-and-verify-packs)
+Use an authorized, writable workspace and register inputs and output directories before rendering. Mode B opens trusted `.qgs` or `.qgz` projects with readable local layers. For Mode A handover, use a `.qgz` project with workspace-relative layer paths. Install required glyphs in the rendering environment, for example Noto Sans CJK SC. [Workbench prerequisites](operations.md#choose-and-verify-packs)
 
 | Task | Signed integrated packs and inputs |
 | --- | --- |
@@ -100,7 +100,7 @@ The Lower Manhattan map shades 799 parcels by the number of intersecting buildin
 
 ## Optional Mode A desktop streaming
 
-Mode B provides headless PyQGIS preview and Processing. Optional Mode A streaming requires host QGIS, Xvfb, Xpra with HTML5 assets, and a compatible viewer. Probe helpers before handover. Save or discard dirty Mode B edits before handing over a clean project.
+Mode B provides headless PyQGIS preview and Processing. For Mode A streaming, prepare a `.qgz` project with workspace-relative layer paths and configure host QGIS, Xvfb, Xpra with HTML5 assets, and a compatible viewer. Probe helpers before handover. Save or discard pending Mode B edits before handing over the project.
 
 Mode A edits a private copy while Mode B preview and edits are suspended. Save desktop edits before committing the reviewed copy, or abort the handover to discard it. A successful commit or abort reloads Mode B at a new project revision. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)
 
@@ -117,7 +117,7 @@ Mode A edits a private copy while Mode B preview and edits are suspended. Save d
 | GeoPDF georeferencing differs on readback | Page CRS, main or index map extent, or host assembly differs from the reviewed layout. | Check both map items and reopen each single-page GeoPDF independently before rebuilding and verifying the combined file. |
 | Extent clip fails with `BACKEND_ERROR` | `gdal:cliprasterbyextent` uses `qgis_process` and may need `gdal_translate` on the native worker's `/usr/bin:/bin` PATH. | Run `gis-doctor` or the Launcher Environment check, compare the host and worker PATH results, and install the missing command. |
 | `DIRTY_PROJECT` | The Mode B preview has pending edits. | Save or discard those edits before restarting handover. |
-| `MODE_A_UNAVAILABLE` or `MODE_A_FAILED` | The desktop probe or startup failed, for example because `xpra` is missing or layer paths are incompatible. | Check [Mode A requirements](#stream-the-optional-mode-a-desktop). If handover started, abort it to return to Mode B. |
+| `MODE_A_UNAVAILABLE` or `MODE_A_FAILED` | Missing helpers such as `xpra` typically report `MODE_A_UNAVAILABLE`. A desktop launch or later failure can report `MODE_A_FAILED`. | Check [Mode A requirements](#stream-the-optional-mode-a-desktop), including the project format and paths. If handover started, abort it to return to Mode B. |
 | `CAS_CONFLICT` or `WRITE_UNKNOWN` | The original project changed or the result of publication is uncertain. | On conflict, abort the copy and check the original. On unknown outcome, stop editing and verify the saved file before reopening. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

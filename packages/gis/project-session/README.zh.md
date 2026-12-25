@@ -30,9 +30,9 @@ kind: package-bundle
 <a id="deployment"></a>
 ## 部署
 
-The disabled bundle entry requires `tools`, `sessions`, `sessionPersistence`, `workspaceRegistry`, `storageDomain`, `workspaceFiles`, `sandboxPolicy` and the native local filesystem provider. Use a single Host owner for the metadata domain. Native Workspace membership is not authorization. DSH has no native user ACL here: trusted deployment configuration must explicitly grant each initiating native Session allowed target Session IDs, Workspace IDs and root keys. No grant means denial. Model arguments cannot supply credentials or root paths. `project.create` returns the actual Workspace ID; deployment must grant that ID before subsequent access. Configuration reload is the revocation mechanism.
+默认停用的整合包条目依赖 `tools`、`sessions`、`sessionPersistence`、`workspaceRegistry`、`storageDomain`、`workspaceFiles`、`sandboxPolicy` 和原生本地文件系统提供方。元数据域由一个 Host 管理。原生 Workspace 成员关系本身无法授予权限。此处没有原生用户 ACL，可信的部署配置必须为每个发起操作的原生 Session 显式授予可访问的目标 Session ID、Workspace ID 和根目录键。缺少授权时拒绝访问。模型参数不能提供凭据或根路径。`project.create` 返回实际的 Workspace ID，部署方须为该 ID 授权后才能继续访问。重新加载配置可撤销授权。
 
-Required configuration example (replace IDs with actual native IDs):
+以下为必需的配置示例，请将示例 ID 替换为实际的原生 ID。
 
 ```yaml
 roots: { data: /absolute/trusted/project }
@@ -50,23 +50,23 @@ maxProjects: 64
 pageSize: 8
 ```
 
-Roots must be existing canonical local directories. Remote filesystem providers fail activation. File access also passes through native workspace-files; the adapter adds containment and symlink checks because native file previews alone permit reads outside a Workspace. Trusted roots and their directory entries must be protected from hostile concurrent rename/symlink mutation by the deployment; Node path checks cannot provide descriptor-relative race isolation. Do not enable this adapter for attacker-controlled shared directories.
+根目录必须是已存在的规范本地目录。远程文件系统提供方会使插件无法启用。文件访问经过原生 `workspace-files`。原生预览可读取部分 Workspace 之外的文件，因此插件另外检查路径归属和符号链接。部署方必须保护可信根目录及其条目，防止恶意进程并发重命名或更改符号链接。Node 的路径检查无法提供基于目录描述符的竞态隔离。仅在可信方可修改的目录启用此插件。
 
 <a id="tools"></a>
 ## 工具
 
-- `project.create(root,title)`: create/retrieve native Workspace at a configured root.
-- `project.query(project,offset?)`: read metadata, authorized Session associations and one bounded page of refreshed outcomes. Repeat with `nextOffset`; grants and sources are rechecked on every page. This is also restart recovery: it only reads persisted records and files.
-- `project.update(project,description,revision)`: optimistic description update; query supplies the expected revision. Native Workspace title is set at creation, with later title management remaining with the native Workspace owner.
-- `project.session(project,session,action)`: native attach/detach of an existing Session with matching cwd. Detach refuses while plugin associations reference the Session.
-- `project.associate(project,session,call,kind,pointer)`: retain a dataset/artifact reference at a JSON pointer in the original successful Tool result, or `kind=result,pointer=""` for the whole result. Example file pointers: `/input`, `/output`, `/datasets/0`. File objects require `path`, may contain `sha256` and opaque `version`. Caller hashes are never accepted. Original call/result pairs must each exist exactly once. Ref identities preserve original Session/call/kind/pointer/path/hash/version.
+- `project.create(root,title)` 在配置的根目录创建或获取原生 Workspace。
+- `project.query(project,offset?)` 读取元数据、已授权的 Session 关联和一页有数量上限的最新结果。用 `nextOffset` 读取续页，每页均重新检查授权和数据源。重启后也可用此方法恢复查询，因为它只读取持久化记录和文件。
+- `project.update(project,description,revision)` 使用查询返回的预期修订号更新描述，修订号冲突时拒绝更新。原生 Workspace 的标题在创建时设置，后续由原生 Workspace 管理方维护。
+- `project.session(project,session,action)` 通过原生操作添加或移除工作目录匹配的现有 Session。插件仍有关联引用该 Session 时，拒绝移除。
+- `project.associate(project,session,call,kind,pointer)` 保存原始成功工具结果中指定 JSON 指针的数据集或成果引用。用 `kind=result,pointer=""` 引用完整结果。文件指针示例为 `/input`、`/output` 和 `/datasets/0`。文件对象须含 `path`，可含 `sha256` 和不透明的 `version`。工具不接受调用方提供的摘要。原始调用及结果必须各有且仅有一条。引用身份保留原始 Session、调用、类型、指针、路径、摘要和版本。
 
-Available means a recorded successful result exists and, for a hashed file, the current bounded bytes match. Missing means a contained file is absent. Stale means recorded reference, opaque version or content hash differs. Unverified means no recorded content hash, even if an opaque version matches. Unknown means file verification exceeds the budget. Unauthorized associations redact source identifiers and paths. Corrupt stores, missing Sessions, invalid links and unavailable services fail the operation; they do not masquerade as an empty project. None of these states certifies scientific validity.
+`available` 表示已有成功结果记录，且记录了摘要的文件经有界读取核验后内容一致。`missing` 表示授权范围内的文件不存在。`stale` 表示记录的引用、不透明版本或内容摘要不一致。`unverified` 表示缺少已记录的内容摘要，即使不透明版本匹配也如此。`unknown` 表示验证文件需超出预算。未获授权的关联会隐去来源标识和路径。存储损坏、Session 缺失、关联无效或服务不可用会使操作失败。这些状态仅描述引用的可用性，科学有效性须另行验证。
 
 <a id="durability-and-lifecycle"></a>
 ## 持久化与生命周期
 
-Only bounded descriptions and compound reference keys persist in native storage-domain `gis_project_session` version 1. Native Workspace owns titles and Session membership. Association never modifies membership, and membership mutation never writes plugin metadata, avoiding cross-store half-links. Metadata uses one serialized operation chain and an atomic domain write; description revisions reject conflicting updates. Failures with uncertain durability are quarantined by native domain storage. Cancellation is checked before irreversible writes; cancellation during a native commit may leave the commit durable, so query before retrying. Unload rejects new work, drains admitted operations and closes the domain; Tool registrations unwind with their Cordis scope. Underlying Session events are never appended, copied or replayed by the adapter.
+原生存储域 `gis_project_session` 版本 1 只持久化有长度限制的描述和复合引用键。原生 Workspace 管理标题及 Session 成员关系。关联操作只写入插件元数据，成员变更只写入原生 Workspace，避免跨存储留下只完成一半的关联。元数据操作串行执行，使用原子存储域写入。描述修订号用于拒绝冲突更新。原生存储域会隔离持久化结果不确定的失败。不可逆写入前会检查取消信号。若在原生提交期间取消，提交仍可能已持久化，重试前请先查询。卸载会拒绝新请求，等待已受理的操作结束，再关闭存储域。工具注册随所属 Cordis 作用域撤销。插件不会追加、复制或重放底层 Session 事件。
 
 <a id="verification"></a>
 ## 验证
@@ -85,19 +85,19 @@ package.json 中的工作流声明要求 Session 工具授权，并将项目查�
 <a id="model-experience"></a>
 ## 模型体验
 
-### Explicit project Tools
+### 显式项目工具
 
 #### 模型可见内容
 
-Five bounded Tools contribute schemas only; no system prompt section, model calls, background jobs or persistent context injection. Each output is one JSON text block backed by a native structured value. Complete JSON including wrappers must fit `maxResultBytes`; source windows, metadata, associations and file reads have independent caps. Failed validation returns a native Tool error with a stable `GIS_PROJECT_` code and no raw paths. Session scans are bounded but repeated for correctness; no cached permission decision survives a call.
+五个有资源上限的工具只提供工具定义，无系统提示段、模型调用、后台任务或持久上下文注入。每个结果都包含一段由原生结构化值生成的 JSON 文本。含外层字段的完整 JSON 必须符合 `maxResultBytes`。来源读取范围、元数据、关联数量和文件读取各有独立上限。校验失败时返回原生工具错误，包含稳定的 `GIS_PROJECT_` 系列代码并隐藏原始路径。每次调用按限额重新扫描 Session 并核验权限。
 
 #### 令牌影响
 
-The complete native success envelope, including both structured value and rendered JSON text, is capped by the configured byte limit. Tool schema tokens are added only when the native Agent admits the Tools.
+配置的字节上限适用于完整的原生成功结果，包括结构化值和渲染后的 JSON 文本。只有原生 Agent 准许使用这些工具时，工具定义才会占用令牌。
 
 #### KV 缓存影响
 
-Tool schemas remain stable until registration changes. Results append to the caller-owned Session history through the native loop; this package does not replace prompt prefixes or independently request a model.
+工具定义在注册项变化前保持稳定。原生执行循环将结果追加到调用方的 Session 历史，保留现有提示词前缀。该包无需独立发起模型请求。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

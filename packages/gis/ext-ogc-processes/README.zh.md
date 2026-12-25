@@ -24,7 +24,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-此可选 Host 插件注册 `gis_ext_ogc_processes.execute`，使用 OGC API - Processes Part 1 1.0.0。首版连接已预配的回环 HTTPS pygeoapi 0.24.0 服务，通过固定 `approved-raster-subset` 流程接收同步内联 GeoTIFF。GIS 插件依赖为零。
+此可选 Host 插件注册 `gis_ext_ogc_processes.execute`，使用 OGC API - Processes Part 1 1.0.0。插件连接已预配的回环 HTTPS pygeoapi 0.24.0 服务，通过固定 `approved-raster-subset` 流程接收同步内联 GeoTIFF。GIS 插件依赖为零。
 
 <a id="configure-and-call"></a>
 ## 配置与调用

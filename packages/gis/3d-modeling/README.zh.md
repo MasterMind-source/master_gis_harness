@@ -70,4 +70,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 只处理单个几何网格，不含法线、纹理或材质。
+- 工具只处理单个仅含几何数据的三角网格。输入范围不包括法线、UV 坐标、材质、负索引、混合对象、多边形面及科学计数法。工具不封闭孔洞、移除非流形边、推断地理配准、校验自相交、简化网格或生成 LOD，也不验证测绘精度。

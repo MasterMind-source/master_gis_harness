@@ -25,22 +25,22 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+使用索引查询当前 Session 已获授权的数据源元数据。
 
-Native Cordis metadata index for canonical II-A `gis-metadata-index`. This volatile MVP consumes existing bounded producers and exposes only `gis_metadata_index.query`. It neither registers `dataset.inspect` nor introduces `dataset.layer_summary`.
+内存索引从现有 Host 服务采集有资源上限的观测记录，并通过 `gis_metadata_index.query` 提供只读查询。
 
 <a id="host-setup"></a>
 ## 宿主配置
 
-Mount native Tools and executor services first, then mount this Plugin with explicit `Config`. `workspaceRoot` must be absolute. Supply a live `authorize(scope, relativePathOrNull)` callback: null checks the Session; each path checks current source permission. Session ids, workspace URIs, file names and source versions are never authorization credentials. The callback is trusted deployment code, must settle promptly, honor cancellation and derive access from native host state.
+先挂载原生工具和执行器服务，再通过显式 `Config` 挂载本插件。`workspaceRoot` 必须为绝对路径。提供实时的 `authorize(scope, relativePathOrNull)` 回调，传入 null 时检查 Session 权限，传入路径时检查对该数据源的当前权限。Session ID、工作区 URI、文件名和源文件版本均不能作为授权凭据。该回调属于受信任的部署代码，必须根据原生 Host 状态判定权限、及时完成并响应取消。
 
-Bind `preview` to the existing `gisDataPreview` service. Bind `validator` as `{ service: ctx.gisSchemaClean, deployment }`, where `deployment` is the same frozen configuration object the trusted host used to mount that exact schema-clean service. Freeze it before mounting either service; do not reconstruct limits from model input, a result receipt, a separate profile or guessed defaults. The host owns checking this association, as it owns `authorize`. A frozen object prevents configuration drift; it does not authenticate an arbitrary service or a caller's claim. The existing producer exposes no per-request feature budget or verifiable configuration accessor. A host that cannot establish this binding must omit the adapter, which returns `NOT_IMPLEMENTED`.
+将 `preview` 绑定到现有的 `gisDataPreview` 服务。将 `validator` 设为 `{ service: ctx.gisSchemaClean, deployment }`，其中 `deployment` 必须是受信任的 Host 挂载该 schema-clean 实例时使用的同一个冻结配置对象。在挂载任一服务前冻结该对象。限额必须来自该对象，不能从模型输入、结果收据、其他配置档或推测的默认值重建。Host 负责核对这项绑定并提供 `authorize`。冻结对象可防止配置变化，服务和调用方声明的可信度仍由 Host 核验。生产者不提供单次请求的要素预算，也没有可核验的配置读取接口。Host 无法确认绑定时必须省略此适配器，对应调用返回 `NOT_IMPLEMENTED`。
 
-Validation acquisition checks deployment bounds before calling `schemaValidate`: positive safe integer `maxFeatures` ≤2000, `maxFields` ≤128 and `maxFileBytes` ≤16 MiB, with the same workspace root. Missing, mutable or incompatible deployment facts refuse as `NOT_IMPLEMENTED`; there is no full-scan fallback. The shipped schema-clean configuration allowing 100000 features is incompatible and cannot be used for index acquisition. The producer's own configured preflight rejects oversized layers before feature iteration; output-size checks alone do not constrain producer work. The index independently hashes and limits source bytes before and after preview and validation calls.
+采集校验元数据时，索引在调用 `schemaValidate` 前检查部署是否使用相同的工作区根目录，并要求 `maxFeatures`、`maxFields` 和 `maxFileBytes` 均为正安全整数，上限依次为 2000、128 和 16 MiB。配置缺失、可变或不兼容时返回 `NOT_IMPLEMENTED`，也不会回退到全量扫描。随附的 schema-clean 配置允许 100000 个要素，超出索引采集上限。生产者根据自身配置在遍历前拒绝过大的图层，仅限制输出大小无法限制这部分工作。索引在调用预览或校验服务前后分别限制源文件读取量并计算摘要。
 
-Host calls `ctx.gisMetadataIndex.refreshPreview(path, execution)` or `refreshValidation(path, layer, execution)` with native Session identity, workspace root and signal. Acquisition invokes the producer itself; there is no API accepting caller metadata, receipts, trusted flags or arbitrary GIS SQL. These host methods are deployment APIs, never model Tools. Direct programmatic mounting is required for the host callbacks; this package has no runtime Loader `Config` schema. The bundle patch inserts one disabled row; enabling that row does not supply authorization or trusted producer adapters.
+Host 调用 `ctx.gisMetadataIndex.refreshPreview(path, execution)` 或 `refreshValidation(path, layer, execution)`，并提供原生 Session 身份、工作区根目录与取消信号。采集方法直接调用生产者，接口不接收调用方提供的元数据、收据、可信标记或任意 GIS SQL。这些方法仅供部署方调用。Host 必须通过代码挂载插件以传入回调，本包没有供 Loader 在运行时使用的 `Config` 模式。整合包补丁添加一条默认停用的配置，启用前仍须提供授权回调和可信的生产者适配器。
 
-Required positive integer budgets: `maxRecords` (at most 10000), `maxIndexBytes`, `maxRecordBytes`, `maxSessions` (at most 1000), `maxSessionOperations`, `maxSessionHashBytes`, `maxSourceBytes` (at most 16 MiB), `maxQueryHashBytes`, and `timeoutMs`. A reasonable small deployment uses 32 records, 1 MiB index, 64 KiB records, 16 Sessions, 200 operations per Session, 1 GiB cumulative Session hashing, 1 MiB sources, 32 MiB per-query hashing, and 30000 ms deadlines. Larger preview and validation sources are refused; producer limits are never expanded. Session and per-query byte budgets charge actual bytes read, including reads from failed or postvalidation paths; each read is capped by source size, per-source cap and both remaining budgets. The index is volatile and Session budgets reset on disposal.
+预算必须为正整数，包括 `maxRecords`（最多 10000）、`maxIndexBytes`、`maxRecordBytes`、`maxSessions`（最多 1000）、`maxSessionOperations`、`maxSessionHashBytes`、`maxSourceBytes`（最多 16 MiB）、`maxQueryHashBytes` 和 `timeoutMs`。小型部署可设置为 32 条记录、1 MiB 索引、单条记录 64 KiB、16 个 Session、每个 Session 200 次操作、每个 Session 累计哈希读取量 1 GiB、单个数据源 1 MiB、单次查询哈希读取量 32 MiB 和 30000 毫秒时限。超过上限的预览或校验数据源会被拒绝，生产者自身的限制依然生效。Session 和单次查询的字节预算按实际读取量扣减，包含失败和校验后读取的字节。每次读取受源文件大小、单源上限和两项剩余预算约束。索引保存在内存中，插件卸载时清除 Session 预算。
 
 主机可通过 `Config.scientific` 注册离线科学头扫描，将 `readDirectory` 绑定到同一个 `WorkspaceDirectoryReader.read` 实例，并配置兼容 Docker 的本地客户端、Unix socket、离线科学镜像、编解码器、栅格运行时和读取次数、字节数、坐标、成员、深度、解压及内存预算。SELinux 主机可用 `selinuxLevel` 绑定已授权的只读挂载标签。
 
@@ -53,17 +53,17 @@ Linux 上的 GIS 预设通过 `Config.bundledScientific` 绑定随包安装的�
 <a id="query-and-semantics"></a>
 ## 查询与语义
 
-The Tool derives scope from the native Session. Optional `text`, `format`, `crs`, `fieldName`, and `geometryType` filters accept at most 128 characters. `limit` is 1–100, default 50; cursor is at most 512 bytes. Fields and geometry filters only match reported facts. Results are sorted by relative path and scoped record id. Returned records include `recordId`, `indexedAt`, source identity fields, format, layers, explicit coverage, and producer identity.
+工具根据原生 Session 确定查询范围。可选筛选字段 `text`、`format`、`crs`、`fieldName` 和 `geometryType` 最多各 128 个字符。`limit` 取值 1–100，默认 50，游标最多 512 字节。字段和几何筛选只匹配已记录的事实。结果按相对路径和当前范围内的记录 ID 排序。返回记录包含 `recordId`、`indexedAt`、数据源身份字段、格式、图层、明确的覆盖范围及生产者身份。
 
-预览采集保留可用的要素计数、范围、CRS、栅格尺寸和波段数。GeoTIFF 声明的垂直基准通过 `raster.verticalDatum` 返回。 Thumbnail finite range is explicitly **sampled**, never a dataset-global statistic. Missing fields, geometry type, raster data type, geotransform and unknown no-data meaning stay explicit; no guessing. Schema validation supplies bounded exact counts, fields, CRS and geometry type for one named layer, with unknown extent. A path holds at most one preview and eight per-layer validations, deduplicated by method/layer, only for the exact same source SHA-256 and Session scope. The combined view retains reported preview extent and all validated layer fields; at most eight combined layers are allowed. Byte changes discard every older observation. Failed refresh, conflicting exact counts, format/source mismatch or exceeded combined byte/count budgets hide the old record rather than publish partial facts.
+预览采集保留生产者报告的要素数、范围、CRS、栅格尺寸和波段数。GeoTIFF 声明的垂直基准通过 `raster.verticalDatum` 返回。缩略图的有限值范围明确标记为**采样所得**，只代表样本。缺失的字段、几何类型、栅格数据类型、地理变换和未知的 NoData 含义均会明确标示。结构校验为单个具名图层提供有范围限制的精确计数、字段、CRS 和几何类型，地理范围仍为未知。在同一数据源 SHA-256 和 Session 范围内，每条路径最多保存一条预览和八条按图层记录的校验结果，并按方法和图层去重。合并视图保留预览报告的范围和全部已校验图层字段，总计最多八个图层。文件字节变化后丢弃旧观测。刷新失败、精确计数冲突、格式或数据源不匹配，或超出合并视图的字节数或记录数预算时，索引隐藏旧记录并停止发布。
 
-Each `projections` entry carries its own source hash, path, layers, facts and producer. Combined facts have no single `producer` field: preview owns its reported extent/raster facts; each validation owns its named layer's fields and findings. A preview refresh cannot overwrite a retained same-hash failed validation. `validation.validationStatus` preserves the actual producer `passed`/`failed` result, with bounded counts of field/geometry findings and failed rules, plus whitelisted finding kinds. Counts describe the producer's reported findings (geometry reporting is capped upstream), not a complete defect census. Raw diagnostics, feature identifiers, attributes and private paths are omitted. `scienceStatus` is always `UNVERIFIED`, including a passed structural validation.
+每个 `projections` 条目都记录自己的数据源摘要、路径、图层、事实和生产者。合并记录的生产者归属按证据保留：范围和栅格信息来自预览，具名图层的字段和发现来自相应的校验。预览刷新不能覆盖同一摘要下保留的失败校验。`validation.validationStatus` 保留生产者实际返回的 `passed` 或 `failed`，并附带有上限的字段问题、几何问题、规则失败计数，以及白名单内的问题类型。计数只涵盖生产者报告的问题，几何问题本身也受上游报告上限约束。结果省略原始诊断、要素标识符、属性值和私有路径。即使结构校验通过，`scienceStatus` 也始终为 `UNVERIFIED`。
 
-Preview producer version/backend version are unknown; validator versions come from its result. Acquisition is explicitly `direct-host-service`: validator call id is host correlation, not a persisted Tool receipt. Preview preserves the producer's hash-matched upstream source call id and QC when available, otherwise null. Neither id confers permission or claims that acquisition itself was a persisted Tool invocation. Record/index byte budgets include both the combined facts and retained projection facts, so source history cannot bypass memory/output budgets.
+预览生产者及其后端的版本未知，校验生产者的版本来自其结果。采集方式标记为 `direct-host-service`，校验调用 ID 仅供 Host 关联。预览会保留摘要相符的上游源调用 ID 和质检信息，缺失时返回 null。这些 ID 仅用于追溯，无法授予权限，也无法证明采集本身是一次持久化的工具调用。单条记录和索引的字节预算同时计入合并事实和保留的各项观测，来源历史同样受内存和输出预算约束。
 
-Queries reauthorize sources without decoding their formats. Preview and validation records use a bounded byte identity check; missing, changed, revoked, symlinked and active-journal sources are removed before results. The current identity backend requires Linux `/proc/self/fd` verification before reading an opened file; other platforms return `NOT_IMPLEMENTED`. SHA-256 denotes bytes, not a path's access rights. Stable pages bind signed opaque cursors to scope, filters, limit and index revision; mutation invalidates prior cursors as `STALE_CURSOR`. Tampering and scope/filter mismatch return `INVALID_CURSOR`. Revision is global to this Plugin instance; another Session's mutation may invalidate a cursor but cannot disclose its records. Queries exceeding hashing budgets fail rather than return partly validated pages. Access and bytes may change after the final check; no transaction across external files or authorization providers is claimed.
+查询会重新核验源文件权限，无需解码文件格式。预览和校验记录通过有预算上限的字节检查确认文件身份。缺失、内容已变更、授权已撤销、涉及符号链接或存在活动日志的源记录均会在返回前移除。当前实现读取已打开文件前须通过 Linux 的 `/proc/self/fd` 验证身份，其他平台返回 `NOT_IMPLEMENTED`。SHA-256 用于标识文件内容，访问权限须另外核验。分页使用签名的不透明游标，绑定查询范围、筛选条件、上限和索引修订号。索引发生变动后，已有游标会报 `STALE_CURSOR`。游标遭篡改或查询范围、筛选条件不匹配时返回 `INVALID_CURSOR`。同一插件实例共用修订号，另一个 Session 的变动可能使游标失效，但不会泄露其记录。超出哈希预算时查询失败，不返回部分通过验证的页面。最后一次检查后，权限或文件内容仍可能变化，查询不为外部文件和授权方提供跨服务事务。
 
-索引器已有操作在执行或科学头扫描无法预留资源时，调用返回 `BUSY`。Cancellation and disposal propagate signals, await the trusted producer and prevent publication. Adapters must cooperate with cancellation; hostile callbacks cannot be forcibly terminated. Errors are redacted stable `GIS_METADATA_INDEX:*` codes. Source files are never mutated by the index. Producer parsing and sandbox ownership remain with existing services. Record/index byte budgets include retained identity and timestamp wrappers, with a small conservative serialization reserve.
+索引器已有操作在执行或科学文件头扫描无法预留资源时，调用返回 `BUSY`。取消或卸载时，索引传递取消信号，等待可信生产者结束并停止发布。适配器必须配合取消，索引无法强制终止恶意回调。错误使用稳定、脱敏的 `GIS_METADATA_INDEX:*` 代码。索引只读访问源文件，解析与沙箱仍由现有生产者服务负责。单条记录与索引的字节预算包括保留的身份和时间戳外层字段，并为序列化预留少量空间。
 
 <a id="verification"></a>
 ## 验证
@@ -75,7 +75,7 @@ Queries reauthorize sources without decoding their formats. Preview and validati
 <a id="interaction-details"></a>
 ## 交互说明
 
-One discoverable query Tool adds a fixed parameter/description cost. Results contain at most 100 metadata records per call; bounded record/index budgets also bound serialized output, but independently attributed projections repeat some facts and increase tokens. Use narrow filters and smaller pages to reduce model tokens. Cursors are bound to the requested filters and limit; unchanged query prefixes are stable within one snapshot. `indexedAt` remains stable until refresh, while snapshot ids and cursors change on mutation, affecting reusable KV-cache prefixes. Host acquisition is never exposed as a model ability to claim trusted source history.
+查询工具的参数和说明占用固定的令牌开销。每次最多返回 100 条元数据记录，序列化输出也受记录和索引预算约束。按生产者分别记录的观测可能重复部分事实，增加令牌用量。缩小筛选范围和页大小可减少开销。游标绑定筛选条件和页大小，同一快照内未改变的查询前缀保持稳定。`indexedAt` 在刷新前保持不变，索引变动会改变快照 ID 和游标，影响可复用的 KV 缓存前缀。元数据采集由 Host 发起，模型无法通过工具声明可信的来源历史。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -106,4 +106,4 @@ package.json 中的工作流声明将只读查询限定在已授权的 Session �
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- GeoPackage 预览上限为 2,000 个要素、40,000 个顶点和 8 个图层。
+- GeoPackage 预览上限为 2,000 个要素、40,000 个顶点和 8 个图层。要素分页、大图层检查和全局栅格统计返回 `NOT_IMPLEMENTED`。索引记录保存在内存中，重启后须重新构建。包测试覆盖 Linux。完整的 Loader 和配置档组合、通过 PluginManager 与注册表安装、以及完整的 Host 集成均需在部署环境中验证。启用默认停用的整合包条目前，部署方必须提供实时 Session 授权及能配合取消的生产者服务。

@@ -27,7 +27,7 @@ Enable the optional DSH bundle on Linux to register `rs.inspect_landsat_product`
 
 The default profile reads Landsat 8 OLI/TIRS Collection 2 Level-2 L2SP and L2SR, Tier 1 and Tier 2. It checks consistent identity, UTC acquisition and generation timestamps, WRS-2, north-up grids, band roles and Collection 2 scaling. WGS 84 UTM requires an unambiguous hemisphere in the metadata. The Antarctic Polar Stereographic profile requires the declared parameters of EPSG:3031. Grid corners describe pixel centres and grid dimensions come from the MTL. Optional cloud cover preserves percent and represents missing or unassessed values as null. L2SP includes surface-temperature scaling and L2SR declares reflectance only.
 
-Each successful call publishes `runs/<output_name>.json` after local readback. The versioned receipt includes source identity, processing identifiers, seven reflectance bands, applicable surface-temperature metadata, declared QA files and names of unmapped fields. The original metadata remains at its approved reference. Existing receipt names are protected from overwrite. The Linux Host uses Node.js local file access and DSH authorization. GDAL and PROJ are used in independent acceptance to check coordinate interpretation.
+每次成功调用均在本地回读核验后发布 `runs/<output_name>.json`。带版本的收据记录数据源身份、处理标识、七个反射率波段、适用的地表温度元数据、声明的 QA 文件和未映射字段的名称。原始元数据保留在已批准的引用位置，已有收据不会被覆盖。Linux Host 通过 Node.js 访问本地文件，并使用 DSH 授权。独立坐标核验使用 GDAL 和 PROJ 检查坐标解释。
 
 将 `assetRegistryRoot` 设为资产注册表目录即可启用已安装的配置。使用[内置配置](src/dataset-profile.json)作为 `dataset-profile` 包的 JSON 模板。选择已安装配置时，提供 `profileId`（包根目录下去掉扩展名的 JSON 文件名）、`profilePack` 和完整的 `assetSnapshotDigest`。省略这些字段时使用摘要固定的默认配置。显式选择时，回执记录快照摘要和配置文件的 SHA-256。
 

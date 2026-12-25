@@ -49,9 +49,9 @@ kind: package-bundle
 <details>
 <summary>实现细节</summary>
 
-原生 Cordis 插件通过 ToolsService 注册一个 Tool，并复用现有 local subprocess provider。Linux 目录描述符与禁止跟随符号链接的打开方式在哈希及私有快照过程中固定输入身份。GDAL 只从私有目录以只读方式打开预期的 ENVI 或 GTiff driver。返回前再次核对源身份与哈希。后端从共享 `@deepseek-ai/dsh-raster-runtime` 包解析运行时，因此本插件不依赖其他 GIS 插件。[运行时要求与许可证限制](RUNTIME.md) 说明显式的系统运行时例外。
+原生 Cordis 插件通过 ToolsService 注册一个 Tool，并复用现有 local subprocess provider。Linux 目录描述符与禁止跟随符号链接的打开方式在哈希及私有快照过程中固定输入身份。GDAL 只从私有目录以只读方式打开预期的 ENVI 或 GTiff driver。返回前再次核对源身份与哈希。后端从共享 `@deepseek-ai/dsh-raster-runtime` 包解析运行时，因此本插件不依赖其他 GIS 插件。[运行时要求与许可证限制](RUNTIME.md) 说明外部系统运行时要求。
 
-包内 Python 测试测量独立排列的 ENVI fixture 矩阵和公开 GDAL TIFF oracle。隔离构建脚本编译实际 peer 依赖闭包、生成声明、通过 tsdown 打包、运行 npm pack、核对 Python 资源哈希，并通过真实原生 ToolsService 和 Session 服务调用解包入口。测试输出和依赖安装均须放在任务独占目录。
+包内 Python 测试测量独立排列的 ENVI fixture 矩阵和公开 GDAL TIFF oracle。隔离构建脚本编译实际 peer 依赖闭包、生成声明、通过 tsdown 打包、运行 npm pack、核对 Python 资源哈希，并通过真实原生 ToolsService 和 Session 服务调用解包入口。测试输出和依赖均须使用独立的目录。
 
 </details>
 

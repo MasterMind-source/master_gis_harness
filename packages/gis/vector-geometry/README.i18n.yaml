@@ -18,8 +18,8 @@
   en: bbff250eba0f1b89
   zh: bbff250eba0f1b89
 /deepseek-ai-dsh-gis-vector-geometry/use-this-package/configuration-and-activation:
-  en: e63e1f655b8005b0
-  zh: d933a7792ac5e7a2
+  en: 789c5eff1c7474e1
+  zh: 9f4e17e936e3bbee
 /deepseek-ai-dsh-gis-vector-geometry/use-this-package/operation-semantics:
   en: a04c98a5804a811d
   zh: e1f81947ec78e21b
@@ -33,8 +33,8 @@
   en: d14ed0d3312e05ac
   zh: 6f8263cadb71d466
 /deepseek-ai-dsh-gis-vector-geometry/dev-note:
-  en: fffc706826efd537
-  zh: cbfc2d3c4311d34f
+  en: bbc52e462665161f
+  zh: 92cc4ecf9403d7ff
 /deepseek-ai-dsh-gis-vector-geometry/workflow-execution:
   en: 9042deaab57823db
   zh: a63b027d78bc379f
@@ -54,5 +54,5 @@
   en: 2b0a25982b5494ea
   zh: 09fb09edd2c084e8
 /deepseek-ai-dsh-gis-vector-geometry/known-limitations-and-deferred-work:
-  en: 545bda6d0926ef3a
-  zh: 78c3948678190e26
+  en: 7181faafb83cfeb6
+  zh: 7f55f7e0551bed37

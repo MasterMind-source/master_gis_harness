@@ -19,13 +19,13 @@
   zh: f026fe5bc671a645
 /gis-project-session/deployment:
   en: 2ffdb70e576c6387
-  zh: 96e1675c8bbafe48
+  zh: d764ebbe33f38167
 /gis-project-session/tools:
   en: aad5a07c07333f2b
-  zh: 4b10189f41cf785b
+  zh: 3d94d876c5e7214f
 /gis-project-session/durability-and-lifecycle:
   en: 7ca08626b32df527
-  zh: db3f665d5717be19
+  zh: 8d47887a33426107
 /gis-project-session/verification:
   en: e174e38d09c327ba
   zh: 818e7ef4b1786bcb
@@ -40,16 +40,16 @@
   zh: a311da3843709f90
 /gis-project-session/model-experience/explicit-project-tools:
   en: 3f8dc9b6c47073b9
-  zh: 3f8dc9b6c47073b9
+  zh: 64bb3866cc5caa8e
 /gis-project-session/model-experience/explicit-project-tools/what-the-model-sees:
   en: 75ffb4f3a01f5c1a
-  zh: 07c5b18772aad2de
+  zh: 5642cbea4987e631
 /gis-project-session/model-experience/explicit-project-tools/token-effect:
   en: 1c9f973084c9ed92
-  zh: 944e67152b815317
+  zh: d0c816b2fc469c3c
 /gis-project-session/model-experience/explicit-project-tools/kv-cache-effect:
   en: c4cd7c3f10983ae6
-  zh: ee87811dd9a318e1
+  zh: 41c39b3e9ccc4311
 /gis-project-session/known-limitations-and-deferred-work:
   en: 207c0d6bc7301bc1
   zh: dc6312c8cdb94c2d

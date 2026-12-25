@@ -46,9 +46,9 @@ Optional `memoryTierGiB` selects 1, 2 or 4 GiB for sandbox admission within `mem
 <details>
 <summary>Implementation internals</summary>
 
-The native Cordis plugin registers one Tool through ToolsService and consumes the existing local subprocess provider. Linux directory descriptors and no-follow opens hold input identities during hashing and private snapshot creation. GDAL opens only the expected ENVI or GTiff driver read-only from the private directory. Source identities and hashes are checked again before returning. The backend resolves the shared `@deepseek-ai/dsh-raster-runtime` package at runtime, so this Plugin has no dependency on another GIS Plugin. [Runtime requirements and license limits](RUNTIME.md) describe the explicit system-runtime exception.
+The native Cordis plugin registers one Tool through ToolsService and consumes the existing local subprocess provider. Linux directory descriptors and no-follow opens hold input identities during hashing and private snapshot creation. GDAL opens only the expected ENVI or GTiff driver read-only from the private directory. Source identities and hashes are checked again before returning. The backend resolves the shared `@deepseek-ai/dsh-raster-runtime` package at runtime, so this Plugin has no dependency on another GIS Plugin. [Runtime requirements and license limits](RUNTIME.md) describe the external system runtime requirements.
 
-Package-owned Python tests measure an independently packed ENVI fixture matrix and a public GDAL TIFF oracle. The isolated build helper compiles the real peer closure, emits declarations, bundles with tsdown, packs with npm, verifies Python resource hashes and invokes the unpacked entry through actual native ToolsService and Session services. All test outputs and dependency installs belong in task-owned directories.
+Package-owned Python tests measure an independently packed ENVI fixture matrix and a public GDAL TIFF oracle. The isolated build helper compiles the real peer closure, emits declarations, bundles with tsdown, packs with npm, verifies Python resource hashes and invokes the unpacked entry through actual native ToolsService and Session services. Use isolated test output and dependency installation directories.
 
 </details>
 

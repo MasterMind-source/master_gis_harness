@@ -65,11 +65,11 @@ kind: package-reference
 
 ### 运行时部署
 
-本包包含原生插件和两个 Python 源模块，不包含 Python、NumPy、GDAL、PROJ、GEOS 或其动态依赖。已测装配使用 Fedora 43 x86_64 系统 RPM 库和任务私有 Python 环境。其系统前提是不可拆分的部署依赖，并非已随包内容。仅有 Python 路径或版本不能证明运行时就绪。
+本包包含原生插件和两个 Python 源模块，不包含 Python、NumPy、GDAL、PROJ、GEOS 或其动态依赖。已测装配使用 Fedora 43 x86_64 系统 RPM 库和独立的 Python 环境。其系统前提是不可拆分的部署依赖，并非已随包内容。仅有 Python 路径或版本不能证明运行时就绪。
 
 使用配置的解释器以 `-I -B` 模式执行 `lib/runtime.py --output /absolute/deployment/runtime-manifest.json`。清单测量和转换进程使用同一组 GDAL 驱动。系统 FlexiBLAS 提供 Netlib 时，两者均使用该后端。Linux 清单依赖 `/proc/self/maps`、`/usr/bin/rpm` 和 `/usr/share/proj`。记录解释器/ELF/osgeo 哈希、已加载 NumPy 扩展身份、实际驱动能力、OS/ABI 版本、PROJ 资源哈希、RPM NEVRA/源 RPM/许可证声明和许可文本哈希。实测许可文本复制至同级 `<manifest-stem>-licenses` 目录。执行 `lib/runtime.py --verify /absolute/deployment/runtime-manifest.json` 验证；每次原生调用都会在转换前重验身份。
 
-将清单、复制的许可文本、确切系统包清单和私有依赖锁保留在部署旁。重新装配相同兼容包及路径，并在更新后重新验证。清单声明 `licenseReview: UNVERIFIED` 与 `distributionReady: false`：安装包声明不能证明分发已获批准。分发前须补齐源码/NOTICE 义务或组织审查。当前本地开发候选**不具备生产分发就绪状态**。
+将运行时清单、复制的许可文本、确切的系统软件包清单和依赖锁文件随部署保留。使用相同的兼容软件包和路径重新组装环境，并在更新后再次核验。清单声明 `licenseReview: UNVERIFIED` 和 `distributionReady: false`。生产分发须获再分发批准，并履行源码和许可声明义务，完成组织审查。
 
 ### 支持的转换
 
@@ -145,7 +145,7 @@ GeoParquet 解码读取 `.parquet` 和 `.geoparquet` 文件的 `geo` 元数据�
 | [src/runtime.py](src/runtime.py) | 实测运行时身份与许可清单。 |
 | [tests/test_backend.py](tests/test_backend.py) | 真实 GDAL 语义/拒绝/公开数据测试。 |
 | [tests/native.test.mjs](tests/native.test.mjs) | 真实原生服务、执行、拒绝、运行时漂移及卸载。 |
-| [test-isolated.py](test-isolated.py) | 私有宿主依赖装配、构建及 C 测试。 |
+| [test-isolated.py](test-isolated.py) | 隔离的 Host 依赖配置、构建和对打包产物的原生执行测试。 |
 
 收据以路径、角色、字节数与 SHA256 标识每个源文件及生成数据文件，记录运行时/驱动身份、有界元数据和完整内容 QC 哈希。`receipt.json` 是随附清单，不递归哈希自身。`scientificValidation` 保持 `UNVERIFIED`。测试使用合成数据和未修改且带哈希的上游 fixture，附[来源和许可记录](tests/data/public/sources.json)；真实业务与科学验证仍未完成。官方 GeoJSON point 是缺少 CRS 的拒绝案例；官方 `byte.tif` 覆盖两个栅格 profile。
 
@@ -216,7 +216,7 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 ## 已知限制与后续工作
 
 
-当前开发候选具有以下限制。
+以下限制适用于已验证的运行时和打包方式。
 
 - 仅测试 Linux `/proc` 及支持排他原子目录发布的文件系统。
 - 仅验证 GDAL 3.11.5 和六个固定 profile；完整系统运行时须另行部署并核验。
@@ -224,5 +224,5 @@ Schema 增加固定工具定义 token。收据大小随项数、字段和波段�
 - GDAL 配置不是进程隔离；不可信文件仍需 OS 级部署隔离。
 - 快照在读取时及发布前后核验源文件，发布后再次核验根目录和输出路径对应的描述符。任意并发 OS 写者仍可在最后检查后更名或改源；部署须排除并发命名空间修改。检测到提交后的变化返回 `RECOVERY_REQUIRED` 并保留成果，调用者须检查原 pin 目录及收据，不可盲目重试。保证针对已验证快照，不能冻结源文件。
 - 运行时分发/许可批准未闭合；本包没有生产就绪的运行时 bundle。
-- 原生 C 覆盖真实注册/调用/卸载，使用真实 Session 和执行载体，不是 LLM 对话回放或公共 profile 启动。
+- 打包产物的原生执行测试使用原生 Session 和执行载体，覆盖注册、工具调用和卸载。LLM 对话重放与公开配置档启动尚未验证。
 - 科学格式内置解码支持直角网格或仿射网格、对齐的点坐标和数值序列。曲线网格、HDF5 外部存储和 Zarr 分片需要转换为受支持的布局或使用已批准的 codec。自定义 codec 接收一个普通文件，可按其 schema 接收归档。

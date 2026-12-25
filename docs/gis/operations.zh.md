@@ -33,7 +33,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 ## 前提与整合包
 
-准备 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 使用 OCI。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
+准备 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 的普通实例使用 OCI。原生 Windows 无法满足开发实例的 POSIX 私钥检查，须在能验证 POSIX 属主与权限的宿主启动该实例。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
 
 从独立渠道获取可信 GIS 启动器与签名发行版。验签会核对固定发布者、清单签名、运行时文件与整合包摘要。准备模型费率表和可选共享用量上限、存入系统凭据库的模型凭据，以及可写的实例工作区。按所选运行模式执行启动器的**环境体检**，或以 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。启动前处理全部必需项失败，并核对所需功能的可选检查结果。[发行版安装](../../scripts/gis-pack/README.zh.md) · [宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
 
@@ -56,7 +56,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 | 实体 | `gis-pack-ext-engines.dspack` | GRASS GIS、SAGA GIS、WhiteboxTools 与 OTB 适配器。 |
 | 实体 | `gis-pack-qgis.dspack` | QGIS Studio、版式桥接、Processing 与 QGIS Desktop MCP 发行文件。 |
 | 实体 | `gis-pack-photogrammetry.dspack` | 相机检查、COLMAP 与 OpenDroneMap 重建。 |
-| 实体 | `gis-pack-geoai-dev.dspack` | GeoAI 与创造模式。须在单独授权的开发实例中明确选用。 |
+| 实体 | `gis-pack-geoai-dev.dspack` | GeoAI 与创造模式。须在能验证 POSIX 密钥属主与权限的宿主上，另建开发实例并单独授权后明确选用。 |
 | 场景 | `gis-pack-scenario-accessibility.dspack` | `gis-pack-vector-data` + `gis-pack-spatial-analytics`。 |
 | 场景 | `gis-pack-scenario-aerial-reconstruction.dspack` | `gis-pack-photogrammetry` + `gis-pack-3d-pointcloud`。 |
 | 场景 | `gis-pack-scenario-change-detection.dspack` | `gis-pack-remote-sensing` + `gis-pack-terrain-hydro`。 |
@@ -66,7 +66,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 | 旗舰 | `gis-pack-workbench-all.dspack` | 包含上列 10 个常规领域整合包和随组合加载的基础整合包。排除开发创作与任意代码执行。 |
 | 别名 | `gis-pack-cartography.dspack` | `gis-pack-cartography-pro` 的兼容别名。 |
 
-20 个条目包含 12 个实体整合包、6 个场景整合包、1 个旗舰整合包、1 个兼容别名。入门地块制图选用地块场景整合包，使用 `EPSG:32654` 的入口点、洪水面和 DEM，并准备支持中文字形的 PyQGIS/GDAL 渲染环境。纽约恢复示例选用基础整合包，准备 NAD83 / UTM 18N（`EPSG:26918`）的 NYC Open Data 地块与哈德逊高程，分开保存核验过的原件与备份。[入门制图输入](../../packages/gis/map-production/README.zh.md)
+完整目录包含 12 个实体整合包、6 个场景整合包、1 个旗舰整合包和 1 个兼容别名。整合包组合自动包含 `gis-pack-foundation`。入门地块制图选用地块场景，使用 `EPSG:32654` 的入口点、洪水面和 DEM，并准备支持中文字形的 PyQGIS/GDAL 渲染环境。纽约恢复示例准备 NAD83 / UTM 18N（`EPSG:26918`）的 NYC Open Data 地块与哈德逊高程。分开保存核验过的原件与备份。[入门制图输入](../../packages/gis/map-production/README.zh.md)
 
 <a id="set-up-the-workbench"></a>
 
@@ -76,8 +76,8 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 1. **策略与预算。** 填写已安装的版本目录、模型 ID `deepseek-flash`、费率表与可选共享用量上限。
 2. **模型凭据。** 将凭据存入系统凭据库并执行离线检查。单独的连接探测会发送计费请求。
-3. **工作区。** 新建实例工作区并选择 Native 或 OCI，输入与输出均留在该工作区内。
-4. **场景预设。** 选用所需整合包并处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
+3. **工作区。** 填写实例 ID 并选择 Native 或 OCI，使用 OCI 时选择容器引擎。输入和输出均留在创建后的工作区内。
+4. **场景预设。** 单选一个场景并点击**创建工作区**。若发行版没有场景预设，从向导打开实例编辑器。在编辑器中调整整合包，处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
 **预期结果。** Web 工作台在实例工作区打开并选中 Flash。
 
@@ -147,7 +147,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 | 地图或属性表选区过期 | 草稿引用了超时选区。 | 移除旧附件，重新选取要素并附加。[选区恢复](visualization-studio.zh.md#recover-from-common-errors) |
 | 环境就绪状态过期或未知 | 缺少当前环境检查。 | 重新运行**环境体检**或 `gis-doctor`，按报告提示处理。 |
 | `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
-| 签名前整合包运行时不一致 | 暂存的 `.dspack` 文件与构建后的 `lib/` 文件不一致。 | 在签名命令中加 `--check-runtime`，按字节核对且不运行未签名代码。修正所报文件并重新暂存后再签名。 |
+| 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`。工具按字节比对，不执行未签名代码。修正所报文件并重新暂存后再签名。 |
 | 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
 
 ### 纽约地形与地块恢复
@@ -166,9 +166,9 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 ## 运行边界与进阶导读
 
-- **模型可见技能。** 20 个整合包共收录 27 项技能，其中 13 项对模型可见。其余仅供操作员使用（如 `gis-environment-diagnosis`）、暂缓开放或受策略限制。
-- **重型栅格准入。** 重型栅格计算进程在独占租约下预留 6 GiB，另需 1 GiB 可用宿主内存。
-- **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。
-- **暂缓开放的遥感领域与云连接器。** 15 个暂缓开放的遥感应用领域缺少实际回读证据。Google Earth Engine 与 OGC Processes/WPS 是 20 个本地整合包之外的 2 个云连接器，均需单独授权并配置服务。
+- **模型可见技能。** 启动器按整合包限定的配置档中，模型可见技能的并集为 13 项。全部配置档的并集为 26 项，单一配置档最多 10 项。`skill-gis-environment-diagnosis` 仅供操作员使用。
+- **内存档位。** 常规档位为 1、2 和 4 GiB。须显式选择 6 GiB 档，并在 OCI 中使用 `sci` 镜像。该档位占用独占租约，另需 1 GiB 可用宿主内存。
+- **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。开发实例要求宿主验证 POSIX 私钥属主与权限。
+- **遥感与云连接器。** 15 个暂缓开放的遥感领域缺少实际回读证据。两个云连接器与本地整合包分列。Google Earth Engine 是禁用候选。OGC 需单独授权并配置服务，仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。
 
 继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。

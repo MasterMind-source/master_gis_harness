@@ -72,4 +72,4 @@ Recipe、逐轴统计、CRS 和单位、质控状态及收据引用。拒绝调�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 工程读回覆盖已经实测的 LAS 配置与输出精度。科学验证为 `UNVERIFIED`。LAZ、COPC、其他输入 CRS 配置、远端输入、任意过滤器、Windows 和通用 PDAL 执行需分别验收。插件包使用本地安装的后端，无 PDAL 二进制。已批准的运行环境可设置 `DSH_GIS_PDAL_BACKEND_READY=1` 执行无密钥 SDK 重放。 [SDK 重放](../../../snapshots/sdk/gis-ext-pdal/snapshot.yml)
+- 工程读回覆盖已经实测的 LAS 配置与输出精度。科学验证为 `UNVERIFIED`。LAZ、COPC、其他输入 CRS 配置、远端输入、任意过滤器、Windows 和通用 PDAL 执行需独立验证。插件包使用本地安装的后端，无 PDAL 二进制。已批准的运行环境可设置 `DSH_GIS_PDAL_BACKEND_READY=1` 执行无密钥 SDK 重放。 [SDK 重放](../../../snapshots/sdk/gis-ext-pdal/snapshot.yml)

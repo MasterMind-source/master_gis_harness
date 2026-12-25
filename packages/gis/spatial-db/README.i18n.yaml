@@ -18,14 +18,14 @@
   en: 4233b06d68b96a50
   zh: 8e0411ea06ee24ca
 /gis-spatial-database/behavior:
-  en: 42f6b1b22364b0b0
-  zh: 6820c45134443c23
+  en: 446806708c386f73
+  zh: 713ff89db174d953
 /gis-spatial-database/recipe-queries:
   en: 9035c3619f94b585
   zh: 5e08860c670c6261
 /gis-spatial-database/deployment-exception:
-  en: 31cfcd0bf04f171e
-  zh: dc46571ac18a9207
+  en: ef1d11c8399c514a
+  zh: 40fdd21b92ada73a
 /gis-spatial-database/interaction-details:
   en: 60cd5a137cdeccae
   zh: 192c0528a39e5939
@@ -48,5 +48,5 @@
   en: 2b0a25982b5494ea
   zh: 09fb09edd2c084e8
 /gis-spatial-database/known-limitations-and-deferred-work:
-  en: 9bf7212226de5bc8
-  zh: a7dde20a94eb3b68
+  en: f20d89edfb9d76e6
+  zh: aa9fbba82111ab1a

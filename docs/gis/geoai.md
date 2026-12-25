@@ -8,7 +8,7 @@ English | [中文](geoai.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-Plan a spatial experiment around live hardware limits and freeze the geographic split before preparing data. Fit a CPU tabular model or train a vision model on a leased GPU, then use independent, zero-pickle CPU evaluation to judge performance on the holdout.
+Use live hardware limits to plan a spatial experiment. During data preparation, freeze the geographic split before resampling or tiling. Fit a CPU tabular model or have the host train a vision model on a leased GPU. Evaluate the published model on the independent holdout with a zero-pickle offline CPU evaluator.
 
 **Manual map**
 
@@ -38,20 +38,20 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 | Task | Signed integrated pack and inputs |
 | --- | --- |
 | Imagery and label preparation | `gis-pack-remote-sensing.dspack` (or `gis-pack-scenario-change-detection.dspack`, which also adds terrain). For the Minjiang corridor, register two aligned Sentinel-2 L2A dates with a shared validity mask and record acquisition dates and label sources. |
-| Model training and scoring | Stage a trusted developer release with `--include-dev`, select `gis-pack-geoai-dev.dspack` in a separate instance, and pass `--authorize-geoai-dev` at both verification and startup (or confirm both separately in the Launcher). |
+| Model training and scoring | Stage a trusted developer release with `--include-dev`. Select `gis-pack-geoai-dev.dspack` in a separate instance on a host that verifies POSIX private-key ownership and permissions. Native Windows cannot satisfy that check. Pass `--authorize-geoai-dev` separately at verification and startup, or confirm both in the Launcher. |
 | Compute runtimes | Vision training uses an NVIDIA CUDA GPU and an approved local GPU runtime. Tabular fitting and independent scoring use an approved offline CPU runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
 
 <a id="plan-for-available-hardware"></a>
 
 ## Hardware inventory and leak-free spatial splits
 
-1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately (`executionAuthorized: false` until approved and launched under `superviseGpu`). Size tiles and batches within both budgets.
+1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately. The readouts are advisory and report `executionAuthorized: false`. Size tiles and batches within both memory budgets.
 2. **Spatial grouping.** Define disjoint training, validation, and final test areas in projected metres with spatial buffers (e.g., west/center/east across the Minjiang corridor, or 800 m separation on 10 m bridge imagery).
-3. **Frozen split.** Freeze block size, buffer, seed, reference grid, and input digests before resampling or tiling. Keep holdout files out of training/selection and exclude group IDs from predictors.
+3. **Frozen split.** In data preparation, freeze the block size, buffer, seed, reference grid, and input digests before resampling or tiling. Keep holdout files out of training and model selection and exclude group IDs from predictors.
 
 > Check the GPU and available memory, then propose a tile size, batch size, and geographic holdout for this dataset.
 
-**Expected result.** The plan binds physical device and memory budgets to a frozen geographic split with recorded input digests.
+**Expected result.** The hardware plan recommends a device, tile and batch settings, and memory budgets. The geographic split is a proposal to freeze with the input digests during data preparation.
 
 <a id="tabular-modeling"></a>
 
@@ -71,8 +71,8 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 
 ## Leased GPU vision training and monitoring
 
-1. **On-demand planning.** Enable vision planning to generate task configuration and CPU data preparation scripts. Verify image/label alignment, validity masks, geographic split, and fixed trainer selection.
-2. **Exclusive GPU approval.** Check exact input digests, GPU UUID, the approved fixed training driver, VRAM budget, tile and batch sizes, and mounts restricted to training and validation data. Launch one process on one GPU under the exclusive host lease.
+1. **On-demand planning.** Use Web chat to request a vision experiment plan and CPU data preparation scripts. Verify image and label alignment, validity masks, the frozen geographic split, and fixed trainer selection before requesting training approval.
+2. **Exclusive GPU approval.** Check exact input digests, GPU UUID, the approved fixed driver, VRAM budget, and tile and batch sizes. Limit mounts to training and validation data. Training starts only after approval when the host calls `approvedTrainer` to launch one process on one GPU under an exclusive lease.
 3. **Live monitoring.** Open **Training monitor** in Web GIS preview via **Open experiment** (live refresh) or **Select files** (`metrics.jsonl` snapshot) and pick checkpoints/thresholds on validation data.
 
 | Task | Setup | Monitored metrics |
@@ -101,10 +101,10 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 ## Zero-pickle offline CPU evaluation
 
 1. **Published model selection.** Match the published ONNX graph and manifest digests for vision or the JSON model and feature order for tabular prediction to the training receipt.
-2. **Independent CPU scoring.** Match the original split and test file digests. Run the separately approved offline CPU evaluator. It uses ONNX Runtime for vision and JSON for tabular models. It rejects pickle and NumPy object arrays.
+2. **Independent CPU scoring.** Match the original split and test file digests. After separate approval, the host calls `scoreHoldout` to run the offline CPU evaluator. It uses ONNX Runtime for vision and JSON for tabular models. It rejects pickle and NumPy object arrays.
 3. **Holdout interpretation.** Read the test summary alongside valid sample, pixel, or object counts, confusion counts, and positive-class recall. Check rare water or change labels separately.
 
-> Score the published model on its frozen holdout. Report the sample counts, task metrics, and the largest sources of error.
+For the host scoring run, report the sample counts, task metrics, and largest sources of error.
 
 **Expected result.** Scores bind to model and test-file digests, counting each valid source pixel once across overlapping tiles.
 
@@ -127,7 +127,7 @@ In the Sichuan water-change example, offline evaluation of the frozen eastern ho
 | --- | --- | --- |
 | `DEVELOPER_GRANT_REQUIRED` | Missing explicit developer grant at verification or startup. | Stage with `--include-dev` and pass `--authorize-geoai-dev` at both verification and startup (or confirm both in Launcher). |
 | `SPLIT_MISMATCH` | The evaluator publishes no score if the split digest is missing or altered. | Restore original split/test files, or freeze a new split and retrain before scoring. |
-| GPU training refused under budget | Insufficient free VRAM/RAM or active lease conflict. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
+| GPU training blocked by insufficient resources or a lease conflict | Free VRAM/RAM falls below the requested budget or another job holds the lease. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
 | Training exits before model publication | The approved trainer did not produce a verified model and receipt. | Inspect the run status and available training metrics, and resolve the reported failure before retrying. Request fresh approval if the input or resource budget changes. |
 | GPU quarantined after exit | Post-run cleanup telemetry failed or was unavailable. | Have the host operator inspect the device and reconcile the lease with a passing telemetry check. |
 | Training monitor cannot open directory | Browser lacks directory access API. | Use **Select files** to load `metrics.jsonl`. |

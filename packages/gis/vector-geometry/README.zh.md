@@ -37,7 +37,7 @@ kind: package-bundle
 | `maxMemoryBytes` | 子进程虚拟地址空间上限，并非驻留内存 | 最低 1536 MiB；实测/上限 2 GiB；BLAS/OMP 固定单线程 |
 | `timeoutMs` | 整次调用的墙钟截止时间 | 实测 30,000；上限 300,000 |
 
-运行时可用不代表工作区已获授权。Tool 调用必须带原生 Session 身份及 cwd。Tool 参数不能选择程序或后端。[runtime-requirements.json](runtime-requirements.json) 说明模式 B 的外置系统运行时例外、ABI/依赖及许可范围。产物包含适配器/后端/types/bundle/许可声明，不包含原生 GIS 二进制或自动运行时安装器。
+运行时可用不代表工作区已获授权。Tool 调用必须带原生 Session 身份及 cwd。Tool 参数不能选择程序或后端。[runtime-requirements.json](runtime-requirements.json) 说明外部系统运行时要求、ABI 依赖与适用的许可范围。产物包含适配器、后端、类型声明、整合包内容和许可声明。请单独部署原生 GIS 二进制程序。
 
 ### Operation semantics
 
@@ -83,11 +83,11 @@ kind: package-bundle
 <details>
 <summary>验证与发行证据</summary>
 
-专业测试及隔离打包测试必须使用同一个明确 Python：
+将 `PYTHON` 设为几何测试和打包测试共用的已批准解释器路径，`READ_ONLY_HOST` 设为已构建的 Host 检出目录，`TEST_OUTPUT` 设为源码树外独立测试输出目录的绝对路径。
 
 ```sh
-<approved-python> -m pytest packages/gis/vector-geometry/tests -q
-<approved-python> packages/gis/vector-geometry/test-isolated.py --host <read-only-built-host> --output <task-output>/isolated
+"$PYTHON" -m pytest packages/gis/vector-geometry/tests -q
+"$PYTHON" packages/gis/vector-geometry/test-isolated.py --host "$READ_ONLY_HOST" --output "$TEST_OUTPUT"
 ```
 
 隔离脚本执行包级严格 TypeScript/声明编译、ESM bundling、npm 打包及解包，再从产物真实调用原生 Cordis `ctx.tools.register`/`ctx.tools.execute`。测试涵盖解析矩形/洞/3–4–5 线、简化对照和偏差负例、具有实际意义的无效蝴蝶结修复（两个面积 4 的三角形）、全部修复类型、源字节/FID/空值/二进制/Unicode 属性、CRS/单位/维度/类型失败、路径保护、覆盖竞态、busy/取消/截止时间/卸载及 inode 安全清理。公开的 [Natural Earth 卢森堡子集](tests/data/sources.json) 重新运行全部三个操作；独立平移后的鞋带公式和线段长度和验证面积/周长。该数据是综合制图数据，不是测量真值。
@@ -122,4 +122,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 已验证 Fedora x86_64 原生模式，Windows OCI 待验证。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。这是记录了外置运行时例外的有界模式 B 适配器，不是自包含可移植二进制发行。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。现有 `vector.buffer`、overlay、topology 和 spatial-join owner 不变。正式集成、完整 profile/PluginManager/HMR、测绘/科学及业务认证不在包测试的验证范围内。
+- 已验证 Fedora x86_64 原生模式，Windows OCI 待验证。原生依赖再分发及完整传递许可/ABI 审核尚未验证；配置获准运行时时须保留系统 RPM 声明及源码义务。本包需要单独部署外部系统运行时。进程超时与预算不是抵御恶意代码的 OS 沙箱。最终检查后的任意同用户恶意改动仍要求可信工作区所有权。包不冻结源数据库触发器，也不执行任意 SQL。不依赖 Shapely。完整配置档组合、PluginManager 安装、HMR，以及测绘、科学和业务适用性尚未验证。

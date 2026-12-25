@@ -35,7 +35,7 @@ kind: package-bundle
 <a id="convert-and-read-the-package"></a>
 ## 转换与读回模型包
 
-`three_d.convert` 将一个 ASCII PLY 1.0 三角网对象转为 `three_d_model/1`，也可把已登记的模型包导出为 ASCII PLY。PLY 接受 XYZ（`float` 或 `double`）、按顺序排列的可选 `confidence` 与 `intensity` 浮点属性、三角面索引和安全的头部说明。资源引用、点云、非三角面和其他属性会拒绝。首版只启用 `reject_loss`。Host 校验完整网格及 Assimp 的读回结果，核对以米计的坐标误差上限。
+`three_d.convert` 将一个 ASCII PLY 1.0 三角网对象转为 `three_d_model/1`，也可把已登记的模型包导出为 ASCII PLY。PLY 接受 XYZ（`float` 或 `double`）、按顺序排列的可选 `confidence` 与 `intensity` 浮点属性、三角面索引和安全的头部说明。资源引用、点云、非三角面和其他属性会拒绝。工具只启用 `reject_loss`。Host 校验完整网格及 Assimp 的读回结果，核对以米计的坐标误差上限。
 
 完整交付包含 `model.json`、`geometry.bin`、`mapping.json`、`losses.json`、`qc.json` 和 `receipt.json`。小端 Float64 XYZ 在前，小端 Uint32 三元零基索引在后。模型记录对象与字节区间、几何及映射哈希和坐标框架。PLY 导出额外生成 `mesh.ply`，同时保留坐标和对象旁车。地理定位使用完整交付。Host 回读全部坐标与三角面，核对文件哈希后原子发布目录。模型包描述可通过 `@deepseek-ai/dsh-gis-3d-conversion/model-contract.json` 导入。
 
@@ -68,6 +68,6 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 首版提供上述 PLY 范围的格式转换。OBJ、GLB、CityJSON、框架变换、CRS 与垂直基准变换、修复及显式接受损失均需单独验收。几何读回通过后，科学与实体有效性保持 `UNVERIFIED`。在锁定的运行环境中设置 `DSH_GIS_MODEL_BACKEND_READY=1` 可启用无密钥重放。 [SDK 重放](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)
+- 工具支持上述 PLY 范围的格式转换。OBJ、GLB、CityJSON、框架变换、CRS 与垂直基准变换、修复及显式接受损失均需独立验证。几何读回通过后，科学与实体有效性保持 `UNVERIFIED`。在锁定的运行环境中设置 `DSH_GIS_MODEL_BACKEND_READY=1` 可启用无密钥重放。 [SDK 重放](../../../snapshots/sdk/gis-3d-conversion/snapshot.yml)
 
 在 `surfaces` 中登记地表 ID、GeoTIFF 相对路径、SHA-256 和米制高程参考即可启用 `three_d.convert_surface`。调用时将登记 ID 填入 `dataset_ref`，将文件的 SHA-256 填入 `revision`。该工具接受北向、单波段、投影单位为米的 DEM 或 DSM，包括点云生成的栅格。工具按几何预算和 4 MiB 限制抽稀网格，对跨越缺测采样的网格单元留空。独立的无纹理 GLB 使用局部 Z 轴向上的米制坐标，发布到 `assets/<output_dir>/`。收据将文件哈希和计数关联到源坐标参考系、高程参考和原点。预览器使用这些字段进行部署授权。

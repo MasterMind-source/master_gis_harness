@@ -66,4 +66,4 @@ The enabled tool schema joins the request tool set. Results enter normal tool hi
 
 ## Known Limitations and Deferred Work
 
-- Engineering readback covers the approved LAS profile and observed output precision. Scientific validation is `UNVERIFIED`. LAZ, COPC, other input CRS profiles, remote inputs, arbitrary filters, Windows and general-purpose PDAL execution require separate acceptance. The package uses the locally installed backend and carries no PDAL binaries. Set `DSH_GIS_PDAL_BACKEND_READY=1` on the approved runtime for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-pdal/snapshot.yml)
+- Engineering readback covers the approved LAS profile and observed output precision. Scientific validation is `UNVERIFIED`. LAZ, COPC, other input CRS profiles, remote inputs, arbitrary filters, Windows and general-purpose PDAL execution require independent verification. The package uses the locally installed backend and carries no PDAL binaries. Set `DSH_GIS_PDAL_BACKEND_READY=1` on the approved runtime for the keyless SDK replay. [SDK replay](../../../snapshots/sdk/gis-ext-pdal/snapshot.yml)

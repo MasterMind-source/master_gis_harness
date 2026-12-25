@@ -70,4 +70,4 @@ worker 核对稀疏矩阵及权重行，并独立计算 Moran 统计量的分子
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 首版覆盖精确 Queen、Rook 邻接和全局 Moran 推断。局部 Moran、Gi*、距离权重、KNN、KDE、空间回归和栅格热点留待后续。使用时需结合研究对象核对观测单元、边界效应、权重选择和置换交换性假设。运行范围为已发布锁的 CPython 与平台。把 `DSH_GIS_STAT_BACKEND_DIR` 指向已安装的后端目录可运行无密钥重放场景。
+- 工具支持精确 Queen、Rook 邻接和全局 Moran 推断。局部 Moran、Gi*、距离权重、KNN、KDE、空间回归和栅格热点留待后续。使用时需结合研究对象核对观测单元、边界效应、权重选择和置换交换性假设。运行范围为已发布锁的 CPython 与平台。把 `DSH_GIS_STAT_BACKEND_DIR` 指向已安装的后端目录可运行无密钥重放场景。

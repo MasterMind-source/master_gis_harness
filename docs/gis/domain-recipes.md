@@ -14,7 +14,7 @@ Choose the recipe for your source data and computation. Each recipe lists the in
 | --- | --- |
 | [Vector analysis and spatial SQL](#vector-and-spatial-sql) | `gis-pack-vector-data.dspack` for overlays and SQL, or `gis-pack-scenario-parcel-map.dspack` for parcel maps with vector data and professional cartography. |
 | [Terrain derivatives, viewshed, and hydrology](#terrain-viewshed-and-hydrology) | `gis-pack-terrain-hydro.dspack` or `gis-pack-scenario-watershed-map.dspack` (terrain and professional cartography). Add `gis-pack-qgis.dspack` when using the QGIS backend. |
-| [Scientific rasters and columnar formats](#scientific-formats) | `gis-pack-foundation.dspack` for NetCDF, HDF5, Zarr, and GeoParquet. |
+| [Scientific rasters and columnar formats](#scientific-formats) | `gis-pack-foundation.dspack`. Built-in decoding of NetCDF, HDF5, Zarr, and GeoParquet requires `L1_OCI` with the prebuilt `gis-oci-sci:v9` image. |
 | [Road networks and spatial statistics](#network-and-spatial-statistics) | `gis-pack-scenario-accessibility.dspack` for road networks (vector data and spatial analytics), `gis-pack-spatial-analytics.dspack` for statistics and interpolation. |
 | [Point clouds and photogrammetry](#pointclouds-and-photogrammetry) | `gis-pack-3d-pointcloud.dspack` for LAZ/LAS and DSM, `gis-pack-photogrammetry.dspack` for aerial imagery, or `gis-pack-scenario-aerial-reconstruction.dspack` for both. |
 | [Control networks and GNSS positioning](#surveying-and-gnss) | `gis-pack-geodesy-survey.dspack` for adjustment and positioning, or `gis-pack-scenario-survey-model.dspack` to combine surveying and point clouds. |
@@ -55,10 +55,10 @@ Use a projected metre CRS for buffers and areas, preserve UTF-8 attributes, and 
 ### Local spatial database SQL
 
 1. With `gis-pack-vector-data.dspack`, bind the active session ID in the private spatial-database catalog allowlist with GeoPackage digests, revisions, primary keys, and typed columns.
-2. Query registered layers inside a projected bounding box (`EPSG:32648` for Sichuan) using `gis_spatial_db.query` and save query details.
+2. Call `gis_spatial_db.query` with the `bbox_intersects_v1` template once per registered layer. Specify the bounding box in the layer’s projected CRS (`EPSG:32648` for Sichuan). Record the template, bound parameters, and output files. Any SQL shown in the explanation is an illustrative equivalent.
 3. Verify row counts, station categories, and sub-basin areas independently in OGR or SQLite.
 
-> Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, query the registered `stations` and `subbasins` layers with spatial SQL, count intersecting features, save both detail files, and include the SQL used.
+> Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, run `bbox_intersects_v1` separately for the registered `stations` and `subbasins` layers. Count intersecting features, save both detail files, and report the template, bound parameters, and output paths.
 
 **Expected result.** Session-scoped native SQL queries return 37 stations and 6 sub-basins (`QC: PASS`), matching independent OGR and SQLite readback.
 
@@ -86,11 +86,11 @@ Use a trusted `.qgs` or `.qgz` project with readable local layers. For the Minji
 
 1. Prepare a projected metre DEM with declared CRS and NoData and install `gis-pack-terrain-hydro.dspack`.
 2. Specify observer coordinates in the DEM CRS, height above ground, and an explicit maximum distance (`max_distance_m`).
-3. Reopen the GeoTIFF in GDAL or QGIS to verify dimensions, CRS, and visible vs. non-visible cell counts.
+3. Reopen the GeoTIFF in GDAL or QGIS to verify dimensions, CRS, and the counts of visible cells, zeros, and NoData cells.
 
 > Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan at easting 367,700 m, northing 3,430,040 m, observer height 2 m, maximum distance 5,000 m. Save as `sichuan-viewshed.tif` and report the pixel counts.
 
-**Expected result.** The 5,000 m Dujiangyan viewshed produces a 335 × 335 `EPSG:32648` raster (6,779 visible, 105,446 non-visible, 0 NoData), matching independent GDAL readback pixel for pixel under a straight-line model without curvature or refraction correction.
+**Expected result.** The 5 km Dujiangyan viewshed produces a 335 × 335 `EPSG:32648` raster with 6,779 visible cells, 105,446 zeros, and 0 NoData cells, matching independent GDAL readback pixel for pixel. The zeros include cells outside the 5 km radius. For an in-radius occlusion count, apply a separate distance mask before counting zeros. The fixed GDAL backend uses a straight-line model with curvature disabled and zero refraction.
 
 ![Dujiangyan 5,000 m viewshed pixel counts and model notes](../assets/manual/sichuan-viewshed.png)
 
@@ -98,7 +98,7 @@ Use a trusted `.qgs` or `.qgz` project with readable local layers. For the Minji
 
 ## Scientific rasters and columnar formats
 
-For the annual precipitation example, use NOAA GPCP 2024 monthly and daily NetCDF subsets for northeastern North America, with local HDF5, unsharded Zarr v3, and unfiltered Zarr v2 copies of the monthly grid that preserve dates, coordinates, and units. The geographic table example uses NYC borough GeoParquet with GPCP statistics and NOAA GHCN-Daily station CSVs. Record station and grid units separately.
+For built-in scientific decoding, select `L1_OCI` and provision the prebuilt local `gis-oci-sci:v9` image. Explicit Native (Bubblewrap) mode makes the decoder return `SCIENTIFIC_OCI_REQUIRED`. For annual precipitation, use NOAA GPCP 2024 monthly and daily NetCDF subsets for northeastern North America, with local HDF5, unsharded Zarr v3, and unfiltered Zarr v2 copies of the monthly grid. Preserve dates, coordinates, and units. For the geographic table, use NYC borough GeoParquet with GPCP statistics and NOAA GHCN-Daily station CSVs. Record station and grid units separately.
 
 1. **Catalog refresh.** Have the host operator refresh metadata for registered NetCDF, HDF5, Zarr (full directory with chunks), or GeoParquet sources. Check variables, dimensions, CRS, time/coordinate ranges, geometry columns, and field schemas. [Scientific metadata refresh](../../packages/gis/metadata-index/README.md)
 2. **Export request.** Specify variable, time range, and separate output files (all periods for annual precipitation, original format for GeoParquet).
@@ -121,7 +121,7 @@ Use an approved directed road graph in a projected metre CRS with static distanc
 ### Road network accessibility
 
 1. Supply the pinned road graph manifest, facility node, and positive cost thresholds in the graph's unit (metres or seconds).
-2. Choose outbound (from facility) or inbound (toward facility) traversal and verify counts at each threshold against saved minimum costs. [Network accessibility contract](../../packages/gis/network-access/README.md#deployment-and-contract)
+2. Choose outbound (from the facility) or inbound (toward the facility) traversal and verify counts at each threshold against saved minimum costs. [Network accessibility contract](../../packages/gis/network-access/README.md#deployment-and-contract)
 
 > List the road nodes reachable from this facility within 600 seconds. Use the approved directed graph and save the result.
 
@@ -242,6 +242,6 @@ Check result cards for project, layer name, geometry type, feature count, CRS, u
 - **Scientific format limits.** Built-in readers support numeric rectilinear or affine grids, self-contained HDF5 without external links, virtual datasets, or external filter plugins, and local unsharded Zarr v2/v3. Decoding limits cover chunk count, decompressed bytes, and expansion ratio. [Format and codec limits](../../packages/gis/io-convert/README.md)
 - **3D and photogrammetry scope.** WebGL2 returns intersections with gridded mesh triangles. Validate raw LAZ points separately and mark unresolved CRS, height units, and vertical datum as unknown. A DSM mesh verifies surface gridding. Verify dense models and orthophotos using the configured reconstruction engine's receipts. [Camera inspection limits](../../packages/gis/photo-camera/README.md)
 - **Surveying & GNSS scope.** GNU Gama runs 1D fixed-datum leveling. RTKLIB runs standalone GPS without differential corrections. Verify field accuracy and benchmark stability independently.
-- **QGIS rendering and desktop.** Mode B provides headless PyQGIS preview and Processing. GeoPDF atlases export independently georeferenced single pages. Assemble and check multi-page files on the host. Mode A needs host QGIS, Xvfb, HTML5-capable Xpra, and a compatible viewer. For `MODE_A_FAILED` from a missing `xpra` helper or incompatible paths, abort handover and continue in Mode B. Check [Mode A requirements](visualization-studio.md#stream-the-optional-mode-a-desktop) and [Mode B cartography](visualization-studio.md#qgis-mode-b-cartography).
+- **QGIS rendering and desktop.** Mode B opens `.qgs` or `.qgz` for headless PyQGIS preview and Processing. GeoPDF atlases export independently georeferenced single pages. Assemble and check multi-page files on the host. Mode A handover requires a `.qgz` project with workspace-relative layer paths. A missing `xpra` helper typically reports `MODE_A_UNAVAILABLE`. A desktop launch or later failure can report `MODE_A_FAILED`. If handover has started, abort it to return to Mode B. See [Mode A requirements](visualization-studio.md#stream-the-optional-mode-a-desktop) and [Mode B cartography](visualization-studio.md#qgis-mode-b-cartography).
 
 Use [Operations](operations.md#data-preflight-and-reprojection) for data preflight, [Visualization Studio](visualization-studio.md#map-selection-and-visual-review) for map review, [Creation Mode](creation-mode.md#author-and-trial-extensions) for custom operators, [Computation Workflows](workflows.md#deliver-engineering-and-ro-crate) for batch delivery, and [GeoAI](geoai.md#interpret-offline-evaluation) for independent spatial holdout evaluation.

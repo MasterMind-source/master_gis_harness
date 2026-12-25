@@ -24,39 +24,39 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+用工作区工具在当前执行的 Session 内列出文件、解析引用并初始化 GIS 目录。
 
-Canonical II-A `gis-data-workspace`, thin native adapter, package `@deepseek-ai/dsh-gis-data-workspace` version `0.2.2-rc.1`. No GIS engine, database, filesystem provider, global Dataset ID or permission service is introduced.
+工具使用原生文件系统提供方和 Session 权限。数据集引用限于当前 Session，这些操作无需 GIS 引擎或数据库。
 
 <a id="native-tools"></a>
 ## 原生工具
 
-Mount the bundle alongside native tools, sessions, sandboxPolicy and SandboxedFileSystem. The plugin requires a live executing Session in ctx.sessions, an existing absolute Session header.cwd and the sandboxed local provider. It does not borrow a fallback root or accept Session/root input.
+将整合包与原生工具、`sessions`、`sandboxPolicy` 和 `SandboxedFileSystem` 一同挂载。插件要求 `ctx.sessions` 中有正在执行的 Session，`header.cwd` 为已存在的绝对路径，并使用受沙箱约束的本地文件系统提供方。插件仅使用该工作目录作为根目录，调用参数不能指定 Session 或根目录。
 
 - `workspace.discover({path, offset?, limit?, version?})` 分页读取直接子项。用 `.` 表示根目录。续页须保持路径和页大小，并传入紧邻上一页返回的 `nextOffset` 和 `version`。`maxEntries` 默认 50，可设为 1–200。科学格式和 GIS 扩展名只提示候选数据。
-- workspace.reference({path, layer?, metadata?}): transient DatasetRef projection with canonical native Session URI, relative path, opaque freshness version and optional bytes. Layer (1–256 printable characters) and metadata label/note (1–512 each) remain user annotations. No registry is created.
-- workspace.resolve({ref}): pass the complete returned ref. Rechecks Session, URI, path, links, containment, existence and version; returns a canonical absolute path for a native consumer. The consumer reauthorizes its actual read; the URI/result is not a grant.
-- workspace.initializeDirectory({path}): atomically create path/README.md with GIS organization guidance through native writeText createIfAbsent and current sandboxPolicy. Creates parents, never overwrites an existing README. Does not create bare empty directories.
+- workspace.reference({path, layer?, metadata?}) 返回临时 `DatasetRef`，包含规范的原生 Session URI、相对路径、不透明的状态版本，并可包含字节数。图层名（1–256 个可打印字符）以及元数据标签和备注（各 1–512 个字符）仅为用户注释。此调用无需注册表。
+- workspace.resolve({ref}) 接收完整的引用，重新核验 Session、URI、路径、链接、路径归属、文件是否存在及其版本，向原生调用方返回规范的绝对路径。实际读取时，调用方必须重新检查权限。URI 和返回结果均不能授予访问权限。
+- workspace.initializeDirectory({path}) 根据当前 `sandboxPolicy`，通过原生 `writeText` 的 `createIfAbsent` 模式原子创建 `path/README.md`，写入 GIS 数据组织说明。调用可创建父目录，保留已有 README，且目标目录必须包含这份说明。
 
-maxPathLength defaults to 1024 (64–4096). Paths are relative, without empty/dot/parent components, backslashes, percent encoding, colon, tilde or controls; . alone denotes root. Resolve accepts the exact canonical URI from reference. Intermediate and final symlinks are conservatively refused. All pages/calls recheck live Session and native provider.
+`maxPathLength` 默认 1024，可设为 64–4096。路径必须为相对路径，不能含空路径段、点号或上级目录段、反斜杠、百分号编码、冒号、波浪号或控制字符。仅当路径为单独的 `.` 时表示根目录。解析时必须传入引用工具原样返回的规范 URI。中间路径段和最终条目均拒绝符号链接。每次分页和调用都会重新核验当前 Session 及原生提供方。
 
 <a id="authority-and-lifecycle"></a>
 ## 权限与生命周期
 
-Native workspace-files permits some outside-file reads. This adapter deliberately confines all actions to the executing Session workspace using native resolve/lstat/stat/contains/processPath and sandboxPolicy.resolve({session}). Discovery opens a Node directory stream only for the authorized canonical local directory and checks child metadata through the sandboxed provider. Reads work in read-only mode; writes follow native current policy. Extra writable roots cannot widen this adapter scope. Native file-address helpers own URI encoding/parsing.
+原生 `workspace-files` 允许读取部分工作区外的文件。本包通过原生 `resolve`、`lstat`、`stat`、`contains`、`processPath` 和 `sandboxPolicy.resolve({session})`，将所有操作限定在当前执行的 Session 工作区。发现操作只对已授权的规范本地目录打开 Node 目录流，并通过受沙箱约束的提供方检查子项元数据。只读模式允许读取，写入须符合当前原生策略。额外的可写根目录不能扩大工具的访问范围。URI 的编码和解析由原生文件地址函数负责。
 
-Stable sanitized failure prefixes: WORKSPACE_INPUT, WORKSPACE_CURSOR, WORKSPACE_UNAUTHORIZED, WORKSPACE_ROOT, WORKSPACE_KIND, WORKSPACE_MISSING, WORKSPACE_STALE, WORKSPACE_ALREADY_EXISTS, WORKSPACE_CANCELLED, WORKSPACE_BACKEND, WORKSPACE_IO. Native diagnostic paths are not echoed in errors. After cancelled/failed initialization inspect the target before retrying; newly created parent directories may remain even if atomic file publication fails.
+稳定且经过脱敏的错误前缀包括 WORKSPACE_INPUT、WORKSPACE_CURSOR、WORKSPACE_UNAUTHORIZED、WORKSPACE_ROOT、WORKSPACE_KIND、WORKSPACE_MISSING、WORKSPACE_STALE、WORKSPACE_ALREADY_EXISTS、WORKSPACE_CANCELLED、WORKSPACE_BACKEND、WORKSPACE_IO。错误不会回显原生诊断路径。初始化取消或失败后，重试前请检查目标。即使未能原子发布文件，新建的父目录也可能保留。
 
-Calls combine caller, disposal and deployment timeout signals (timeoutMs defaults to 15000; 1–60000 milliseconds); disposal removes registrations, aborts and joins owned calls. Native cooperative IO is not a hard deadline. Successful JSON includes native call/Session/task/run receipts and timestamps. Opaque version is not parsed or called a hash; replacement is stale, deletion missing, revoked/cross-Session references unauthorized. Layer and metadata roundtrip without professional validation or persistence.
+调用同时监听调用方取消、插件卸载和部署超时信号。`timeoutMs` 默认为 15000 毫秒，可设为 1–60000 毫秒。卸载会撤销注册，取消并等待插件发起的调用结束。原生 I/O 采用协作式取消，超时无法保证硬性截止。成功的 JSON 结果包含原生调用、Session、任务和运行收据及时间戳。版本是无需解析的不透明标记。文件替换会导致引用过期，文件删除会报缺失，授权撤销或跨 Session 引用会被拒绝。图层和元数据原样返回，不做专业校验或持久化。
 
 <a id="verification-and-limits"></a>
 ## 验证与限制
 
-Run the task-supplied absolute Python interpreter with test-isolated.py --host HOST --output OUTPUT. The stdlib runner copies only this package to task output, links read-only installed peers, runs strict TypeScript and normal installed tsdown, A native POC, B functional/safety tests, npm pack and C actual Tools.execute from the unpacked artifact with real native Session, sandbox policy and FS. It removes temporary instances and retains logs, package/source hashes and receipts. No shared install/build occurs.
+在包目录中运行 `<python> test-isolated.py --host HOST --output OUTPUT`。使用 Python 的绝对路径、已构建的 Host 检出目录和独立输出目录。脚本复制本包，以只读链接使用已安装的 Host 依赖，检查 TypeScript 并用已安装的 tsdown 构建。脚本检查原生工作区访问、功能和安全行为，执行 `npm pack`，并在真实 Session、沙箱策略和文件系统服务下，从解包产物调用 `Tools.execute`。脚本清理临时实例，保留日志、包和源文件摘要以及收据。
 
-Public GDAL v3.11.5 GeoJSON/TIFF and license are copied byte-for-byte from traceable local public fixtures. tests/data/sources.json records upstream URL, retrieval date, SHA256 and size. This run verifies bytes through native FS; no earlier Plugin PASS is inherited. Professional parsing/scientific QC is not applicable.
+公开的 GDAL v3.11.5 GeoJSON、TIFF 样本及其许可证逐字节复制自公开测试样本。`tests/data/sources.json` 记录上游 URL、获取日期、SHA-256 和文件大小。测试通过原生文件系统检查样本字节，范围不包括科学数据解析和质量控制。
 
-Linux is the tested scope. Windows, interactive GUI, profile package-manager installation, HMR, shipped-profile recorded model sessions and repository-wide gates remain unverified. These native Tools and README initialization implement the explicit current scope; historical UI-only/DataLibrary APIs are not assumed. Main owns shared integration.
+测试覆盖 Linux。Windows、交互式 GUI、通过包管理器安装配置档、HMR 及随附配置档的录制模型 Session 尚未验证。本包提供工作区工具和 README 初始化，范围不包括仅供 UI 使用的 API 或 DataLibrary API。
 
 扫描页按本机目录顺序返回条目。持续读取到 `nextOffset` 为 null，并且只在末页 `truncated` 为 false 时将清单视为完整。超过条目、文件总字节或时长预算，或因名称及权限跳过成员时，末页会标明截断及原因。默认累计扫描 10000 项，字节预算默认为最大安全整数。游标签名绑定会话、路径、页大小和扫描进度。目录及已扫前缀的文件状态发生变化时，需从第一页重新扫描。
 

@@ -76,4 +76,4 @@ Schema 加入已启用的请求工具，结果摘要进入普通工具历史。
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 其他 WhiteboxTools 算法、后端构建、CRS、数据类型及平台需分别验收。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_WHITEBOX_BACKEND_READY=1`，并通过 `GIS_WHITEBOX_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)
+- 其他 WhiteboxTools 算法、后端构建、CRS、数据类型及平台需独立验证。科学与业务验证为 `UNVERIFIED`。无密钥 SDK 重放使用 `DSH_GIS_WHITEBOX_BACKEND_READY=1`，并通过 `GIS_WHITEBOX_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-whitebox/snapshot.yml)

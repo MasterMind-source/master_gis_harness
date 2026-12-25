@@ -62,6 +62,6 @@ The disabled bundle does not change the model's tool declaration prefix.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Activation awaits the host credential and authorization bridge, Cloud project, approved asset and export scope, and cost approval.
-- Offline tests use local transport substitutes and synthetic GeoTIFFs. The collection contract covers one whole-image TIFF on the approved EPSG:4326 grid. Cloud delivery, real asset content, sharded TIFFs, alpha or external masks, and operation success after a cancellation request remain outside this offline acceptance.
+- Offline tests use local transport substitutes and synthetic GeoTIFFs to verify collection of one whole-image TIFF on the approved EPSG:4326 grid. Cloud delivery, real asset content, sharded TIFFs, alpha or external masks, and remote completion after a cancellation request remain unverified.
 
 <a id="dev-note"></a>

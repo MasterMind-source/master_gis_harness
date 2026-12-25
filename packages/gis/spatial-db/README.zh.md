@@ -44,7 +44,7 @@ kind: package-bundle
 <a id="behavior"></a>
 ## 行为
 
-公开工具为 `gis_spatial_db.query`；`gis-schema-clean` 仍是唯一 `dataset.inspect` 所有者，本插件不注册 PostGIS 或任意 SQL 工具。目录批准属于主机信任，不冒充 `dataset.inspect`，也不是模型授予的权限。一个受管 worker 在隔离的用户、挂载、网络、IPC 和 PID 命名空间内运行，不绑定主机根目录。worker 只能读取 `/usr`、获准数据源快照及 backend 文件，并写入私有暂存区。平台不受支持、沙箱缺失或 GDAL 不可用时，插件在工具注册前失败。
+用 `gis_spatial_db.query` 对 Host 目录批准的本地 GeoPackage 执行只读属性和空间查询。Host 目录规定哪些 Session 可以访问各数据集，以及可以查询哪些列。调用时提供获准的数据集和图层引用，并可传入有类型约束的属性筛选条件或受支持的 Recipe。PostGIS 和任意 SQL 不在工具支持范围内。一个受管工作进程在隔离的用户、挂载、网络、IPC 和 PID 命名空间内运行，不绑定主机根目录。工作进程只能读取 `/usr`、获准的数据源快照和后端文件，并写入私有暂存区。平台不受支持、沙箱缺失或 GDAL 不可用时，插件在工具注册前失败。
 
 主机以不跟随符号链接的目录描述符固定工作区和数据源，创建有大小限制的来源快照，并在运行前核对 SHA-256。`is_null` 不带 `value`；比较运算接收一个标量；`in` 接收 1 至 50 个标量。后端将值绑定到固定 SQLite 查询，以只读方式打开快照，并在发布前验证结果身份、类型、记录、QC 和成果哈希。输出必须是已认证 Session 工作区中的新 ASCII `.json` 文件，并以独占创建拒绝覆盖；失败时只删除本次创建的部分文件。取消或卸载会终止并等待受管进程后再清理暂存文件。
 
@@ -74,7 +74,7 @@ Host 和 worker 各自核对选定的快照与 Recipe 字节。原生收据沿�
 <a id="deployment-exception"></a>
 ## 部署例外
 
-此次 Linux 验证使用外部 Fedora RPM，而非模式 B 的完整随包依赖：Python 3.14.5-1.fc43（Python-2.0.1）、gdal-libs/python3-gdal 3.11.5-1.fc43（MIT）及 bubblewrap 0.11.0-2.fc43（LGPL-2.0-or-later）。此例外需明确部署批准，不代表可移植独立发行。`pnpm pack` 会规范化压缩包中的 workspace 版本，但未发布的 DSH 依赖版本阻止离线 npm 安装；gate 将精确压缩包生产文件解压至隔离 node_modules 投影并单独报告，不作为包管理器安装验收通过。
+本包需要部署方批准的外部系统 RPM。已验证的 Fedora 版本包括 Python 3.14.5-1.fc43（Python-2.0.1）、gdal-libs 和 python3-gdal 3.11.5-1.fc43（MIT），以及 bubblewrap 0.11.0-2.fc43（LGPL-2.0-or-later）。部署方需另行提供这些运行时。`pnpm pack` 会规范化压缩包清单中的 workspace 版本范围。未发布的 DSH 依赖使离线 npm 安装不可用。打包测试在隔离的 `node_modules` 中提供依赖，用压缩包内的实际文件运行插件。
 
 <a id="interaction-details"></a>
 ## 交互说明
@@ -106,7 +106,7 @@ Host 和 worker 各自核对选定的快照与 Recipe 字节。原生收据沿�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 当前实测 Fedora GDAL 进程需要 768 MiB 虚拟地址空间上限；256 MiB `RLIMIT_AS` 会阻止 `libgdal.so.37` 映射。真实隔离预检会导入 GDAL 并验证该上限。此值高于设计提议的 256 MiB，需部署审核；预检 worker 会报告 RSS。
+- 已测的 Fedora 构建中，GDAL 工作进程需要 768 MiB 的虚拟地址空间限额。`RLIMIT_AS` 设为 256 MiB 时，无法映射 `libgdal.so.37`。隔离预检会导入 GDAL、核验 768 MiB 限额并报告工作进程的常驻内存用量（RSS）。
 - 当前仅支持 Linux/bubblewrap。SELinux 策略集成、Fedora 版本支持策略、SBOM/许可证闭包、Windows 及科学/数值适用性尚未验证。
 - 沙箱只暴露只读 `/usr`，不暴露工作区、目录文件或其他 home 目录。执行暂存区和发布成果由主机分开管理。
 - PostGIS 仍归内部 `gis-ext-postgis` provider；此处不新增远端连接。`mcp-geopackage-sql` 仍延期。科学有效性为 `UNVERIFIED`。

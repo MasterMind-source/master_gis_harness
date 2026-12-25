@@ -64,4 +64,4 @@ The enabled schemas join the request’s tool set. Results enter normal tool his
 
 ## Known Limitations and Deferred Work
 
-- This first release covers exact Queen and Rook contiguity and global Moran inference. Local Moran, Gi*, distance weights, KNN, KDE, spatial regression and raster hotspots are deferred. The design requires study-specific review of the observation units, boundary effects, choice of weights and the exchangeability assumption. The runtime remains limited to the published CPython and platform lock. Set `DSH_GIS_STAT_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.
+- The tool supports exact Queen and Rook contiguity and global Moran inference. Local Moran, Gi*, distance weights, KNN, KDE, spatial regression and raster hotspots are deferred. For each study, review the observation units, boundary effects, choice of weights and the exchangeability assumption. The runtime remains limited to the published CPython and platform lock. Set `DSH_GIS_STAT_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.

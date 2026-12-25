@@ -60,4 +60,4 @@ The tool takes Session-relative JPEG paths and distinct image IDs. A successful 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅覆盖 JPEG EXIF，未验证厂商私有字段、标定和控制点。
+- 工具读取 JPEG EXIF 观测信息。MakerNotes、标定和控制数据导入、其他格式、已测 Linux 环境之外的部署兼容性及科学适用性尚未验证。工具不做影像平差。

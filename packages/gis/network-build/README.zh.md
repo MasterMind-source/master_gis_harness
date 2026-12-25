@@ -72,4 +72,4 @@ worker 重新打开 graph.gpkg，从已写入的拓扑核算节点、有向弧�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 首版以零吸附容差校验已打断的线。自动打断、吸附、跨层连接弧、静态转向表导入、掉头禁止与路由留待后续。转向表为空。代价使用源速度和平面距离，科学状态为 `UNVERIFIED`。将 `DSH_GIS_NETWORK_BACKEND_DIR` 指向已安装的 NetworkX 目录可启用无密钥重放。 [SDK 重放](../../../snapshots/sdk/gis-network-build/snapshot.yml)
+- 工具以零吸附容差校验已打断的线。自动打断、吸附、跨层连接弧、静态转向表导入、掉头禁止与路由留待后续。转向表为空。代价使用源速度和平面距离，科学状态为 `UNVERIFIED`。将 `DSH_GIS_NETWORK_BACKEND_DIR` 指向已安装的 NetworkX 目录可启用无密钥重放。 [SDK 重放](../../../snapshots/sdk/gis-network-build/snapshot.yml)

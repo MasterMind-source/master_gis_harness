@@ -42,7 +42,7 @@ The catalog maps dataset and layer references to a relative `.gpkg` path, SHA-25
 
 ## Behavior
 
-The published tool is `gis_spatial_db.query`; `gis-schema-clean` remains the sole `dataset.inspect` owner, and this plugin does not register a PostGIS or arbitrary-SQL tool. Catalog approval is host trust, not an impersonation of `dataset.inspect` or a model-granted permission. One managed worker runs in isolated user, mount, network, IPC and PID namespaces with no host root bind. It sees read-only `/usr`, a read-only approved-source snapshot, a read-only backend file and private writable staging. Unsupported platforms and missing sandbox or GDAL dependencies fail before tool registration.
+Use `gis_spatial_db.query` for read-only attribute and spatial queries against local GeoPackages approved in the Host catalog. The Host catalog determines which Session can access each dataset and which columns it can query. The tool takes approved dataset and layer references, with optional typed attribute filters or a supported recipe. PostGIS and arbitrary SQL are outside its scope. One managed worker runs in isolated user, mount, network, IPC and PID namespaces with no host root bind. It sees read-only `/usr`, a read-only approved-source snapshot, a read-only backend file and private writable staging. Unsupported platforms and missing sandbox or GDAL dependencies fail before tool registration.
 
 The host pins workspace and source directory descriptors without following symlinks, snapshots a bounded source, and verifies its SHA-256 before execution. `is_null` omits `value`; comparisons take one scalar; `in` takes 1–50 scalars. The backend binds values to a fixed SQLite query, opens the snapshot read-only, and validates result identity, types, rows, QC and artifact hash before publishing. Output filenames are new ASCII `.json` names in the authenticated Session workspace and use exclusive creation; failure removes only a partial file created by that call. Cancellation and disposal terminate and join the managed process before staging cleanup.
 
@@ -70,7 +70,7 @@ The Host and worker independently verify the selected snapshot and recipe bytes.
 
 ## Deployment exception
 
-This Linux evaluation uses external Fedora RPMs instead of mode B's bundled dependency closure: Python 3.14.5-1.fc43 (Python-2.0.1), gdal-libs/python3-gdal 3.11.5-1.fc43 (MIT), and bubblewrap 0.11.0-2.fc43 (LGPL-2.0-or-later). This exception requires explicit deployment approval and is not a portable, self-contained release. `pnpm pack` normalizes workspace ranges in the packed manifest, but unpublished DSH dependency versions prevent an offline npm installation; the gate extracts exact tarball production files into an isolated node_modules projection and reports this separately, not as package-manager install acceptance.
+The package requires approved external system RPMs. The verified Fedora versions are Python 3.14.5-1.fc43 (Python-2.0.1), gdal-libs and python3-gdal 3.11.5-1.fc43 (MIT), and bubblewrap 0.11.0-2.fc43 (LGPL-2.0-or-later). These runtimes are provisioned separately. `pnpm pack` normalizes workspace ranges in the packed manifest. Unpublished DSH dependencies prevent offline npm installation. Packaging tests run the exact tarball files with dependencies provided through an isolated `node_modules` directory.
 
 ## Interaction details
 
@@ -98,7 +98,7 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- The current GDAL process requires a 768 MiB virtual-address-space ceiling on the measured Fedora build: a 256 MiB `RLIMIT_AS` prevents `libgdal.so.37` from mapping. A real isolated preflight imports GDAL and verifies the configured ceiling. This exceeds the design's proposed 256 MiB budget and requires deployment review; RSS during preflight is reported by the worker.
+- On the tested Fedora build, the GDAL worker requires a 768 MiB virtual address space limit. A 256 MiB `RLIMIT_AS` prevents `libgdal.so.37` from mapping. The isolated preflight imports GDAL, verifies the 768 MiB limit, and reports the worker’s resident memory usage (RSS).
 - This is Linux/bubblewrap-only. SELinux policy integration, Fedora release support policy, SBOM/license closure, Windows, and scientific/numeric suitability are unverified.
 - The sandbox exposes read-only `/usr`, not the workspace, catalog or other home directories. Temporary execution and published output remain separate host-owned stages.
 - PostGIS remains with the internal `gis-ext-postgis` provider; no remote connection is introduced here. `mcp-geopackage-sql` remains deferred. Scientific validity is `UNVERIFIED`.

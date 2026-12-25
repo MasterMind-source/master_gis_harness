@@ -23,11 +23,11 @@ kind: package-bundle
 <a id="use-this-package"></a>
 ## 使用本包
 
-启用组合补丁中的 `gis-coordinate` 前，先配置 ToolsService、原生工具执行器和共享沙箱执行器。隔离测试从压缩包运行插件，未覆盖注册表安装或完整配置激活。本包没有独立启动器。
+启用整合包补丁中的 `gis-coordinate` 前，先配置 ToolsService、原生工具执行器和共享沙箱执行器。包测试在独立目录构建，通过只读链接使用已构建的 Host 依赖，并从解包产物执行原生插件。注册表安装和完整配置档激活尚未验证。应用通过 Host 的 `dsh` 配置档启动。
 
 ### 宿主配置
 
-在宿主构建环境中解析工作区依赖，在部署配置中设置规范绝对路径。不要把任务目录写入共享配置。
+将本包与现有 Host 工具、原生执行器和共享沙箱执行器一同加入 `dsh` 配置档的覆盖配置。在 Host 构建或打包环境中解析本包及声明的工作区依赖。下面的配置项使用部署方管理的规范绝对路径。
 
 ```yaml
 - id: gis-coordinate
@@ -48,13 +48,13 @@ kind: package-bundle
 
 原生执行器提供会话工作目录、会话与调用标识和取消信号。配置根目录和会话目录同时限制文件操作。内部服务 `gisCoordinate.coordinateTransformPoints` 只能接受宿主签发的执行上下文。
 
-### 外部依赖例外 B
+### 系统 GDAL 和 PROJ
 
-使用系统 GDAL、OGR、OSR 和 PROJ。选定的 PROJ 操作固定到 OSR，OGR 写入后重新打开并逐行检查。执行与质检使用相同的投影数学实现。
+后端使用系统 GDAL、OGR、OSR 和 PROJ。后端选定 PROJ 操作后将流程固定到 OSR，由 OGR 写入 GeoPackage。独立进程重新打开输出，逐行检查几何结构、属性和顶点。执行和回读共用投影引擎，因此这些检查验证写入的内容，数值精度仍需独立核验。
 
-已测环境包括 Node 24.18.0、Python 3.14.5、GDAL 3.11.5、PROJ 9.6.2、Cordis 4.1.0 和宿主 0.2.2-rc.1。构建使用 TypeScript 6.0.3 和 esbuild 0.28.2。数据库为 `/usr/share/proj/proj.db`。
+已测环境使用 Node 24.18.0、位于 `/usr/bin/python3` 的 Python 3.14.5、GDAL 3.11.5、PROJ 9.6.2 和 `/usr/share/proj/proj.db`。Cordis 为 4.1.0，原生 Harness 依赖为 0.2.2-rc.1。隔离构建使用 TypeScript 6.0.3 和 esbuild 0.28.2。测试收据记录实际版本及数据库和源文件摘要。Fedora ABI 的全面兼容性、依赖漏洞和传递许可均需另行核验。
 
-部署方需提供 ABI 匹配的库、数据库和 Python 绑定，并核对驱动、SQLite 等依赖许可。隔离脚本只检查本机环境，依赖缺失会失败。样本的 PROJ 许可文件仅适用于该样本。
+通过可信的系统发行版或受管环境安装 ABI 匹配的 Python 绑定、GDAL 库、PROJ 共享库和数据库。仅用 pip 安装 GDAL 的方式尚未验证。`test-isolated.py` 检查已安装的绑定，构建并打包本包，再用原生 Host 服务运行打包产物。缺少依赖时返回非零退出码。脚本以只读方式使用已安装的依赖和已构建的 Host 产物。GDAL 和 PROJ 主体采用 MIT 风格的许可证，部署方须另行核对驱动、SQLite 等依赖的许可条款。随附的 `PROJ-COPYING` 仅适用于所含样本。
 
 ### 输入、回执与拒绝条件
 
@@ -94,9 +94,9 @@ kind: package-bundle
 <python> packages/gis/coordinate/test-isolated.py --host <built-host> --output <output-directory>
 ```
 
-隔离脚本只复制当前包，以只读方式解析宿主依赖，编译、打包后从解压产物执行测试并记录版本、摘要、退出码和清理情况。
+脚本将本包复制到独立测试目录，以只读链接使用已构建的 Host 依赖，编译 TypeScript、生成 ESM、打包 npm 归档，并在解包后运行原生测试。脚本删除临时实例，并在 `coordinate-results.json` 记录退出码、运行时与依赖版本、产物与源文件摘要以及清理情况。这些测试验证本地打包产物的原生执行。完整配置档启动和依赖安装尚未验证。
 
-[Python 测试](tests/test_coordinate.py)包含操作选择、Snyder 独立算例及属性和几何变异检查。[原生测试](tests/native.test.mjs)覆盖六种几何类型、双向变换、授权、取消、超时、来源变化和输出冲突。
+[Python 测试](tests/test_coordinate.py)覆盖操作选择、Snyder USGS PP1395 独立算例（54 区中央经线附近的容差为 0.002 米），以及有意修改几何和属性后的质检。[原生测试](tests/native.test.mjs)通过 Cordis、ToolsService、原生执行器和子进程覆盖六种几何类型的双向变换、Session 授权、卸载、取消、超时、来源变化和并发输出冲突。测试启动器会暂时扣留真实后端结果，以便用原生服务观测竞态。
 
 [样本清单](tests/data/sources.json)记录来源与 SHA-256 摘要。样本包含带[许可声明](tests/data/PROJ-COPYING)的 PROJ UTM 换带样本、Natural Earth 东京概化点与合成几何。独立测试对样本核对 Snyder 公式。工程精度取决于输入和部署。
 
@@ -139,4 +139,4 @@ package.json 中的工作流声明要求输入和输出矢量端口显式提供�
 - Windows 和科学认证尚未验证。
 - 仅支持上述坐标变换及二维 GeoPackage，未覆盖格网、历元、垂直变换和栅格。
 - 同引擎检查无法发现共同的数学缺陷，独立算例范围有限。
-- 依赖与许可、完整配置安装和交互会话生命周期仍需另行验证。
+- 完整依赖和许可审查、通过包管理器及配置档安装、随附配置档的 Session 录制、Fedora 发行环境矩阵均需另行核验。原生测试使用 Host 签发的最小 Session 上下文，完整的交互式 Agent 生命周期尚未验证。

@@ -25,8 +25,8 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 ## 隔离开发实例与签名密钥
 
 1. 使用暂存时指定了 `--include-dev` 的可信开发发行版。直接选用 `gis-pack-geoai-dev.dspack`，验签与启动时分别授予 `--authorize-geoai-dev`。即使授予该权限，开发整合包仍与 `gis-pack-workbench-all.dspack` 互斥。使用 QGIS 脚本或模型时加装 `gis-pack-qgis.dspack`。[整合包选择](operations.zh.md#activate-domain-tools)
-2. 发行签名前，在 `sign` 或 `test-sign` 命令中加 `--check-runtime`，逐包比对暂存 `.dspack` 的运行时文件与 `runtime/packages` 下构建后 `lib/` 的暂存副本。校验器只读字节，不执行未签名代码。按报告修正差异并重新暂存后再签名。[发行暂存与签名](../../scripts/gis-pack/README.zh.md)
-3. 启动已授权的开发实例。宿主在支持 POSIX 权限的文件系统上创建或重开实例隔离的 `0700` 密钥目录，其中只有一个 `0600` Ed25519 私钥。公钥、快照存储、撤销日志与检查点路径均独立于密钥目录及会话工作区。插件激活、自定义编解码器及可选 QGIS Processing 共用该实例的信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
+2. 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，逐包比对归档运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本。校验器只读字节，不执行未签名代码。按报告修正差异并重新暂存后再签名。[发行暂存与签名](../../scripts/gis-pack/README.zh.md)
+3. 在能验证 POSIX 属主和权限的宿主上启动已授权的开发实例。宿主创建或重开实例隔离的 `0700` 密钥目录，其中仅有一个 `0600` Ed25519 私钥。公钥、快照存储、撤销日志与检查点均位于密钥目录及会话工作区之外。插件启用、自定义编解码器和可选的 QGIS Processing 共用同一实例的信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
 发布者发行版、开发测试整合包与本地签名扩展各属一个信任域，分别使用独立的 Ed25519 密钥。测试密钥仅供测试发行使用。可执行扩展须单独试跑并审批。不可变样式与规则数据使用独立的资产固定机制。[资产固定](#pin-hot-plug-assets)
 
@@ -38,29 +38,29 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 2. 宿主对确切候选版本进行静态审计与隔离离线试跑。在回执中核对声明的取值范围、要素保留情况、缓冲面或质心成果。原始回执绑定样本、候选载荷、审计、执行与独立回读。保留原始回执与候选版本供审批。宿主退出试跑时清除私有暂存。
 3. 发生可恢复错误且诊断结果返回 `selfRepair: 'once'` 时，宿主允许在同一轮内对同一扩展标识与类型最多自修复 1 次。清理、信任、撤销或安全检查失败，或审计结果截断时，立即停止。终止性拒绝会耗尽本轮修复额度。
 
-### 签名 QGIS 脚本与模型
-
-在已配置的离线环境中固定活动的签名脚本与 `.model3` 快照，执行前核对四项工作流审批摘要。对原始岷江子流域运行 100 米缓冲脚本与质心模型。分别写入 GeoPackage，独立重开并核对几何数量。[工作流审批基础](operations.zh.md#use-the-workbench-and-review-approvals)
-
-> 对原始岷江子流域运行已批准的 100 米缓冲脚本与中心点模型。分别保存成果并报告要素数。
-
-**预期结果。** 脚本产出 64 个有效缓冲面，模型产出 64 个质心点。
-
-![已批准的 QGIS 脚本和模型生成的岷江子流域成果](../assets/manual/qgis-custom-processing.png)
-
 <a id="approve-and-activate-extensions"></a>
 
 ## 单次审批、签名挂载与跨会话发现
 
 1. 核对绑定审批卡并点击**允许一次**。审批绑定宿主 OS 审核主体、会话、当前轮次、调用、操作、确切候选摘要、所选快照及签名密钥指纹。已拒绝、取消或消耗的审批无法授权签名。
 2. 宿主只消费一次审批，复核授权、原始试跑回执、描述符、载荷摘要与固定密钥。宿主在本地签名，核对当前选择仍与批准时预期一致后挂载快照。确认挂载快照与本地签名修订版及已审阅试跑回执一致。
-3. 在同一实例开启新会话，无需向助手提供快照线索。使用 `gis_discover_capabilities` 发现活动扩展，以 `gis_extension_run_operator` 运行，再独立重开成果。[扩展架构](../../packages/gis/agent-plugin-creation/README.zh.md)
+3. 在同一实例开启新会话，用 `gis_discover_capabilities` 发现活动扩展，无需提供快照线索。Python 算子用 `gis_extension_run_operator` 执行，传入已批准的 `extension_id` 和 `snapshot_id`。自定义编解码器用 `gis_format_decode`，传入 `codec_extension_id` 和已批准的 `snapshot_id`。QGIS 脚本与模型用 `gis_ext_qgis_processing.run`，传入已批准的 `extension_id` 与 `snapshot_id`，并将 `algorithmId` 设为 `qgis_script` 或 `qgis_model`。独立重开成果核验。[扩展架构](../../packages/gis/agent-plugin-creation/README.zh.md)
 
 > 找到刚安装在工作台的本地 GIS 扩展，对 `data/sichuan-stations.csv` 运行。将汇总 JSON 保存到新的输出目录，并按站点类型报告数量。
 
 **预期结果。** 新会话自动发现已挂载快照，汇总结果与 OGR 独立统计一致，四川共 843 个站点，分为 5 类。
 
 ![本地 Python 扩展试跑、发布状态与快照摘要](../assets/manual/extension-creation-publish.png)
+
+### 签名 QGIS 脚本与模型
+
+完成审批、签名与挂载后，在已配置的离线环境中固定活动脚本与 `.model3` 快照。执行前核对四项工作流审批摘要。对原始岷江子流域运行 100 米缓冲脚本与质心模型，分别写入 GeoPackage，独立重开并核对几何数量。[工作流审批基础](operations.zh.md#use-the-workbench-and-review-approvals)
+
+> 对原始岷江子流域运行已批准的 100 米缓冲脚本与中心点模型。分别保存成果并报告要素数。
+
+**预期结果。** 脚本产出 64 个有效缓冲面，模型产出 64 个质心点。
+
+![已批准的 QGIS 脚本和模型生成的岷江子流域成果](../assets/manual/qgis-custom-processing.png)
 
 <a id="lifecycle-and-revocation"></a>
 
@@ -81,7 +81,7 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 
 ## 不可变数据资产固定
 
-将获准样式和规则数据固定到不可变资产快照，便于后续运行复用相同版本。在工作流审批卡上核对资产摘要。固定资产允许复用已审核的数据版本。可执行载荷需单独编写、试跑和签名审批。[固定资产回读](../../packages/gis/asset-registry/README.zh.md#read-a-pinned-snapshot)
+将获准样式和规则数据固定到不可变快照，使后续运行按同一摘要解析出相同资产版本。在工作流审批卡上核对资产摘要。文件访问、工具执行和工作流运行均需各自授权。可执行载荷需单独编写、试跑和签名审批。[固定资产回读](../../packages/gis/asset-registry/README.zh.md#read-a-pinned-snapshot)
 
 <a id="recover-from-common-errors"></a>
 

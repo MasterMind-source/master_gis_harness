@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-检查 GeoPackage 矢量字段、声明的 CRS、坐标单位和二维几何，并核对显式字段和值规则，不修改源文件。属性清洗只能通过显式映射和有序操作列表执行；完整重开及回读核验通过后才发布新 GeoPackage。既有 `dataset.inspect` 仍由 QGIS 实现独占。本包不安装 profile，也不认证拓扑、位置或业务含义。
+用 `dataset.schema_validate` 检查 GeoPackage 矢量字段、声明的 CRS、坐标单位、二维几何及显式字段和值规则，源文件保持原样。用 `dataset.attributes.clean` 按显式映射和有序操作清洗属性。重新打开新 GeoPackage 并逐条回读核验后才发布。配置档安装以及拓扑、位置和业务含义认证均超出本包范围。
 
 ## 目录
 

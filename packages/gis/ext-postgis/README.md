@@ -30,7 +30,7 @@ This optional Host plugin registers `gis_ext_postgis.query` with `points_within_
 
 Provision the database and role separately. For Linux bubblewrap, set `socketPath` to the canonical socket outside the writable Session workspace. For OCI, use `container:<64-hex-id>/.s.PGSQL.<port>`. The running `gis-oci-cpu` database role owns a private anonymous local volume at `/pg`. Assign distinct nonzero numeric administrator and query UIDs and map the query UID to the read-only peer. The runner mounts only that volume read-only for the socket. Windows shares and bind-mounted socket paths are rejected.
 
-Configure the dataset reference, relation OID, revision comment, and ordered point digest. The digest is SHA-256 over ascending records of little-endian int64 ID, Float64 X, and Float64 Y. The relation must have a bigint primary key and non-null 2D Point geometry in EPSG:26918, with up to 10,000 rows. Review the dedicated role, schemas, and extension using the fixture SQL and its exact function grants.
+Configure the dataset reference, relation OID, revision comment, and ordered point digest. The digest is SHA-256 over ascending records of little-endian int64 ID, Float64 X, and Float64 Y. The relation must have a bigint primary key and non-null 2D Point geometry in EPSG:26918, with up to 10,000 rows. Review the dedicated role, schemas, and extension using the example SQL and its exact function grants.
 
 Pass the dataset reference, query ID, SRID 26918, a finite center in easting/northing metres, a positive radius of at most 10,000 metres, a limit of 1–1,000 IDs, and a new output name. The Host must authorize writes to the Session workspace and its `runs` directory. Points exactly on the radius qualify. The result uses ascending decimal int64 strings and reports truncation explicitly.
 
@@ -95,4 +95,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- TCP/TLS and remotely managed credentials require separate verification. Scientific and business applicability are unverified. The keyless SDK replay uses the opt-in socket deployment. [SDK replay](../../../snapshots/sdk/gis-ext-postgis/snapshot.yml)
+- TCP/TLS and remotely managed credentials require independent verification. Scientific and business applicability are unverified. The keyless SDK replay uses the opt-in socket deployment. [SDK replay](../../../snapshots/sdk/gis-ext-postgis/snapshot.yml)

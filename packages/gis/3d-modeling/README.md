@@ -65,4 +65,4 @@ Enabling the bundle adds one tool declaration. Each invocation appends one bound
 
 ## Known Limitations and Deferred Work
 
-- The first release covers a single geometry-only triangle mesh. Normals, UVs, materials, negative references, mixed objects, polygons and scientific notation are outside its input profile. It does not close holes, remove nonmanifold edges, infer georeferencing, validate self-intersections, simplify, generate LOD or establish survey accuracy.
+- The tool processes a single geometry-only triangle mesh. Normals, UVs, materials, negative references, mixed objects, polygons and scientific notation are outside its input profile. It does not close holes, remove nonmanifold edges, infer georeferencing, validate self-intersections, simplify, generate LOD or establish survey accuracy.

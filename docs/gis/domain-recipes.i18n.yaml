@@ -6,8 +6,8 @@
   en: 36a8be0232bb70ff
   zh: afd8c3ae48ba1242
 /domain-computation-recipes:
-  en: 23d5eec6b591ab9e
-  zh: 73bce629adb53699
+  en: 239abe1ac7a25009
+  zh: 2d53c81035e01781
 /domain-computation-recipes/vector-analysis-and-spatial-sql:
   en: a097f4c781b2d919
   zh: 615dba31c924c4c5
@@ -18,8 +18,8 @@
   en: aad882829c821f10
   zh: 547729927a10034b
 /domain-computation-recipes/vector-analysis-and-spatial-sql/local-spatial-database-sql:
-  en: 63d0caeb5668eb6f
-  zh: 9b2a9e3a9d09699f
+  en: 8007246b31d07826
+  zh: d9ef762c9e85fadc
 /domain-computation-recipes/terrain-derivatives-viewshed-and-hydrology:
   en: 9fc51ccbd3051e32
   zh: 6f9b9cd525d5f561
@@ -27,17 +27,17 @@
   en: 39abd277cb94069e
   zh: 046c9aa4e3948349
 /domain-computation-recipes/terrain-derivatives-viewshed-and-hydrology/terrain-viewshed:
-  en: 3615383de880dbc7
-  zh: a862db9d681223b9
+  en: 91cdf29ba6fa17f5
+  zh: aa379e4419811197
 /domain-computation-recipes/scientific-rasters-and-columnar-formats:
-  en: 793cd7f4950f0130
-  zh: a0550ba92d32c2bf
+  en: a8e4dc9ee30e364c
+  zh: 9e63f1a7f27eb1b6
 /domain-computation-recipes/road-networks-and-spatial-statistics:
   en: 86c5c5e1a4710f88
   zh: 6a12d0786c968c2a
 /domain-computation-recipes/road-networks-and-spatial-statistics/road-network-accessibility:
-  en: 1f2765a097da0fdf
-  zh: 97457e09b4c3f470
+  en: 5af628a86dfdffb1
+  zh: 9c1e82fa87dc265c
 /domain-computation-recipes/road-networks-and-spatial-statistics/global-moran-s-i:
   en: 4eb3a963305e726e
   zh: ea52083c09e5685d
@@ -63,5 +63,5 @@
   en: f00667adbc10ed91
   zh: e3d8ef65aea9f89f
 /domain-computation-recipes/scientific-and-runtime-boundaries:
-  en: d8bb370bd100f658
-  zh: 6dba9e6f1cd8ae0d
+  en: fad325ddf5fb9ac3
+  zh: d7c2ee052d44073b

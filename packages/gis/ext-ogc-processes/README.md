@@ -23,7 +23,7 @@ Call a pinned OGC Processes service for an approved CRS84 raster subset.
 
 ## Usage
 
-This optional Host plugin registers `gis_ext_ogc_processes.execute` for OGC API - Processes Part 1 1.0.0. Its first profile is a synchronous raw GeoTIFF response from the pinned `approved-raster-subset` process on a provisioned loopback HTTPS pygeoapi 0.24.0 endpoint. It has zero GIS plugin dependencies.
+This optional Host plugin registers `gis_ext_ogc_processes.execute` for OGC API - Processes Part 1 1.0.0. It accepts a synchronous raw GeoTIFF response from the pinned `approved-raster-subset` process on a provisioned loopback HTTPS pygeoapi 0.24.0 endpoint. It has zero GIS plugin dependencies.
 
 ## Configure and call
 

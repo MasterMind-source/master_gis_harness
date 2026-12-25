@@ -23,9 +23,9 @@ Session-authorized GIS workspace discovery, references and directory initializat
 
 ## Usage
 
-The following reference includes deployment and verification details.
+Use the workspace tools to list files, resolve references, and initialize a GIS directory within the executing Session.
 
-Canonical II-A `gis-data-workspace`, thin native adapter, package `@deepseek-ai/dsh-gis-data-workspace` version `0.2.2-rc.1`. No GIS engine, database, filesystem provider, global Dataset ID or permission service is introduced.
+The tools use the native filesystem provider and Session permissions. Dataset references are scoped to the Session, and these operations require no GIS engine or database.
 
 ## Native tools
 
@@ -48,11 +48,11 @@ Calls combine caller, disposal and deployment timeout signals (timeoutMs default
 
 ## Verification and limits
 
-Run the task-supplied absolute Python interpreter with test-isolated.py --host HOST --output OUTPUT. The stdlib runner copies only this package to task output, links read-only installed peers, runs strict TypeScript and normal installed tsdown, A native POC, B functional/safety tests, npm pack and C actual Tools.execute from the unpacked artifact with real native Session, sandbox policy and FS. It removes temporary instances and retains logs, package/source hashes and receipts. No shared install/build occurs.
+Run `<python> test-isolated.py --host HOST --output OUTPUT` from the package directory. Use the absolute path to Python, a built Host checkout, and an isolated output directory. The runner copies the package, links installed Host peers read-only, checks TypeScript, and builds with the installed tsdown. It checks native workspace access, behavior, and safety, packs with `npm pack`, and calls `Tools.execute` from the unpacked artifact with native Session, sandbox policy, and filesystem services. The runner removes temporary instances and retains logs, package and source hashes, and receipts.
 
-Public GDAL v3.11.5 GeoJSON/TIFF and license are copied byte-for-byte from traceable local public fixtures. tests/data/sources.json records upstream URL, retrieval date, SHA256 and size. This run verifies bytes through native FS; no earlier Plugin PASS is inherited. Professional parsing/scientific QC is not applicable.
+Public GDAL v3.11.5 GeoJSON and TIFF samples and their license are copied byte for byte from public fixtures. `tests/data/sources.json` records upstream URLs, retrieval dates, SHA-256 digests, and sizes. The tests check sample bytes through the native filesystem. Scientific parsing and quality control are outside that scope.
 
-Linux is the tested scope. Windows, interactive GUI, profile package-manager installation, HMR, shipped-profile recorded model sessions and repository-wide gates remain unverified. These native Tools and README initialization implement the explicit current scope; historical UI-only/DataLibrary APIs are not assumed. Main owns shared integration.
+The tests cover Linux. Windows, interactive GUI, profile installation through a package manager, HMR, and recorded model Sessions in shipped profiles remain unverified. The package provides workspace tools and README initialization. UI-only APIs and DataLibrary APIs are outside its scope.
 
 Discovery reads in native directory order. Follow `nextOffset` until null and require `truncated: false` on the last page before relying on the complete inventory. Entry, cumulative stat-byte and elapsed limits terminate with a truncation reason. Omitted entries also make the terminal page incomplete. `maxScanEntries` defaults to 10000 and `maxScanBytes` defaults to the largest safe integer. Signed continuations bind Session, path, page size and position. Restart at the first page after changes to the observed directory or entry prefix.
 

@@ -22,7 +22,7 @@ Back to [Master GIS Harness](../README.md).
 
 ## Live workbench examples
 
-In every session, Flash plans work, requests tool actions, and explains checked outputs. Whenever a workflow or extension requires approval, the user reviews the bound digests and execution lease generation before the host executes inside the configured sandbox and verifies deliverables. Captions note where an animation pairs an earlier verified output with a fresh reply.
+In every session, Flash plans work, requests tool actions, and explains checked outputs. For a DAG run, the user reviews four digests covering the graph, parameters, pinned assets, and budget, along with the execution lease generation. A single-use extension approval binds the principal, session, turn, call, action, snapshot, candidate, and signing key fingerprint. The host executes approved jobs in the configured sandbox and independently verifies the deliverables. Captions mark animations that pair an earlier verified output with a fresh reply.
 
 ### 1. Spatial Agent Loop & Creation Mode
 
@@ -32,7 +32,7 @@ In every session, Flash plans work, requests tool actions, and explains checked 
 
 > Find the local GIS extension that was just installed in the workbench and run it on the Sichuan stations table `data/sichuan-stations.csv` in the workspace. Save the summary JSON produced by the extension to a new output directory, and report the total count, counts by station kind, and the output file location.
 
-In Session 1 on an authorized developer instance, Flash authored a Python station-summary operator, passed the host's offline trial on the first attempt, and mounted the locally Ed25519-signed snapshot after single-use approval. In Session 2 on the same instance—with zero injected extension hints—Flash discovered and ran the mounted snapshot on `data/sichuan-stations.csv`, producing counts across all 843 stations verified independently with OGR. After a second bound approval revoked that snapshot under the active-selection lock, retrying execution returned `EXTENSION_REVOKED` with zero side effects.
+In Session 1 on an authorized developer instance, Flash authored a Python station-summary operator, passed the host’s offline trial on the first attempt, and mounted the locally Ed25519-signed snapshot after single-use approval. In Session 2 on the same instance, Flash discovered and ran it on `data/sichuan-stations.csv` without injected extension catalog or snapshot hints. Independent OGR readback verified the counts across all 843 stations. After a second bound approval revoked the snapshot under the active-selection lock, the retry returned `EXTENSION_REVOKED` and wrote no new outputs.
 
 ![Local extension publication, lock-scoped revocation, and post-revoke refusal across two live sessions](assets/showcase/extension-creation-loop.webp)
 
@@ -56,7 +56,7 @@ The analysis counted building footprints intersecting each parcel while retainin
 
 > Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan. Place the observer at easting 367,700 m, northing 3,430,040 m, 2 m above ground, with a 5,000 m maximum distance. Save the result as `sichuan-viewshed.tif` and report the visible, non-visible, and NoData pixel counts.
 
-The terrain integrated pack produced a 335 × 335 `EPSG:32648` GeoTIFF with 6,779 visible cells, 105,446 non-visible cells, and 0 NoData cells, matching an independent GDAL viewshed calculation pixel for pixel while noting straight-line curvature and refraction limits. In a separate vector-data session bound to a session-scoped catalog allowlist, native spatial SQL queries over Dujiangyan returned 37 stations and 6 sub-basins verified independently with OGR and SQLite.
+The terrain integrated pack produced a 335 × 335 `EPSG:32648` GeoTIFF with 6,779 visible cells, 105,446 cells with value 0, and 0 NoData cells, matching independent GDAL readback pixel for pixel. The zero count includes cells outside the 5 km radius. To count occluded cells within the radius, apply a separate distance mask before counting zeros. The straight-line model omits curvature and refraction corrections. In a separate vector-data session with a session-scoped catalog allowlist, spatial SQL returned 37 stations and 6 sub-basins, verified independently with OGR and SQLite.
 
 ![Dujiangyan 5,000 m viewshed counts and CRS summary beside the Flash reply](assets/manual/sichuan-viewshed.png)
 

@@ -86,4 +86,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- Additional applications, platforms, input CRS and raster formats require their own validation. Scientific and business applicability are unverified. The keyless SDK replay uses `DSH_GIS_OTB_BACKEND_READY=1` and `GIS_OTB_RUNTIME` for the verified runtime. [SDK replay](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)
+- Additional applications, platforms, input CRS and raster formats require independent verification. Scientific and business applicability are unverified. The keyless SDK replay uses `DSH_GIS_OTB_BACKEND_READY=1` and `GIS_OTB_RUNTIME` for the verified runtime. [SDK replay](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)

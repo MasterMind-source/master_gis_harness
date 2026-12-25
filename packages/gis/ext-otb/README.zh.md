@@ -94,4 +94,4 @@ Schema 加入已启用的请求工具，结果摘要进入普通工具调用历�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 其他应用、平台、输入 CRS 和栅格格式需单独验收。科学与业务适用性待验证。无密钥 SDK 重放使用 `DSH_GIS_OTB_BACKEND_READY=1`，用 `GIS_OTB_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)
+- 其他应用、平台、输入 CRS 和栅格格式需独立验证。科学与业务适用性待验证。无密钥 SDK 重放使用 `DSH_GIS_OTB_BACKEND_READY=1`，用 `GIS_OTB_RUNTIME` 指向已验部署目录。 [SDK 重放](../../../snapshots/sdk/gis-ext-otb/snapshot.yml)

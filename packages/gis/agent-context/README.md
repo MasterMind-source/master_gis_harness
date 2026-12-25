@@ -59,4 +59,4 @@ Hardware guidance uses the runtime context snapshot. A change in guidance update
 
 ## Known Limitations and Deferred Work
 
-- This release covers explicitly supplied selection and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, and tokenizer budgeting are deferred. Professional metadata extraction and scientific validation remain with the observation owner.
+- The service uses explicitly supplied selections and observations. It holds each snapshot in the caller's memory and checks native file revisions for the current call. Automatic retrieval from project metadata, managed snapshot persistence and replay, and tokenizer budgeting are deferred. Professional metadata extraction and scientific validation remain with the observation owner.

@@ -66,4 +66,4 @@ The enabled schema joins the request's tool set. Results enter normal tool histo
 
 ## Known Limitations and Deferred Work
 
-- The first release ingests aligned GeoTIFF assets and computes count and equal-weight mean. Alignment, unit conversion, interval-weighted sums, point-event coverage and bin comparison are deferred. An analysis needs study-specific review of sampling coverage and the supplied QA rule. The scientific status is `UNVERIFIED`. Set `DSH_GIS_CUBE_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.
+- The tool ingests aligned GeoTIFF assets and computes count and equal-weight mean. Alignment, unit conversion, interval-weighted sums, point-event coverage and bin comparison are deferred. An analysis needs study-specific review of sampling coverage and the supplied QA rule. The scientific status is `UNVERIFIED`. Set `DSH_GIS_CUBE_BACKEND_DIR` to the installed backend directory to enable the keyless replay scenario.

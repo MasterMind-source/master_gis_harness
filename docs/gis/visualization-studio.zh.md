@@ -22,7 +22,7 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 ## 前提与整合包
 
-使用已授权的可写工作区，渲染前登记输入与输出目录。QGIS 使用可信的 `.qgs` 或 `.qgz` 工程，并确保本地图层可读、渲染环境已安装所需字体，例如 Noto Sans CJK SC。[工作台前提](operations.zh.md#choose-and-verify-packs)
+使用已授权的可写工作区，渲染前登记输入与输出目录。Mode B 可打开本地图层可读的可信 `.qgs` 或 `.qgz` 工程。交接至 Mode A 须使用 `.qgz` 工程，图层路径须相对工作区。为渲染环境安装所需字体，例如 Noto Sans CJK SC。[工作台前提](operations.zh.md#choose-and-verify-packs)
 
 | 任务 | 签名整合包与输入 |
 | --- | --- |
@@ -100,7 +100,7 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 ## 可选 Mode A 桌面串流
 
-Mode B 提供无界面 PyQGIS 预览与后台处理。可选的 Mode A 串流要求宿主配置 QGIS、Xvfb、带 HTML5 资源的 Xpra 与兼容查看器。交接前先探测助手程序，并保存或放弃 Mode B 待处理编辑，再交接无待处理改动的工程。
+Mode B 提供无界面 PyQGIS 预览与 Processing。使用 Mode A 串流时，准备图层路径相对工作区的 `.qgz` 工程，并配置宿主 QGIS、Xvfb、带 HTML5 资源的 Xpra 与兼容查看器。交接前先探测助手程序，并保存或放弃 Mode B 的待处理编辑。
 
 Mode A 在私有副本上编辑，期间暂停 Mode B 的预览和编辑。保存桌面改动后提交已审阅的副本，也可取消交接并丢弃副本。提交或取消成功后，Mode B 会以新工程修订号重新载入。[桌面交接](../../packages/gis/qgis-studio/README.zh.md#desktop-handover)
 
@@ -117,7 +117,7 @@ Mode A 在私有副本上编辑，期间暂停 Mode B 的预览和编辑。保�
 | GeoPDF 回读地理配准不一致 | 页面 CRS、主图或索引图范围、宿主组装结果与已审版式不一致。 | 核对两处地图项，独立重开每张单页 GeoPDF，再重新组装并核验合并文件。 |
 | 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或启动器环境体检，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
 | `DIRTY_PROJECT` | Mode B 预览有待处理编辑。 | 保存或放弃这些改动后重新交接。 |
-| `MODE_A_UNAVAILABLE` 或 `MODE_A_FAILED` | 桌面探测或启动失败，例如缺少 `xpra` 或图层路径不兼容。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)。若已开始交接，取消并返回 Mode B。 |
+| `MODE_A_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少 `xpra` 等助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括工程格式和路径。若已开始交接，取消并返回 Mode B。 |
 | `CAS_CONFLICT` 或 `WRITE_UNKNOWN` | 原工程已变化，或写入结果未知。 | 冲突时取消副本并检查原件。结果未知时停止编辑，核验已保存文件后再打开。 |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

@@ -53,7 +53,7 @@ kind: package-reference
 
 ### Controlled runtime installation
 
-此 III-A 发行明确采用模式 B 的受控系统运行时例外：tarball 包含适配器和 Python worker；匹配的签名 OS 包提供 QGIS native Processing、Python bindings、OGR/GPKG、GEOS 和 PROJ。运维方在受管镜像中部署获准运行时；插件绝不安装或升级它。实测 Fedora 43 x86_64 安装含 QGIS/python3-qgis 3.44.12-1.fc43、GDAL/python3-gdal 3.11.5-1.fc43、GEOS 3.14.1-1.fc43、PROJ 9.6.2-2.fc43 和 Python 3.14.5-1.fc43。这不是自包含 QGIS 发行。
+压缩包包含适配器和 Python 工作进程。请在受管镜像中安装兼容且已签名的系统包，提供 QGIS 原生 Processing、Python 绑定、OGR/GPKG、GEOS 和 PROJ。运行时由运维方配置和更新。已测 Fedora 43 x86_64 环境使用 QGIS/python3-qgis 3.44.12-1.fc43、GDAL/python3-gdal 3.11.5-1.fc43、GEOS 3.14.1-1.fc43、PROJ 9.6.2-2.fc43 和 Python 3.14.5-1.fc43。
 
 已安装 RPM 元数据声明 QGIS 为 GPL-2.0-or-later 与组件许可证集合，GDAL 为 MIT，GEOS 为 LGPL-2.1-only，PROJ 为 MIT，Python 为 Python-2.0.1。再分发镜像时须保留发行通知并满足源码/重新链接义务。完整传递许可证与 ABI 闭包为 UNVERIFIED；元数据事实不构成法律批准。
 
@@ -78,11 +78,11 @@ kind: package-reference
 
 ### Verification
 
-将 `GIS_PYTEST_PYTHON` 设为已安装 pytest 的解释器，然后在任务环境运行 `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` 执行严格包编译、真实包内 tsdown 构建、构建后类型检查、npm 打包、解包及基于只读 Host peer 的原生/Loader 执行。构建与测试实例留在任务内，不改共享产物和锁文件。
+将 `GIS_PYTEST_PYTHON` 设为已安装 pytest 的解释器，并在仓库根目录运行 `"$GIS_PYTEST_PYTHON" -B -m pytest -p no:cacheprovider -q packages/gis/vector-overlay/tests`。pytest 解释器调用 `/usr/bin/python3` 运行 QGIS/OGR。`tests/test-isolated.py --host <built-DSH-root> --output <output-directory>` 在独立测试目录中编译本包，用 tsdown 构建，检查构建后的类型，再执行 npm 打包和解包。原生与 Loader 测试运行解包产物，以只读链接使用已安装且已构建的 Host 依赖。
 
 手工编写的 [SDK 场景](../../../snapshots/sdk/gis-vector-overlay/snapshot.yml) 通过场景专用 patch 启动真实 `dsh --profile sdk-minimal` 进程，无 API 凭据重放持久 Session。它检查四个 Tool 注册、依次执行 intersection 与 union、比较完整工作区，并用独立 OGR 检查精确几何、schema、int64/null 属性与来源关联。比较前验证原始输出哈希与 SQLite 完整性；仅在比较副本中稳定 GeoPackage 时间戳与配对 SQLite 事务计数器。真实 Session/输出文件不变。
 
-运行 `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>`，利用任务私有依赖链接构建/打包适配层、重放 Session 并检查语料所有权与规范化固定点。此测试仅适用于 Linux，要求上述精确受管运行时与既有 Host 构建依赖；不下载依赖。runner 删除临时依赖投影，保留日志、哈希、tarball 与包内生成的 `lib/` 供检查。
+运行 `"$GIS_PYTEST_PYTHON" -B packages/gis/vector-overlay/tests/test-session-replay.py --host <built-DSH-root> --output <output-directory>`，构建并打包适配器，重放 Session，检查其语料归属及规范化结果是否稳定。此测试仅支持 Linux，需要上述指定版本的受管运行时及已安装且已构建的 Host 依赖。脚本在独立测试目录中链接依赖，运行后移除临时链接，并保留日志、摘要、压缩包和生成的 `lib/` 供检查。
 
 -----
 
@@ -133,4 +133,4 @@ Tool schema 在调用间保持稳定。参数、路径、哈希与执行身份�
 - 要求 Linux 文件描述符与硬链接语义；Windows 和 macOS 为 UNVERIFIED。获准 QGIS 系统运行时是明确部署前提。
 - 验证覆盖精确的合成几何。科学与业务适用性需用代表性数据独立核查。
 - 不提供修复、重投影、任意 Processing、其他 CRS、Z/M/曲线、点/线、日期/二进制/列表字段、测量或拓扑规则验证。跨日期变更线和球面拓扑不在此平面 API 范围。
-- 成对 QC 与内存 Processing 限制实际数据规模。资源配置不构成内核内存/CPU/磁盘配额。全仓集成检查与包测试分开执行。
+- 成对质检与内存中的 Processing 操作限制实际数据规模。如需内核级内存、CPU 或磁盘配额，须由部署方另行配置。

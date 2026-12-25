@@ -32,7 +32,7 @@ Use the node canvas to connect geospatial computations, rerun affected nodes aft
 
 ## Prerequisites and integrated packs
 
-Install `gis-pack-foundation.dspack` for node workflows and delivery. Have the operator register inputs, approve output paths, and provision the offline scientific runtime. Run local Python operators and custom codecs in a separately authorized instance with `gis-pack-geoai-dev.dspack`. Add `gis-pack-qgis.dspack` for signed QGIS Processing scripts or models. [Pack activation](operations.md#activate-domain-tools)
+The pack composition includes `gis-pack-foundation.dspack` for node workflows and delivery. Have the operator register inputs and approve output paths. Built-in scientific decoding requires `L1_OCI` with the prebuilt local `gis-oci-sci:v9` image. Explicit Native (Bubblewrap) mode returns `SCIENTIFIC_OCI_REQUIRED`. Run local Python operators and custom codecs in a separately authorized instance with `gis-pack-geoai-dev.dspack`. Add `gis-pack-qgis.dspack` for signed QGIS Processing scripts or models. [Pack activation](operations.md#activate-domain-tools)
 
 Prepare the borough GeoParquet for the two-step example. For the four-basin batch, register the Minjiang sub-basin GeoPackage, the Copernicus DEM, and one quality-flagged HDF5 subset per basin. [Scientific format imports](domain-recipes.md#scientific-formats) · [Local extension authoring, trial, and mounting](creation-mode.md#author-and-trial-extensions)
 
@@ -40,7 +40,7 @@ Prepare the borough GeoParquet for the two-step example. For the four-basin batc
 
 ## Node canvas, four-digest approval, and incremental recompute
 
-1. **DAG composition.** Connect node outputs to downstream inputs on the ComfyUI-style canvas. Register and pin source inputs. In the two-step DAG, the first node copies the borough GeoParquet and the second depends on that copy for readback. To use a local extension, mount its approved revision and pin it in the workflow. [Extension approval and activation](creation-mode.md#approve-and-activate-extensions)
+1. **DAG composition.** Connect node outputs to downstream inputs on the ComfyUI-style canvas. Register and pin source inputs. In the two-step DAG, the first node copies the borough GeoParquet. The second node re-reads that first copy and writes a second copy. To use a local extension, mount its approved revision and pin it in the workflow. [Extension approval and activation](creation-mode.md#approve-and-activate-extensions)
 2. **Four-digest approval.** Review the graph and dependencies, inputs and parameters, pinned assets, and resource budget. Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes.
 3. **Execution and readback.** Track the run in **Workflow**, inspect individual node receipts and outputs for debugging, and compare both copies with the source.
 
@@ -54,9 +54,9 @@ After changing an input, even a single DEM pixel, refresh the draft and approve 
 
 ## CSV batch execution and cross-run comparison
 
-1. **Batch CSV table.** Declare one sample per row with a unique `string` key, a file column typed as `path` or `resource`, and output locations. For multiple dimensions, compose the key from the fields that identify a sample, such as product, year, and region or station. For the four-basin comparison, keep the basins, grids, and quality filters fixed and run thresholds of 900 m and 1,500 m.
+1. **Batch CSV table.** Identify each sample row by a unique combination of typed `keyFields`, such as product, year, and region or station. Use matching key field types across source tables. File columns must use `path`. Use `resource` for registered resource IDs. Declare output locations. For the four-basin comparison, keep the basins, grids, and quality filters fixed and run thresholds of 900 m and 1,500 m.
 2. **Approval and fan-out/reduce.** Approve each revision. Fan-out executes each row independently with pause, checkpoint resume, and skip-on-failure. Reduce aggregates verified row outputs. Verify receipts for reused rows before accepting them.
-3. **Baseline and export.** Cross-run comparisons require identical inputs, splits, units, and metric definitions. In a threshold experiment, vary only the threshold value under study. In **Workflow → Compare runs**, select completed runs from the same session and a baseline. Inspect completed, reused, skipped, and failed counts, then compare matched keys. Before exporting the CSV, confirm the report matches the selected runs and baseline. Check the exported CSV against the report.
+3. **Baseline and export.** Cross-run comparisons require identical inputs, splits, units, and metric definitions. To compare batch-scoped `metricFacts`, include `dataset` and `split` as non-empty string values in the key. In a threshold experiment, vary only the threshold under study. In **Workflow → Compare runs**, choose completed runs from the same session and a baseline. Inspect completed, reused, skipped, and failed counts, then compare matched keys. Confirm the selected runs and baseline before exporting and check the CSV against the report.
 
 > Compare the four-basin runs at 900 m and 1,500 m. Report retained cells by basin and highlight any differences in row status.
 

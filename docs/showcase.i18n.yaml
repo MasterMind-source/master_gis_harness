@@ -9,14 +9,14 @@
   en: 01784c9c694d6b2c
   zh: 88373587ed10625d
 /master-gis-harness-showcase/live-workbench-examples:
-  en: 8d4cd8993124a8b3
-  zh: 64a8b87f39844991
+  en: 63716a81dfff4d2f
+  zh: 625df9e58a9bf599
 /master-gis-harness-showcase/live-workbench-examples/1-spatial-agent-loop-creation-mode:
   en: 7d95f6bb22d86c14
   zh: 3cf6978f1af2c834
 /master-gis-harness-showcase/live-workbench-examples/1-spatial-agent-loop-creation-mode/local-gis-extension-author-cross-session-execution-and-revocation:
-  en: a19503125baafad6
-  zh: 903935fb5fe83ff6
+  en: f3ae08dabc977015
+  zh: 9340c04500916af2
 /master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography:
   en: 7a29c27ad0ecc805
   zh: 10956a53d7b34117
@@ -24,8 +24,8 @@
   en: 9336727d63dd26c9
   zh: eee39e557a066f37
 /master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography/dujiangyan-viewshed-and-spatial-sql:
-  en: 6098bf2ddd18d5f4
-  zh: 17f05b023142f082
+  en: 02058e44508898b1
+  zh: a536340c535ee173
 /master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography/new-york-3d-terrain-mesh-preview:
   en: 0032cd7e22ae99cc
   zh: 3e649c296482b2a6
@@ -37,7 +37,7 @@
   zh: 34b09510dcacc728
 /master-gis-harness-showcase/live-workbench-examples/4-geoai-modeling-training-evaluation:
   en: b4b4eb6b250748fd
-  zh: 30cbe2aa413f8a4c
+  zh: 907b6f6eb2fadda5
 /master-gis-harness-showcase/live-workbench-examples/4-geoai-modeling-training-evaluation/minjiang-bridge-detection-and-water-change-evaluation:
   en: 998d5bf46bd6d259
   zh: f9cbf909c54773ec

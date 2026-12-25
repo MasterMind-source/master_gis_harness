@@ -15,20 +15,20 @@
   en: 27317a93f4c0214b
   zh: ad68587a8c3ecdc8
 /gis-metadata-index/usage:
-  en: e9c96f310d94eaa4
-  zh: ee3b5c1b9d2c9299
+  en: ad11fb5a1abd88b3
+  zh: fe2411ab5afd4d3f
 /gis-metadata-index/host-setup:
   en: aad8ec5e6db6747b
-  zh: 3f47a2837212a83b
+  zh: 515eb65de37f029f
 /gis-metadata-index/query-and-semantics:
   en: ee3726cb367feaf1
-  zh: d7ed99fd8bd34312
+  zh: 8e712b2c3f0693de
 /gis-metadata-index/verification:
   en: 2ab00d47bdbab967
   zh: 6e9d6d989fbca891
 /gis-metadata-index/interaction-details:
   en: 883362959f15a095
-  zh: 4a8a5cffddc280bb
+  zh: 3ddbdda4fd7ad47b
 /gis-metadata-index/dev-note:
   en: b75c8458928b72b9
   zh: 003ba4e17b4b5269
@@ -51,5 +51,5 @@
   en: 2b0a25982b5494ea
   zh: 09fb09edd2c084e8
 /gis-metadata-index/known-limitations-and-deferred-work:
-  en: ec4f04431546b12c
-  zh: fb858a6ea0aa3327
+  en: 583cc7761f35a85a
+  zh: f34ac6a25302cfa6

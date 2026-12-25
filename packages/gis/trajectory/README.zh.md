@@ -62,4 +62,4 @@ kind: package-bundle
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 首版提供投影到 WGS84 UTM 的点轨迹准备和结构质检。距离、速度、显式剔除、MovingPandas 停留识别和区域关系留待后续。后续分析应保留来源精度、采样方法、缺口和投影限制。
+- 工具提供投影到 WGS84 UTM 的点轨迹准备和结构质检。距离、速度、显式剔除、MovingPandas 停留识别和区域关系留待后续。后续分析应保留来源精度、采样方法、缺口和投影限制。

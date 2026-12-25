@@ -1,6 +1,6 @@
 # Master GIS Harness
 
-**开源 AI 地理空间工程工作台，围绕五大空间 Agent 能力体系与 20 个签名整合包构建。**
+**开源 AI 地理空间工程工作台，提供五大核心能力，完整目录含 20 个签名整合包。**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![20 signed packs](https://img.shields.io/badge/integrated_packs-20-21618c)](#packs)
 
@@ -12,17 +12,17 @@
 
 ## 核心能力体系
 
-Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视化工作流、GeoAI 建模和 QGIS 工作室结合起来。每项任务遵循同一条受控链路：空间预检 → 人工审批 → 隔离执行 → 独立回读质检 → 可追溯交付。
+Master GIS Harness 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建模和 QGIS 工作室结合起来。需要审批的计算与写入任务经过空间预检、人工审批、沙箱执行、独立回读与可追溯交付。
 
 ### 1. 适配空间数据处理的 Agent 闭环与任务规划
 
-- **空间上下文与工具发现。** 自动管理工程会话与工作区元数据，按需检索并挂载 158 个已登记专业工具，支持在二维地图和三维地形视图中直接点选要素传给 Agent。
-- **空间感知校核与安全执行。** 执行前自动预检坐标系、单位与本机硬件/内存预算；执行时在断网沙箱内隔离运行，并自动回读质检、记录可追溯回执。
+- **空间上下文与工具发现。** 管理工程会话与工作区元数据。目录共登记 158 项工具声明，其中 157 项属于本地整合包，另 1 项属于云连接器。实际可用工具取决于整合包选择、配置和授权。用户可在二维地图点选要素、在三维地形拾取表面点，并将其传给 Agent。
+- **空间感知校核与安全执行。** 只读发现用于查看可用数据与工具。宿主服务管理工作区访问并校核坐标系、单位和资源预算。获批的计算与写入任务使用断网工作进程，成果经独立回读并留存可追溯回执。
 - **自扩展“创造模式”。** 遇到未内置的新格式或新算法时，由 AI 生成 Python 算子、自定义读取器或 QGIS 脚本/模型，经离线沙箱自动试跑验真、人工单次确认后本地签名零重启热挂载，支持跨会话自动发现与锁内撤销。
 
 ### 2. 丰富的空间数据格式、基础算子与出图能力
 
-- **多源数据格式与流式计算。** 除 GeoTIFF、Shapefile、GeoPackage、LAS/LAZ 等常规格式外，原生支持 NetCDF、HDF5、Zarr、COG、GeoParquet（含时间切片与 QA 掩膜解码），并引入大影像分块流式计算以突破普通电脑的内存限制。
+- **多源数据格式与流式计算。** 支持 GeoTIFF、Shapefile、GeoPackage 和 LAS/LAZ。科学 OCI 运行时为 NetCDF、HDF5、Zarr、COG 和 GeoParquet 提供内置解码，支持时间切片与 QA 掩膜。普通工作站可分块处理大影像。
 - **全领域空间与科研算子。** 封装 118 个本地插件模块（30 核心 + 88 按需加载），涵盖矢量/栅格分析、拓扑投影、地形水文、多源遥感（光谱/变化检测/SAR/高光谱/LiDAR）、测绘平差、摄影测量、点云三维与路网轨迹；配套离线科研容器支持长时序趋势、时空精度验证、守恒重采样、克里金等高频分析。
 - **专业制图与统计图表。** 支持专题分级、智能标注、规范质检与多页 GeoPDF 图册输出，以及散点密度、时序、箱线、误差分布、特征重要性/PDP 等出版级统计图表（PNG/SVG/PDF）。
 
@@ -32,7 +32,7 @@ Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视�
 - **表驱动多维批处理。** 支持导入 CSV/Manifest 清单表，按“产品 × 年份 × 区域/站点”等复合键批量配对运行，具备断点续跑、失败跳过与跨运行对比汇总表能力。
 - **工程与科研双出口交付。** 一键导出工程交付包（已核验数据 + 地图/图册 + 图表 + 质检报告），或轻量化的 RO-Crate 1.1 科研复现包（锁定输入数据哈希、流程、参数、回执与环境版本）。
 
-### 4. 辅助空间模型训练与推理（GeoAI）
+### 4. GeoAI 空间建模、训练与评测
 
 - **空间视觉与表格建模。** 支持遥感影像切片、空间防泄漏数据集划分、投影拼接、目标检测/分类/分割/回归模型训练，以及表格型空间机器学习建模与特征归因。
 - **硬件自适应与显存治理。** 自动识别本机 CPU、内存与 NVIDIA CUDA 显卡，自适应生成训练配置，并以单进程显存租约和遥测核查防止 OOM。
@@ -42,7 +42,7 @@ Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视�
 
 - **嵌入式 QGIS 实时工作室。** 在工作台内嵌基于 PyQGIS 的实时交互预览与属性工作区，支持调样式、过滤表达式、属性表与地图双向点选联动、布局微调、多工程切换及崩溃草稿恢复，同时预留可选的 Mode A 原生桌面按需串流方案。
 - **QGIS 算子扩族与热插拔。** 扩展常用 QGIS Processing 算法族（含水文多输出），并支持热插拔自定义样式（`.qml`）、布局模板（`.qpt`）及沙箱隔离运行的自定义脚本与 `.model3` 模型。
-- **主流开源引擎集成与整合包分发。** 在统一断网沙箱中集成 GDAL/OGR、GRASS GIS、SAGA GIS、WhiteboxTools、PDAL、OTB、COLMAP、OpenDroneMap、RTKLIB、PostGIS 等开源工具，全套本地能力打包为 **20 个带签名的整合包（`.dspack`）**，支持纯本地部署。
+- **主流开源引擎集成与整合包分发。** 集成 GDAL/OGR、GRASS GIS、SAGA GIS、WhiteboxTools、PDAL、OTB、COLMAP、OpenDroneMap、RTKLIB 与 PostGIS，支持本地部署。完整目录含 **20 个签名整合包（`.dspack`）**。
 
 <a id="architecture"></a>
 
@@ -52,7 +52,7 @@ Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视�
 
 <a id="packs"></a>
 
-**20 个签名整合包（`.dspack`）**将 118 个本地模块组织为基础包、领域包、扩展包、场景包和工作台套装。按任务选用整合包后，工作台从所选整合包中按需发现并挂载获准工具。[按任务选包](docs/gis/operations.zh.md#activate-domain-tools) · [插件目录](packages/gis/plugin-catalog/README.zh.md)
+完整目录的 **20 个签名整合包（`.dspack`）**将 118 个本地模块组织为基础包、领域包、扩展包、场景包和工作台套装。发行版默认暂存时排除开发包，须在 `stage` 末尾显式加 `--include-dev` 才会纳入。工作台从所选整合包中按需发现并挂载获准工具。[按任务选包](docs/gis/operations.zh.md#activate-domain-tools) · [插件目录](packages/gis/plugin-catalog/README.zh.md)
 
 | 能力模块 | 核心整合包 | 对应操作手册 |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视�
 ## 快速开始
 
 1. **安装签名发行版。** 使用单独取得的可信 GIS 启动器安装签名发行版。Linux 可选用 Bubblewrap 的 Native 模式或 OCI 模式；Windows 和 macOS 使用 OCI。[发行版安装](scripts/gis-pack/README.zh.md) · [启动器配置](apps/gis-launcher-desktop/README.zh.md#host-setup)
-2. **选装整合包并体检。** 在启动器设置模型和费用策略、将凭据存入系统凭据库、创建独立实例工作区、勾选整合包、通过环境体检并验签后启动工作台。[环境配置与整合包验证](docs/gis/operations.zh.md#choose-and-verify-packs)
+2. **配置实例并检查环境。** 设置模型与预算策略，将提供方凭据存入系统凭据库。填写实例信息、选择一个场景并创建工作区。在实例编辑器中调整整合包、运行环境体检、验签并启动工作台。[配置与验签](docs/gis/operations.zh.md#choose-and-verify-packs)
 3. **核对、审批与回读。** 在数据副本上作业，先检查坐标系与几何，核对审批摘要再执行，完成后独立打开成果文件复核。[审批与成果核验](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
 
 ![已选中 DeepSeek Flash 的 GIS Web 工作台](docs/assets/showcase/workspace.png)
@@ -93,11 +93,11 @@ pnpm dsh --profile gis-core
 
 <a id="live-showcase"></a>
 
-## 实测图集
+## GIS 实测图集
 
 以下示例均来自真实 `deepseek-flash` 会话：Flash 负责规划、发起工具调用与结果解读，宿主负责审批校验、沙箱执行与独立回读。[完整实测图集与原始提问](docs/showcase.zh.md)
 
-- **本地 GIS 扩展闭环（能力 1）。** 在获授权开发实例中，Flash 编写四川站点统计 Python 算子，一次通过离线试跑并在审批后签名挂载；切换新会话零提示发现并统计全部 843 条站点，锁内撤销后重试准确返回 `EXTENSION_REVOKED`。
+- **本地 GIS 扩展闭环（能力 1）。** 在获授权的开发实例中，Flash 编写四川站点统计 Python 算子。离线试跑通过且用户批准后，宿主签名并挂载算子。新会话未注入扩展清单或快照线索，Flash 发现扩展并统计全部 843 条站点。锁内撤销后，重试返回 `EXTENSION_REVOKED`，被拒调用未写入新成果。
 
 ![Flash 对话中的本地扩展发布、锁内撤销与撤销后拦截](docs/assets/showcase/extension-creation-loop.webp)
 
@@ -123,9 +123,9 @@ pnpm dsh --profile gis-core
 
 - **断网沙箱计算。** 支持的作业在一次性、网络隔离的 Bubblewrap 或 OCI 沙箱内运行。提供方凭据留在宿主代理；实时模型请求会向配置的提供方发送提示词与附加上下文并可能产生费用。[安全说明](docs/project/SAFETY.zh.md)
 - **四摘要审批。** 工作流执行绑定流程图、参数、锁定资产与资源预算四项摘要，并绑定修订号与执行租约代次。获准范围变动须重新审批。[工作流审批](docs/gis/workflows.zh.md#use-the-workbench-and-confirm-the-run)
-- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地扩展使用各自固定的可信密钥。GeoAI 开发整合包须单独授权并与旗舰包分实例启动。开发实例使用隔离的 `0700`/`0600` 扩展密钥，签名前可用 `--check-runtime` 检查归档。GPU 训练在宿主租约下使用获准驱动。[创造模式](docs/gis/creation-mode.zh.md) · [GeoAI 运行边界](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
+- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地扩展使用各自固定的可信密钥。GeoAI 开发整合包须单独授权并与旗舰包分实例启动。开发实例使用隔离的 `0700` 密钥目录和 `0600` 私钥。在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，可将归档内容与 `runtime/packages` 下的 `lib/` 暂存副本比对。GPU 训练在宿主租约下使用获准驱动。[创造模式](docs/gis/creation-mode.zh.md) · [GeoAI 运行边界](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
 - **零 pickle GeoAI 评测。** 离线 CPU 评估器在冻结地理留出集上评估 JSON 表格模型或 ONNX 视觉模型。一次完成的四川水面变化试验漏掉留出区全部 8 个变化标签（F1 与 IoU 均为 0），需结合独立分数与样本量判断适用范围。[离线评测说明](docs/gis/geoai.zh.md#interpret-offline-evaluation)
-- **环境依赖边界。** QGIS Mode B 在配置好的宿主提供后台预览与处理；Mode A 桌面串流另需 QGIS、Xvfb 与支持 HTML5 的 Xpra。密集重建需配置相应摄影测量引擎（COLMAP / OpenDroneMap）。目录将两个云连接器（GEE、OGC Processes/WPS）与 20 个本地整合包分别列出。[QGIS Mode A 运行要求](docs/gis/visualization-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维与专业领域边界](docs/gis/domain-recipes.zh.md#honest-boundaries-and-advanced-tips)
+- **环境依赖边界。** QGIS Mode B 在配置好的宿主提供无界面预览与 Processing。Mode A 串流另需 QGIS、Xvfb 与支持 HTML5 的 Xpra。COLMAP 负责匹配与稀疏重建。稠密点云和正射影像使用获准的 OpenDroneMap 配方。云连接器目录中的 Google Earth Engine 是禁用候选。OGC 仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。[QGIS Mode A 运行要求](docs/gis/visualization-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维与专业领域边界](docs/gis/domain-recipes.zh.md#honest-boundaries-and-advanced-tips)
 
 <a id="repository-layout"></a>
 

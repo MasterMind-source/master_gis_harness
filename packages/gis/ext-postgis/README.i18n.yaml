@@ -18,8 +18,8 @@
   en: b57b54094783b2ec
   zh: ac22cf67233ad1ae
 /deepseek-ai-dsh-gis-ext-postgis/deploy-and-call:
-  en: e591b014d9cf0a8b
-  zh: e0ce25df94f50714
+  en: f42c9ac7f3fb826d
+  zh: ad671d51c414ae22
 /deepseek-ai-dsh-gis-ext-postgis/recipe-queries:
   en: 7b3aa2d48233e923
   zh: c02d8070c7dfbd1b
@@ -60,5 +60,5 @@
   en: 2b0a25982b5494ea
   zh: 09fb09edd2c084e8
 /deepseek-ai-dsh-gis-ext-postgis/known-limitations-and-deferred-work:
-  en: 862956aaffcf1bcd
-  zh: 0e77d089a38973cc
+  en: d3ae4d6fee955e7d
+  zh: d2ed59f9e36a753b

@@ -24,9 +24,9 @@ Session-authorized bounded GIS metadata projections.
 
 ## Usage
 
-The following reference includes deployment and verification details.
+Use the index to look up metadata for authorized sources in the current Session.
 
-Native Cordis metadata index for canonical II-A `gis-metadata-index`. This volatile MVP consumes existing bounded producers and exposes only `gis_metadata_index.query`. It neither registers `dataset.inspect` nor introduces `dataset.layer_summary`.
+The in-memory index collects bounded observations from existing Host services and exposes `gis_metadata_index.query` for read-only lookups.
 
 ## Host setup
 
@@ -98,4 +98,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- GPKG preview caps remain 2000 features, 40000 vertices and 8 layers. Feature pagination, large-layer inspection and global raster statistics are `NOT_IMPLEMENTED`. Index recovery is in-memory only. Linux is the verified platform. Full Loader/profile composition, PluginManager/Registry installation and formal host integration belong to the parent integration gate and are not certified by the package-local tests. This package adds no root aggregate registration or shared configuration. A deployment must supply real Session authorization and cooperating producer services; enabling the disabled patch alone is insufficient.
+- GeoPackage previews are capped at 2,000 features, 40,000 vertices, and 8 layers. Feature pagination, large-layer inspection, and global raster statistics are `NOT_IMPLEMENTED`. Index records live in memory and must be rebuilt after a restart. Package tests cover Linux. Full Loader and profile composition, installation through PluginManager and the registry, and full Host integration require deployment verification. The deployment must supply live Session authorization and cooperating producer services before it enables the disabled bundle entry.

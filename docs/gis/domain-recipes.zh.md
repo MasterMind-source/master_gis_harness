@@ -14,7 +14,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | --- | --- |
 | [矢量分析与本地空间 SQL](#vector-and-spatial-sql) | 叠加与 SQL 使用 `gis-pack-vector-data.dspack`。地块图使用包含矢量数据与专业制图的 `gis-pack-scenario-parcel-map.dspack`。 |
 | [地形派生、视域与水文](#terrain-viewshed-and-hydrology) | 使用 `gis-pack-terrain-hydro.dspack` 或包含地形与专业制图的 `gis-pack-scenario-watershed-map.dspack`。使用 QGIS 后端时另加 `gis-pack-qgis.dspack`。 |
-| [科学栅格与列式格式](#scientific-formats) | NetCDF、HDF5、Zarr 和 GeoParquet 使用 `gis-pack-foundation.dspack`。 |
+| [科学栅格与列式格式](#scientific-formats) | 使用 `gis-pack-foundation.dspack`。内置 NetCDF、HDF5、Zarr 和 GeoParquet 解码须使用 `L1_OCI` 与预构建的 `gis-oci-sci:v9` 镜像。 |
 | [路网可达性与空间统计](#network-and-spatial-statistics) | 路网使用包含矢量数据与空间分析的 `gis-pack-scenario-accessibility.dspack`，统计与插值使用 `gis-pack-spatial-analytics.dspack`。 |
 | [激光点云与航测重建](#pointclouds-and-photogrammetry) | LAZ/LAS 和 DSM 使用 `gis-pack-3d-pointcloud.dspack`，航片使用 `gis-pack-photogrammetry.dspack`，两者合用可选 `gis-pack-scenario-aerial-reconstruction.dspack`。 |
 | [控制网平差与 GNSS 定位](#surveying-and-gnss) | 平差与定位使用 `gis-pack-geodesy-survey.dspack`。需同时处理测量数据与点云时，使用 `gis-pack-scenario-survey-model.dspack`。 |
@@ -55,10 +55,10 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 ### 本地空间库 SQL 查询
 
 1. 选用 `gis-pack-vector-data.dspack` 时，由操作员在私有空间库目录白名单绑定当前会话 ID，并登记 GeoPackage 摘要、修订号、主键及类型化字段。
-2. 在图层投影坐标系（川西为 `EPSG:32648`）下指定查询窗口，调用 `gis_spatial_db.query` 执行单图层原生空间 SQL 并保存明细。
+2. 使用 `gis_spatial_db.query` 的 `bbox_intersects_v1` 模板，每次查询一个登记图层。按图层投影坐标系（川西为 `EPSG:32648`）指定查询窗口，记录模板、绑定参数和输出文件。说明中展示的 SQL 仅作等价示意。
 3. 使用 OGR 或 SQLite 独立核对行数、站点类别与子流域面积。
 
-> 请以 UTM 48N 东坐标 363000–372000 米、北坐标 3427000–3435000 米为都江堰窗口，用空间 SQL 查询已登记的 `stations` 和 `subbasins` 图层，统计相交要素、保存两份明细并附上对应 SQL。
+> 请以 UTM 48N 东坐标 363000–372000 米、北坐标 3427000–3435000 米为都江堰窗口，分别对已登记的 `stations` 和 `subbasins` 图层运行 `bbox_intersects_v1`。统计相交要素，保存两份明细并报告模板、绑定参数及输出路径。
 
 **预期结果。** 会话级原生 SQL 查询命中 37 个站点和 6 个子流域（`QC: PASS`），与独立 OGR 和 SQLite 复核一致。
 
@@ -86,11 +86,11 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 
 1. 准备声明 CRS 与 NoData 的米制投影 DEM，选用 `gis-pack-terrain-hydro.dspack`。
 2. 指定同坐标系观察点坐标、地面以上观察高度及显式最大距离（`max_distance_m`）。
-3. 用 GDAL 或 QGIS 重开输出 GeoTIFF，核对尺寸、CRS 及可见/不可见像元统计。
+3. 用 GDAL 或 QGIS 重开输出 GeoTIFF，核对尺寸、CRS 以及可见、零值与无数据像元的计数。
 
 > 请用 `data/dem-utm48n.tif` 做一张都江堰附近的通视范围图。观察点东 367700 米、北 3430040 米，观察高度 2 米，最远分析 5000 米，保存为 `sichuan-viewshed.tif` 并报告像元统计。
 
-**预期结果。** 都江堰 5,000 米视域生成 335 × 335 的 `EPSG:32648` 栅格（可见 6,779、不可见 105,446、无数据 0），与独立 GDAL 复算逐像元一致。固定 GDAL 后端采用关闭曲率与零折射的直线通视模型。
+**预期结果。** 都江堰 5 公里视域生成 335 × 335 的 `EPSG:32648` 栅格，可见像元 6,779 个、零值像元 105,446 个、无数据像元 0 个，与独立 GDAL 回读逐像元一致。零值包含 5 公里半径之外的像元。要统计半径内被遮挡的像元，先按距离单独掩膜，再统计零值。固定 GDAL 后端采用关闭曲率与零折射的直线通视模型。
 
 ![都江堰 5,000 米通视像元统计与模型边界说明](../assets/manual/sichuan-viewshed.png)
 
@@ -98,7 +98,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 
 ## 科学栅格与列式格式
 
-全年降水示例使用 NOAA GPCP 2024 年北美东北部月度和日度 NetCDF 子集，另备月度格网的本地 HDF5、无分片 Zarr v3 和无过滤器 Zarr v2 副本，保留日期、坐标与单位。地理表格示例使用含 GPCP 统计的纽约行政区 GeoParquet 和 NOAA GHCN-Daily 站点 CSV。分别记录站点与格网的单位。
+使用内置科学解码时，选择 `L1_OCI` 并准备预构建的本地 `gis-oci-sci:v9` 镜像。显式选择 Native（Bubblewrap）时，解码器返回 `SCIENTIFIC_OCI_REQUIRED`。全年降水示例使用 NOAA GPCP 2024 年北美东北部月度和日度 NetCDF 子集，另备月度格网的本地 HDF5、无分片 Zarr v3 和无过滤器 Zarr v2 副本，保留日期、坐标与单位。地理表格示例使用含 GPCP 统计的纽约行政区 GeoParquet 和 NOAA GHCN-Daily 站点 CSV。分别记录站点与格网单位。
 
 1. **目录刷新。** 由主机操作员刷新已登记的 NetCDF、HDF5、Zarr（完整目录及分块）或 GeoParquet 元数据，核对变量、维度、CRS、时空范围、几何列与字段结构。[科学数据元数据刷新](../../packages/gis/metadata-index/README.zh.md)
 2. **导出请求。** 指定变量、时间范围与独立输出文件（全年降水导出全部期次，GeoParquet 按原格式复制）。
@@ -121,7 +121,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 ### 路网可达性
 
 1. 提供固定版本的路网清单、设施节点及与路网单位一致的正数阈值（米或秒）。
-2. 指定出向或入向分析，对照保存的最小成本核对各阈值内可达节点数。[路网可达性契约](../../packages/gis/network-access/README.zh.md#deployment-and-contract)
+2. 选择出向（从设施出发）或入向（朝设施行进）分析，对照保存的最小成本核对各阈值内的可达节点数。[路网可达性契约](../../packages/gis/network-access/README.zh.md#deployment-and-contract)
 
 > 列出从该设施出发 600 秒内可达的路网节点。使用已批准的有向路网并保存结果。
 
@@ -242,6 +242,6 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 - **科学格式限制。** 内置读取器支持直角或仿射数值格网、无外部链接、虚拟数据集及外部过滤器插件的自包含 HDF5，以及本地无分片 Zarr v2/v3。解码对分块数、解压字节量和膨胀比有限制。[格式与编解码限制](../../packages/gis/io-convert/README.zh.md)
 - **三维与航测范围。** WebGL2 返回格网三角网格交点。LAZ 原始点须单独核查，无法核实的 CRS、高程单位及垂直基准须标为未知。DSM 网格用于核实地表格网化。稠密模型与正射图须依据已配置重建引擎的回执核验。[相机检查限制](../../packages/gis/photo-camera/README.zh.md)
 - **测量与 GNSS 范围。** GNU Gama 仅做固定基准一维水准平差。RTKLIB 仅做无差分改正的独立 GPS 解算。外业精度与基准点稳定性须另行核验。
-- **QGIS 渲染与桌面。** Mode B 提供无界面 PyQGIS 预览和 Processing。GeoPDF 图册按独立地理配准单页导出，多页文件由宿主组装并核验。Mode A 需要宿主 QGIS、Xvfb、支持 HTML5 的 Xpra 和兼容查看器。缺少 `xpra` 命令或图层路径不兼容导致 `MODE_A_FAILED` 时，取消交接并继续使用 Mode B。参见 [Mode A 要求](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)与 [Mode B 制图](visualization-studio.zh.md#qgis-mode-b-cartography)。
+- **QGIS 渲染与桌面。** Mode B 打开 `.qgs` 或 `.qgz`，提供无界面 PyQGIS 预览和 Processing。GeoPDF 图册按独立地理配准单页导出，多页文件由宿主组装并核验。Mode A 交接要求使用 `.qgz` 工程，图层路径须相对工作区。缺少 `xpra` 助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。若已开始交接，取消并返回 Mode B。参见 [Mode A 要求](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)与 [Mode B 制图](visualization-studio.zh.md#qgis-mode-b-cartography)。
 
 预检数据参见[操作入门](operations.zh.md#data-preflight-and-reprojection)，地图审阅参见[可视化工作室](visualization-studio.zh.md#map-selection-and-visual-review)，自定义算子参见[创造模式](creation-mode.zh.md#author-and-trial-extensions)，批处理交付参见[计算流程手册](workflows.zh.md#deliver-engineering-and-ro-crate)，空间留出集的独立评测参见 [GeoAI 手册](geoai.zh.md#interpret-offline-evaluation)。
