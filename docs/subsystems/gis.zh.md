@@ -12,6 +12,8 @@
 
 业务包选择、沙箱执行、交付和 GeoAI 参见 [GIS 产品指南](../../README.zh.md#packs)。[工作流指南](../gis/workflows.zh.md)介绍节点验证、审批和回读。
 
+GeoAI [`driverRegistry`](../../packages/gis/geoai-lab/src/driver-registry.ts) 标识已批准的模型驱动。[`TrainingRegistration`](../../packages/gis/geoai-lab/src/trainer.ts) 将生产者绑定到存活的 Session。生产者先登记私有指标暂存目录，成功后发布已核验的目录，失败时取消登记。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -779,6 +781,43 @@ attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Rec
 ```
 
 Source: [`packages/gis/schema-clean/src/index.ts`](../../packages/gis/schema-clean/src/index.ts)
+
+<a id="ctxgisselectionbudget--gisselectionbudget"></a>
+
+### `ctx.gisSelectionBudget` — `GisSelectionBudget`
+
+The GIS context bridge accounts for complete selection messages, including their JSON framing.
+
+```ts cordis-catalog
+/** Check the pending selections against the configured turn limit.
+ * @param snapshots - Verified JSON snapshots for one message.
+ * @param used - Bytes already admitted in the same turn, or zero for a single preview.
+ * @returns Whether the entire message fits.
+ */
+fits(snapshots: readonly string[], used: number): boolean
+```
+
+Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
+
+<a id="ctxgistrainingmonitor--gistrainingmonitor"></a>
+
+### `ctx.gisTrainingMonitor` — `GisTrainingMonitor`
+
+Host registration for approved trainers monitored by the Schedule plugin.
+
+```ts cordis-catalog
+/** Register a reviewed producer in its live Session.
+ * @param session - Live Session.
+ * @param kind - Device selected by the approved trainer.
+ * @param model - Fixed driver name.
+ * @returns Host-only lifecycle handle.
+ */
+registerTraining(session: Session, kind: 'cpu' | 'gpu', model: keyof typeof driverRegistry | 'reviewed_cpu' | 'yolo_detect'): TrainingRegistration
+```
+
+Types: [Session](session.zh.md)
+
+Source: [`packages/gis/geoai-lab/src/trainer.ts`](../../packages/gis/geoai-lab/src/trainer.ts)
 
 <a id="ctxgisworkflowdagtools--workflowdagtools"></a>
 

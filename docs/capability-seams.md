@@ -38,6 +38,9 @@ flowchart LR
   svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
   pkg_gis_schema_clean["gis-schema-clean"]
   svc_gisSchemaClean["ctx.gisSchemaClean<br/>GIS schema clean"]
+  svc_gisSelectionBudget["ctx.gisSelectionBudget<br/>GIS selection budget"]
+  pkg_gis_geoai_lab["gis-geoai-lab"]
+  svc_gisTrainingMonitor["ctx.gisTrainingMonitor<br/>GIS training registration"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
   pkg_creation_recommendations["creation-recommendations"]
@@ -392,8 +395,11 @@ flowchart LR
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
   pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
+  pkg_gis_context_bridge --> svc_gisSelectionBudget
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
+  pkg_gis_data_preview --> svc_gisSelectionBudget
+  pkg_gis_geoai_lab --> svc_gisTrainingMonitor
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
@@ -433,6 +439,7 @@ flowchart LR
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
   pkg_sandbox_windows_acl --> svc_skills
+  pkg_schedule --> svc_gisTrainingMonitor
   pkg_schedule --> svc_gisWorkflowDag
   pkg_schedule --> svc_gisWorkflowDagTools
   pkg_schedule --> svc_schedule
@@ -538,6 +545,8 @@ flowchart LR
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
+  svc_gisSelectionBudget --> pkg_gis_data_preview
+  svc_gisTrainingMonitor --> pkg_gis_geoai_lab
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
@@ -672,6 +681,8 @@ flowchart LR
 | `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | Cartography access to the current Session preview worker. |
 | `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | Owns the Session project, preview worker and desktop handover lease. |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | Bounded native GDAL/OGR schema validation and attribute cleaning. |
+| `ctx.gisSelectionBudget` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | [`gis-data-preview`](../packages/gis/data-preview) | - | Measures verified selections against the serialized turn limit before signing and admission. |
+| `ctx.gisTrainingMonitor` | `service` | [`gis-geoai-lab`](../packages/gis/geoai-lab) | [`schedule`](../packages/schedule/schedule) | [`gis-geoai-lab`](../packages/gis/geoai-lab) | - | Registers approved CPU and GPU trainers for the owning Session. |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | Owns the card tool, card state, user actions and status notices; card kinds register their actions and handlers. |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/experimental/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/experimental/client-ui-plugin-recommendations) | - | Reads the current catalog text of an official plugin card and enables the plugin through the profile plugin manager after a click. |
 | `ctx.headlessStartup` | `core` | [`headless`](../packages/bundle/headless) | - | [`headless`](../packages/bundle/headless) | - | Supplies parsed task and run options to the headless runner and its sandbox-policy configuration. |

@@ -7,7 +7,7 @@ import css from './CsvDraftPreview.module.css'
 
 type Translate = TranslateNS<'sidebarRightWorkflow'>
 type Cell = string | number | null
-type Row = { line: number; cells: Cell[] }
+type Row = { line: number; cells: Cell[]; malformed?: string }
 type Column = { name: string; position?: number }
 
 const declarations = z.object({
@@ -21,74 +21,77 @@ const tableDeclaration = z.object({
   rows: z.unknown().optional(),
 })
 const rowDeclaration = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
-const previewLimit = 8
+const rowOptions = Array.from({ length: 50 }, (_, index) => index + 1)
+/** Valid range and default for the regular rows in each CSV source. */
+export const previewRowCount = z.int().min(1).max(rowOptions.length).catch(8)
 
 // The browser reads inline draft text only. The Host owns CSV validation and file access.
-function *inlineRows(csv: string): Generator<Row | null, void> {
+function *inlineRows(csv: string): Generator<Row, void> {
   const field = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\r|\n|$)/y
+  const restOfLine = /[^\r\n]*(\r\n|\r|\n|$)/y
   field.lastIndex = csv.startsWith('\uFEFF') ? 1 : 0
   let line = 1
   while (field.lastIndex < csv.length) {
-    const start = line
+    const startLine = line
+    const startIndex = field.lastIndex
     const cells: string[] = []
     for (;;) {
+      const fieldStart = field.lastIndex
       const match = field.exec(csv)
       if (!match) {
-        yield null
-        return
+        restOfLine.lastIndex = fieldStart
+        const ending = restOfLine.exec(csv)?.[1]
+        field.lastIndex = restOfLine.lastIndex
+        yield { line: startLine, cells, malformed: csv.slice(startIndex, field.lastIndex - (ending?.length ?? 0)) }
+        line++
+        break
       }
       const value = match[1]?.replaceAll('""', '"') ?? match[2] ?? ''
       cells.push(value)
       line += (value.match(/\r\n|\r|\n/gu)?.length ?? 0)
       if (match[3] === ',') continue
       line++
+      yield { line: startLine, cells }
       break
     }
-    yield { line: start, cells }
   }
 }
 
-function preview(table: z.infer<typeof tableDeclaration>, locations: readonly WorkflowDiagnosticLocation[]) {
+function preview(table: z.infer<typeof tableDeclaration>, locations: readonly WorkflowDiagnosticLocation[], previewRows: number) {
   const declared = Object.keys(table.columns ?? {})
   const rows: Row[] = []
   const flagged = new Set(locations.flatMap(({ row }) => row === undefined ? [] : [row]))
-  const lastFlag = Math.max(0, ...flagged)
   let columns: Column[] = declared.map(name => ({ name }))
   let limited = false
   let unreadable = false
+  let count = 0
+
+  function retain(row: Row) {
+    if (row.malformed !== undefined) unreadable = true
+    if (count++ < previewRows || row.malformed !== undefined || flagged.has(row.line) || row.cells.some(formulaLike)) rows.push(row)
+    else limited = true
+  }
 
   if (table.csv !== undefined) {
     const records = inlineRows(table.csv)
     const header = records.next().value
-    const width = header ? header.cells.length : 0
-    if (header) {
+    if (header && header.malformed === undefined) {
       const names = header.cells.map(cell => String(cell).trim())
       columns = [...names.map((name, index) => ({ name, position: index + 1 })),
         ...declared.filter(name => !names.includes(name)).map(name => ({ name }))]
-    } else unreadable = true
+    } else if (header) retain(header)
+    else unreadable = true
+    const width = header?.malformed === undefined ? header?.cells.length : undefined
     for (const row of records) {
-      if (!row) {
-        unreadable = true
-        break
-      }
-      const visible = { line: row.line, cells: row.cells.slice(0, width) }
-      if (row.cells.length !== width) unreadable = true
-      if (rows.length < previewLimit) rows.push(visible)
-      else {
-        if (flagged.has(row.line)) rows.push(visible)
-        else limited = true
-        if (row.line >= lastFlag && limited) break
-      }
+      const ragged = width !== undefined && row.cells.length !== width
+      retain(ragged && row.malformed === undefined ? { ...row, malformed: JSON.stringify(row.cells) } : row)
     }
   } else if (Array.isArray(table.rows)) {
-    const records = table.rows
-    const indices = new Set([...records.slice(0, previewLimit).keys(),
-      ...[...flagged].filter(line => line > previewLimit && line <= records.length).map(line => line - 1)])
-    limited = indices.size < records.length
-    for (const index of [...indices].sort((a, b) => a - b)) {
-      const result = rowDeclaration.safeParse(records[index])
-      if (result.success) rows.push({ line: index + 1, cells: declared.map(name => result.data[name] ?? null) })
-      else unreadable = true
+    for (const [index, record] of table.rows.entries()) {
+      const result = rowDeclaration.safeParse(record)
+      retain(result.success
+        ? { line: index + 1, cells: declared.map(name => result.data[name] ?? null) }
+        : { line: index + 1, cells: [], malformed: JSON.stringify(record) ?? String(record) })
     }
   }
   return { columns, rows, limited, unreadable }
@@ -103,15 +106,16 @@ function marksColumn(location: WorkflowDiagnosticLocation, column: Column, keys:
   return location.field === column.name || (location.key === 'keyFields' && keys.includes(column.name))
 }
 
-function SourceTable({ nodeId, name, table, keys, locations, t }: {
+function SourceTable({ nodeId, name, table, keys, locations, previewRows, t }: {
   nodeId: string
   name: string
   table: z.infer<typeof tableDeclaration>
   keys: readonly string[]
   locations: readonly WorkflowDiagnosticLocation[]
+  previewRows: number
   t: Translate
 }) {
-  const { columns, rows, limited, unreadable } = preview(table, locations)
+  const { columns, rows, limited, unreadable } = preview(table, locations, previewRows)
   const slots = Map.groupBy(Object.entries(table.inputs ?? {}), ([, field]) => field)
   const label = t('csvSource', { node: nodeId, source: name })
   return <div className={css.source}>
@@ -136,25 +140,26 @@ function SourceTable({ nodeId, name, table, keys, locations, t }: {
         </tr></thead>
         <tbody>{rows.map((row) => {
           const issues = locations.filter(location => location.row === row.line)
-          return <tr key={row.line} data-host-issue={issues.length > 0 || undefined}
+          return <tr key={row.line} data-host-issue={issues.length > 0 || row.malformed !== undefined || undefined}
             data-formula={row.cells.some(formulaLike) || undefined}>
             <th scope="row">{row.line}{issues.length > 0 && <small>{t('csvHostIssue')}</small>}</th>
-            {columns.map((column, index) => {
-              const cell = row.cells[index]
-              const formula = formulaLike(cell)
-              return <td key={column.position ?? `declared:${column.name}`}
-                data-host-issue={issues.some(location => marksColumn(location, column, keys)) || undefined}
-                data-formula={formula || undefined}>
-                {cell}{formula && <small>{t('csvFormulaText')}</small>}
-              </td>
-            })}
+            {row.malformed !== undefined ? <td colSpan={Math.max(1, columns.length)}><code>{row.malformed}</code></td>
+              : columns.map((column, index) => {
+                const cell = row.cells[index]
+                const formula = formulaLike(cell)
+                return <td key={column.position ?? `declared:${column.name}`}
+                  data-host-issue={issues.some(location => marksColumn(location, column, keys)) || undefined}
+                  data-formula={formula || undefined}>
+                  {cell}{formula && <small>{t('csvFormulaText')}</small>}
+                </td>
+              })}
           </tr>
         })}</tbody>
       </table>
     </div>
     {rows.length === 0 && <p>{t('csvNoRows')}</p>}
     {unreadable && <p>{t('csvUnreadable')}</p>}
-    {limited && <p>{t('csvLimited', { count: previewLimit })}</p>}
+    {limited && <p>{t('csvLimited', { count: previewRows })}</p>}
   </div>
 }
 
@@ -170,15 +175,18 @@ export function csvDiagnosticKey(failure: WorkflowFailure) {
     location?.field?.startsWith('params.batch') || location?.key === 'keyFields' ? 'csvReviewManifest' : undefined)
 }
 
-/** @param props - Draft values, current Host compile state and any Host diagnostic coordinates.
+/** @param props - Draft, Host diagnostics and optional regular row limit (integer 1–50, defaults to 8).
  * @returns CSV source previews with Host locations applied only to the matching source.
  */
-export function CsvDraftPreview({ nodes, failure, checked, t }: {
+export function CsvDraftPreview({ nodes, failure, checked, previewRows, onPreviewRowsChange, t }: {
   nodes: WorkflowDraft['nodes']
   failure: WorkflowFailure | null
   checked: boolean
+  previewRows?: number
+  onPreviewRowsChange?: (count: number) => void
   t: Translate
 }) {
+  const rowCount = previewRowCount.parse(previewRows)
   const primary = failure?.diagnostic?.location
   const conflict = failure?.diagnostic?.conflict
   const primaryNode = primary?.nodeId ?? failure?.diagnostic?.nodeId
@@ -196,12 +204,17 @@ export function CsvDraftPreview({ nodes, failure, checked, t }: {
       const matching = locations.filter(location => location.nodeId === node.nodeId &&
         (location.file === name || (location.file === undefined && sources.length === 1)))
       return <SourceTable key={JSON.stringify([node.nodeId, name])} nodeId={node.nodeId} name={name} table={table.data}
-        keys={batch.data.keyFields ?? []} locations={matching} t={t} />
+        keys={batch.data.keyFields ?? []} locations={matching} previewRows={rowCount} t={t} />
     })
   })
   if (tables.length === 0) return null
   return <section className={css.preview} aria-label={t('csvDraftPreview')}>
     <h3>{t('csvDraftPreview')}</h3>
+    {onPreviewRowsChange && <label>{t('csvPreviewRows')}{' '}
+      <select value={rowCount} onChange={event => onPreviewRowsChange(previewRowCount.parse(Number(event.currentTarget.value)))}>
+        {rowOptions.map(count => <option key={count} value={count}>{count}</option>)}
+      </select>
+    </label>}
     <p>{t('csvUnverifiedPreview')}</p>
     {checked && <p role="status">{t('csvHostChecked')}</p>}
     {tables}

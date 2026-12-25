@@ -6,6 +6,43 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { HardwareGuidance } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 
+/** Public run identity is independent of the experiment and filesystem names. */
+export interface TrainingRun {
+  runId: string
+  kind: 'cpu' | 'gpu'
+  model: 'reviewed_cpu' | 'linear_binary' | 'yolo_detect' | 'yolo11' | 'pytorch_segmentation'
+    | 'pytorch_change_detection' | 'pytorch_pixel_regression'
+  status: 'active' | 'completed'
+  startedAt: number
+  finishedAt?: number
+}
+type TrainingRow = Record<string, number> | { step: number; name: string; value: number }
+/** Replace the graph on reset. Otherwise append the rows and retain the cursor, including at EOF. */
+export interface TrainingMetrics {
+  rows: TrainingRow[]
+  cursor: string
+  reset: boolean
+  more: boolean
+}
+
+/** Receipt-backed metadata for a current completed checkpoint, including reused executions. */
+export interface WorkflowNodeEvidence {
+  itemKey: string
+  executionSeq: number
+  revision: number
+  receiptDigest: string
+  outputPorts: string[]
+  outputsDigest: string | null
+  verifiedFactsDigest: string | null
+  verifiedFacts: WorkflowRemoteFact[]
+  outputArtifacts: {
+    path: string
+    sha256: string
+    sizeBytes: number | null
+    publicationState: 'reported' | 'published'
+  }[]
+}
+
 /** Persisted run state used to enable operator actions. */
 export type WorkflowState = 'awaiting_approval' | 'ready' | 'running' | 'paused' | 'cancelled' | 'failed' | 'completed'
 
@@ -21,6 +58,48 @@ export interface WorkflowRunSummary extends WorkflowApprovalDigests {
   approvedBy: string | null
   approvedAt: number | null
   queued: boolean
+}
+
+/** Session-owned polling data. The version covers changes to receipt status and digest within one execution. */
+export interface WorkflowRemoteRunSummary extends WorkflowApprovalDigests {
+  runId: string
+  workflowId: string
+  revision: number
+  leaseGeneration: number
+  state: WorkflowState
+  fence: WorkflowFence
+  version: string
+  nodes: { nodeId: string; state: string; attempt: number; verified: boolean; fanOutProgress?: WorkflowFanOutProgress }[]
+  queued: boolean
+}
+
+/** Current checkpoint evidence by default, or the ledger entries outside those checkpoints. */
+export interface WorkflowRemoteNodeEvidenceRequest {
+  offset?: number
+  limit?: number
+  scope?: 'current' | 'history'
+}
+
+/** A receipt's relationship to the current checkpoints and its verification result. */
+export type WorkflowRemoteReceipt =
+  | (WorkflowNodeEvidence & { status: 'current' })
+  | {
+    status: 'historical' | 'incomplete'
+    executionSeq: number
+    revision: number
+    itemKey: string
+    receiptDigest: string
+    outputArtifacts: WorkflowNodeEvidence['outputArtifacts']
+  }
+  | { status: 'verification_failed'; executionSeq: number }
+
+/** A page version is comparable across offsets for the same run, node and scope. */
+export interface WorkflowRemoteNodeEvidencePage {
+  runId: string
+  nodeId: string
+  items: WorkflowRemoteReceipt[]
+  nextOffset: number | null
+  version: string
 }
 
 /** Dataset, split and measurement definition shared by one comparison group. */
@@ -123,11 +202,26 @@ export interface WorkflowPortView {
   unit: string
 }
 
-/** The currently available input and output ports of one node. */
+/** Tool parameter metadata with JSON Schema constraints carried as JSON. */
+export interface WorkflowParameterFieldView {
+  name: string
+  type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null' | undefined
+  enum?: (string | number | boolean | null)[] | undefined
+  const?: string | number | boolean | null | undefined
+  description?: string | undefined
+  default?: JsonValue | undefined
+  required: boolean
+  wired: boolean
+  frozen: boolean
+  constraints?: JsonValue
+}
+
+/** The ports and currently admitted parameter fields of one node. */
 export interface WorkflowNodePorts {
   nodeId: string
   inputs: WorkflowPortView[]
   outputs: WorkflowPortView[]
+  parameterFields?: WorkflowParameterFieldView[]
 }
 
 /** The reviewed graph, current counters and evidence exposed through Remote. */

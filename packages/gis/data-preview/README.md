@@ -29,7 +29,7 @@ Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its pa
 
 ## Implementation
 
-If a selection expires, remove the expired attachment from the draft and choose **Clear and select again** in the preview. The Host rechecks file hashes and workspace revisions on send. The 3D viewer reports local coordinates in metres to three decimal places.
+For large vector selections, the Host attaches a summary. Choose **Attach details from feature** in the same preview to add each subsequent page to a draft with a fresh receipt. The GIS context bridge applies its `selectionTurnBytes` limit to both individual attachments and the combined turn. If a selection expires, remove the expired attachment from the draft and choose **Clear and select again** in the preview. The Host rechecks file hashes and workspace revisions on send. The 3D viewer reports local coordinates in metres to three decimal places.
 
 For a 3D preview, the Host checks the Session’s live Agent and workspace before and after reading the file. It queries the Agent’s active viewer mount first, then its retained preset. A changed grant blocks delivery.
 

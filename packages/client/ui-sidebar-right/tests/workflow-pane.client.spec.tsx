@@ -7,6 +7,7 @@ import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate } 
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-types'
+import { CsvDraftPreview } from '../src/client/tabs/workflow/CsvDraftPreview.tsx'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { WorkflowPane, type WorkflowPaneProps } from '../src/client/tabs/workflow/WorkflowPane.tsx'
 import { createWorkflowPanel } from '../src/client/tabs/workflow/panel.ts'
@@ -14,7 +15,8 @@ import { registerLiveWorkflowProvider } from '../src/client/tabs/workflow/live.t
 import { en, zh } from '../src/client/tabs/workflow/locales.ts'
 import type {
   WorkflowActionErrorCode, WorkflowArtifactId, WorkflowArtifactView, WorkflowHardwareStatusView, WorkflowId,
-  WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunState,
+  WorkflowNodeEvidencePageView, WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView,
+  WorkflowRunState,
 } from '../src/client/workflow-types.ts'
 
 const runId = 'run-1' as WorkflowRunId
@@ -58,7 +60,7 @@ function snapshot(state: WorkflowRunState): WorkflowRunSnapshotView {
         dirty: true, invalidationReasons: ['Input tile changed'], fanOutProgress: {
           completed: 2, total: 5, succeeded: 1, reused: 1, skipped: 1, failed: 1, aborted: 1, running: 0, pending: 0,
         },
-        verified: true, verifiedFacts: { facts: [{ name: 'bands', value: 1 }], sources: ['content', 'value'], artifacts: [], receipts: [] } },
+        verified: true, verifiedFacts: { facts: [{ name: 'bands', value: 1 }], sources: ['content', 'value'] } },
       { nodeId: 'merge' as WorkflowNodeId, label: 'Merge tiles', toolName: 'merge', kind: 'tool', state: 'pending',
         attempt: 0, dirty: false, verified: false },
     ],
@@ -74,6 +76,18 @@ function mount(initialState: WorkflowRunState, secondRun = false, initial = snap
   const remote = {
     listRuns: vi.fn(async () => ok([current, ...(secondRun ? [other] : []), ...(thirdRun ? [third] : [])])),
     getRunSnapshot: vi.fn(async (id: WorkflowRunId) => ok(id === otherRunId ? other : id === thirdRunId ? third : current)),
+    getRunSummary: vi.fn<WorkflowPanelController['getRunSummary']>(async (id) => {
+      const run = id === otherRunId ? other : id === thirdRunId ? third : current
+      const { revision, leaseGeneration } = run
+      return ok({
+        ...run, state: run.state === 'approved' ? 'ready' : run.state === 'draft' ? 'awaiting_approval'
+          : run.state === 'quarantined' ? 'failed' : run.state,
+        queued: run.queued ?? false, version: JSON.stringify(run),
+        fence: { expectedRevision: revision, expectedLeaseGeneration: leaseGeneration }, nodes: [...run.nodes],
+      })
+    }),
+    listNodeEvidence: vi.fn<WorkflowPanelController['listNodeEvidence']>(async (runId, nodeId) =>
+      ok({ runId, nodeId, version: 'evidence-version', items: [], nextOffset: null })),
     getHardwareStatus: vi.fn(async () => ok(hardware)),
     compareRuns: vi.fn<NonNullable<WorkflowPanelController['compareRuns']>>(async runIds => ok({ runIds: [...runIds], rows: [] })),
     exportRunComparison: vi.fn<NonNullable<WorkflowPanelController['exportRunComparison']>>(async () => ok('')),
@@ -168,6 +182,9 @@ it('mounts the stock pane from its injected Remote and compares and exports in t
   const exportRunComparison = vi.fn(async () => ({ ok: true, value: 'metric,value\nElevation,14\n' }))
   ctx.provide('remote.gisWorkflowDag', {
     listRuns: async () => ({ ok: true, value: runs }),
+    getRunSummary: async (_session: SessionId, id: string) => ({ ok: true, value: {
+      ...runs.find(run => run.runId === id), version: 'summary-version', nodes: [],
+    } }),
     getRunSnapshot: async (_session: SessionId, id: string) => ({ ok: true, value: {
       run: { ...runs.find(run => run.runId === id), workflow: { nodes: [] } }, nodes: [], samples: [], artifacts: [], ports: [],
     } }),
@@ -502,7 +519,7 @@ it('shows ordered nodes and their evidence, and jumps to the exact selected arti
   expect(region.getByText('Unverified')).toBeDefined()
   fireEvent.click(button('Terrain tiles'))
   const inspector = within(view.getByRole('region', { name: 'Terrain tiles' }))
-  expect(inspector.getByText('Verified facts')).toBeDefined()
+  expect(await inspector.findByText('Verified facts')).toBeDefined()
   expect(inspector.getByText('content')).toBeDefined()
   expect(inspector.getByText('value')).toBeDefined()
   expect(inspector.getByText(/"name": "bands"/u)).toBeDefined()
@@ -532,6 +549,15 @@ it('refreshes the live run and hardware while mounted and releases the polling t
   const { view, remote, setRun } = mount('running')
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   expect(view.getByText('Running')).toBeDefined()
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(remote.getRunSummary).toHaveBeenCalledTimes(2)
+  expect(remote.getRunSnapshot).toHaveBeenCalledTimes(1)
+  expect(remote.listNodeEvidence).not.toHaveBeenCalled()
+  const initialSummary = await remote.getRunSummary(runId)
+  if (!initialSummary.ok || !initialSummary.value.ok) throw new Error('Missing workflow summary')
+  remote.getRunSummary.mockResolvedValueOnce(ok({ ...initialSummary.value.value, version: 'receipt-changed' }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(remote.getRunSnapshot).toHaveBeenCalledTimes(2)
   setRun(snapshot('completed'))
   remote.getHardwareStatus.mockResolvedValueOnce(ok({ ...hardware, quarantinedGpuUuids: [] }))
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
@@ -539,8 +565,65 @@ it('refreshes the live run and hardware while mounted and releases the polling t
   expect(view.queryByText('GPU-abc123')).toBeNull()
   view.unmount()
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(remote.listRuns).toHaveBeenCalledTimes(2)
+  expect(remote.listRuns).toHaveBeenCalledTimes(4)
 })
+
+it('reads only the selected node and restarts paging when the receipt version changes', async () => {
+  const { view, button, remote } = mount('running')
+  const page = (version: string, nextOffset: number | null, items: WorkflowNodeEvidencePageView['items']) =>
+    ok({ version, nextOffset, items, runId, nodeId })
+  const entry = { revision: 7, itemKey: 'sample-a', receiptDigest: 'e'.repeat(64), outputArtifacts: [] }
+  const current: WorkflowNodeEvidencePageView['items'][number] = {
+    ...entry, status: 'current', executionSeq: 3, outputPorts: [], outputsDigest: null, verifiedFactsDigest: null, verifiedFacts: [],
+  }
+  remote.listNodeEvidence
+    .mockResolvedValueOnce(page('current', null, [current]))
+    .mockResolvedValueOnce(page('history-1', 1, [{ ...entry, executionSeq: 1, status: 'historical' }]))
+    .mockResolvedValueOnce(page('history-2', null, [{ ...entry, executionSeq: 99, status: 'historical' }]))
+    .mockResolvedValueOnce(page('history-2', null, [
+      { ...entry, executionSeq: 2, status: 'incomplete' },
+      { executionSeq: 4, status: 'verification_failed' },
+    ]))
+  await view.findByRole('region', { name: en.nodes })
+  expect(remote.listNodeEvidence).not.toHaveBeenCalled()
+  fireEvent.click(button('Terrain tiles'))
+  await view.findByText(/^Current receipt · #3/u)
+  expect(remote.listNodeEvidence).toHaveBeenLastCalledWith(runId, nodeId, { scope: 'current', offset: 0 })
+  fireEvent.click(button(en.receiptHistoryScope))
+  await view.findByText(/^Historical receipt · #1/u)
+  fireEvent.click(button(en.receiptLoadMore))
+  await view.findByText(/^Incomplete receipt · #2/u)
+  expect(view.getByText(/^Receipt verification failed · #4/u)).toBeDefined()
+  expect(view.queryByText(/^Historical receipt/u)).toBeNull()
+  expect(remote.listNodeEvidence.mock.calls.slice(-2)).toEqual([
+    [runId, nodeId, { scope: 'history', offset: 1 }],
+    [runId, nodeId, { scope: 'history', offset: 0 }],
+  ])
+})
+
+it.each([[1, 1], [50, 12], [51, 8], [0, 8], [2.5, 8]] as const)(
+  'previews %s regular rows within bounds and retains later CSV and manifest issues', (previewRows, visible) => {
+    const rows = Array.from({ length: 12 }, (_, index) => `regular-${index + 1},value`)
+    const nodes = [{
+      nodeId: 'input', kind: 'input' as const, params: { batch: { sources: {
+        csv: { csv: ['name,value', ...rows, 'extra,cell,kept', 'broken,"bad"quote', 'formula,=1+2', 'flagged,valid'].join('\n') },
+        manifest: { columns: { name: 'string' }, rows: [...rows.map(name => ({ name })), { name: ['invalid record'] }] },
+      } } },
+    }]
+    const failure = { ok: false as const, code: 'INVALID_BATCH_FIELD', diagnostic: {
+      location: { nodeId: 'input', file: 'csv', row: 17 },
+    } }
+    const view = render(<CsvDraftPreview nodes={nodes} failure={failure} checked={false} t={makeTranslate(en)} previewRows={previewRows} />)
+    const csv = within(view.getByRole('table', { name: 'Node input · Source csv' }))
+    expect(csv.getAllByRole('cell', { name: /^regular-\d+$/u })).toHaveLength(visible)
+    expect(csv.getByText(/"extra","cell","kept"/u)).toBeDefined()
+    expect(csv.getByText('broken,"bad"quote')).toBeDefined()
+    expect(csv.getByText('=1+2')).toBeDefined()
+    const flagged = csv.getByText('flagged').closest('tr')
+    expect(flagged?.dataset.hostIssue).toBe('true')
+    expect(view.getByText(/invalid record/u)).toBeDefined()
+  },
+)
 
 it('keeps the Chinese Host summary with all four identities and both counters when approving', async () => {
   const { view, button, remote } = mount('awaiting_approval', false, snapshot('awaiting_approval'), zh)

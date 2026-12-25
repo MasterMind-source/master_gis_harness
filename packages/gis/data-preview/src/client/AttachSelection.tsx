@@ -1,7 +1,7 @@
 /** Present preview facts and add a selection only on explicit confirmation. */
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PreviewWindow, SelectionAttachResult, SelectionFailure, SelectionIntent } from '../types.ts'
+import type { PreviewWindow, SelectionAttachResult, SelectionDetailReference, SelectionFailure, SelectionIntent } from '../types.ts'
 import type { AttachSelection } from './attach-selection.ts'
 import type { GisKey } from './locales.ts'
 import css from './GisPreview.module.css'
@@ -68,6 +68,7 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
   t: Translate
 }) {
   const [result, setResult] = useState<SelectionAttachResult | null>(null)
+  const [nextPage, setNextPage] = useState<SelectionDetailReference>()
   const [busy, setBusy] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const operation = useRef<AbortController | null>(null)
@@ -90,9 +91,9 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
     return () => { clearTimeout(timer) }
   }, [expiresAt])
 
-  const send = async () => {
-    if (operation.current || signal.aborted || expired) return
-    if (expiresAt !== undefined && expiresAt <= Date.now()) {
+  const send = async (detail?: SelectionDetailReference) => {
+    if (operation.current || signal.aborted || (!detail && expired)) return
+    if (!detail && expiresAt !== undefined && expiresAt <= Date.now()) {
       setSeconds(0)
       return
     }
@@ -101,9 +102,14 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
     setBusy(true)
     const owned = AbortSignal.any([signal, controller.signal])
     try {
-      const reply = await attach(sessionId, intent, label, owned)
+      const request = detail && intent.kind === 'vector' ? { ...intent, detail } : intent
+      const pageLabel = detail ? label + ' · ' + t('selectionDetailsFrom').replace('{start}', String(detail.offset + 1)) : label
+      const reply = await attach(sessionId, request, pageLabel, owned)
       if (owned.aborted) return
-      if (reply.ok) setSeconds(secondsUntil(reply.expiresAt))
+      if (reply.ok) {
+        setSeconds(secondsUntil(reply.expiresAt))
+        setNextPage(reply.detailReference)
+      }
       setResult(reply)
     } catch (_operationError) {
       if (!owned.aborted) setResult({ ok: false, code: 'UNAVAILABLE' })
@@ -130,6 +136,8 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
         ? <button type="button" className={css.btn} onClick={onReselect}>{t('selectionReselect')}</button>
         : <button type="button" data-testid="gis-attach-selection" className={css.btn}
           disabled={busy} onClick={() => void send()}>{t('attachSelection')}</button>}
+      {intent.kind === 'vector' && nextPage && <button type="button" className={css.btn} disabled={busy}
+        onClick={() => void send(nextPage)}>{t('selectionDetailsFrom').replace('{start}', String(nextPage.offset + 1))}</button>}
       {expired && <span role="alert">{t(result?.ok ? 'selectionDraftExpired' : 'selectionExpired')}</span>}
       {!expired && result?.ok && <>
         <span role="status">{t('attached')}</span>

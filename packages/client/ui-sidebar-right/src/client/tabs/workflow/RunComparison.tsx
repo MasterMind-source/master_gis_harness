@@ -13,7 +13,7 @@ type Translate = TranslateNS<'sidebarRightWorkflow'>
 type RunRequest<T> = (runIds: readonly WorkflowRunId[]) => Promise<WorkflowReply<T>>
 const dimensions = ['dataset', 'split', 'unit', 'definition', 'formulaVersion'] as const
 
-function failureMessage({ code }: WorkflowFailure, fallback: WorkflowKey): WorkflowKey {
+function failureKey({ code }: WorkflowFailure, fallback: WorkflowKey): WorkflowKey {
   switch (code) {
     case 'remote-access/denied': return 'comparisonDenied'
     case 'RUN_NOT_FOUND': return 'comparisonMissingRun'
@@ -134,7 +134,7 @@ export function RunComparison({ runs, compareRuns, exportRunComparison, disabled
   function fail(reply: WorkflowFailure, operation: 'compare' | 'export') {
     const invalid = reply.code === 'RUN_NOT_FOUND' || reply.code === 'STALE_REVISION_OR_LEASE' ||
       (operation === 'compare' && reply.code === 'remote-access/denied')
-    const failure = failureMessage(reply, operation === 'compare' ? 'comparisonRequestFailed' : 'comparisonExportFailed')
+    const failure = failureKey(reply, operation === 'compare' ? 'comparisonRequestFailed' : 'comparisonExportFailed')
     setResult({ scope, failure, report: invalid ? undefined : current })
   }
 

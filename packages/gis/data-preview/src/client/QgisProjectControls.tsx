@@ -96,13 +96,13 @@ export function QgisProjectControls({ project, projects, preferredPath, disabled
   </>
 }
 
-const extentLabels = ['qgisWest', 'qgisSouth', 'qgisEast', 'qgisNorth'] as const
+const extentKeys = ['qgisWest', 'qgisSouth', 'qgisEast', 'qgisNorth'] as const
 
 /** @param values - HTML number inputs in the order west, south, east and north.
  * @returns An ordered extent or null for an incomplete or inverted rectangle.
  */
 export function readQgisExtent(values: FormData): QgisExtent | null {
-  const coordinates = extentLabels.map((key) => {
+  const coordinates = extentKeys.map((key) => {
     const value = values.get(key)
     return typeof value === 'string' && value.trim() ? Number(value) : NaN
   })
@@ -116,7 +116,7 @@ export function readQgisExtent(values: FormData): QgisExtent | null {
  */
 export function QgisExtentFields({ extent, t }: { extent?: QgisExtent; t: (key: GisKey) => string }) {
   return <div className={css.qgisFields}>
-    {extentLabels.map((key, index) => <label key={key} className={css.fieldLabel}>{t(key)}
+    {extentKeys.map((key, index) => <label key={key} className={css.fieldLabel}>{t(key)}
       <input type="number" step="any" min={-1e12} max={1e12} required name={key} defaultValue={extent?.[index]}
         className={css.input} />
     </label>)}

@@ -1,6 +1,9 @@
 /** JSON view and command types for a Session's Workflow tab. */
 import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
-import type { WorkflowComparison, WorkflowDraft } from '@deepseek-ai/dsh-schedule/workflow-types'
+import type {
+  WorkflowComparison, WorkflowDraft, WorkflowParameterFieldView, WorkflowRemoteNodeEvidencePage,
+  WorkflowRemoteNodeEvidenceRequest, WorkflowRemoteRunSummary,
+} from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
@@ -44,12 +47,26 @@ export interface WorkflowRunSummary extends WorkflowApprovalDigests {
   readonly approvedAt?: string
 }
 
-/** Facts and evidence extracted from verified tool results. */
+/** Polling metadata, with the Host's checkpoint and receipt version. */
+export type WorkflowRunSummaryView = Omit<WorkflowRemoteRunSummary, 'runId' | 'workflowId' | 'nodes'> & {
+  readonly runId: WorkflowRunId
+  readonly workflowId: WorkflowId
+  readonly nodes: readonly (Omit<WorkflowRemoteRunSummary['nodes'][number], 'nodeId'> & { readonly nodeId: WorkflowNodeId })[]
+}
+
+/** Page selection for the current checkpoints or the remaining receipt ledger. */
+export type WorkflowNodeEvidenceRequest = WorkflowRemoteNodeEvidenceRequest
+
+/** Receipt statuses, verified facts and artifact evidence for the selected node. */
+export type WorkflowNodeEvidencePageView = Omit<WorkflowRemoteNodeEvidencePage, 'runId' | 'nodeId'> & {
+  readonly runId: WorkflowRunId
+  readonly nodeId: WorkflowNodeId
+}
+
+/** Facts recorded with snapshot checkpoints. Receipt details are read separately. */
 export interface WorkflowVerifiedFactsView {
   readonly facts: WorkflowJson
   readonly sources: readonly ('content' | 'value')[]
-  readonly artifacts: readonly WorkflowJson[]
-  readonly receipts: readonly WorkflowJson[]
 }
 
 /** Node and latest attempt in the current run. The Host owns the kind and state codes. */
@@ -108,11 +125,15 @@ export interface WorkflowCanvasPort {
   readonly unit: string
 }
 
+/** Tool property projected for the current Session. Defaults are display hints. */
+export type WorkflowParameterField = Readonly<WorkflowParameterFieldView>
+
 /** Directed port groups for one node. */
 export interface WorkflowCanvasPorts {
   readonly nodeId: string
   readonly inputs: readonly WorkflowCanvasPort[]
   readonly outputs: readonly WorkflowCanvasPort[]
+  readonly parameterFields?: readonly WorkflowParameterField[]
 }
 
 /** A successful Host compile of draft metadata. Saving measures the referenced files separately. */
@@ -212,6 +233,19 @@ export type WorkflowRemoteReply<T> = {
 export interface WorkflowRemote {
   /** @returns Run summaries visible to this Session. */
   listRuns(): Promise<WorkflowRemoteReply<readonly WorkflowRunSummary[]>>
+  /**
+   * @param runId - Selected run.
+   * @returns Its versioned polling metadata or refusal.
+   */
+  getRunSummary(runId: WorkflowRunId): Promise<WorkflowRemoteReply<WorkflowRunSummaryView>>
+  /**
+   * @param runId - Selected run.
+   * @param nodeId - Selected node.
+   * @param page - Optional scope, offset and page size.
+   * @returns Evidence for the requested page. Restart at offset zero if the page version changes.
+   */
+  listNodeEvidence(runId: WorkflowRunId, nodeId: WorkflowNodeId, page?: WorkflowNodeEvidenceRequest):
+  Promise<WorkflowRemoteReply<WorkflowNodeEvidencePageView>>
   /**
    * @param runId - Selected run.
    * @returns Its current snapshot or refusal.

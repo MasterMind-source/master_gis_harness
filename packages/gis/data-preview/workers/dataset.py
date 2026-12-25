@@ -1,6 +1,7 @@
 """Read a private preview snapshot after runner admission."""
 import json
 import os
+import re
 import resource
 import sys
 _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
@@ -85,6 +86,31 @@ def geometry_bounds(g):
  if not g or g.IsEmpty(): return None
  w,e,s,n=g.GetEnvelope()
  return box(w,s,e,n)
+def feature_batch(layer,request):
+ fids=request['fids']; limit=request['attributeLimit']
+ if (not isinstance(fids,list) or not 1<=len(fids)<=1000 or type(limit) is not int
+     or not 0<=limit<=24 or (limit and len(fids)>32)):
+  stop('VIEW_REQUEST')
+ if any(not isinstance(fid,str) or not re.fullmatch(r'0|-?[1-9][0-9]{0,18}',fid)
+        or not -(2**63)<=int(fid)<2**63 for fid in fids) or len(set(fids))!=len(fids):
+  stop('VIEW_REQUEST')
+ wanted=set(fids); found={}
+ if layer.TestCapability(ogr.OLCRandomRead):
+  def read(fid):
+   try: return layer.GetFeature(int(fid))
+   except RuntimeError: return None
+  features=(read(fid) for fid in fids)
+ else:
+  features=iter(layer)
+ for f in features:
+  if f is None: continue
+  fid=str(f.GetFID())
+  if fid not in wanted: continue
+  attributes={f.GetFieldDefnRef(n).GetName()[:256]:clean(f.GetField(n)) for n in range(min(limit,f.GetFieldCount()))}
+  found[fid]=dict(fid=fid,bounds=geometry_bounds(f.GetGeometryRef()),attributes=attributes)
+  wanted.remove(fid)
+  if not wanted: break
+ return [found[fid] for fid in fids if fid in found]
 def get_sample(layer,bounds,transform=None):
  if not bounds: return [],False
  a,b,c,d=(bounds[n] for n in ('west','south','east','north'))
@@ -154,7 +180,9 @@ try:
   target=request.get('targetCrs')
   transform,target_srs=projection(source,target)
   crs=crs_name(target_srs)
-  if mode=='vector-feature':
+  if mode=='vector-feature-batch':
+   out=dict(kind=mode,features=feature_batch(layer,request))
+  elif mode=='vector-feature':
    fid=int(request['fid'])
    if not -(2**63)<=fid<2**63: stop('VIEW_REQUEST')
    f=layer.GetFeature(fid)

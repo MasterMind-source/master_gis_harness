@@ -13,6 +13,7 @@ import { runWorkflowNode, type WorkflowNodeRequest, type WorkflowNodeResult } fr
 import { resolveWorkflowExtensionConfig, workflowExtensionConfigSchema, type WorkflowExtensionConfig } from './workflow-extension-store.ts'
 
 export type { WorkflowInvocation, WorkflowNodeRequest, WorkflowNodeResult } from './workflow-execution.ts'
+export { describeWorkflowParameters, type WorkflowParameterField } from './workflow-execution.ts'
 export { planCapabilityGap, type GapPlanningGuidance, type GapPlanningInput, type GapPlanningTarget } from './gap-planning.ts'
 export * from './workflow-error.ts'
 export * from './workflow-dag-contract.ts'

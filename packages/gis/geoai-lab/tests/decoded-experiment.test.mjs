@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { apply } from '../src/index.ts'
 
 test('an approved experiment uses the pinned sci runtime and stages only the authorized decoder bytes', async t => {
@@ -24,6 +25,8 @@ gdal.GetDriverByName("GTiff").Create(sys.argv[1], 1, 1, 1).Close()
   let reviewer, tool, dispose
   t.after(async () => dispose?.())
   await apply({
+    inject() {},
+    get() {},
     provide: (_, value) => { reviewer = value },
     effect: callback => { dispose = callback() },
     tools: { register: definition => { tool = definition; return () => {} } },

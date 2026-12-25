@@ -57,6 +57,36 @@ class Detection(unittest.TestCase):
             with self.assertRaisesRegex(gpu.Stop, "GPU_LEASE_REQUIRED"):
                 gpu.main()
 
+    def test_metrics_capacity_admission(self):
+        self.assertEqual(gpu.metrics_bytes(self.job), 4 * gpu.MIB)
+        for limit in (1, 4, 64):
+            self.assertEqual(gpu.metrics_bytes(dict(metricsMiB=limit)), limit * gpu.MIB)
+            self.deny("INPUT_CHANGED", metricsMiB=limit, detection=self.params | dict(valSha256="0"*64))
+        for invalid in (0, -1, 65, 1.5, True, "4", None):
+            self.deny("CONFIG", metricsMiB=invalid)
+
+    def test_only_metrics_get_the_larger_allowance(self):
+        out = self.base / "output"
+        out.mkdir()
+        (out / "model.safetensors").touch()
+        result = out / "result.json"
+        result.touch()
+        metrics = out / "metrics.jsonl"
+        for policy, limit in [({}, 4), ({"metricsMiB": 1}, 1), ({"metricsMiB": 64}, 64)]:
+            job = dict(mode="train", **policy)
+            with metrics.open("wb") as stream:
+                stream.truncate(limit * gpu.MIB)
+            gpu.verify_output(out, job)
+            with metrics.open("ab") as stream:
+                stream.write(b"x")
+            with self.assertRaisesRegex(gpu.Stop, "PATH_DENIED"):
+                gpu.verify_output(out, job)
+        metrics.write_text("{}")
+        with result.open("wb") as stream:
+            stream.truncate(gpu.MIB + 1)
+        with self.assertRaisesRegex(gpu.Stop, "PATH_DENIED"):
+            gpu.verify_output(out, job)
+
     def test_pins(self):
         host = (runner.parent / "geoai-lab/src/trainer.ts").read_text()
         for name, expected in [("approved", gpu.LINEAR_SHA), ("yolo_detect", gpu.YOLO_SHA),

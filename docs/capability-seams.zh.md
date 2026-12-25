@@ -40,6 +40,9 @@ flowchart LR
   svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
   pkg_gis_schema_clean["gis-schema-clean"]
   svc_gisSchemaClean["ctx.gisSchemaClean<br/>GIS schema clean"]
+  svc_gisSelectionBudget["ctx.gisSelectionBudget<br/>GIS selection budget"]
+  pkg_gis_geoai_lab["gis-geoai-lab"]
+  svc_gisTrainingMonitor["ctx.gisTrainingMonitor<br/>GIS training registration"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
   pkg_creation_recommendations["creation-recommendations"]
@@ -394,8 +397,11 @@ flowchart LR
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
   pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
+  pkg_gis_context_bridge --> svc_gisSelectionBudget
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
+  pkg_gis_data_preview --> svc_gisSelectionBudget
+  pkg_gis_geoai_lab --> svc_gisTrainingMonitor
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
@@ -435,6 +441,7 @@ flowchart LR
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
   pkg_sandbox_windows_acl --> svc_skills
+  pkg_schedule --> svc_gisTrainingMonitor
   pkg_schedule --> svc_gisWorkflowDag
   pkg_schedule --> svc_gisWorkflowDagTools
   pkg_schedule --> svc_schedule
@@ -540,6 +547,8 @@ flowchart LR
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
+  svc_gisSelectionBudget --> pkg_gis_data_preview
+  svc_gisTrainingMonitor --> pkg_gis_geoai_lab
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
   svc_headlessStartup --> pkg_headless
@@ -674,6 +683,8 @@ flowchart LR
 | `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | 供制图工具访问当前会话的预览工作进程。 |
 | `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | 管理会话项目、预览工作进程和桌面交接租约。 |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | 校验数据结构并清理属性。 |
+| `ctx.gisSelectionBudget` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | [`gis-data-preview`](../packages/gis/data-preview) | - | 签发和接收选区时，按单轮字节上限核对已验证选区的序列化大小。 |
+| `ctx.gisTrainingMonitor` | `service` | [`gis-geoai-lab`](../packages/gis/geoai-lab) | [`schedule`](../packages/schedule/schedule) | [`gis-geoai-lab`](../packages/gis/geoai-lab) | - | 为所属 Session 登记已批准的 CPU 和 GPU 训练器。 |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | 负责卡片工具、卡片状态、用户操作和状态通知；各卡片种类注册自己的动作和处理器。 |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/experimental/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/experimental/client-ui-plugin-recommendations) | - | 读取官方插件卡片的当前目录文本，并在用户点击后通过配置插件管理器启用该插件。 |
 | `ctx.headlessStartup` | `core` | [`headless`](../packages/bundle/headless) | - | [`headless`](../packages/bundle/headless) | - | 将解析后的任务和运行选项提供给无界面运行器及其 sandbox-policy 配置。 |

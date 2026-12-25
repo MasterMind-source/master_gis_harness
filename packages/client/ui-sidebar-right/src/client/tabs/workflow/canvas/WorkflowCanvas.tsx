@@ -1,19 +1,17 @@
 /** Session Workflow editor backed by Host compilation and a fenced revision save. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { z } from 'zod'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { GisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning/workflow-types'
-import type { WorkflowDraftNode } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { WorkflowDiagnosticLocation, WorkflowNodeId, WorkflowPanelController, WorkflowRunSnapshotView } from '../../../workflow-types.ts'
-import { CsvDraftPreview, csvDiagnosticKey } from '../CsvDraftPreview.tsx'
+import { CsvDraftPreview, csvDiagnosticKey, previewRowCount } from '../CsvDraftPreview.tsx'
 import { approvalKeys, canSubmit, invoke, type WorkflowCommand } from '../panel.ts'
 import { Graph } from './Graph.tsx'
-import { createCanvasStore, type PortAddress } from './store.ts'
+import { Parameters } from './Parameters.tsx'
+import { createCanvasStore, lockedParameterNames, type PortAddress } from './store.ts'
 import css from './WorkflowCanvas.module.css'
 
-const parameters = z.record(z.string(), z.json())
 type Translate = TranslateNS<'sidebarRightWorkflow'>
 
 function DiagnosticLocation({ location, t }: { location: WorkflowDiagnosticLocation; t: Translate }) {
@@ -22,37 +20,6 @@ function DiagnosticLocation({ location, t }: { location: WorkflowDiagnosticLocat
     row === undefined ? undefined : t('csvLocationRow', { row }),
     column === undefined ? undefined : t('csvLocationColumn', { column }), field].filter(Boolean)
   return parts.length > 0 && <span>{parts.join(' · ')}</span>
-}
-
-function Parameters({ node, disabled, t, apply }: {
-  node: WorkflowDraftNode
-  disabled: boolean
-  t: Translate
-  apply: (value: WorkflowDraftNode['params']) => void
-}) {
-  const [text, setText] = useState(() => JSON.stringify(node.params, null, 2))
-  const [invalid, setInvalid] = useState(false)
-  return <form className={css.inspector} onSubmit={(event) => {
-    event.preventDefault()
-    let decoded: unknown
-    try {
-      decoded = JSON.parse(text)
-    } catch (_invalidJson) {
-      setInvalid(true)
-      return
-    }
-    const parsed = parameters.safeParse(decoded)
-    setInvalid(!parsed.success)
-    if (parsed.success && JSON.stringify(parsed.data) !== JSON.stringify(node.params)) apply(parsed.data)
-  }}>
-    <label>
-      {t('parameters')}
-      <textarea value={text} disabled={disabled} aria-invalid={invalid}
-        onChange={(event) => { setText(event.currentTarget.value); setInvalid(false) }} />
-    </label>
-    {invalid && <p role="alert">{t('invalidParameters')}</p>}
-    <Button size="sm" variant="outline" type="submit" disabled={disabled}>{t('applyParameters')}</Button>
-  </form>
 }
 
 /** @param props - Live snapshot, fenced actions and sidebar evidence renderers.
@@ -72,6 +39,7 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
   renderEvidence: (nodeId: WorkflowNodeId) => ReactNode
 }) {
   const [store] = useState(() => createCanvasStore(run, workflow))
+  const [previewRows, setPreviewRows] = useState(() => previewRowCount.parse(undefined))
   const [saving, setSaving] = useState(false)
   const requestVersion = useRef(0)
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
@@ -157,9 +125,18 @@ export function WorkflowCanvas({ run, workflow, t, disabled, validateDraft, save
       </div>
     </section> : run.state === 'awaiting_approval' && renderApproval(locked)}
     <Graph store={store} t={t} editable={editable} onConnect={connect} />
-    {selected && <Parameters key={`${selected.nodeId}:${state.workflow.revision}:${state.editVersion}`} node={selected}
-      t={t} disabled={!editable} apply={(value) => { store.editNode(selected.nodeId, value); void validate() }} />}
-    <CsvDraftPreview nodes={state.workflow.nodes} t={t} failure={stale ? null : diagnostic} checked={!stale && preview !== null} />
+    {selected && <Parameters key={`${selected.nodeId}:${state.workflow.revision}:${state.editVersion}`}
+      params={selected.params} t={t} disabled={!editable} locked={lockedParameterNames(state, selected)}
+      fields={state.ports.find(port => port.nodeId === selected.nodeId)?.parameterFields ?? []}
+      apply={(value) => {
+        if (!editable) return false
+        if (JSON.stringify(value) === JSON.stringify(selected.params)) return true
+        if (!store.editNode(selected.nodeId, value)) return false
+        void validate()
+        return true
+      }} />}
+    <CsvDraftPreview previewRows={previewRows} onPreviewRowsChange={setPreviewRows}
+      nodes={state.workflow.nodes} t={t} failure={stale ? null : diagnostic} checked={!stale && preview !== null} />
     {nodeId && renderEvidence(nodeId)}
   </>
 }

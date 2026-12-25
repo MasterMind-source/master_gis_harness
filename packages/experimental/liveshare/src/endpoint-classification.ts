@@ -103,6 +103,8 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'gisAssetRegistry/verifySnapshot': 'owner-only',
   'gisWorkflowDag/listRuns': 'owner-only',
   'gisWorkflowDag/getRunSnapshot': 'owner-only',
+  'gisWorkflowDag/getRunSummary': 'owner-only',
+  'gisWorkflowDag/listNodeEvidence': 'owner-only',
   'gisWorkflowDag/compareRuns': 'owner-only',
   'gisWorkflowDag/exportRunComparison': 'owner-only',
   'gisWorkflowDag/validateDraft': 'owner-only',
@@ -121,7 +123,9 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'fileReferences/list': 'owner-only', // owner composer reference search
   'session/create': 'owner-only', // owner creates a Session
   'session/initializeDefaultModel': 'owner-only', // owner initializes a Session default model
+  'session/listTrainingRuns': 'owner-only',
   'session/openWorkspacePath': 'owner-only', // owner opens a Workspace path
+  'session/readTrainingMetrics': 'owner-only',
   'session/search': 'owner-only', // owner searches across Sessions
   'session/selectModel': 'owner-only', // owner selects a Session model
   'session/updateQueue': 'owner-only', // owner edits queued input

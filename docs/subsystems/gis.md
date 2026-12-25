@@ -12,6 +12,8 @@ The profile supplies `GisAgentMountOptions` with deferred tool names, a plugin l
 
 See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
 
+The GeoAI [`driverRegistry`](../../packages/gis/geoai-lab/src/driver-registry.ts) identifies approved model drivers. A [`TrainingRegistration`](../../packages/gis/geoai-lab/src/trainer.ts) binds a producer to the live Session. The producer stages its private metrics directory, publishes the verified directory on success or cancels the registration on failure.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -779,6 +781,43 @@ attributesClean(args: Record<string,unknown>,exec:ExecutionContext): Promise<Rec
 ```
 
 Source: [`packages/gis/schema-clean/src/index.ts`](../../packages/gis/schema-clean/src/index.ts)
+
+<a id="ctxgisselectionbudget--gisselectionbudget"></a>
+
+### `ctx.gisSelectionBudget` — `GisSelectionBudget`
+
+The GIS context bridge accounts for complete selection messages, including their JSON framing.
+
+```ts cordis-catalog
+/** Check the pending selections against the configured turn limit.
+ * @param snapshots - Verified JSON snapshots for one message.
+ * @param used - Bytes already admitted in the same turn, or zero for a single preview.
+ * @returns Whether the entire message fits.
+ */
+fits(snapshots: readonly string[], used: number): boolean
+```
+
+Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
+
+<a id="ctxgistrainingmonitor--gistrainingmonitor"></a>
+
+### `ctx.gisTrainingMonitor` — `GisTrainingMonitor`
+
+Host registration for approved trainers monitored by the Schedule plugin.
+
+```ts cordis-catalog
+/** Register a reviewed producer in its live Session.
+ * @param session - Live Session.
+ * @param kind - Device selected by the approved trainer.
+ * @param model - Fixed driver name.
+ * @returns Host-only lifecycle handle.
+ */
+registerTraining(session: Session, kind: 'cpu' | 'gpu', model: keyof typeof driverRegistry | 'reviewed_cpu' | 'yolo_detect'): TrainingRegistration
+```
+
+Types: [Session](session.md)
+
+Source: [`packages/gis/geoai-lab/src/trainer.ts`](../../packages/gis/geoai-lab/src/trainer.ts)
 
 <a id="ctxgisworkflowdagtools--workflowdagtools"></a>
 

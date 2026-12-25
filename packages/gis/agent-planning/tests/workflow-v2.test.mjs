@@ -10,7 +10,7 @@ import {
   compileGisWorkflowV2, computeApprovalDigests, computeBudgetDigest, computeDirtyNodes, computeGraphDigest,
   computeParamsDigest, gisWorkflowV2Schema, lookupWorkflowToolContract, WorkflowValidationError,
 } from '../src/index.ts'
-import { runWorkflowNode } from '../src/workflow-execution.ts'
+import { describeWorkflowParameters, runWorkflowNode } from '../src/workflow-execution.ts'
 import { extensionFixture, extensionWorkflow, inspectingDispatch } from './fixtures/workflow-extensions.mjs'
 import { workflowExtensionTool, workflowToolContractSchema } from '../src/workflow-contracts.ts'
 import generated from '../src/workflow-contracts.generated.ts'
@@ -32,17 +32,24 @@ test('workflow tools show the version, graph fields, a compilable CSV batch and 
     tools: { register: definition => definitions.set(definition.name, projectToolSchema(definition, true)) },
   })
   const draft = gisWorkflowV2Schema.parse(workflow())
+  const create = definitions.get('gis.workflow.create').parameters.properties.workflow.description
+  const examples = [...create.matchAll(/`([^`]+)`/gu)]
+  assert.equal(examples.length, 1)
+  const compiled = compileGisWorkflowV2({ ...draft, ...JSON.parse(examples[0][1]) })
+  assert.deepEqual(plan(compiled, 'files').batch.samples.map(sample => sample.inputs), [{ input_path: 'data.parquet' }])
+  assert.equal(plan(compiled, 'files').outputs.output.dataType, 'workspace-file[]')
+  assert.equal(plan(compiled, 'each').node.params.dataType, 'workspace-file')
   for (const action of ['create', 'validate', 'propose_revision']) {
     const { description } = definitions.get('gis.workflow.' + action).parameters.properties.workflow
     assert(description.includes(`schemaVersion to "${draft.schemaVersion}"`))
     for (const field of [...Object.keys(draft), ...Object.keys(draft.budget), ...Object.keys(draft.edges[0])]) {
       assert.match(description, new RegExp(`\\b${field}\\b`, 'u'))
     }
-    const example = JSON.parse(/`([^`]+)`/u.exec(description)[1])
-    const compiled = compileGisWorkflowV2({ ...draft, ...example })
-    assert.deepEqual(plan(compiled, 'files').batch.samples.map(sample => sample.inputs), [{ input_path: 'data.parquet' }])
-    assert.equal(plan(compiled, 'files').outputs.output.dataType, 'workspace-file[]')
-    assert.equal(plan(compiled, 'each').node.params.dataType, 'workspace-file')
+    if (action !== 'create') {
+      assert.doesNotMatch(description, /`|data\.parquet/u)
+      assert.match(description, /gis\.workflow\.create/u)
+    }
+    assert.match(description, /csv or rows per source/u)
     for (const [name, args] of [['gis_format_decode', { format: 'geoparquet' }], ['map.statistics.chart', {}]]) {
       const { inputs, outputs } = lookupWorkflowToolContract(name, args)
       assert(description.includes(name))
@@ -51,6 +58,63 @@ test('workflow tools show the version, graph fields, a compilable CSV batch and 
       }
     }
   }
+  assert.deepEqual(definitions.get('gis.workflow.approve').parameters.required, [
+    'runId', 'expectedRevision', 'expectedLeaseGeneration', 'graphDigest', 'paramsDigest', 'assetSnapshotDigest', 'budgetDigest',
+  ])
+})
+
+test('projects only executable and admitted declarations with their constraints, wire bindings and frozen pins', async () => {
+  const graph = workflow()
+  const { approvalDigests } = compileGisWorkflowV2(graph)
+  const source = { type: 'object', properties: { column: { type: 'string' } }, required: ['column'], additionalProperties: false }
+  const schema = { type: 'object', required: ['input', 'distance_m'], properties: {
+    input: { type: 'string' },
+    distance_m: { type: 'number', description: 'Buffer distance in meters', default: 0 },
+    cap: { type: 'string', enum: ['flat', 'round'] },
+    dissolved: { type: 'boolean', default: false },
+    fixed: { type: 'null', const: null },
+    source,
+  } }
+  const extension = {
+    nodeId: 'extension', kind: 'tool', toolName: 'gis_extension_run_operator', params: {},
+    extensionBinding: { kind: 'operator' },
+  }
+  const withExtension = { ...graph, nodes: [...graph.nodes, extension], edges: [
+    ...graph.edges, { ...edge(graph, 'buffer'), toNodeId: 'extension' },
+  ] }
+  const extensionSchema = { type: 'object', properties: {
+    inputs: { type: 'object' }, extension_id: { type: 'string' }, snapshot_id: { type: 'string' },
+    expected_manifest_sha256: { type: 'string' },
+  } }
+  let disposed = 0
+  const agent = { id: 'session', model: { current: () => ({ model: 'test' }) } }
+  const ctx = {
+    get: () => ({ async workflowAdmission(_agent, _plugin, toolName) { return () => toolName !== 'vector.reproject' } }),
+    agents: { get: () => agent, withInitiator: (_agent, fn) => fn() },
+    tools: {
+      async resolve() { return { dispose() { disposed++ } } },
+      executable(name) { return { parameters: name === extension.toolName ? extensionSchema : schema } },
+    },
+  }
+  const fields = await describeWorkflowParameters(ctx, agent, withExtension, new AbortController().signal)
+  assert.deepEqual([...fields.keys()], ['metric-buffer', 'extension'])
+  const editable = { required: false, wired: false, frozen: false }
+  assert.deepEqual(fields.get('metric-buffer'), [
+    { ...editable, name: 'input', type: 'string', required: true, wired: true },
+    { ...editable, name: 'distance_m', type: 'number', required: true, description: 'Buffer distance in meters', default: 0 },
+    { ...editable, name: 'cap', type: 'string', enum: ['flat', 'round'] },
+    { ...editable, name: 'dissolved', type: 'boolean', default: false },
+    { ...editable, name: 'fixed', type: 'null', const: null, frozen: true },
+    { ...editable, name: 'source', type: 'object', constraints: {
+      properties: source.properties, required: source.required, additionalProperties: false,
+    } },
+  ])
+  assert.notEqual(fields.get('metric-buffer')[2].enum, schema.properties.cap.enum)
+  assert.deepEqual(fields.get('extension').map(({ name, wired, frozen }) => [name, wired, frozen]), [
+    ['inputs', true, false], ['extension_id', false, true], ['snapshot_id', false, true], ['expected_manifest_sha256', false, true],
+  ])
+  assert.equal(disposed, 1)
+  assert.deepEqual(computeApprovalDigests(graph), approvalDigests)
 })
 
 const refuses = (graph, code, details, options) => {

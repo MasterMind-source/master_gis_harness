@@ -161,6 +161,120 @@ it('previews and deletes wires, shows Host CRS and unit failures, and saves a va
   await waitFor(() => { expect(save).toHaveBeenCalledWith(run, expect.objectContaining({ revision: 2 })) })
 })
 
+function parameterCanvas() {
+  const graph: GisWorkflowV2 = {
+    ...workflow, nodes: [...workflow.nodes, { nodeId: 'buffer', kind: 'tool', toolName: 'vector.buffer',
+      params: { output: 'buffer.gpkg', distance_m: 20, cap: 'flat', fixed: false, custom: { keep: true } } }],
+    edges: [...workflow.edges, { edgeId: 'buffer-in', fromNodeId: 'source', fromPort: 'output',
+      toNodeId: 'buffer', toPort: 'input' }],
+  }
+  const editable = { wired: false, frozen: false, required: false }
+  const run: WorkflowRunSnapshotView = { ...fixture(graph), leaseGeneration: 3, ports: [
+    ...ports,
+    { nodeId: 'buffer', inputs: [{ ...port, name: 'input' }], outputs: [], parameterFields: [
+      { ...editable, name: 'output', type: 'string', required: true },
+      { ...editable, name: 'distance_m', type: 'number', required: true, description: 'Distance in meters' },
+      { ...editable, name: 'segments', type: 'integer', default: 8 },
+      { ...editable, name: 'dissolve', type: 'boolean', default: false },
+      { ...editable, name: 'cap', type: 'string', enum: ['flat', 'round'] },
+      { ...editable, name: 'input', type: 'string', wired: true },
+      { ...editable, name: 'fixed', type: 'boolean', const: false, frozen: true },
+      { ...editable, name: 'custom', type: 'object' },
+    ] },
+  ] }
+  const validate = vi.fn<NonNullable<WorkflowPanelController['validateDraft']>>(async (_run, next) =>
+    ok({ ...computeApprovalDigests(next), revision: next.revision, dirtyNodes: [], ports: run.ports ?? [] }))
+  const save = vi.fn<NonNullable<WorkflowPanelController['saveDraft']>>(async (_run, next) => ok(next.revision))
+  const props = { workflow: graph, t, disabled: false, validateDraft: validate, saveDraft: save, refresh: vi.fn(),
+    execute: vi.fn(), renderApproval: () => null, renderEvidence: () => null }
+  const view = render(<WorkflowCanvas {...props} run={run} />)
+  const select = () => fireEvent.click(view.getByRole('button', { name: /buffer · vector.buffer/u }))
+  select()
+  return { graph, run, validate, save, props, view, select }
+}
+
+it('edits declared scalar parameters, keeps omitted defaults and reviews all four digests before saving', async () => {
+  const { graph, run, validate, save, view } = parameterCanvas()
+  const output = view.getByRole<HTMLInputElement>('textbox', { name: 'output' })
+  expect(output.required).toBe(true)
+  const form = output.closest('form')
+  if (!form) throw new Error('Expected a parameter form')
+  expect(view.getByText('Distance in meters')).toBeTruthy()
+  expect(view.getByRole<HTMLInputElement>('spinbutton', { name: 'segments' }).placeholder).toBe('8')
+  expect(view.getByRole<HTMLInputElement>('textbox', { name: 'input' }).disabled).toBe(true)
+  expect(view.getByRole<HTMLSelectElement>('combobox', { name: 'fixed' }).disabled).toBe(true)
+  fireEvent.change(output, { target: { value: 'next.gpkg' } })
+  fireEvent.change(view.getByRole('spinbutton', { name: 'distance_m' }), { target: { value: '12.5' } })
+  fireEvent.change(view.getByRole('combobox', { name: 'dissolve' }), { target: { value: 'false' } })
+  fireEvent.change(view.getByRole('combobox', { name: 'cap' }), { target: { value: '"round"' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Apply parameters' }))
+  const [observed, candidate] = validate.mock.calls[0] ?? []
+  if (!candidate) throw new Error('Expected a validated draft')
+  expect(observed).toBe(run)
+  expect(candidate.revision).toBe(2)
+  expect(candidate.edges).toEqual(graph.edges)
+  expect(candidate.nodes.find(node => node.nodeId === 'buffer')?.params).toEqual({
+    output: 'next.gpkg', distance_m: 12.5, dissolve: false, cap: 'round', fixed: false, custom: { keep: true },
+  })
+  const gate = within(await view.findByRole('region', { name: en.revisionGate }))
+  const digests = computeApprovalDigests(candidate)
+  expect(digests.paramsDigest).not.toBe(run.paramsDigest)
+  for (const [key, digest] of Object.entries(digests)) {
+    const label = en[key as keyof typeof digests]
+    expect(gate.getByText(label).nextElementSibling?.textContent).toBe(digest)
+  }
+  const saveButton = gate.getByRole<HTMLButtonElement>('button', { name: 'Save revision' })
+  await waitFor(() => { expect(saveButton.disabled).toBe(false) })
+  fireEvent.click(saveButton)
+  await waitFor(() => { expect(save).toHaveBeenCalledExactlyOnceWith(run, candidate) })
+})
+
+it('rejects invalid JSON and wired or frozen edits, and fences an accepted JSON edit by the observed lease', async () => {
+  const { graph, run, validate, save, props, view } = parameterCanvas()
+  const raw = view.getByLabelText<HTMLTextAreaElement>('Node parameters (JSON)')
+  const form = raw.closest('form')
+  if (!form) throw new Error('Expected a raw parameter form')
+  const details = form.closest('details')
+  if (!details) throw new Error('Expected a collapsible JSON editor')
+  details.open = true
+  const apply = within(form).getByRole('button', { name: 'Apply parameters' })
+  const current = graph.nodes.find(node => node.nodeId === 'buffer')?.params
+  for (const value of ['[', '[]', JSON.stringify({ ...current, input: 'wired.gpkg' }), JSON.stringify({ ...current, fixed: true }),
+    JSON.stringify({ ...current, fixed: undefined })]) {
+    fireEvent.change(raw, { target: { value } })
+    fireEvent.click(apply)
+    expect(within(form).getByRole('alert')).toBeTruthy()
+    expect(validate).not.toHaveBeenCalled()
+  }
+  const next = { ...current, custom: { keep: false } }
+  fireEvent.change(raw, { target: { value: JSON.stringify(next) } })
+  fireEvent.click(apply)
+  const saveButton = view.getByRole<HTMLButtonElement>('button', { name: 'Save revision' })
+  await waitFor(() => { expect(saveButton.disabled).toBe(false) })
+  expect(validate).toHaveBeenCalledExactlyOnceWith(run, expect.objectContaining({ revision: 2,
+    nodes: expect.arrayContaining([expect.objectContaining({ nodeId: 'buffer', params: next })]) }))
+  view.rerender(<WorkflowCanvas {...props} run={{ ...run, leaseGeneration: run.leaseGeneration + 1 }} />)
+  expect(view.getByRole('alert').textContent).toContain(en.STALE_REVISION_OR_LEASE)
+  expect(saveButton.disabled).toBe(true)
+  expect(view.getByRole<HTMLInputElement>('textbox', { name: 'output' }).disabled).toBe(true)
+  fireEvent.click(saveButton)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('applies wire locks from the draft before Host validation and releases them when the wire is deleted', () => {
+  const store = createCanvasStore(fixture(), workflow)
+  const wire = workflow.edges[0]
+  if (!wire) throw new Error('Expected a wire fixture')
+  const params = { dataType: 'vector', input: 'next.gpkg' }
+  store.removeEdge(wire.edgeId)
+  store.connect(wire)
+  expect(store.editNode('sink', params)).toBe(false)
+  expect(store.getSnapshot().workflow.edges).toEqual([wire])
+  store.removeEdge(wire.edgeId)
+  expect(store.editNode('sink', params)).toBe(true)
+  expect(store.getSnapshot().workflow.nodes.find(node => node.nodeId === 'sink')?.params).toEqual(params)
+})
+
 const csvParams = {
   dataType: 'vector[]', batch: {
     keyFields: ['site'],
@@ -208,6 +322,26 @@ it.each([
   expect(within(preview.getByRole('table', { name: copy.projected })).getByRole('cell', { name: 'south.gpkg' })).toBeTruthy()
   expect(preview.queryByRole('status')).toBeNull()
   expect(preview.queryByText(csvParams.batch.content[0]?.sha256 ?? '')).toBeNull()
+})
+
+it('changes the CSV row limit without hiding formula warnings or editing the draft', () => {
+  const { parcels } = csvParams.batch.sources
+  const params = { ...csvParams, batch: { ...csvParams.batch, sources: {
+    parcels: { ...parcels, csv: parcels.csv + 'three.gpkg,south,regular\r\n' },
+  } } }
+  const graph: GisWorkflowV2 = { ...csvGraph(), nodes: [{ nodeId: 'source', kind: 'input', params }] }
+  const view = render(<WorkflowCanvas run={csvFixture(graph)} workflow={graph} t={t} disabled={false}
+    validateDraft={undefined} saveDraft={undefined} refresh={vi.fn()} execute={vi.fn()}
+    renderApproval={() => null} renderEvidence={() => null} />)
+  const limit = view.getByRole<HTMLSelectElement>('combobox', { name: 'CSV preview rows' })
+  expect(limit.value).toBe('8')
+  expect(Array.from(limit.options, option => Number(option.value))).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
+  fireEvent.change(limit, { target: { value: '1' } })
+  expect(view.queryByRole('cell', { name: 'three.gpkg' })).toBeNull()
+  expect(view.getByRole('cell', { name: /^=2\+2/u })).toBeTruthy()
+  fireEvent.change(limit, { target: { value: '50' } })
+  expect(view.getByRole('cell', { name: 'three.gpkg' })).toBeTruthy()
+  expect(view.queryByRole('alert')).toBeNull()
 })
 
 it('marks both Host conflict rows, reported columns and key columns only in the named draft source', async () => {

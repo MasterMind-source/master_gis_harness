@@ -11,7 +11,8 @@ const manifestFile = z.object({ file: text, sha256: digest, bytes: positive })
 const atlasPage = z.object({ files: z.array(manifestFile.extend({
   format: z.enum(['png', 'tiff', 'geotiff', 'pdf', 'svg', 'geopdf']),
 })).min(1).max(6) })
-type Metric = [name: string, value: number | boolean | string, unit: string, definition: string, hash?: string, source?: string]
+type QaMetric = [name: string, value: number | boolean | string, unit: string, definition: string]
+type Metric = [...QaMetric, hash?: string, source?: string]
 
 const symbolReadback = z.object({
   assetSnapshotDigest: digest, activePackCount: count, importedSymbols: positive,
@@ -33,6 +34,44 @@ const atlasReadback = z.object({ manifest: z.object({
 }) })
 const ratio = z.number().min(0).max(1)
 const edges = ['top', 'right', 'bottom', 'left'] as const
+const pngMetrics = z.strictObject({
+  blankRatio: ratio, edgeClipRatio: ratio, clippedEdges: z.array(z.enum(edges)).max(4),
+  contrastRatio: z.number().min(1).max(21), labelOverlapRate: ratio,
+})
+
+function visualPenalty({ blankRatio, edgeClipRatio, contrastRatio, labelOverlapRate }: z.infer<typeof pngMetrics>) {
+  return Math.max(0, blankRatio - 0.995) + edgeClipRatio + Math.max(0, 1.5 - contrastRatio) / 1.5 + labelOverlapRate
+}
+
+function validEdges({ clippedEdges, edgeClipRatio }: z.infer<typeof pngMetrics>) {
+  return clippedEdges.join() === edges.filter(edge => clippedEdges.includes(edge)).join()
+    && (clippedEdges.length === 0) === (edgeClipRatio === 0)
+}
+
+const atlasQaReadback = z.strictObject({
+  mode: z.enum(['smart', 'even', 'all']),
+  maxPages: positive.max(24),
+  totalPageCount: positive.max(24),
+  coverage: z.strictObject({ inspectedPageCount: positive.max(24), ratio, complete: z.boolean() }),
+  pages: z.array(z.strictObject({
+    pageIndex: count.max(23), pageNumber: positive.max(24), artifact: manifestFile.strict(), metrics: pngMetrics,
+  })).min(1).max(24),
+  passed: z.boolean(),
+}).refine((qa) => {
+  const { mode, maxPages, totalPageCount: total, pages, coverage } = qa
+  const limit = mode === 'smart' ? Math.min(3, maxPages) : maxPages
+  const inspected = mode === 'all' ? total : Math.min(limit, total)
+  if (pages.length !== inspected || coverage.inspectedPageCount !== inspected
+    || coverage.ratio !== inspected / total || coverage.complete !== (inspected === total)) return false
+  if (mode === 'all' && Buffer.byteLength(JSON.stringify(qa))
+    + pages.reduce((bytes, page) => bytes + page.artifact.bytes, 0) > 128 * 1024) return false
+  return pages.every(({ pageIndex, pageNumber, artifact, metrics }, i) => {
+    const expected = inspected === 1 ? 0 : Math.floor(i * (total - 1) / (inspected - 1))
+    const file = expected === 0 ? 'atlas-preview.png' : `atlas-qa-${String(expected + 1).padStart(3, '0')}.png`
+    return pageIndex === expected && pageNumber === expected + 1 && artifact.file === file && validEdges(metrics)
+  }) && qa.passed === pages.every(page => visualPenalty(page.metrics) === 0)
+})
+
 /** Bounded visual QA metadata retained in production manifests and workflow receipts. */
 export const visualQaReadback = z.strictObject({
   maxRounds: positive.max(3),
@@ -41,12 +80,10 @@ export const visualQaReadback = z.strictObject({
   stopReason: z.enum(['passed', 'no_improvement', 'max_rounds_reached', 'no_whitelisted_adjustment']),
   rounds: z.array(z.strictObject({
     round: positive.max(3), pngSha256: digest,
-    metrics: z.strictObject({
-      blankRatio: ratio, edgeClipRatio: ratio, clippedEdges: z.array(z.enum(edges)).max(4),
-      contrastRatio: z.number().min(1).max(21), labelOverlapRate: ratio,
-    }),
+    metrics: pngMetrics,
     adjustments: z.strictObject({ canvasPaddingMm: z.union([z.literal(1), z.literal(2)]).optional() }),
   })).min(1).max(3),
+  atlas: atlasQaReadback.optional(),
 })
 const productionReadback = z.object({ manifest: z.object({
   assetSnapshotDigest: digest, layerCount: positive, selectedFeatureCount: count,
@@ -64,13 +101,9 @@ function visualQaMetrics(qa: z.infer<typeof visualQaReadback>, files: z.infer<ty
   let best = Infinity
   let selected = 0
   for (const [i, { round, adjustments, metrics }] of rounds.entries()) {
-    const { blankRatio, edgeClipRatio, clippedEdges, contrastRatio, labelOverlapRate } = metrics
     if (round !== i + 1 || adjustments.canvasPaddingMm !== (i || undefined)
-      || (i > 0 && rounds[i - 1]?.metrics.edgeClipRatio === 0)
-      || clippedEdges.join() !== edges.filter(edge => clippedEdges.includes(edge)).join()
-      || (clippedEdges.length === 0) !== (edgeClipRatio === 0)) return
-    const penalty = Math.max(0, blankRatio - 0.995) + edgeClipRatio
-      + Math.max(0, 1.5 - contrastRatio) / 1.5 + labelOverlapRate
+      || (i > 0 && rounds[i - 1]?.metrics.edgeClipRatio === 0) || !validEdges(metrics)) return
+    const penalty = visualPenalty(metrics)
     const improved = penalty < best
     if (improved) {
       best = penalty
@@ -84,17 +117,15 @@ function visualQaMetrics(qa: z.infer<typeof visualQaReadback>, files: z.infer<ty
   return visualQaFacts(qa)
 }
 
-type QaMetric = [name: string, value: number | boolean, unit: string, definition: string]
-
 /** Project only measurements that workflow checkpoints can store.
  * @param qa - Validated production manifest QA record.
- * @returns Numeric and boolean facts in round order.
+ * @returns Preview measurements and Atlas coverage facts.
  */
 export function visualQaFacts(
-  qa: Pick<z.infer<typeof visualQaReadback>, 'maxRounds' | 'selectedRound' | 'rounds' | 'stopReason'>,
+  qa: Pick<z.infer<typeof visualQaReadback>, 'maxRounds' | 'selectedRound' | 'rounds' | 'stopReason' | 'atlas'>,
 ): QaMetric[] {
-  const { maxRounds, selectedRound, rounds, stopReason } = qa
-  return [
+  const { maxRounds, selectedRound, rounds, stopReason, atlas } = qa
+  const facts: QaMetric[] = [
     ['visualQa.maxRounds', maxRounds, 'rounds', 'Approved visual QA round limit'],
     ['visualQa.selectedRound', selectedRound, 'round', 'Visual QA round selected for publication'],
     ['visualQa.roundCount', rounds.length, 'rounds', 'Visual QA rounds rendered'],
@@ -110,6 +141,19 @@ export function visualQaFacts(
         [prefix + 'canvasPaddingMm', adjustments.canvasPaddingMm ?? 0, 'mm', 'Canvas padding added on each side of the original page'],
       ]
     }),
+  ]
+  if (!atlas) return facts
+  const { mode, maxPages, totalPageCount, coverage, pages, passed } = atlas
+  return [...facts,
+    ['visualQa.atlas.mode', mode, 'mode', 'Atlas sampling mode'],
+    ['visualQa.atlas.maxPages', maxPages, 'pages', 'Configured page cap for sampled Atlas QA'],
+    ['visualQa.atlas.totalPageCount', totalPageCount, 'pages', 'Total pages in the verified Atlas'],
+    ['visualQa.atlas.coverage.inspectedPageCount', coverage.inspectedPageCount, 'pages', 'Independently inspected Atlas pages'],
+    ['visualQa.atlas.coverage.ratio', coverage.ratio, '1', 'Fraction of Atlas pages inspected'],
+    ['visualQa.atlas.coverage.complete', coverage.complete, 'boolean', 'Every Atlas page was inspected'],
+    ['visualQa.atlas.pageIndices', pages.map(page => page.pageIndex).join(','), 'indices', 'Inspected zero-based Atlas page indices'],
+    ['visualQa.atlas.pageNumbers', pages.map(page => page.pageNumber).join(','), 'pages', 'Inspected one-based Atlas page numbers'],
+    ['visualQa.atlas.passed', passed, 'boolean', 'All inspected Atlas pages met the visual QA thresholds'],
   ]
 }
 
@@ -148,7 +192,8 @@ function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>)
       const exported = tool === 'map.styling.export'
       if (exported && (format !== 'sld' || assetSnapshotDigest === undefined)) return
       return [
-        ['layerCount', layerCount, 'layers', exported ? 'Named layers parsed from the exported SLD' : 'Layers parsed from the frozen style XML'],
+        ['layerCount', layerCount, 'layers',
+          exported ? 'Named layers parsed from the exported SLD' : 'Layers parsed from the frozen style XML'],
         ...assetSnapshotDigest === undefined ? [] : [
           ['assetSnapshotDigest', assetSnapshotDigest, 'sha256', exported
             ? 'Immutable snapshot used by the style worker' : 'Snapshot digest recorded in the frozen style XML'] satisfies Metric,
@@ -193,6 +238,12 @@ function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>)
       const manifest = row.data.manifest
       const visualMetrics = manifest.visualQa ? visualQaMetrics(manifest.visualQa, manifest.files) : []
       if (!visualMetrics) return
+      const atlas = manifest.visualQa?.atlas
+      if (atlas && (atlas.totalPageCount !== manifest.pages.length
+        || manifest.visualQa?.selectedArtifact.file !== (manifest.frameCount > 0 ? 'layout.png' : 'atlas-preview.png')
+        || (atlas.mode === 'all' && output.sizeBytes + atlas.pages.reduce((bytes, page) => bytes + page.artifact.bytes, 0) > 128 * 1024)
+        || !atlas.pages.every(({ artifact }) => manifest.files.some(file => file.file === artifact.file
+          && file.bytes === artifact.bytes && file.sha256 === artifact.sha256)))) return
       return [
         ['layerCount', manifest.layerCount, 'layers', 'Frozen layers in the production manifest'],
         ['selectedFeatureCount', manifest.selectedFeatureCount, 'features', 'Selection feature IDs verified against their frozen layers'],
@@ -235,9 +286,12 @@ export function cartographyFacts(raw: unknown, tool: string) {
     sha256 = report.sha256
     const checks = summary.checks.filter(row => row.category === 'technical')
     facts = [
-      ['technicalPassCount', checks.filter(row => row.result === 'PASS').length, 'checks', 'Technical findings reported as PASS', sha256, 'summary.checks'],
-      ['technicalFailCount', checks.filter(row => row.result === 'FAIL').length, 'checks', 'Technical findings reported as FAIL', sha256, 'summary.checks'],
-      ['technicalWarnCount', checks.filter(row => row.result === 'WARN').length, 'checks', 'Technical findings reported as WARN', sha256, 'summary.checks'],
+      ['technicalPassCount', checks.filter(row => row.result === 'PASS').length, 'checks',
+        'Technical findings reported as PASS', sha256, 'summary.checks'],
+      ['technicalFailCount', checks.filter(row => row.result === 'FAIL').length, 'checks',
+        'Technical findings reported as FAIL', sha256, 'summary.checks'],
+      ['technicalWarnCount', checks.filter(row => row.result === 'WARN').length, 'checks',
+        'Technical findings reported as WARN', sha256, 'summary.checks'],
     ]
   } else {
     const checked = z.object({ success: z.literal(true), sessionId: text, callId: text, output: artifact,

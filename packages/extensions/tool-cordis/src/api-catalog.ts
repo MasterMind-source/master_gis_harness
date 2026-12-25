@@ -1743,6 +1743,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Session previews and owner-only Studio desktop requests. File reads require deployment and Session access.',
     methods: [
       {
+        signature: 'readonly selectionPolicy: Readonly<ReturnType<typeof selectionPolicySchema.parse>>',
+        description: 'Validated deployment limits shared with cartography exports that apply Studio selections.',
+        parameters: [],
+      },
+      {
         signature: '@Remote async preview(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<PreviewResult>',
         description: 'Render a workspace thumbnail within the configured resource limits.',
         parameters: [{ name: 'workspaceFileScope', description: 'authenticated Session workspace.' }, { name: 'path', description: 'supported workspace file.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -2098,6 +2103,32 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisSelectionBudget',
+    summary: 'The GIS context bridge accounts for complete selection messages, including their JSON framing.',
+    description: 'The GIS context bridge accounts for complete selection messages, including their JSON framing.',
+    methods: [
+      {
+        signature: 'fits(snapshots: readonly string[], used: number): boolean',
+        description: 'Check the pending selections against the configured turn limit.',
+        parameters: [{ name: 'snapshots', description: 'Verified JSON snapshots for one message.' }, { name: 'used', description: 'Bytes already admitted in the same turn, or zero for a single preview.' }],
+        returns: 'Whether the entire message fits.',
+      },
+    ],
+  },
+  {
+    key: 'gisTrainingMonitor',
+    summary: 'Host registration for approved trainers monitored by the Schedule plugin.',
+    description: 'Host registration for approved trainers monitored by the Schedule plugin.',
+    methods: [
+      {
+        signature: 'registerTraining(session: Session, kind: \'cpu\' | \'gpu\', model: keyof typeof driverRegistry | \'reviewed_cpu\' | \'yolo_detect\'): TrainingRegistration',
+        description: 'Register a reviewed producer in its live Session.',
+        parameters: [{ name: 'session', description: 'Live Session.' }, { name: 'kind', description: 'Device selected by the approved trainer.' }, { name: 'model', description: 'Fixed driver name.' }],
+        returns: 'Host-only lifecycle handle.',
+      },
+    ],
+  },
+  {
     key: 'gisWorkflowDag',
     summary: 'Scheduled execution is bound to the Session which owns each run.',
     description: 'Scheduled execution is bound to the Session which owns each run.',
@@ -2133,16 +2164,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Run inventory restricted to the Session.',
       },
       {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) getRunSummary(sessionId: SessionId, runId: string): WorkflowRemoteRunSummary',
+        description: 'Read polling metadata without loading the workflow graph or its execution payloads.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway and required to own the run.' }, { name: 'runId', description: 'Requested workflow run.' }],
+        returns: 'Current counters, approval digests, node progress and version. Compare the queued flag separately.',
+        throws: ['RemoteError if the run is missing, belongs to another Session, or cannot be queried.'],
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) listNodeEvidence(sessionId: SessionId, runId: string, nodeId: string, page?: WorkflowRemoteNodeEvidenceRequest): WorkflowRemoteNodeEvidencePage',
+        description: 'Inspect receipts for one node in the current revision.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway and required to own the run.' }, { name: 'runId', description: 'Requested workflow run.' }, { name: 'nodeId', description: 'Selected node.' }, { name: 'page', description: 'Scope and offset, with a default page size of 25 and a maximum of 100.' }],
+        returns: 'Evidence and a page version. On a version change restart at offset zero.',
+        throws: ['RemoteError if access is refused or a current checkpoint fails verification.'],
+      },
+      {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) async getHardwareStatus(sessionId: SessionId, signal: AbortSignal): Promise<WorkflowHardwareStatus>',
         description: 'Read Host hardware readiness and aggregate reservations across runs.',
         parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'signal', description: 'Cancellation of the Remote read.' }],
         returns: 'Measured sandbox readiness and live shared reservations.',
       },
       {
-        signature: '@Remote({ resources: { session: sessionId => sessionId } }) validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview',
-        description: 'Preview changes against the observed run without saving the draft.',
+        signature: 'validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview',
+        description: 'Compile a metadata preview for an in-process caller against the observed run.',
         parameters: [{ name: 'sessionId', description: 'Session owning the previewed run.' }, { name: 'input', description: 'Draft and observed revision and lease generation.' }],
         returns: 'Validated digests, ports and node reuse preview.',
+      },
+      {
+        signature: '@Remote({ name: \'validateDraft\', resources: { session: sessionId => sessionId } }) async previewEditorDraft(sessionId: SessionId, input: WorkflowDraftRequest, signal?: AbortSignal): Promise<WorkflowDraftPreview>',
+        description: 'Preview changes against the observed run for the Session\'s editor.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the previewed run.' }, { name: 'input', description: 'Draft and observed revision and lease generation.' }, { name: 'signal', description: 'Optional cancellation of parameter declaration lookup.' }],
+        returns: 'Validated digests, ports, admitted parameter fields and node reuse preview.',
       },
       {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) async saveRevision(sessionId: SessionId, input: WorkflowDraftRequest): Promise<WorkflowFence>',
@@ -2175,10 +2226,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Run awaiting fresh human approval. Pre-commit failures leave the draft available and create no run. If readback fails after commit, inspect the Session run list.',
       },
       {
-        signature: '@Remote({ resources: { session: sessionId => sessionId } }) getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot',
-        description: 'Read a run and its artifacts only within the owning Session.',
-        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'runId', description: 'Run owned by the Session.' }],
-        returns: 'Persisted run and node/sample/artifact readback.',
+        signature: 'getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot',
+        description: 'Read persisted run and evidence for an in-process caller.',
+        parameters: [{ name: 'sessionId', description: 'Session owning the run.' }, { name: 'runId', description: 'Run owned by the Session.' }],
+        returns: 'Persisted run, ports and node/sample/artifact readback.',
+      },
+      {
+        signature: '@Remote({ name: \'getRunSnapshot\', resources: { session: sessionId => sessionId } }) async readEditorRunSnapshot(sessionId: SessionId, runId: string, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot>',
+        description: 'Read a run and its artifacts for the owning Session\'s editor.',
+        parameters: [{ name: 'sessionId', description: 'Session authorized by the Remote gateway.' }, { name: 'runId', description: 'Run owned by the Session.' }, { name: 'signal', description: 'Optional cancellation of parameter declaration lookup.' }],
+        returns: 'Persisted run and evidence with ports and admitted parameter fields.',
       },
       {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) async createRun(sessionId: SessionId, input: WorkflowCreateRequest): Promise<WorkflowRemoteSnapshot>',
@@ -6959,6 +7016,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DailyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'daily\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
   },
   {
+    name: 'DatasetFeatureRecord',
+    declaration: 'export interface DatasetFeatureRecord {\n    fid: string;\n    bounds: PreviewWindow | null;\n    attributes: Record<string, string | number | boolean | null>;\n}',
+  },
+  {
     name: 'DatasetField',
     declaration: 'export interface DatasetField {\n    name: string;\n    type: string;\n}',
   },
@@ -6968,11 +7029,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DatasetPreview',
-    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        bounds?: PreviewWindow | null;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'raster\';\n    crs: string;\n    bounds: PreviewWindow | null;\n    bands: number[];\n    histo /* …truncated — full shape in source */',
+    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        bounds?: PreviewWindow | null;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature-batch\';\n    features: DatasetFeatureRecord[];\n    requestId?: string | unde /* …truncated — full shape in source */',
   },
   {
     name: 'DatasetPreviewRequest',
-    declaration: 'export type DatasetPreviewRequest = {\n    kind: \'metadata\';\n} | {\n    kind: \'vector\';\n    revision: string;\n    layer: number;\n    offset: number;\n    window: PreviewWindow | null;\n} | (VectorRequest & {\n    kind: \'vector-viewport\';\n    window: PreviewWindow | null;\n    targetCrs?: string;\n}) | (VectorRequest & {\n    kind: \'vector-attributes\';\n    offset: number;\n    limit?: number;\n}) | (VectorRequest & {\n    kind: \'vector-feature\';\n    fid: string | number;\n    targetCrs?: string;\n}) | RasterRequest;',
+    declaration: 'export type DatasetPreviewRequest = {\n    kind: \'metadata\';\n} | {\n    kind: \'vector\';\n    revision: string;\n    layer: number;\n    offset: number;\n    window: PreviewWindow | null;\n} | (VectorRequest & {\n    kind: \'vector-viewport\';\n    window: PreviewWindow | null;\n    targetCrs?: string;\n}) | (VectorRequest & {\n    kind: \'vector-attributes\';\n    offset: number;\n    limit?: number;\n}) | (VectorRequest & {\n    kind: \'vector-feature\';\n    fid: string | number;\n    targetCrs?: string;\n}) | (VectorRequest & {\n    kind: \'vector-feature-batch\';\n    fids: string[];\n    attributeLimit: number;\n}) | RasterRequest;',
   },
   {
     name: 'DatasetPreviewResult',
@@ -9335,16 +9396,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
   {
+    name: 'SelectionDetailReference',
+    declaration: 'export interface SelectionDetailReference {\n    version: string;\n    offset: number;\n}',
+  },
+  {
     name: 'SelectionFailure',
     declaration: 'export type SelectionFailure = \'EXPIRED\' | \'STALE\' | \'SESSION_DENIED\' | \'INVALID_GEOMETRY\' | \'UNAVAILABLE\';',
   },
   {
     name: 'SelectionIntent',
-    declaration: 'export type SelectionIntent = ({\n    kind: \'qgis\';\n} & QgisSelectionIdentity) | {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
+    declaration: 'export type SelectionIntent = ({\n    kind: \'qgis\';\n} & QgisSelectionIdentity) | {\n    kind: \'vector\';\n    path: string;\n    sha256: string;\n    layer: number;\n    fids: string[];\n    revision?: string;\n    detail?: SelectionDetailReference;\n} | {\n    kind: \'raster\';\n    left: RasterSelection;\n    right?: RasterSelection;\n    mode: \'single\' | \'swipe\' | \'side-by-side\';\n    position: number;\n} | {\n    kind: \'pick\';\n    path: string;\n    sha256: string;\n    objectId: string;\n    pickXyz: number[];\n};',
   },
   {
     name: 'SelectionResult',
-    declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n} | {\n    ok: false;\n    code: SelectionFailure;\n};',
+    declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n    detailReference?: SelectionDetailReference;\n} | {\n    ok: false;\n    code: SelectionFailure;\n};',
   },
   {
     name: 'SendTeamMessageRequest',
@@ -10859,16 +10924,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolUseSummary {\n    tool_use_id: string;\n    tool: string;\n    input: Record<string, unknown>;\n}',
   },
   {
+    name: 'TrainingJobSource',
+    declaration: 'export interface TrainingJobSource {\n    job: {\n        running(): boolean;\n        stop(reason: string): {\n            outcome: \'requested\' | \'already-finished\';\n        };\n    };\n    probe(): {\n        heartbeatAt: number;\n        vramMiB: number;\n        oom: boolean;\n        exitCode?: number;\n        failure?: \'VRAM\' | \'NONFINITE\' | \'QUARANTINED\' | \'CRASH\' | \'TIMEOUT\' | \'MONITOR_LOST\';\n    };\n    report(event: Report): void;\n}',
+  },
+  {
+    name: 'TrainingMetrics',
+    declaration: 'export interface TrainingMetrics {\n    rows: TrainingRow[];\n    cursor: string;\n    reset: boolean;\n    more: boolean;\n}',
+  },
+  {
     name: 'TrainingMonitor',
-    declaration: 'export class TrainingMonitor {\n    constructor(private readonly db: DatabaseSync, private readonly write: (op: () => void) => void, private readonly advisor?: Advisor);\n    watch(input: TrainingOptions, source: TrainingSource): TrainingWatch;\n    close(): void;\n}',
+    declaration: 'export class TrainingMonitor {\n    readonly typertRemote;\n    constructor(private readonly db: DatabaseSync, private readonly write: (op: () => void) => void, private readonly advisor?: Advisor);\n    registerTraining(session: Session, kind: \'cpu\' | \'gpu\', model: TrainingModel): TrainingRegistration;\n    @Remote({ resources: { session: sessionId => sessionId } })\n    listTrainingRuns(sessionId: SessionId): {\n        metricsMiB: number;\n        runs: TrainingRun[];\n    };\n    @Remote({ resources: { session: sessionId => sessionId } })\n    readTrainingMetrics(sessionId: SessionId, runId: string, cursor?: string): TrainingMetrics | null;\n    watch(input: TrainingOptions, source: TrainingSource): TrainingWatch;\n    close(): void;\n}',
   },
   {
     name: 'TrainingOptions',
-    declaration: 'export type TrainingOptions = z.input<typeof optionsSchema>;',
+    declaration: 'export type TrainingOptions = WatchOptions | {\n    kind: \'sessions\';\n    metricsMiB?: number;\n};',
+  },
+  {
+    name: 'TrainingRegistration',
+    declaration: 'export interface TrainingRegistration {\n    metricsMiB: number;\n    stage(path: string): void;\n    publish(path: string): void;\n    cancel(): void;\n}',
+  },
+  {
+    name: 'TrainingRun',
+    declaration: 'export interface TrainingRun {\n    runId: string;\n    kind: \'cpu\' | \'gpu\';\n    model: \'reviewed_cpu\' | \'linear_binary\' | \'yolo_detect\' | \'yolo11\' | \'pytorch_segmentation\' | \'pytorch_change_detection\' | \'pytorch_pixel_regression\';\n    status: \'active\' | \'completed\';\n    startedAt: number;\n    finishedAt?: number;\n}',
   },
   {
     name: 'TrainingSource',
-    declaration: 'export interface TrainingSource {\n    job: {\n        running(): boolean;\n        stop(reason: string): {\n            outcome: \'requested\' | \'already-finished\';\n        };\n    };\n    probe(): {\n        heartbeatAt: number;\n        vramMiB: number;\n        oom: boolean;\n        exitCode?: number;\n        failure?: \'VRAM\' | \'NONFINITE\' | \'QUARANTINED\' | \'CRASH\' | \'TIMEOUT\' | \'MONITOR_LOST\';\n    };\n    report(event: Report): void;\n}',
+    declaration: 'export type TrainingSource = TrainingJobSource | {\n    ctx: Context;\n};',
   },
   {
     name: 'TrainingWatch',
@@ -11371,8 +11452,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowMeta {\n    name: string;\n    description: string;\n    whenToUse?: string;\n    phases?: WorkflowPhase[];\n}',
   },
   {
+    name: 'WorkflowNodeEvidence',
+    declaration: 'export interface WorkflowNodeEvidence {\n    itemKey: string;\n    executionSeq: number;\n    revision: number;\n    receiptDigest: string;\n    outputPorts: string[];\n    outputsDigest: string | null;\n    verifiedFactsDigest: string | null;\n    verifiedFacts: WorkflowRemoteFact[];\n    outputArtifacts: {\n        path: string;\n        sha256: string;\n        sizeBytes: number | null;\n        publicationState: \'reported\' | \'published\';\n    }[];\n}',
+  },
+  {
     name: 'WorkflowNodePorts',
-    declaration: 'export interface WorkflowNodePorts {\n    nodeId: string;\n    inputs: WorkflowPortView[];\n    outputs: WorkflowPortView[];\n}',
+    declaration: 'export interface WorkflowNodePorts {\n    nodeId: string;\n    inputs: WorkflowPortView[];\n    outputs: WorkflowPortView[];\n    parameterFields?: WorkflowParameterFieldView[];\n}',
   },
   {
     name: 'WorkflowNodeRequest',
@@ -11385,6 +11470,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowNodeV2',
     declaration: 'export type WorkflowNodeV2 = GisWorkflowV2[\'nodes\'][number];',
+  },
+  {
+    name: 'WorkflowParameterFieldView',
+    declaration: 'export interface WorkflowParameterFieldView {\n    name: string;\n    type?: \'object\' | \'array\' | \'string\' | \'number\' | \'integer\' | \'boolean\' | \'null\' | undefined;\n    enum?: (string | number | boolean | null)[] | undefined;\n    const?: string | number | boolean | null | undefined;\n    description?: string | undefined;\n    default?: JsonValue | undefined;\n    required: boolean;\n    wired: boolean;\n    frozen: boolean;\n    constraints?: JsonValue;\n}',
   },
   {
     name: 'WorkflowPhase',
@@ -11413,6 +11502,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowRemoteNode',
     declaration: 'export interface WorkflowRemoteNode {\n    nodeId: string;\n    toolName: string | null;\n    state: string;\n    attempt: number;\n    dirty: boolean;\n    verified: boolean;\n    diagnostic: string | null;\n    fanOutProgress?: WorkflowFanOutProgress;\n    verifiedFacts: WorkflowRemoteFact[];\n}',
+  },
+  {
+    name: 'WorkflowRemoteNodeEvidencePage',
+    declaration: 'export interface WorkflowRemoteNodeEvidencePage {\n    runId: string;\n    nodeId: string;\n    items: WorkflowRemoteReceipt[];\n    nextOffset: number | null;\n    version: string;\n}',
+  },
+  {
+    name: 'WorkflowRemoteNodeEvidenceRequest',
+    declaration: 'export interface WorkflowRemoteNodeEvidenceRequest {\n    offset?: number;\n    limit?: number;\n    scope?: \'current\' | \'history\';\n}',
+  },
+  {
+    name: 'WorkflowRemoteReceipt',
+    declaration: 'export type WorkflowRemoteReceipt = (WorkflowNodeEvidence & {\n    status: \'current\';\n}) | {\n    status: \'historical\' | \'incomplete\';\n    executionSeq: number;\n    revision: number;\n    itemKey: string;\n    receiptDigest: string;\n    outputArtifacts: WorkflowNodeEvidence[\'outputArtifacts\'];\n} | {\n    status: \'verification_failed\';\n    executionSeq: number;\n};',
+  },
+  {
+    name: 'WorkflowRemoteRunSummary',
+    declaration: 'export interface WorkflowRemoteRunSummary extends WorkflowApprovalDigests {\n    runId: string;\n    workflowId: string;\n    revision: number;\n    leaseGeneration: number;\n    state: WorkflowState;\n    fence: WorkflowFence;\n    version: string;\n    nodes: {\n        nodeId: string;\n        state: string;\n        attempt: number;\n        verified: boolean;\n        fanOutProgress?: WorkflowFanOutProgress;\n    }[];\n    queued: boolean;\n}',
   },
   {
     name: 'WorkflowRemoteSnapshot',
@@ -11457,6 +11562,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowStartRequest',
     declaration: 'export interface WorkflowStartRequest {\n    script: string;\n    meta: WorkflowMeta;\n    args?: unknown;\n    subagentProvider?: string;\n    maxTotalAgents?: number;\n    parent: Agent;\n    signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'WorkflowState',
+    declaration: 'export type WorkflowState = \'awaiting_approval\' | \'ready\' | \'running\' | \'paused\' | \'cancelled\' | \'failed\' | \'completed\';',
   },
   {
     name: 'WorkflowStepReceipt',

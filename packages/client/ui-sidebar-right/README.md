@@ -136,6 +136,8 @@ GIS Web profiles expose a Session-bound Workflow tab through the authenticated `
 
 Review the Host summary alongside the four digests, revision and lease generation. Each batch step separates successful, reused, skipped, failed and aborted samples from running and pending work. Aggregation shows verified statistics, box plot data availability and coverage limits, or the reason it stopped.
 
+Select a node to inspect current receipts, or open **Receipt history** to review superseded receipts and receipts for incomplete executions. The inspector identifies receipts that fail verification. Set **CSV preview rows** to show 1–50 regular rows per source (default 8). Malformed, flagged and formula-like rows remain visible beyond that limit.
+
 In **Compare runs**, select at least two runs from the current Session and choose a baseline. The table shows verified values and differences within matching metric groups. A warning identifies differences in the dataset, split, unit, definition or formula version when those fields are visible. **Download CSV** saves the Host's redacted, spreadsheet-safe export for the selected runs and baseline. If a selected run changes revision or lease generation, the tab clears the table and discards pending results. Run the comparison again to enable downloads. Both actions require Session owner access in LiveShare.
 
 <a id="copy"></a>

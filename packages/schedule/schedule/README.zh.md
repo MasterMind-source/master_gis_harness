@@ -60,6 +60,8 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 **面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化、待重算节点和端口。QGIS Processing 预览按 `algorithmId` 选择输入约束和输出端口。等待 `createRun` 和 `saveRevision` 完成后，可分别取得已提交的快照和修订计数。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
 
+客户端轮询 `getRunSummary`，并在版本或排队状态变化时读取快照。`listNodeEvidence` 读取一个选中的节点，默认返回当前检查点的凭据。历史视图包含已被替换和未完成的凭据。分页时如果版本变化，请从偏移量零重新读取。
+
 运行待批准时，工具审批卡和工作流标签页共用本地化说明，按读写方向各预览最多三条声明路径，并列出样本数、预算和写入风险。工具审批请求的 `displayReason` 还列出四项完整摘要、修订号和租约代次。工作流标签页在说明外单独展示这些值。宿主在发出请求前和记录批准时都核对四项摘要、修订号和租约代次。
 
 从 `@deepseek-ai/dsh-schedule/workflow-types` 导入 `gisWorkflowDag.compareRuns` 的返回类型 `WorkflowComparison`。首个运行作为基准。只有基准运行与对比运行在同一指标组内各有一条数值观测时，才会计算差值。节点和样本快照保留数据集与划分标签。聚合比较要求每个已完成输入恰好对应一条测量事实，且各项的指标名、定义、单位和公式版本一致。聚合公式版本包含父指标公式版本、聚合策略及其版本。
@@ -74,7 +76,7 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 该私有目录下的可选文件 `watchdog.json` 提供代理套接字绝对路径 `socket` 和会话令牌 `token`。费用仅由代理预留和结算。未配置时不调用模型。值守模型只接收不透明 ID、数值计数和已知错误码。栅格像元超限时附带宽、高、像元总数与上限。每次输出限 2048 个 token，含思考内容。只接受一个最终 JSON 动作或一次 `decide` 调用。失败调用也计入每件一次、整批五次的额度。缺少坐标参考系的样本一律隔离。
 
-训练执行方调用 `ctx.schedule.batches.watchTraining(options, source)`，重连时沿用任务 UUID。在可信绝对目录预建 `metrics.jsonl`，按轮次递增原子发布完整记录。每行包含非负整数 `epoch` 和非负有限 `loss`，最多 512 个字符，文件最多 1 MiB。省略 `task` 时读取原有 `mAP` 记录及完整 YOLO 遥测格式，仅向代理发送触发原因和首末轮的基础字段。
+训练执行方调用 `ctx.schedule.batches.watchTraining(options, source)`，重连时沿用任务 UUID。在可信绝对目录预建 `metrics.jsonl`，按轮次递增原子发布完整记录。每行包含非负整数 `epoch` 和非负有限 `loss`，最多 512 个字符。用 `metricsMiB` 设置文件大小上限，取值为 1–64 的整数，默认 4 MiB。省略 `task` 时读取原有 `mAP` 记录及完整 YOLO 遥测格式，仅向代理发送触发原因和首末轮的基础字段。
 
 `object_detection` 监测 mAP、召回率和分项损失，`semantic_segmentation` 监测 mIoU、Dice、前景占比和切片压力，`change_detection` 监测 F1、IoU、误报和未变化占比，`tabular_spatial_ml` 监测空间与随机验证分差、残差 RMSE 和多数类占比。用于比较的验证分数须在 0 至 1 之间，分数越高越好。代理仅接收所选任务、触发原因和该任务允许的数值字段。`trendEpochs` 和 `minGain` 控制趋势判断。`vramAdviceFraction` 默认取 `vramStopMiB` 的 0.9。
 

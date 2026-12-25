@@ -3,6 +3,22 @@
 const digest = /^[a-f0-9]{64}$/u
 const layerId = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/u
 const fid = /^(?:0|-?[1-9][0-9]{0,18})$/u
+const detailFeatureLimit = 32
+
+/** Detail feature limit accepted by cartography and the preview selection policy. */
+export interface SelectionPolicy {
+  maxDetailFeatures?: number
+}
+
+/**
+ * Resolve the feature limit used when applying a verified selection.
+ * @param policy - Host selection policy or undefined for the default.
+ * @returns The allowed count, or undefined for an invalid limit.
+ */
+export function selectionFeatureLimit(policy?: SelectionPolicy): number | undefined {
+  const limit = policy?.maxDetailFeatures === undefined ? 8 : policy.maxDetailFeatures
+  return Number.isInteger(limit) && limit >= 1 && limit <= detailFeatureLimit ? limit : undefined
+}
 
 /** Studio revision, layer ID and data digest captured with a renderable source binding. */
 export interface LayerSnapshot {
@@ -25,16 +41,20 @@ function canonicalFid(value: string | number) {
 /**
  * @param snapshot - The target binding's independently supplied Studio snapshot.
  * @param selection - Viewer click-back identity.
+ * @param policy - Host selection policy for applying feature details.
  * @returns Unique signed 64-bit feature IDs in numeric order if the complete snapshot matches.
  */
-export function selectedFeatures(snapshot: LayerSnapshot | undefined, selection: Selection): string[] | undefined {
+export function selectedFeatures(
+  snapshot: LayerSnapshot | undefined, selection: Selection, policy?: SelectionPolicy,
+): string[] | undefined {
   if (!snapshot || !Number.isSafeInteger(selection.revision) || selection.revision < 0
     || !layerId.test(selection.layerId) || !digest.test(selection.dataDigest)
     || snapshot.revision !== selection.revision || snapshot.layerId !== selection.layerId
     || snapshot.dataDigest !== selection.dataDigest) return undefined
   const primary = canonicalFid(selection.fid)
   const values = selection.fids ?? [selection.fid]
-  if (primary === undefined || values.length < 1 || values.length > 8) return undefined
+  const limit = selectionFeatureLimit(policy)
+  if (limit === undefined || primary === undefined || values.length < 1 || values.length > limit) return undefined
   const selected = new Set<string>()
   for (const value of values) {
     const id = canonicalFid(value)

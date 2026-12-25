@@ -7,13 +7,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { WorkflowRemoteSnapshot } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { RemoteError, type TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import GisWorkflowDagHost from '../../../schedule/schedule/src/workflow-dag-host.ts'
 import type { WorkflowArtifactId, WorkflowNodeId, WorkflowRunId } from '../src/client/workflow-types.ts'
 import { createLiveWorkflowController, registerLiveWorkflowProvider } from '../src/client/tabs/workflow/live.ts'
 
-type Remote = TypertRemoteNamespaceMap['gisWorkflowDag']
+type Remote = Parameters<typeof createLiveWorkflowController>[0]
 
 function mockRemote() {
   return {
@@ -22,6 +22,7 @@ function mockRemote() {
     compareRuns: vi.fn<Remote['compareRuns']>(), exportRunComparison: vi.fn<Remote['exportRunComparison']>(),
     controlRun: vi.fn<Remote['controlRun']>(), createRun: vi.fn<Remote['createRun']>(),
     getRunSnapshot: vi.fn<Remote['getRunSnapshot']>(), listRuns: vi.fn<Remote['listRuns']>(),
+    getRunSummary: vi.fn<Remote['getRunSummary']>(), listNodeEvidence: vi.fn<Remote['listNodeEvidence']>(),
     runSingleNode: vi.fn<Remote['runSingleNode']>(), saveRevision: vi.fn<Remote['saveRevision']>(),
     validateDraft: vi.fn<Remote['validateDraft']>(),
   } satisfies Remote
@@ -79,6 +80,18 @@ it('provides authenticated Session-local controller callbacks from the GIS Host 
   expect(response).toMatchObject({ ok: true, value: { ok: true, value: { ...digests, ...observed, displayReason,
     nodes: [{ fanOutProgress }, { kind: 'reduce', reduction: { mean: 0, completedCount: 2, skippedCount: 1, chartTruncated: true } }],
   } } })
+  const light = { runId, workflowId: 'survey', state: 'awaiting_approval', ...observed, ...digests,
+    fence, version: 'summary-version', queued: false, nodes: [{ ...node, nodeId: 'each', fanOutProgress }] } as const
+  remote.getRunSummary.mockResolvedValueOnce({ ok: true, value: { ...light, nodes: [...light.nodes] } })
+  await expect(controller.getRunSummary(runId)).resolves.toMatchObject({ ok: true, value: { ok: true, value: light } })
+  expect(remote.getRunSummary).toHaveBeenCalledExactlyOnceWith(sessionId, runId)
+
+  const nodeId = brandString<WorkflowNodeId>('each')
+  const request = { offset: 25, scope: 'history' } as const
+  const evidence = { runId, nodeId, version: 'evidence-version', items: [], nextOffset: null }
+  remote.listNodeEvidence.mockResolvedValueOnce({ ok: true, value: evidence })
+  await expect(controller.listNodeEvidence(runId, nodeId, request)).resolves.toEqual({ ok: true, value: { ok: true, value: evidence } })
+  expect(remote.listNodeEvidence).toHaveBeenCalledExactlyOnceWith(sessionId, runId, nodeId, request)
   if (!response.ok || !response.value.ok) throw new Error('Missing workflow snapshot')
   const diagnostic = { location: { nodeId: 'each', file: 'tiles', row: 4, column: 1 }, conflict: { file: 'tiles', row: 2 } }
   const code = 'DUPLICATE_BATCH_KEY'

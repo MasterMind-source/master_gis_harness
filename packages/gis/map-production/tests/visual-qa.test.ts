@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferValue } from '@deepseek-ai/dsh-tools'
 import { cartographyFacts } from '../../plugin-catalog/src/cartography-facts.ts'
-import { matchesVisualQa, visualQaFacts, visualQaOptions, visualQaRoundLimit, visualQaSchema } from '../src/visual-qa.ts'
+import {
+  atlasQaFilename, atlasQaLimitError, atlasQaPageIndices, atlasQaPolicyOptions, matchesAtlasQa, matchesVisualQa,
+  resolveAtlasQaPolicy, visualQaFacts, visualQaOptions, visualQaRoundLimit, visualQaSchema,
+} from '../src/visual-qa.ts'
 
 type Qa = InferValue<typeof visualQaSchema>
 const firstHash = 'a'.repeat(64)
@@ -45,6 +48,62 @@ void test('admits only the bounded visual QA request options', () => {
     assert.equal(visualQaRoundLimit(value), undefined)
     assert.ok(validateJsonSchemaValue(check, value).length)
   }
+})
+
+void test('validates Atlas options and samples ordered, distinct pages', () => {
+  const check = valueSchemaSpecToJsonSchema(atlasQaPolicyOptions)
+  const smart = resolveAtlasQaPolicy(undefined)
+  assert.deepEqual(smart, { mode: 'smart', maxPages: 3 })
+  assert.ok(smart)
+  for (const [total, indices] of [[1, [0]], [2, [0, 1]], [3, [0, 1, 2]], [10, [0, 4, 9]]] as const) {
+    assert.deepEqual(atlasQaPageIndices(total, smart), indices)
+  }
+  assert.deepEqual(atlasQaPageIndices(10, { ...smart, maxPages: 2 }), [0, 9])
+  assert.deepEqual(atlasQaPageIndices(10, { ...smart, maxPages: 1 }), [0])
+  const even = { mode: 'even', maxPages: 4 } as const
+  assert.deepEqual(resolveAtlasQaPolicy(even), even)
+  assert.deepEqual(validateJsonSchemaValue(check, even), [])
+  assert.deepEqual(atlasQaPageIndices(9, even), [0, 2, 5, 8])
+  assert.deepEqual(atlasQaPageIndices(2, even), [0, 1])
+  for (const value of [null, { mode: 'first' }, { maxPages: 25 }, { maxPages: 0 },
+    { maxPages: true }, { maxPages: 1.5 }, { canvasPaddingMm: 1 }]) {
+    assert.equal(resolveAtlasQaPolicy(value), undefined)
+    assert.ok(validateJsonSchemaValue(check, value).length)
+  }
+})
+
+void test('all-page Atlas QA checks both budgets independently of the sampling cap', () => {
+  const policy = { mode: 'all', maxPages: 1 } as const
+  assert.equal(atlasQaLimitError(policy, 24, 128 * 1024), undefined)
+  assert.deepEqual(atlasQaPageIndices(24, policy), Array.from({ length: 24 }, (_, i) => i))
+  assert.equal(atlasQaLimitError(policy, 25), 'ATLAS_QA_PAGE_LIMIT')
+  assert.equal(atlasQaLimitError(policy, 24, 128 * 1024 + 1), 'ATLAS_QA_BUDGET_EXCEEDED')
+})
+
+void test('checks each sampled PNG independently of the layout PNG', () => {
+  const policy = { mode: 'even', maxPages: 2 } as const
+  const atlas: NonNullable<Qa['atlas']> = {
+    ...policy, totalPageCount: 4, coverage: { inspectedPageCount: 2, ratio: 0.5, complete: false },
+    pages: [0, 3].map((pageIndex, i) => ({
+      pageIndex, pageNumber: pageIndex + 1,
+      artifact: { file: atlasQaFilename(pageIndex), bytes: 10 + i, sha256: i ? thirdHash : firstHash },
+      metrics: round(1, firstHash, i / 4).metrics,
+    })),
+    passed: false,
+  }
+  const outputs = Object.fromEntries([second, ...atlas.pages.map(page => page.artifact)].map(file => [file.file, file]))
+  const qa = { ...passing, atlas }
+  const { required: _required, ...schema } = visualQaSchema
+  assert.deepEqual(validateJsonSchemaValue(valueSchemaSpecToJsonSchema(schema), qa), [])
+  assert.equal(matchesVisualQa(qa, second, 3, true), true)
+  assert.equal(matchesVisualQa(qa, first, 3, true), false)
+  assert.equal(matchesAtlasQa(atlas, policy, 4, outputs), true)
+  assert.equal(matchesAtlasQa(atlas, policy, 4, { 'layout.png': second }), false)
+  assert.equal(matchesAtlasQa(atlas, policy, 4, { ...outputs, 'atlas-qa-004.png': third }), false)
+  assert.equal(matchesAtlasQa({ ...atlas, pages: atlas.pages.slice(0, 1) }, policy, 4, outputs), false)
+  assert.equal(matchesAtlasQa({ ...atlas, passed: true }, policy, 4, outputs), false)
+  assert.equal(matchesAtlasQa(undefined, policy, 4, outputs), false)
+  assert.equal(matchesAtlasQa(undefined, policy, 0, outputs), true)
 })
 
 void test('validates the selected round and PNG hash after improved diagnostics pass', () => {

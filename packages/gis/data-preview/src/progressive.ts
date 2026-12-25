@@ -1,5 +1,6 @@
 import { basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
+import { datasetFid, maxSelectionDetailAttributes, maxSelectionDetailFeatures, maxSelectionFeatures } from './click-back.ts'
 import { SnapshotCache } from './snapshots.ts'
 import type { PreviewSource } from './types.ts'
 import { z } from 'zod'
@@ -23,6 +24,11 @@ const requestSchema = z.discriminatedUnion('kind', [
     offset: z.number().int().min(0).max(20000), window: window.nullable() }).strict(),
   z.object({ kind: z.literal('vector-viewport'), ...vector, window: window.nullable(), targetCrs }).strict(),
   z.object({ kind: z.literal('vector-feature'), ...vector, fid: z.union([z.number().int(), z.string().regex(/^-?[0-9]{1,19}$/)]), targetCrs }).strict(),
+  z.strictObject({ kind: z.literal('vector-feature-batch'), ...vector,
+    fids: z.array(datasetFid).min(1).max(maxSelectionFeatures),
+    attributeLimit: z.int().min(0).max(maxSelectionDetailAttributes),
+  }).refine(({ fids, attributeLimit }) => new Set(fids).size === fids.length
+    && (!attributeLimit || fids.length <= maxSelectionDetailFeatures)),
   z.object({ kind: z.literal('vector-attributes'), ...vector, offset, limit: z.number().int().min(1).max(100).optional() }).strict(),
   z.object({ kind: z.literal('raster'), revision, band: band.optional(), requestId, window: window.nullish(),
     targetCrs: targetCrs.nullable(), maxWidth: z.number().int().min(1).max(640).optional(),
@@ -56,6 +62,9 @@ const replySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('vector-attributes'), fields: z.array(field).max(24), totalFields: z.number().int(),
     rows: z.array(row).max(100), totalRows: z.number().int().nullable(), more: z.boolean(), requestId }),
   z.object({ kind: z.literal('vector-feature'), feature: feature.nullable(), bounds: window.nullable(), crs, requestId }),
+  z.object({ kind: z.literal('vector-feature-batch'), features: z.array(z.object({
+    fid: datasetFid, bounds: window.nullable(), attributes: z.record(z.string().max(256), primitive),
+  })).max(maxSelectionFeatures), requestId }),
   z.object({ kind: z.literal('vector-viewport'), features: z.array(feature).max(144), bounds: window.nullable(), crs,
     renderedFeatures: z.number().int(), vertices: z.number().int(), sampleLimited: z.boolean(), requestId }),
   z.object({ kind: z.literal('raster'), crs, bounds: window.nullable(), bands: z.array(band).max(3),
@@ -114,6 +123,14 @@ export async function readDataset(runner: PreviewRunner, workspace: string, sess
     const failure = z.object({ error: z.enum(['FORMAT', 'VIEW_REQUEST', 'RASTER_TYPE', 'NO_VALID_DATA', 'UNKNOWN_CRS', 'LIMIT']) }).safeParse(raw)
     if (failure.success) return { ok: false, code: failure.data.error }
     const parsed = replySchema.parse(raw)
+    if (request.kind === 'vector-feature-batch') {
+      if (parsed.kind !== request.kind) return { ok: false, code: 'READ_FAILED' }
+      if (parsed.features.length !== request.fids.length
+        || parsed.features.some((item, i) => item.fid !== request.fids[i])) return { ok: false, code: 'STALE' }
+      if (parsed.features.some(item => Object.keys(item.attributes).length > request.attributeLimit)) {
+        return { ok: false, code: 'READ_FAILED' }
+      }
+    }
     if (parsed.kind === 'metadata' || parsed.kind === 'raster') {
       const source = await resolveSource?.(snapshot.full, snapshot.sha256)
         ?? { sessionId: '', callId: null, qc: null, recordedHash: null, verified: false }

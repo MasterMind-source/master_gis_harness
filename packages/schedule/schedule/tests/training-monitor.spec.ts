@@ -1,18 +1,31 @@
 /** Real queue lease, durable training limits and isolated proxy tests. */
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
+import * as runner from '@deepseek-ai/dsh-gis-sandbox-runner'
+import * as lab from '@deepseek-ai/dsh-gis-geoai-lab'
+import { approvedTrainer, driverRegistry, reviewedGpu } from '@deepseek-ai/dsh-gis-geoai-lab/trainer'
 import { BatchQueue } from '../src/batch-queue.ts'
 import { BatchHost } from '../src/batch-host.ts'
-import { advice, type Advisor, type TrainingSource } from '../src/training-monitor.ts'
+import { advice, type Advisor, type TrainingJobSource } from '../src/training-monitor.ts'
 import { Context } from '@deepseek-ai/cordis'
 
+vi.mock(import('node:fs'), async (original) => {
+  const fs = await original()
+  return { ...fs, readSync: vi.fn(fs.readSync) }
+})
+
 let directory: string
+let web: Context | undefined
 let queue: BatchQueue | undefined
 const valid = advice.parse({ mode: 'advice_only', diagnosis: 'plateau', suggestion: 'lower_learning_rate' })
 beforeEach(() => {
@@ -20,8 +33,11 @@ beforeEach(() => {
   vi.stubEnv('GIS_STATE_ROOT', directory)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllEnvs()
+  await web?.fiber.dispose()
+  web = undefined
   await queue?.close()
   queue = undefined
   rmSync(directory, { recursive: true, force: true })
@@ -34,9 +50,9 @@ function fixture() {
   const options = { taskId: randomUUID(), directory, cooldownMs: 5000, pollMs: 1000, heartbeatMs: 3000,
     vramStopMiB: 6400, minFreeBytes: 1, budgetMicros: 100, perCallMicros: 10,
     trendEpochs: 3, minGain: 0.02, intervalMs: 60_000, timeoutMs: 3000 }
-  const probe: ReturnType<TrainingSource['probe']> = { heartbeatAt: Date.now(), vramMiB: 512, oom: false }
+  const probe: ReturnType<TrainingJobSource['probe']> = { heartbeatAt: Date.now(), vramMiB: 512, oom: false }
   const stop = vi.fn(() => ({ outcome: 'requested' as const }))
-  const source = { job: { running: () => true, stop }, report: vi.fn<TrainingSource['report']>(), probe: () => probe }
+  const source = { job: { running: () => true, stop }, report: vi.fn<TrainingJobSource['report']>(), probe: () => probe }
   const advisor = vi.fn<Advisor>(async () => valid)
   const file = join(directory, 'metrics.jsonl')
   const record = (epoch: number, gain = 0) => {
@@ -92,7 +108,7 @@ it('charges five reservations across restarts and rejects early and sixth calls'
   }
   const first = open(f.advisor).watch(f.options, f.source)
   expect(first.active).toBe(true)
-  await queue!.close()
+  await queue?.close()
   expect(first.active).toBe(false)
   advance(4999, 4)
   const watch = open(f.advisor).watch(f.options, f.source)
@@ -105,7 +121,7 @@ it('charges five reservations across restarts and rejects early and sixth calls'
   }
   expect(f.advisor).toHaveBeenCalledTimes(5)
   expect(f.source.report).toHaveBeenCalledWith({ status: 'advice', value: valid })
-  await queue!.close()
+  await queue?.close()
   advance(60_000, 8)
   open(f.advisor).watch(f.options, f.source)
   expect(f.source.report).toHaveBeenCalledWith({ status: 'advice_blocked', reason: 'TASK_LIMIT', mode: 'advice_only' })
@@ -132,7 +148,7 @@ it('only samples an improving run at a long interval and suppresses stale epochs
   f.record(4, 0.1)
   watch.check()
   expect(f.advisor).toHaveBeenCalledTimes(1)
-  expect(f.advisor.mock.calls[0]![0].trigger).toBe('interval')
+  expect(f.advisor.mock.calls[0]?.[0].trigger).toBe('interval')
 })
 
 it('rejects executable and free-text answers with no action or automatic retry', async () => {
@@ -141,7 +157,7 @@ it('rejects executable and free-text answers with no action or automatic retry',
   f.advisor.mockResolvedValue({ ...valid, action: 'RETRY_ONCE', script: 'write' })
   open(f.advisor).watch(f.options, f.source)
   await Promise.resolve()
-  expect(f.advisor.mock.calls[0]![0]).toEqual({ trigger: 'overfit', first: { epoch: 1, loss: 1, mAP: 0.5 },
+  expect(f.advisor.mock.calls[0]?.[0]).toEqual({ trigger: 'overfit', first: { epoch: 1, loss: 1, mAP: 0.5 },
     last: { epoch: 3, loss: 1/3, mAP: 0.3 } })
   expect(f.source.report).toHaveBeenCalledExactlyOnceWith({ status: 'advice_unavailable' })
   expect(f.stop).not.toHaveBeenCalled()
@@ -154,9 +170,9 @@ it('interrupts pending advice on OOM, suppresses late answers and persists the s
   const watch = open(f.advisor).watch(f.options, f.source)
   f.probe.oom = true
   watch.check()
-  expect(f.advisor.mock.calls[0]![2].aborted).toBe(true)
+  expect(f.advisor.mock.calls[0]?.[2].aborted).toBe(true)
   late.resolve(valid)
-  await queue!.close()
+  await queue?.close()
   f.probe.oom = false
   open(f.advisor).watch(f.options, f.source)
   expect(f.stop.mock.calls).toEqual([['OOM'], ['OOM']])
@@ -210,7 +226,7 @@ it('uses the Host socket with a single advice_only response and numeric metrics'
     expect(requests).toHaveLength(1)
     expect(requests[0]).not.toContain(directory)
     expect(requests[0]).not.toContain('RETRY')
-    expect(JSON.parse(requests[0]!)).toMatchObject({
+    expect(JSON.parse(requests[0] ?? '')).toMatchObject({
       tools: [{ name: 'advice_only' }],
       messages: [{ content: JSON.stringify({
         trigger: 'plateau', first: { epoch: 1, loss: 1, mAP: 0.5 }, last: { epoch: 3, loss: 1, mAP: 0.5 },
@@ -230,7 +246,7 @@ it('keeps the original cost ceiling after a failed request and a restart', async
   open(f.advisor).watch(f.options, f.source)
   await Promise.resolve()
   expect(f.source.report).toHaveBeenCalledWith({ status: 'advice_unavailable' })
-  await queue!.close()
+  await queue?.close()
   vi.setSystemTime(Date.now() + 60_000)
   f.record(4)
   f.options.budgetMicros = 1000
@@ -260,7 +276,7 @@ it('adds reservations at each historical price when tariffs change across restar
     f.record(3 + i)
     f.options.perCallMicros = price
     open(f.advisor).watch(f.options, f.source)
-    await queue!.close()
+    await queue?.close()
     queue = undefined
   }
   expect(f.advisor).toHaveBeenCalledTimes(2)
@@ -369,3 +385,291 @@ it.each([['review_spatial_split', true], ['reduce_tile_size', false]] as const)(
       { status: 'advice', value } : { status: 'advice_unavailable' })
     expect(f.stop).not.toHaveBeenCalled()
   })
+
+async function registry(metricsMiB?: number) {
+  const ctx = web = new Context()
+  await ctx.plugin(SessionStore)
+  const owner = ctx.sessions.create(SessionId('owner'))
+  const other = ctx.sessions.create(SessionId('other'))
+  const monitor = open(vi.fn<Advisor>())
+  const watch = monitor.watch({ kind: 'sessions', ...(metricsMiB === undefined ? {} : { metricsMiB }) }, { ctx })
+  function current() {
+    const [run] = monitor.listTrainingRuns(owner.id).runs
+    if (!run) throw new Error('Missing run')
+    return run
+  }
+  const read = (cursor?: string) => monitor.readTrainingMetrics(owner.id, current().runId, cursor)
+  return { ctx, owner, other, monitor, watch, current, read }
+}
+
+it('binds only Session reads, rejects stale owners and drops registrations with the plugin', async () => {
+  const { ctx, owner, other, monitor, watch, current, read } = await registry()
+  expect(ctx.get('gisTrainingMonitor')).toBe(monitor)
+  expect(monitor.typertRemote.namespace).toBe('session')
+  expect(remoteMethods(monitor).map(method => method.method)).toEqual(['listTrainingRuns', 'readTrainingMetrics'])
+  expect(() => monitor.registerTraining(Session.create(owner.id), 'cpu', 'linear_binary')).toThrow()
+  const run = monitor.registerTraining(owner, 'cpu', 'linear_binary')
+  const { runId } = current()
+  expect(runId).toMatch(/^[a-f0-9-]{36}$/)
+  expect(monitor.listTrainingRuns(other.id)).toEqual({ metricsMiB: 4, runs: [] })
+  expect(monitor.readTrainingMetrics(other.id, runId)).toBeNull()
+  expect(monitor.readTrainingMetrics(owner.id, directory)).toBeNull()
+  expect(read()).toMatchObject({ rows: [] })
+  run.stage(directory)
+  expect(read('/var/tmp/private')).toBeNull()
+  run.cancel()
+  expect(monitor.readTrainingMetrics(owner.id, runId)).toBeNull()
+  monitor.registerTraining(owner, 'gpu', 'linear_binary')
+  await ctx.fiber.dispose()
+  web = undefined
+  expect(watch.active).toBe(false)
+  expect(monitor.listTrainingRuns(owner.id).runs).toEqual([])
+  expect(ctx.get('gisTrainingMonitor')).toBeUndefined()
+})
+
+it('returns only bounded scalar telemetry across CPU staging, append, publication and invalid files', async () => {
+  const { owner, monitor, current, read } = await registry()
+  const run = monitor.registerTraining(owner, 'cpu', 'reviewed_cpu')
+  const stage = mkdtempSync(join(directory, '.private-'))
+  const dest = join(directory, 'published')
+  const file = join(stage, 'metrics.jsonl')
+  run.stage(stage)
+  expect(read()).toMatchObject({ rows: [] })
+  const first = { step: 0, name: 'f1', value: .5 }
+  const second = { ...first, name: 'r2', value: -1 }
+  writeFileSync(file, JSON.stringify(first) + '\n')
+  const page = read()
+  expect(page?.rows).toEqual([first])
+  appendFileSync(file, JSON.stringify(second) + '\n')
+  expect(read(page?.cursor)).toMatchObject({ reset: false, rows: [second] })
+  renameSync(stage, dest)
+  run.publish(dest)
+  const result = read(page?.cursor)
+  expect(result).toMatchObject({ reset: true, rows: [first, second], more: false })
+  expect(current()).toEqual({ kind: 'cpu', model: 'reviewed_cpu', runId: expect.any(String),
+    status: 'completed', startedAt: expect.any(Number), finishedAt: expect.any(Number) })
+  expect(JSON.stringify([result, current()])).not.toContain('/')
+  const published = join(dest, 'metrics.jsonl')
+  for (const row of [
+    { ...first, name: directory }, { ...first, value: directory }, { ...first, root: directory }, { ...first, step: -1 },
+  ]) {
+    writeFileSync(published, JSON.stringify(row))
+    expect(read()).toBeNull()
+  }
+  writeFileSync(published, '{"step":1,"name":"ok","value":1e999}')
+  expect(read()).toBeNull()
+  rmSync(published)
+  symlinkSync('missing', published)
+  expect(read()).toBeNull()
+})
+
+it('resets vision cursors after atomic replacement, in-place truncation and same-size rewrites', async () => {
+  const { owner, monitor, read } = await registry()
+  const run = monitor.registerTraining(owner, 'gpu', 'pytorch_segmentation')
+  run.stage(directory)
+  const file = join(directory, 'metrics.jsonl')
+  const row = { epoch: 1, loss: .4, miou: .2, dice: .3, foreground_fraction: .5, mAP: .5, batch_size: 1, tile_size: 128 }
+  const first = JSON.stringify(row) + '\n'
+  writeFileSync(file, first)
+  const initial = read()
+  expect(read(initial?.cursor)).toMatchObject({ reset: false, rows: [] })
+  const updated = { ...row, loss: .9 }
+  writeFileSync(file + '.tmp', JSON.stringify(updated) + '\n' + JSON.stringify({ ...row, epoch: 2 }) + '\n')
+  renameSync(file + '.tmp', file)
+  const replaced = read(initial?.cursor)
+  expect(replaced).toMatchObject({ reset: true, rows: [updated, { ...row, epoch: 2 }] })
+  writeFileSync(file, first)
+  const shorter = read(replaced?.cursor)
+  expect(shorter).toMatchObject({ reset: true, rows: [row] })
+  writeFileSync(file, JSON.stringify(updated) + '\n')
+  expect(read(shorter?.cursor)).toMatchObject({ reset: true, rows: [updated] })
+  writeFileSync(file, JSON.stringify({ ...row, miou: 2 }))
+  expect(read()).toBeNull()
+})
+
+it.each([0, 65, 1.25, NaN, Infinity])('rejects metricsMiB=%s before sampling or GPU admission', async (metricsMiB) => {
+  const f = fixture()
+  const monitor = open(f.advisor)
+  expect(() => monitor.watch({ ...f.options, metricsMiB }, f.source)).toThrow()
+  expect(() => monitor.watch({ kind: 'sessions', metricsMiB }, { ctx: new Context() })).toThrow()
+  await expect(runner.superviseGpu({ metricsMiB }, AbortSignal.timeout(500), vi.fn())).rejects.toMatchObject({ code: 'CONFIG' })
+})
+
+it.each([[undefined, 4], [1, 1], [64, 64]] as const)('enforces the byte ceiling at %s MiB', async (configured, limit) => {
+  const { owner, monitor, read } = await registry(configured)
+  const run = monitor.registerTraining(owner, 'cpu', 'linear_binary')
+  expect(run.metricsMiB).toBe(limit)
+  run.stage(directory)
+  const file = join(directory, 'metrics.jsonl')
+  writeFileSync(file, '{"epoch":1,"loss":0.5}\n' + '\n'.repeat(128 * 1024))
+  truncateSync(file, limit * 2 ** 20)
+  expect(read()).toMatchObject({ rows: [{ epoch: 1, loss: .5 }], more: true })
+  truncateSync(file, limit * 2 ** 20 + 1)
+  expect(read()).toBeNull()
+})
+
+it('reads only the appended bytes and bounded guards, and resets the watchdog trend on rename', () => {
+  const f = fixture()
+  f.record(4000)
+  const monitor = open(f.advisor)
+  const watch = monitor.watch({ ...f.options, budgetMicros: 0 }, f.source)
+  vi.mocked(readSync).mockClear()
+  watch.check()
+  expect(readSync).not.toHaveBeenCalled()
+  appendFileSync(f.file, '{"epoch":4001,"loss":0.3,"mAP":0.6}\n')
+  watch.check()
+  expect(vi.mocked(readSync).mock.results.reduce((sum, r) => sum + Number(r.value), 0)).toBeLessThan(4096)
+  expect(f.stop).not.toHaveBeenCalled()
+  writeFileSync(f.file + '.tmp', '{"epoch":1,"loss":0.3,"mAP":0.6}\n')
+  renameSync(f.file + '.tmp', f.file)
+  watch.check()
+  expect(f.stop).not.toHaveBeenCalled()
+  appendFileSync(f.file, '{"epoch":1,"loss":0.2,"mAP":0.6}\n')
+  watch.check()
+  expect(f.stop).toHaveBeenCalledExactlyOnceWith('INVALID_METRICS')
+})
+
+async function trainerFixture(trainerSha256: string) {
+  const state = await registry(2)
+  const { ctx, monitor, owner } = state
+  const f = fixture()
+  const id = randomUUID()
+  const root = join(directory, id)
+  mkdirSync(root, { mode: 0o700 })
+  const stage = mkdtempSync(join(root, '.gpu-'))
+  const dest = join(root, 'published')
+  const trainer = approvedTrainer({
+    root: directory, image: reviewedGpu.image, trainerSha256, timeoutMs: 5000, owner: { ctx, session: owner },
+    batches: { watchTraining: monitor.watch.bind(monitor) }, monitoring: f.options, report: f.source.report,
+  })
+  return { ...state, trainer, stage, dest, id }
+}
+
+it.each(['success', 'oversize', 'json'] as const)('binds pinned CPU runs and separates JSON and metric budgets (%s)', async (mode) => {
+  const { trainerSha256 } = driverRegistry.linear_binary
+  const { trainer, id, stage, dest, read, current, owner, monitor } = await trainerFixture(trainerSha256)
+  const row = { epoch: 1, loss: .4 }
+  vi.spyOn(runner, 'withSandbox').mockImplementation(async (spec, signal, inspect) => {
+    expect(spec.outputBytes).toBe(3 * 2 ** 20)
+    const entry = { sha256: 'a'.repeat(64), device: 1, inode: 1 }
+    const fd = openSync(stage, 'r')
+    const output = process.platform === 'linux' ? '/proc/self/fd/' + fd : stage
+    const result = await inspect({
+      signal, input: directory, output, inputs: {}, prepare: vi.fn(), readback: vi.fn(), artifact: vi.fn(), sourceHashes: vi.fn(),
+      async run() {
+        writeFileSync(join(stage, 'metrics.jsonl'), JSON.stringify(row))
+        expect(current().status).toBe('active')
+        expect(read()?.rows).toEqual([row])
+        return { stdout: '', outputs: {
+          'metrics.jsonl': { ...entry, bytes: mode === 'oversize' ? 2 * 2 ** 20 + 1 : 2 ** 20 + 1 },
+          'model.json': { ...entry, bytes: mode === 'json' ? 2 ** 20 + 1 : 10 },
+        } }
+      },
+    }).finally(() => { closeSync(fd) })
+    renameSync(stage, dest)
+    return result
+  })
+  const job = trainer.run({ status: 'APPROVED_CPU_TRAINER', trainerSha256, cgroupRamBytes: 2 ** 29,
+    driver: { id: 'linear_binary', trainSha256: 'a'.repeat(64), epochs: 1 } }, id, AbortSignal.timeout(5000))
+  if (mode === 'success') {
+    await job
+    expect(current().status).toBe('completed')
+    expect(read()?.rows).toEqual([row])
+  } else {
+    await expect(job).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
+    expect(monitor.listTrainingRuns(owner.id).runs).toEqual([])
+  }
+})
+
+it.each([true, false])('keeps GPU staging live through settlement and commits only on supervisor success (%s)', async (success) => {
+  const trainerSha256 = reviewedGpu.linear_binary
+  const { trainer, id, stage, dest, read, current, owner, monitor } = await trainerFixture(trainerSha256)
+  const row = { epoch: 1, loss: 1, mAP: .4 }
+  vi.spyOn(runner, 'superviseGpu').mockImplementation(async (request, _signal, observe) => {
+    expect(request).toMatchObject({ metricsMiB: 2, mode: 'train', trainerSha256 })
+    writeFileSync(join(stage, 'metrics.jsonl'), JSON.stringify(row) + '\n')
+    observe({ event: 'lease', directory: stage, budget: 1024 ** 3 })
+    expect(read()?.rows).toEqual([row])
+    observe({ event: 'settled', exitCode: 0, failure: null })
+    expect(current().status).toBe('active')
+    if (!success) throw new runner.SandboxError('OUTPUT_QC_FAILED')
+    renameSync(stage, dest)
+    writeFileSync(join(dest, 'metrics.jsonl'), JSON.stringify({ ...row, epoch: 2 }))
+  })
+  const job = trainer.run({
+    status: 'APPROVED_TRAINER_SOFT_BUDGET', trainerSha256, allocatorFraction: .5, nvmlLimitBytes: 1024 ** 3,
+    nvmlPollMs: 25, cgroupRamBytes: 1024 ** 3, swapBytes: 0, mountTestVolume: false, onOvershootOrOom: 'KILL_TREE_IMMEDIATELY',
+    onMonitorLoss: 'QUARANTINE_DEVICE', releaseAfter: 'NVML_CONTEXT_ZERO',
+  }, id, AbortSignal.timeout(5000))
+  if (success) {
+    await job
+    expect(current()).toMatchObject({ status: 'completed', kind: 'gpu' })
+    expect(read()?.rows).toEqual([{ ...row, epoch: 2 }])
+    expect(JSON.stringify([current(), read()])).not.toContain('/')
+  } else {
+    await expect(job).rejects.toMatchObject({ code: 'OUTPUT_QC_FAILED' })
+    expect(monitor.listTrainingRuns(owner.id).runs).toEqual([])
+  }
+})
+
+it('mounts the GeoAI Session methods with the real BatchHost and withdraws them on unload', async () => {
+  const ctx = web = new Context()
+  await ctx.plugin(SessionStore)
+  const batches = new BatchHost(ctx, async () => { throw new Error('No activation') })
+  ctx.provide('schedule', { batches })
+  ctx.provide('sessionController', {})
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write', workspaceRoot: directory }) })
+  ctx.provide('tools', { register: () => () => {} })
+  try {
+    const plugin = await ctx.plugin(lab, { workspaceRoot: directory, metricsMiB: 12, inputBytes: 4096, outputBytes: 4096,
+      stdoutBytes: 4096, memoryBytes: 2 ** 29, timeoutMs: 5000 })
+    const monitor = ctx.get('gisTrainingMonitor')
+    if (!monitor || !('listTrainingRuns' in monitor) || typeof monitor.listTrainingRuns !== 'function') {
+      throw new Error('Missing training subscription')
+    }
+    const id = SessionId('live')
+    const session = ctx.sessions.prepare(id, { meta: { cwd: directory } })
+    const detach = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    monitor.registerTraining(session, 'cpu', 'reviewed_cpu')
+    expect(monitor.listTrainingRuns(id)).toMatchObject({ metricsMiB: 12, runs: [{ status: 'active' }] })
+    detach()
+    ctx.sessions.create(id)
+    expect(monitor.listTrainingRuns(id).runs).toEqual([])
+    await plugin.dispose()
+    expect(ctx.get('gisTrainingMonitor')).toBeUndefined()
+  } finally {
+    await batches.close()
+  }
+})
+
+it('pages through a multi-MiB script without splitting a record and resumes at EOF', async () => {
+  const { owner, monitor, read } = await registry()
+  const run = monitor.registerTraining(owner, 'cpu', 'reviewed_cpu')
+  const row = { step: 1, name: 'loss', value: 0.1 }
+  const line = JSON.stringify(row) + '\n'
+  writeFileSync(join(directory, 'metrics.jsonl'), line.repeat(60_000))
+  run.publish(directory)
+  let count = 0
+  let cursor: string | undefined
+  for (;;) {
+    const next = read(cursor)
+    if (!next || next.cursor === cursor) throw new Error('No progress')
+    expect(next.reset).toBe(!cursor)
+    expect(next.rows[0]).toEqual(row)
+    count += next.rows.length
+    cursor = next.cursor
+    if (!next.more) break
+  }
+  expect(count).toBe(60_000)
+  expect(read(cursor)).toEqual({ rows: [], cursor, reset: false, more: false })
+})
+
+it('applies the configured cap during watchdog polling', () => {
+  const f = fixture()
+  const monitor = open(f.advisor)
+  const watch = monitor.watch({ ...f.options, metricsMiB: 1 }, f.source)
+  truncateSync(f.file, 2 ** 20 + 1)
+  watch.check()
+  expect(f.stop).toHaveBeenCalledExactlyOnceWith('INVALID_METRICS')
+})

@@ -5,10 +5,12 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, resolve } from 'node:path'
+import type { input } from 'zod'
+import { selectionPolicySchema } from './click-back.ts'
 import { selectionReader } from './selection.ts'
 import { selectionFailure } from './selection-errors.ts'
 import type { QgisDesktopResult, QgisFrameResult, QgisPixel,
-  SelectionIntent, SelectionResult } from './types.ts'
+  SelectionDetailReference, SelectionIntent, SelectionResult } from './types.ts'
 import type {
   QgisFrameKey, QgisInteraction, QgisInteractionResult,
 } from './qgis-interaction.ts'
@@ -21,7 +23,12 @@ import { readDataset } from './progressive.ts'
 import { recordedSource } from './preview-source.ts'
 import type { DatasetPreviewRequest, DatasetPreviewResult, PreviewResult, PreviewSource, ViewerDeliveryResult } from './types.ts'
 export type * from './types.ts'
-export { qgisClickBack } from './click-back.ts'
+export { qgisClickBack, selectionPolicySchema } from './click-back.ts'
+
+/** Deployment limits for selection detail and its serialized preview. */
+export type SelectionPolicy = NonNullable<input<typeof selectionPolicySchema>>
+
+const selectionPolicyConfig = z.transform(z.any<SelectionPolicy>(), policy => selectionPolicySchema.parse(policy), true)
 
 const studioLayerActions = new Set(['set_layer_style', 'set_layer_filter', 'query_attributes', 'select_features'])
 
@@ -44,14 +51,35 @@ export interface Config {
   /** Python executable for the configured worker. */
   python: string
   /** Authorized root for Session files. */
-  workspaceRoot: string }
+  workspaceRoot: string
+  /** Bounds verified vector details and the serialized selection preview. */
+  selectionPolicy?: SelectionPolicy
+}
+/** The GIS context bridge accounts for complete selection messages, including their JSON framing. */
+export interface GisSelectionBudget {
+  /** Check the pending selections against the configured turn limit.
+   * @param snapshots - Verified JSON snapshots for one message.
+   * @param used - Bytes already admitted in the same turn, or zero for a single preview.
+   * @returns Whether the entire message fits.
+   */
+  fits(snapshots: readonly string[], used: number): boolean
+}
+
 declare module '@deepseek-ai/cordis' {
-  interface Context { /** Authenticated static preview service. */ gisDataPreview: GisDataPreview }
+  interface Context {
+    /** Authenticated static preview service. */
+    gisDataPreview: GisDataPreview
+    gisSelectionBudget: GisSelectionBudget
+  }
 }
 /** Session previews and owner-only Studio desktop requests. File reads require deployment and Session access. */
 export class GisDataPreview extends TypertRemoteService {
   static inject = ['workspaceFiles', 'typert']
-  static Config: z<Config> = z.object({ python: z.string().required(), workspaceRoot: z.string().required() })
+  static Config: z<Config> = z.object({
+    python: z.string().required(), workspaceRoot: z.string().required(), selectionPolicy: selectionPolicyConfig,
+  })
+  /** Validated deployment limits shared with cartography exports that apply Studio selections. */
+  readonly selectionPolicy: Readonly<ReturnType<typeof selectionPolicySchema.parse>>
   private readonly cache = new SnapshotCache()
   private readonly lanes = new Map<string, AbortController>()
   private readonly waiters = new Set<() => void>()
@@ -114,10 +142,13 @@ export class GisDataPreview extends TypertRemoteService {
     }
     return { sessionId, callId: null, qc: null, recordedHash: null, verified: false }
   }
-  /** @param ctx - native Host services. @param config - absolute local runtime and workspace paths. */
+  /** @param ctx - Native Host services. @param options - Runtime paths and selection limits. */
   constructor(ctx: Context, private readonly options: Config) {
     super(ctx, 'gisDataPreview')
-    if (!isAbsolute(options.python) || !isAbsolute(options.workspaceRoot)) throw new Error('GIS preview requires absolute python and workspaceRoot paths')
+    if (!isAbsolute(options.python) || !isAbsolute(options.workspaceRoot)) {
+      throw new Error('GIS preview requires absolute python and workspaceRoot paths')
+    }
+    this.selectionPolicy = Object.freeze(selectionPolicySchema.parse(options.selectionPolicy))
   }
   /**
    * Render a workspace thumbnail within the configured resource limits.
@@ -310,18 +341,22 @@ export class GisDataPreview extends TypertRemoteService {
     if (!issuer) return { ok: false, code: 'UNAVAILABLE' }
     try {
       const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
+      let detailReference: SelectionDetailReference | undefined
       const read = await selectionReader({
+        fits: snapshot => this.ctx.get('gisSelectionBudget')?.fits([snapshot], 0) ?? true,
+        onDetail: (reference) => { detailReference = reference },
         qgis: async (selection) => {
           if (!studio || this.ctx.get('gisQgisStudio') !== studio) throw new Error('Selection unavailable')
           return studio.verifySelection(sessionId, workspaceRoot, selection)
         },
-        sessionId, workspaceRoot, deployment: this.options.workspaceRoot,
+        sessionId, workspaceRoot, deployment: this.options.workspaceRoot, selectionPolicy: this.selectionPolicy,
         live: () => sessions?.get(sessionId) === session && session.header.cwd === workspaceRoot,
         inspect: (path, request) => this.inspect(workspaceFileScope, path, request, signal),
         viewer: (path, sha) => this.viewer3d(workspaceFileScope, path, sha, AbortSignal.timeout(12000)),
       }, intent)
       signal.throwIfAborted()
-      return { ok: true, ...await issuer.issueSelection(sessionId, read) }
+      const receipt = await issuer.issueSelection(sessionId, read)
+      return { ok: true, ...receipt, ...(detailReference && { detailReference }) }
     } catch (error) {
       const code = error instanceof Error && 'code' in error ? error.code : undefined
       return { ok: false, code: selectionFailure(code) }

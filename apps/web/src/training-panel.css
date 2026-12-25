@@ -30,6 +30,20 @@
 }
 .gis-training .gis-training-heading { border: 0; padding: 0; font-weight: 500; }
 .gis-training-heading span:last-child { font-size: 18px; }
+.gis-training select,
+.gis-training input[type='number'] {
+  max-inline-size: 100%;
+  color: inherit;
+  background: var(--card);
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px;
+}
+.gis-training input[type='number'] { inline-size: 5em; }
+.gis-training-settings summary { cursor: pointer; }
+.gis-training-settings label { margin-block-start: 6px; }
+.gis-chart .gis-training-row span { overflow-wrap: anywhere; }
 .gis-read-mode { padding: 2px 8px; border-radius: 8px; background: #16ae891c; }
 .gis-chart { border-top: 1px solid var(--line); padding-top: 6px; }
 .gis-chart svg { display: block; width: 100%; height: 80px; }

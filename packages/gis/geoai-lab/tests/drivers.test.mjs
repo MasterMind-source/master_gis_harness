@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { apply } from '../src/index.ts'
 import { pixelRegression } from '../src/driver-registry.ts'
 import { approvedTrainer, driverRegistry, reviewedGpu, trainerConfig } from '../src/trainer.ts'
@@ -84,6 +85,8 @@ test('geoai.run_python denies GPU requests even with a live grant and hides devi
   const context = { agent: { id: session.id, session }, callId: 'one', signal: AbortSignal.timeout(15000) }
   let tool, review
   await apply({
+    inject() {},
+    get() {},
     provide(_key, value) { review = value },
     sessions: { get: () => session },
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: root }) },
@@ -126,13 +129,7 @@ test('the legacy pinned GPU entries remain valid without driver options', () => 
 
 test('explicit linear_binary is deterministic and publishes verified JSON with no GPU lease', async t => {
   const root = mkdtempSync(join(tmpdir(), 'gis-linear-'))
-  const prior = process.env.GIS_RESOURCE_BROKER_DB
-  process.env.GIS_RESOURCE_BROKER_DB = join(root, 'broker.db')
-  t.after(() => {
-    if (prior === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
-    else process.env.GIS_RESOURCE_BROKER_DB = prior
-    rmSync(root, { recursive: true, force: true })
-  })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   const { trainerSha256 } = driverRegistry.linear_binary
   const trainer = approvedTrainer({ root, trainerSha256, timeoutMs: 15000 })
   const input = '[[1,2,3,4,1],[-1,-2,-3,-4,0]]'

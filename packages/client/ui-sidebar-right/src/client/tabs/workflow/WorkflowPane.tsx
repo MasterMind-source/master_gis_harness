@@ -1,10 +1,10 @@
 /** Workflow status, manual controls, and evidence inspection in the right sidebar. */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   WorkflowActionErrorCode, WorkflowArtifactView, WorkflowFailure, WorkflowHardwareStatusView,
-  WorkflowNodeId, WorkflowNodeView, WorkflowRunSnapshotView,
+  WorkflowNodeId, WorkflowNodeView, WorkflowRunId, WorkflowRunSnapshotView,
 } from '../../workflow-types.ts'
 import { approvalKeys, canSubmit, type createWorkflowPanel, type WorkflowCommand } from './panel.ts'
 import { WorkflowCanvas } from './canvas/WorkflowCanvas.tsx'
@@ -96,32 +96,70 @@ function shortDigest(value: string): string {
   return value.length > 16 ? `${value.slice(0, 12)}…${value.slice(-4)}` : value
 }
 
-function NodeInspector({ node, artifacts, openArtifact, t }: {
+const receiptLabels = {
+  current: 'receiptCurrent',
+  historical: 'receiptHistorical',
+  incomplete: 'receiptIncomplete',
+  verification_failed: 'receiptVerificationFailed',
+} as const
+
+type InspectorControls = Pick<WorkflowPaneProps, 'inspectNode' | 'openArtifact' | 't'>
+
+function NodeInspector({ runId, runVersion, node, artifacts, inspectNode, openArtifact, t }: InspectorControls & {
+  runId: WorkflowRunId
+  runVersion: string | undefined
   node: WorkflowNodeView
   artifacts: readonly WorkflowArtifactView[]
-  openArtifact: ((artifact: WorkflowArtifactView) => void) | undefined
-  t: Translate
 }) {
-  const evidence = node.verifiedFacts
+  const [scope, setScope] = useState<'current' | 'history'>('current')
+  const inspector = useMemo(() => inspectNode(runId, node.nodeId, scope), [inspectNode, runId, node.nodeId, scope, runVersion])
+  const { busy, page, failure } = useSyncExternalStore(inspector.subscribe, inspector.getSnapshot)
+  const facts = scope === 'current' && page?.items.length === 0 ? node.verifiedFacts : undefined
   return <section className={css.card} aria-label={node.label ?? node.nodeId}>
     <h3>{node.label ?? node.nodeId}</h3>
     <p className={css.muted}>{node.toolName} · {t('attempt', { attempt: node.attempt })}</p>
     {node.diagnostic && <p>{node.diagnostic}</p>}
-    {evidence && <>
+    {facts && <>
       <h4>{t('facts')}</h4>
       <div className={css.row}>
-        {t('source')} {evidence.sources.map(source => <code key={source} className={css.badge}>{source}</code>)}
+        {t('source')} {facts.sources.map(source => <code key={source} className={css.badge}>{source}</code>)}
       </div>
-      <pre className={css.json}>{JSON.stringify(evidence.facts, null, 2)}</pre>
-      {evidence.artifacts.length > 0 && <details>
-        <summary>{t('artifactEvidence')}</summary>
-        <pre className={css.json}>{JSON.stringify(evidence.artifacts, null, 2)}</pre>
-      </details>}
-      {evidence.receipts.length > 0 && <details>
-        <summary>{t('receiptEvidence')}</summary>
-        <pre className={css.json}>{JSON.stringify(evidence.receipts, null, 2)}</pre>
-      </details>}
+      <pre className={css.json}>{JSON.stringify(facts.facts, null, 2)}</pre>
     </>}
+    <h4>{t('receiptEvidence')}</h4>
+    <div className={css.row}>
+      <Button size="sm" variant="outline" aria-pressed={scope === 'current'}
+        onClick={() => { setScope('current') }}>{t('receiptCurrentScope')}</Button>
+      <Button size="sm" variant="outline" aria-pressed={scope === 'history'}
+        onClick={() => { setScope('history') }}>{t('receiptHistoryScope')}</Button>
+    </div>
+    <div aria-busy={busy}>
+      {page?.items.length === 0 && <p className={css.muted}>{t('receiptEmpty')}</p>}
+      {page?.items.map(item => item.status === 'verification_failed'
+        ? <p key={item.executionSeq} className={css.warning}>{t('receiptVerificationFailed')} · #{item.executionSeq}</p>
+        : <details key={item.executionSeq}>
+          <summary>{t(receiptLabels[item.status])} · #{item.executionSeq} · {t('revision', { revision: item.revision })}
+            {item.itemKey && <> · {item.itemKey}</>}
+          </summary>
+          <code title={item.receiptDigest}>{t('digestAlgorithm')} {shortDigest(item.receiptDigest)}</code>
+          {item.status === 'current' && item.verifiedFacts.length > 0 && <>
+            <h5>{t('facts')}</h5>
+            <pre className={css.json}>{JSON.stringify(item.verifiedFacts, null, 2)}</pre>
+          </>}
+          {item.outputArtifacts.length > 0 && <>
+            <h5>{t('artifactEvidence')}</h5>
+            <pre className={css.json}>{JSON.stringify(item.outputArtifacts, null, 2)}</pre>
+          </>}
+        </details>)}
+      {page && page.nextOffset !== null && <Button size="sm" variant="outline" disabled={busy}
+        onClick={() => { void inspector.read(true) }}>{t('receiptLoadMore')}</Button>}
+      {failure && <>
+        <p role="alert" className={css.alert}>
+          {t(failure.code === 'INVALID_STEP_RECEIPT' ? 'receiptVerificationFailed' : 'receiptReadFailed')}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => { void inspector.read() }}>{t('refresh')}</Button>
+      </>}
+    </div>
     {artifacts.length > 0 && <>
       <h4>{t('artifacts')}</h4>
       <ul className={css.stack}>
@@ -129,9 +167,10 @@ function NodeInspector({ node, artifacts, openArtifact, t }: {
           <code>{artifact.artifactPath}</code>
           <div className={css.row}>
             <span className={css.badge}>{t(artifact.publicationState)}</span>
-            <code title={artifact.sha256}>SHA-256 {shortDigest(artifact.sha256)}</code>
+            <code title={artifact.sha256}>{t('digestAlgorithm')} {shortDigest(artifact.sha256)}</code>
           </div>
-          <Button size="sm" variant="outline" disabled={!openArtifact || artifact.publicationState === 'intent_recorded' || artifact.publicationState === 'rolled_back'}
+          <Button size="sm" variant="outline"
+            disabled={!openArtifact || artifact.publicationState === 'intent_recorded' || artifact.publicationState === 'rolled_back'}
             onClick={() => { openArtifact?.(artifact) }}>{t('jump')}</Button>
         </li>)}
       </ul>
@@ -168,12 +207,11 @@ function Reduction({ node, run, t }: { node: WorkflowNodeView; run: WorkflowRunS
   return <p>{t(ready ? 'reduceReady' : 'reduceWaiting')}</p>
 }
 
-function RunNodes({ run, disabled, execute, openArtifact, t }: {
+function RunNodes({ run, runVersion, disabled, execute, inspectNode, openArtifact, t }: InspectorControls & {
   run: WorkflowRunSnapshotView
+  runVersion: string | undefined
   disabled: boolean
   execute: (command: WorkflowCommand) => void
-  openArtifact: ((artifact: WorkflowArtifactView) => void) | undefined
-  t: Translate
 }) {
   const [nodeId, setNodeId] = useState<WorkflowNodeId>()
   const selected = run.nodes.find(node => node.nodeId === nodeId)
@@ -209,7 +247,7 @@ function RunNodes({ run, disabled, execute, openArtifact, t }: {
         })}
       </ol>
     </section>}
-    {selected && <NodeInspector key={selected.nodeId} node={selected}
+    {selected && <NodeInspector key={selected.nodeId} node={selected} runId={run.runId} runVersion={runVersion} inspectNode={inspectNode}
       artifacts={run.artifacts.filter(artifact => artifact.nodeId === selected.nodeId)} openArtifact={openArtifact} t={t} />}
   </>
 }
@@ -221,7 +259,7 @@ function RunNodes({ run, disabled, execute, openArtifact, t }: {
  */
 export function WorkflowPane({
   sessionId, useAccess, useTabInfo, useWorkflow, refresh, selectRun, execute, openArtifact, openCanvas,
-  compareRuns, exportRunComparison, validateDraft, saveDraft, t,
+  compareRuns, exportRunComparison, validateDraft, saveDraft, inspectNode, t,
 }: WorkflowPaneProps) {
   const { tab: { actions, kind, navigation } } = useTabInfo()
   const canCompare = useAccess('gisWorkflowDag/compareRuns')
@@ -230,7 +268,7 @@ export function WorkflowPane({
   const params = navigation.params
   const canvasRunId = isCanvas && params && 'workflowRunId' in params ? params.workflowRunId : undefined
   useEffect(() => actions.bindCommands({ refresh }), [actions, refresh])
-  const { run, runId, runs, hardware, busy, readFailure, actionFailure } = useWorkflow(state => state)
+  const { run, runId, runVersion, runs, hardware, busy, readFailure, actionFailure } = useWorkflow(state => state)
   useEffect(() => {
     if (!busy && canvasRunId && canvasRunId !== runId && runs?.some(entry => entry.runId === canvasRunId)) selectRun(canvasRunId)
   }, [busy, canvasRunId, runId, runs, selectRun])
@@ -264,7 +302,8 @@ export function WorkflowPane({
           approve={() => { void execute(active, { kind: 'approve' }) }} />}
         renderEvidence={(nodeId) => {
           const node = active.nodes.find(entry => entry.nodeId === nodeId)
-          return node && <NodeInspector node={node} t={t} artifacts={active.artifacts.filter(artifact => artifact.nodeId === nodeId)}
+          return node && <NodeInspector key={nodeId} node={node} runId={active.runId} runVersion={runVersion} inspectNode={inspectNode}
+            t={t} artifacts={active.artifacts.filter(artifact => artifact.nodeId === nodeId)}
             openArtifact={openArtifact && ((artifact) => { void navigate(() => openArtifact(artifact)) })} />
         }} />}
       {busy && !active && <p role="status">{t('loading')}</p>}
@@ -311,7 +350,8 @@ export function WorkflowPane({
         {openCanvas && <Button size="sm" variant="outline"
           onClick={() => { void navigate(() => openCanvas(run.runId)) }}>{t('canvas')}</Button>}
       </div>
-      <RunNodes key={run.runId} run={run} disabled={disabled} execute={(command) => { void execute(run, command) }}
+      <RunNodes key={run.runId} run={run} runVersion={runVersion} inspectNode={inspectNode}
+        disabled={disabled} execute={(command) => { void execute(run, command) }}
         openArtifact={openArtifact && ((artifact) => { void navigate(() => openArtifact(artifact)) })} t={t} />
     </>}
   </section>

@@ -109,8 +109,9 @@ const receipt = z.strictObject({
     randomSeed: z.union([z.number(), z.string()]).nullable(),
   }),
   receiptDigest: digest,
-}).refine(({ stepStatus, metadata, outputArtifacts, inputDigest, paramsDigest, upstreamReceiptDigests }) => {
+}).refine(({ stepStatus, toolName, metadata, outputArtifacts, inputDigest, paramsDigest, upstreamReceiptDigests }) => {
   const { qgisProcessing, extensionSnapshot, producerReceiptDigests } = metadata
+  if (metadata.visualQa?.atlas && (toolName !== 'map.produce_cartography' || stepStatus !== 'completed')) return false
   if (metadata.reduce) {
     const { outputs, ...source } = metadata.reduce
     const { rows } = outputs.table
@@ -417,10 +418,15 @@ export function persistReceipt(db: DatabaseSync, claim: ReceiptClaim, files: Wor
       metadata.coverage = { sampled: value.sampled === true, truncated: value.truncated === true }
     }
     if (claim.toolName === 'map.produce_cartography') {
-      const { visualQa } = object(value.manifest)
+      const { visualQa, pages, files: manifestFiles } = object(value.manifest)
       if (visualQa !== undefined) {
         const qa = visualQaReadback.safeParse(visualQa)
         if (!qa.success) throw new WorkflowReceiptError(qa.error)
+        const { atlas } = qa.data
+        if (atlas && (!Array.isArray(pages) || pages.length !== atlas.totalPageCount || !Array.isArray(manifestFiles)
+          || !atlas.pages.every(({ artifact }) => manifestFiles.some(entry => isDeepStrictEqual(entry, artifact))))) {
+          throw new WorkflowReceiptError()
+        }
         metadata.visualQa = qa.data
       }
     }

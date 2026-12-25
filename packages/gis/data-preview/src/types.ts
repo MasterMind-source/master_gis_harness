@@ -95,6 +95,7 @@ export type DatasetPreviewRequest =
   | (VectorRequest & { kind: 'vector-viewport'; window: PreviewWindow | null; targetCrs?: string })
   | (VectorRequest & { kind: 'vector-attributes'; offset: number; limit?: number })
   | (VectorRequest & { kind: 'vector-feature'; fid: string | number; targetCrs?: string })
+  | (VectorRequest & { kind: 'vector-feature-batch'; fids: string[]; attributeLimit: number })
   | RasterRequest
 
 /** Layer identity and extent reported by the data reader. */
@@ -118,6 +119,13 @@ export interface DatasetField {
 export interface DatasetRow {
   id: string
   values: (string | number | boolean | null)[]
+}
+
+/** A verified FID and extent, with attributes only when requested. */
+export interface DatasetFeatureRecord {
+  fid: string
+  bounds: PreviewWindow | null
+  attributes: Record<string, string | number | boolean | null>
 }
 
 /** Dataset metadata or a bounded vector or raster view. */
@@ -178,6 +186,7 @@ export type DatasetPreview =
     requestId?: string | undefined
   }
   | { kind: 'vector-feature'; feature: MapFeature | null; bounds: PreviewWindow | null; crs: string; requestId?: string | undefined }
+  | { kind: 'vector-feature-batch'; features: DatasetFeatureRecord[]; requestId?: string | undefined }
   | {
     kind: 'raster'
     crs: string
@@ -223,10 +232,24 @@ export interface QgisSelectionIdentity {
   fids?: (number | string)[] | undefined
 }
 
+/** A page in a verified selection. The original intent and a fresh host receipt are required to read it. */
+export interface SelectionDetailReference {
+  version: string
+  offset: number
+}
+
 /** Client intent. The server derives layer names, attributes, extents and rendering ranges. */
 export type SelectionIntent =
   | ({ kind: 'qgis' } & QgisSelectionIdentity)
-  | { kind: 'vector'; path: string; sha256: string; layer: number; fids: string[] }
+  | {
+    kind: 'vector'
+    path: string
+    sha256: string
+    layer: number
+    fids: string[]
+    revision?: string
+    detail?: SelectionDetailReference
+  }
   | { kind: 'raster'; left: RasterSelection; right?: RasterSelection; mode: 'single' | 'swipe' | 'side-by-side'; position: number }
   | { kind: 'pick'; path: string; sha256: string; objectId: string; pickXyz: number[] }
 
@@ -235,12 +258,12 @@ export type SelectionFailure = 'EXPIRED' | 'STALE' | 'SESSION_DENIED' | 'INVALID
 
 /** Opaque Session receipt with a deadline in milliseconds since the Unix epoch. */
 export type SelectionResult =
-  | { ok: true; nonce: string; expiresAt: number }
+  | { ok: true; nonce: string; expiresAt: number; detailReference?: SelectionDetailReference }
   | { ok: false; code: SelectionFailure }
 
 /** Client draft insertion result. Only the composer receives the nonce. */
 export type SelectionAttachResult =
-  | { ok: true; expiresAt: number }
+  | Omit<Extract<SelectionResult, { ok: true }>, 'nonce'>
   | Extract<SelectionResult, { ok: false }>
 
 /** A click on the currently displayed Studio frame, in image pixels. */

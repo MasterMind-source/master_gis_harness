@@ -31,8 +31,9 @@ export function selectionAttacher(mint: MintSelection, addToDraft: () => AddToDr
       const receipt = reply.value
       if (!receipt.ok) return { ok: false, code: selectionFailure(receipt.code) }
       if (receipt.expiresAt <= Date.now()) return { ok: false, code: 'EXPIRED' }
-      return add(sessionId, label, receipt.nonce)
-        ? { ok: true, expiresAt: receipt.expiresAt }
+      const { nonce, ...result } = receipt
+      return add(sessionId, label, nonce)
+        ? result
         : { ok: false, code: 'SESSION_DENIED' }
     } catch (_operationError) {
       return { ok: false, code: 'UNAVAILABLE' }

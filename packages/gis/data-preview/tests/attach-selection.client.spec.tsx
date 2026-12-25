@@ -5,6 +5,7 @@ import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { PreviewWindow, SelectionIntent, SelectionResult } from '../src/types.ts'
 import { SelectionButton } from '../src/client/AttachSelection.tsx'
+import { DatasetPane, type InspectDataset } from '../src/client/DatasetPane.tsx'
 import { selectionAttacher, type AttachSelection } from '../src/client/attach-selection.ts'
 import { en, zh, type GisKey } from '../src/client/locales.ts'
 
@@ -13,6 +14,67 @@ const sha256 = 'a'.repeat(64)
 const vector = { kind: 'vector', path: 'roads.gpkg', sha256, layer: 0, fids: ['1', '2'] } satisfies SelectionIntent
 const signal = new AbortController().signal
 const hostDetail = '/private/host/workspace/preview.gpkg\n    at readSelection (worker.js:30:7)'
+
+it('re-signs details for the checked FIDs across table pages and clears them on a layer change', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  onTestFinished(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const revision = 'b'.repeat(64)
+  const layer = { name: 'roads', crs: 'EPSG:4326', crsKnown: true, geometry: 'Line String',
+    featureCount: 26, indexed: true, bounds: null }
+  const inspect: InspectDataset = async (_sessionId, path, request) => {
+    if (request.kind === 'metadata') return { ok: true, value: {
+      kind: 'metadata', schemaVersion: 2, sha256, name: path, revision, format: 'GPKG', bytes: 100,
+      layers: [layer, { ...layer, name: 'bridges' }], totalLayers: 2, raster: null,
+      scienceStatus: 'UNKNOWN', source: { sessionId, callId: null, qc: null, recordedHash: null, verified: false },
+    } }
+    if (request.kind === 'vector-attributes') return { ok: true, value: {
+      kind: request.kind, fields: [], totalFields: 0, totalRows: 26, more: request.offset === 0,
+      rows: (request.offset === 0 ? ['1', '2'] : ['26']).map(id => ({ id, values: [] })),
+    } }
+    if (request.kind === 'vector-viewport') return { ok: true, value: {
+      kind: request.kind, features: [], crs: layer.crs, bounds: null, renderedFeatures: 0, vertices: 0, sampleLimited: false,
+    } }
+    throw new Error('Unexpected preview request')
+  }
+  const expiresAt = Date.now() + 30_000
+  const version = 'c'.repeat(64)
+  const firstPage = { version, offset: 0 }
+  const nextPage = { version, offset: 1 }
+  const mint = vi.fn<Parameters<typeof selectionAttacher>[0]>()
+    .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'summary', expiresAt, detailReference: firstPage } })
+    .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'page-one', expiresAt, detailReference: nextPage } })
+    .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'page-two', expiresAt } })
+  const add = vi.fn((_id: SessionId, _label: string, _nonce: string) => true)
+  const attach = vi.fn(selectionAttacher(mint, () => add))
+  const ui = render(<DatasetPane {...{ sessionId, signal, inspect, attach }} path={vector.path} t={key => en[key]} />)
+  onTestFinished(() => { ui.unmount(); sessionStorage.clear() })
+  const first = await ui.findByRole('checkbox', { name: 'FID 1' })
+  fireEvent.click(first)
+  fireEvent.click(ui.getByRole('checkbox', { name: 'FID 2' }))
+  fireEvent.click(first)
+  fireEvent.click(ui.getByRole('button', { name: en.next }))
+  fireEvent.click(await ui.findByRole('checkbox', { name: 'FID 26' }))
+  expect(ui.getByText('2D map · 2 features selected')).toBeTruthy()
+  await act(async () => { fireEvent.click(ui.getByRole('button', { name: en.attachSelection })) })
+  expect(attach).toHaveBeenCalledExactlyOnceWith(sessionId, { ...vector, fids: ['2', '26'], revision },
+    'roads.gpkg / roads · 2 features selected', expect.any(AbortSignal))
+  const selected = { ...vector, fids: ['2', '26'], revision }
+  for (const detail of [firstPage, nextPage]) {
+    const name = en.selectionDetailsFrom.replace('{start}', String(detail.offset + 1))
+    await act(async () => { fireEvent.click(ui.getByRole('button', { name })) })
+    expect(mint).toHaveBeenLastCalledWith(sessionId, { ...selected, detail }, expect.any(AbortSignal))
+  }
+  expect(add.mock.calls.map(call => call[2])).toEqual(['summary', 'page-one', 'page-two'])
+  expect(ui.queryByRole('button', { name: /Attach details/u })).toBeNull()
+  expect(ui.container.textContent).not.toContain(version)
+  fireEvent.change(ui.getByTestId('gis-layer-select'), { target: { value: '1' } })
+  await ui.findByRole('checkbox', { name: 'FID 1' })
+  expect(ui.queryByRole('button', { name: en.attachSelection })).toBeNull()
+})
 
 it('passes only the original nonce to the draft after confirmation and displays the Host deadline', async () => {
   vi.useFakeTimers()

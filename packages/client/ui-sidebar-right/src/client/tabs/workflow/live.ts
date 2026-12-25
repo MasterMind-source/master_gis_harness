@@ -2,6 +2,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-schedule/remote'
+import type {
+  WorkflowRemoteNodeEvidencePage, WorkflowRemoteNodeEvidenceRequest, WorkflowRemoteRunSummary,
+} from '@deepseek-ai/dsh-schedule/workflow-types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult, TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol'
@@ -11,7 +14,11 @@ import type {
   WorkflowRemoteReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunSummary, WorkflowSampleId,
 } from '../../workflow-types.ts'
 
-type Remote = TypertRemoteNamespaceMap['gisWorkflowDag']
+type Remote = TypertRemoteNamespaceMap['gisWorkflowDag'] & {
+  getRunSummary: (sessionId: SessionId, runId: string) => Promise<RemoteResult<WorkflowRemoteRunSummary>>
+  listNodeEvidence: (sessionId: SessionId, runId: string, nodeId: string, page?: WorkflowRemoteNodeEvidenceRequest) =>
+  Promise<RemoteResult<WorkflowRemoteNodeEvidencePage>>
+}
 type Result<T> = T extends Promise<RemoteResult<infer Value>> ? Value : never
 type LiveSnapshot = Result<ReturnType<Remote['getRunSnapshot']>>
 type LiveSummary = Result<ReturnType<Remote['listRuns']>>[number]
@@ -66,7 +73,7 @@ function snapshot(value: LiveSnapshot & Pick<WorkflowRunSnapshotView, 'displayRe
       ...(fanOutProgress && { fanOutProgress }),
       ...(kind === 'reduce' && verified && state === 'completed' && { reduction: reduceSummary(node.verifiedFacts) }),
       ...(facts.length === 0 ? {} : {
-        verifiedFacts: { facts, sources: [...new Set(facts.flatMap(fact => fact.sources))], artifacts: [], receipts: [] },
+        verifiedFacts: { facts, sources: [...new Set(facts.flatMap(fact => fact.sources))] },
       }),
     }
   })
@@ -111,6 +118,13 @@ export function createLiveWorkflowController(remote: Remote, sessionId: SessionI
   return {
     ...navigation,
     listRuns: () => invoke(remote.listRuns(sessionId), runs => runs.map(summary)),
+    getRunSummary: runId => invoke(remote.getRunSummary(sessionId, runId), value => ({
+      ...value, runId: brandString<WorkflowRunId>(value.runId), workflowId: brandString<WorkflowId>(value.workflowId),
+      nodes: value.nodes.map(node => ({ ...node, nodeId: brandString<WorkflowNodeId>(node.nodeId) })),
+    })),
+    listNodeEvidence: (runId, nodeId, page) => invoke(remote.listNodeEvidence(sessionId, runId, nodeId, page), value => ({
+      ...value, runId: brandString<WorkflowRunId>(value.runId), nodeId: brandString<WorkflowNodeId>(value.nodeId),
+    })),
     getRunSnapshot: runId => invoke(remote.getRunSnapshot(sessionId, runId), snapshot),
     getHardwareStatus: () => invoke(remote.getHardwareStatus(sessionId), status => status),
     compareRuns: runIds => invoke(remote.compareRuns(sessionId, [...runIds]), report => report),

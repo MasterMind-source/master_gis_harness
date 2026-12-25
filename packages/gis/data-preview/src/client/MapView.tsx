@@ -70,7 +70,7 @@ function featureColor(feature: MapFeature, index: number, palette: LayerPalette)
   return colors[Math.abs(bucket) % colors.length] ?? colors[0] ?? '#0f766e'
 }
 
-function hexAlpha(hex: string, alpha: number): string {
+function hexAlpha(hex: string, alpha: number) {
   const clamped = Math.max(0, Math.min(1, alpha))
   const r = Number.parseInt(hex.slice(1, 3), 16)
   const g = Number.parseInt(hex.slice(3, 5), 16)
@@ -491,9 +491,8 @@ export function MapView({
   }, [onSwipePosChange])
 
   const coordText = cursor
-    ? geographic
-      ? `Lon ${formatCoord(cursor[0], true)} · Lat ${formatCoord(cursor[1], true)}`
-      : `E ${formatCoord(cursor[0], false)} m · N ${formatCoord(cursor[1], false)} m`
+    ? t(geographic ? 'geoCoordinates' : 'projectedCoordinates')
+      .replace('{x}', formatCoord(cursor[0], geographic)).replace('{y}', formatCoord(cursor[1], geographic))
     : crs || t('unknownCount')
 
   return (
@@ -501,7 +500,7 @@ export function MapView({
       {effectiveCompareMode === 'side-by-side' ? (
         <div ref={wrapRef} className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
           <div className={css.sideBySidePanel}>
-            <span className={css.sideBySideLabel}>{layers[0]?.label ?? 'A'}</span>
+            <span className={css.sideBySideLabel}>{layers[0]?.label ?? t('mapA')}</span>
             <div className={css.mapStageWrap}>
               <canvas
                 ref={canvasRef}
@@ -525,9 +524,9 @@ export function MapView({
             </div>
           </div>
           <div className={css.sideBySidePanel}>
-            <span className={css.sideBySideLabel}>{layers[1]?.label ?? 'B'}</span>
+            <span className={css.sideBySideLabel}>{layers[1]?.label ?? t('mapB')}</span>
             <div className={css.mapStageWrap}>
-              <canvas ref={secondaryCanvasRef} aria-label={`${t('map')} (B)`} className={css.mapCanvas} />
+              <canvas ref={secondaryCanvasRef} aria-label={`${t('map')} (${t('mapB')})`} className={css.mapCanvas} />
             </div>
           </div>
         </div>

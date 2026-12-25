@@ -1,6 +1,7 @@
 /** Browser entry for the Web client. */
 import '@deepseek-ai/dsh-client-ui-theme/brand-font.css'
 import { AppWebEntry, applyIndexInjections } from '@deepseek-ai/dsh-client-web'
+import { createTrainingRemote } from './training-data.ts'
 import { attachTraining } from './training-panel.tsx'
 
 interface DesktopBootGlobal {
@@ -19,7 +20,7 @@ try {
   const el = document.getElementById('root')
   if (el === null) throw new Error('web app: missing #root')
   const entry = new AppWebEntry(el)
-  const disposeTraining = attachTraining(el)
+  const disposeTraining = attachTraining(el, createTrainingRemote())
   import.meta.hot?.dispose(disposeTraining)
   if (desktop !== undefined) {
     const gate = (globalThis as { __DSH_BOOT_READY__?: PromiseWithResolvers<void> }).__DSH_BOOT_READY__

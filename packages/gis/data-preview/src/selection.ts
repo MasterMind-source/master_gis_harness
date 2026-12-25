@@ -3,11 +3,14 @@ import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { qgisIntent } from './click-back.ts'
+import { datasetFid, maxSelectionFeatures, qgisIntent, selectionPolicySchema } from './click-back.ts'
 import { datasetRevision } from './progressive.ts'
 import { withPreviewFile } from './preview.ts'
 import { selectionFailure } from './selection-errors.ts'
-import type { DatasetPreviewRequest, DatasetPreviewResult, QgisSelectionIdentity, SelectionFailure, ViewerDeliveryResult } from './types.ts'
+import type {
+  DatasetFeatureRecord, DatasetPreviewRequest, DatasetPreviewResult, PreviewWindow, QgisSelectionIdentity,
+  SelectionDetailReference, SelectionFailure, ViewerDeliveryResult,
+} from './types.ts'
 
 const path = z.string().min(1).max(1024).refine(value => !isAbsolute(value) && !value.split(/[\\/]/u).includes('..'))
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -21,7 +24,9 @@ const raster = z.strictObject({
 const schema = z.discriminatedUnion('kind', [
   qgisIntent,
   z.strictObject({ kind: z.literal('vector'), path, sha256, layer: z.int().min(0).max(63),
-    fids: z.array(z.string().regex(/^-?[0-9]{1,19}$/u)).min(1).max(8) }),
+    fids: z.array(datasetFid).min(1).max(maxSelectionFeatures), revision: sha256.optional(),
+    detail: z.strictObject({ version: sha256, offset: z.int().min(0).max(maxSelectionFeatures - 1) }).optional(),
+  }),
   z.strictObject({ kind: z.literal('raster'), left: raster, right: raster.optional(),
     mode: z.enum(['single', 'swipe', 'side-by-side']), position: z.number().min(0).max(100) }),
   z.strictObject({ kind: z.literal('pick'), path, sha256, objectId: z.string().min(1).max(256),
@@ -32,6 +37,9 @@ interface Scope {
   sessionId: string
   workspaceRoot: string
   deployment: string
+  selectionPolicy?: z.input<typeof selectionPolicySchema>
+  fits?(snapshot: string): boolean
+  onDetail?(reference: SelectionDetailReference): void
   live(): boolean
   qgis?(selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
   inspect(path: string, request: DatasetPreviewRequest): Promise<DatasetPreviewResult>
@@ -40,6 +48,19 @@ interface Scope {
 
 function denied(code: SelectionFailure): never {
   throw Object.assign(new Error(code), { code })
+}
+
+function combinedBounds(features: DatasetFeatureRecord[]): PreviewWindow | null {
+  let bounds: PreviewWindow | null = null
+  for (const feature of features) {
+    const next = feature.bounds
+    if (!next) continue
+    bounds = bounds ? {
+      west: Math.min(bounds.west, next.west), south: Math.min(bounds.south, next.south),
+      east: Math.max(bounds.east, next.east), north: Math.max(bounds.north, next.north),
+    } : next
+  }
+  return bounds
 }
 
 async function revision(scope: Scope, file: { path: string; sha256: string }) {
@@ -69,6 +90,12 @@ async function revision(scope: Scope, file: { path: string; sha256: string }) {
 export async function selectionReader(scope: Scope, input: unknown): Promise<() => Promise<string>> {
   const parsed = schema.safeParse(input)
   if (!parsed.success) denied('INVALID_GEOMETRY')
+  const serialize = (value: object, detailReference?: SelectionDetailReference) => {
+    const snapshot = JSON.stringify(detailReference ? { ...value, detailReference } : value)
+    if (Buffer.byteLength(snapshot) > 8192 || scope.fits?.(snapshot) === false) return
+    if (detailReference) scope.onDetail?.(detailReference)
+    return snapshot
+  }
   const intent = parsed.data
   if (!scope.live()) denied('SESSION_DENIED')
   async function workspaceVersion(files: { path: string; sha256: string }[], rendered?: Map<string, string>) {
@@ -93,8 +120,8 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
       const current = await scope.qgis(identity)
       if (!scope.live()) denied('SESSION_DENIED')
       if (current.path !== project.path || current.sha256 !== project.sha256) denied('STALE')
-      return JSON.stringify({ sessionId: scope.sessionId, kind, ...identity, path: project.path,
-        fileSha256: project.sha256, workspaceVersion: version })
+      return serialize({ sessionId: scope.sessionId, kind, ...identity, path: project.path,
+        fileSha256: project.sha256, workspaceVersion: version }) ?? denied('UNAVAILABLE')
     }
   }
   const files = intent.kind === 'raster' ? [intent.left, ...intent.right ? [intent.right] : []] : [intent]
@@ -106,6 +133,66 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
     if (result.value.sha256 !== file.sha256) denied('STALE')
     rendered.set(file.path, result.value.revision)
     return result.value
+  }
+  if (intent.kind === 'vector') {
+    const policy = selectionPolicySchema.parse(scope.selectionPolicy)
+    const { path, layer, fids, detail } = intent
+    if (new Set(fids).size !== fids.length || (detail && detail.offset >= fids.length)) denied('INVALID_GEOMETRY')
+    const meta = await metadata(intent)
+    if (intent.revision !== undefined && intent.revision !== meta.revision) denied('STALE')
+    const layerMeta = meta.layers[layer]
+    if (!layerMeta) denied('INVALID_GEOMETRY')
+    const version = createHash('sha256').update(JSON.stringify(
+      [scope.sessionId, path, meta.sha256, meta.revision, layer, fids],
+    )).digest('hex')
+    if (detail && detail.version !== version) denied('STALE')
+    const lookup = async (ids: string[], attributeLimit: number) => {
+      const result = await scope.inspect(path, {
+        kind: 'vector-feature-batch', revision: meta.revision, layer, fids: ids, attributeLimit,
+      })
+      if (!result.ok) denied(selectionFailure(result.code))
+      if (result.value.kind !== 'vector-feature-batch') denied('UNAVAILABLE')
+      return result.value.features
+    }
+    const offset = detail?.offset ?? 0
+    const summary = !detail && fids.length > policy.maxDetailFeatures
+    const ids = summary ? fids : fids.slice(offset, offset + policy.maxDetailFeatures)
+    const records = await lookup(ids, summary ? 0 : policy.maxDetailAttributes)
+    const bbox = combinedBounds(records)
+    const featureSet = summary ? [] : records.map(({ fid, attributes, bounds }) => ({ fid, attributes, bbox: bounds }))
+    return async () => {
+      const workspace = await workspaceVersion(files, rendered)
+      const base = { sessionId: scope.sessionId, workspaceVersion: workspace, path, fileSha256: meta.sha256,
+        kind: intent.kind, layer: layerMeta.name, crs: layerMeta.crs || 'unknown' }
+      if (!summary && !detail) {
+        const snapshot = serialize({ ...base, featureSet })
+        if (snapshot) return snapshot
+      }
+      if (detail) {
+        const page = (rows: typeof featureSet) => {
+          const next = offset + rows.length
+          return serialize({ ...base, featureCount: fids.length, offset, featureSet: rows },
+            next < fids.length ? { version, offset: next } : undefined)
+        }
+        for (let count = featureSet.length; count > 0; count--) {
+          const snapshot = page(featureSet.slice(0, count))
+          if (snapshot) return snapshot
+        }
+        const first = featureSet[0]
+        if (!first) denied('STALE')
+        const attributes = Object.entries(first.attributes)
+        for (let count = attributes.length - 1; count >= 0; count--) {
+          const row = { ...first, attributes: Object.fromEntries(attributes.slice(0, count)),
+            omittedAttributes: attributes.length - count }
+          const snapshot = page([row])
+          if (snapshot) return snapshot
+        }
+        denied('UNAVAILABLE')
+      }
+      const snapshot = serialize({ ...base, featureCount: fids.length, bbox }, { version, offset: 0 })
+      if (!snapshot) denied('UNAVAILABLE')
+      return snapshot
+    }
   }
   const render = async (file: z.infer<typeof raster>, targetCrs?: string) => {
     const meta = await metadata(file)
@@ -122,21 +209,6 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
       stretch, min: range?.[0] ?? null, max: range?.[1] ?? null, noDataMask, bbox: bounds, crs: crs || 'unknown' }
   }
   const describe = async () => {
-    if (intent.kind === 'vector') {
-      const meta = await metadata(intent)
-      const layer = meta.layers[intent.layer]
-      if (!layer || new Set(intent.fids).size !== intent.fids.length) denied('INVALID_GEOMETRY')
-      const featureSet = []
-      for (const fid of intent.fids) {
-        const result = await scope.inspect(intent.path, { kind: 'vector-feature', revision: meta.revision, layer: intent.layer, fid })
-        if (!result.ok) denied(selectionFailure(result.code))
-        if (result.value.kind !== 'vector-feature') denied('UNAVAILABLE')
-        if (result.value.feature?.id !== fid) denied('STALE')
-        featureSet.push({ fid, attributes: Object.fromEntries(Object.entries(result.value.feature.properties).slice(0, 6)),
-          bbox: result.value.bounds })
-      }
-      return { kind: intent.kind, layer: layer.name, crs: layer.crs || 'unknown', featureSet }
-    }
     if (intent.kind === 'raster') {
       if ((intent.mode === 'single') !== !intent.right) denied('INVALID_GEOMETRY')
       const left = await render(intent.left)
@@ -162,7 +234,7 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
       if (!viewer.ok) denied(selectionFailure(viewer.code))
     }
     const version = await workspaceVersion(files, intent.kind === 'pick' ? undefined : rendered)
-    return JSON.stringify({ sessionId: scope.sessionId, workspaceVersion: version, path: files[0]?.path,
-      fileSha256: files[0]?.sha256, ...facts })
+    return serialize({ sessionId: scope.sessionId, workspaceVersion: version, path: files[0]?.path,
+      fileSha256: files[0]?.sha256, ...facts }) ?? denied('UNAVAILABLE')
   }
 }

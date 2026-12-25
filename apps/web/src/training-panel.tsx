@@ -1,54 +1,35 @@
 /** Read-only training view inside the GIS workbench pane. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { metricFields, readExperiment, snapshot, type Metric, type Snapshot } from './training-data.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import {
+  experimentCurves, readExperiment, snapshot, trainingBounds, TrainingHistory, trainingSetting,
+  type Metric, type Snapshot, type TrainingCurve, type TrainingRemote, type TrainingRun,
+} from './training-data.ts'
+import { en, zh, metricLabels, type Copy } from './locales.ts'
 import './training-panel.css'
 
-const en = {
-  title: 'Training monitor', open: 'Open experiment', choose: 'Select files', epoch: 'Epoch', loss: 'Loss',
-  empty: 'Select an experiment folder or open metrics.jsonl with optional sample.png and sample.json.',
-  error: 'Cannot refresh. Check the files and read permission.', sample: 'Validation sample',
-  truth: 'Labels', predicted: 'Predictions', live: 'Live', file: 'Snapshot', waiting: 'Waiting for the first epoch',
-  precision: 'Precision', recall: 'Recall', pixelAccuracy: 'Pixel accuracy', foreground: 'Foreground fraction',
-  falseAlarm: 'False alarm rate', unchanged: 'No-change fraction', boxLoss: 'Box loss', clsLoss: 'Classification loss',
-  dflLoss: 'Distribution focal loss', valLoss: 'Validation loss', valRmse: 'Validation RMSE', valUbrmse: 'Validation ubRMSE',
-}
-type Copy = typeof en
-const zh: Copy = {
-  title: '训练监控', open: '打开实验目录', choose: '选择文件', epoch: '轮次', loss: '损失',
-  empty: '选择实验目录，或打开 metrics.jsonl。可同时选择 sample.png 和 sample.json。',
-  error: '刷新失败，请检查文件和读取权限。', sample: '验证集抽样',
-  truth: '标注', predicted: '预测', live: '实时', file: '快照', waiting: '等待首轮数据',
-  precision: '精确率', recall: '召回率', pixelAccuracy: '像元准确率', foreground: '前景占比',
-  falseAlarm: '误报率', unchanged: '未变化占比', boxLoss: '边界框损失', clsLoss: '分类损失',
-  dflLoss: '分布焦点损失', valLoss: '验证损失', valRmse: '验证 RMSE', valUbrmse: '验证 ubRMSE',
-}
-
-function Chart({ points, field, label }: { points: Snapshot['points']; field: Metric; label: string }) {
+function Chart({ curve, label }: { curve: TrainingCurve; label: string }) {
+  const { points, name, min, max } = curve
   const first = points[0]
   const last = points.at(-1)
-  const latest = last?.[field]
-  if (!first || !last || latest === undefined) return null
-  const start = first.epoch
-  const min = field === 'r2' ? points.reduce((a, p) => Math.min(a, p.r2 ?? 0), 0) : 0
-  const max = field === 'mAP' || field === 'r2' ? 1 : points.reduce((a, p) => Math.max(a, p[field] ?? 0), 0) || 1
-  const step = Math.ceil(points.length / 500)
-  const visible = points.filter((_, i) => i % step === 0 || i === points.length - 1)
-  const xy = visible.flatMap((p) => {
-    const value = p[field]
-    return value === undefined ? [] : [[4 + (p.epoch - start) / (last.epoch - start || 1) * 312, 74 - (value - min) / (max - min) * 68]]
-  })
+  if (!first || !last) return null
+  const span = last.step - first.step || 1
+  const scale = Math.max(Math.abs(min), Math.abs(max), 1)
+  const low = min / scale
+  const range = max / scale - low
+  const xy = points.map(({ step, value }) => [4 + (step - first.step) / span * 312, 74 - (value / scale - low) / range * 68])
   const end = xy.at(-1)
   if (!end) return null
-  return <div className={'gis-chart gis-' + field}>
-    <div className="gis-training-row"><span>{label}</span><strong>{latest.toFixed(3)}</strong></div>
+  return <div className={'gis-chart gis-' + name}>
+    <div className="gis-training-row"><span>{label}</span><strong>{last.value.toFixed(3)}</strong></div>
     <svg role="img" aria-label={label} viewBox="0 0 320 80" preserveAspectRatio="none">
       <path d="M4 6H316 M4 40H316 M4 74H316" stroke="currentColor" opacity=".2" strokeDasharray="3 3" />
       <polyline points={xy.map(pair => pair.join(',')).join(' ')} stroke="currentColor" strokeWidth="2.2"
         fill="none" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       <circle cx={end[0]} cy={end[1]} r="3.5" fill="currentColor" />
     </svg>
-    <div className="gis-training-row gis-axis"><span>{start}</span><span>{last.epoch}</span></div>
+    <div className="gis-training-row gis-axis"><span>{first.step}</span><span>{last.step}</span></div>
   </div>
 }
 
@@ -75,62 +56,169 @@ function Overlay({ sample, t }: { sample: NonNullable<Snapshot['sample']>; t: Co
 }
 
 type Picker = (options: { mode: 'read' }) => Promise<FileSystemDirectoryHandle>
-function Experiment({ t }: { t: Copy }) {
+type ManualSource = { kind: 'directory'; handle: FileSystemDirectoryHandle } | { kind: 'files'; files: File[] }
+type Setting = keyof typeof trainingBounds
+type Settings = Record<Setting, number>
+
+function defaultRun(runs: TrainingRun[]): TrainingRun | undefined {
+  return runs.reduce<TrainingRun | undefined>((best, run) => {
+    if (!best) return run
+    if (run.status !== best.status) return run.status === 'active' ? run : best
+    return (run.finishedAt ?? run.startedAt) >= (best.finishedAt ?? best.startedAt) ? run : best
+  }, undefined)
+}
+
+interface SessionView {
+  runs: TrainingRun[]
+  metricsMiB?: number
+  selected?: TrainingRun | undefined
+  latest?: TrainingHistory['latest']
+  curves: TrainingCurve[]
+  failed: boolean
+}
+
+function useSessionTraining(
+  remote: TrainingRemote | undefined, sessionId: SessionId | undefined, enabled: boolean, requested: string | undefined,
+  { pollSeconds, pointLimit }: Settings,
+): SessionView {
+  const [view, setView] = useState<SessionView>({ runs: [], curves: [], failed: false })
+  const buffer = useRef<{ runId: string; history: TrainingHistory }>()
+  useEffect(() => {
+    if (!enabled || !remote || !sessionId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: number | undefined
+    async function refresh(api: TrainingRemote, owner: SessionId) {
+      try {
+        const { runs, metricsMiB } = await api.listTrainingRuns(owner, signal)
+        if (signal.aborted) return
+        const selected = runs.find(run => run.runId === requested) ?? defaultRun(runs)
+        if (selected?.runId !== buffer.current?.runId) {
+          buffer.current = selected && { runId: selected.runId, history: new TrainingHistory() }
+        }
+        const history = buffer.current?.history
+        const publish = (failed = false) => {
+          setView({ runs, metricsMiB, selected, latest: history?.latest, curves: history?.charts(pointLimit) ?? [], failed })
+        }
+        if (selected && history) {
+          try {
+            for (;;) {
+              const page = await api.readTrainingMetrics(owner, selected.runId, signal, history.cursor)
+              if (signal.aborted) return
+              if (!page || (page.more && page.cursor === history.cursor)) throw new Error('Training metrics unavailable')
+              history.apply(page)
+              if (!page.more) break
+            }
+          } catch (_error) {
+            if (!signal.aborted) publish(true)
+            return
+          }
+        }
+        publish()
+      } catch (_error) {
+        if (!signal.aborted) setView(prior => ({ ...prior, failed: true }))
+      } finally {
+        if (!signal.aborted) timer = window.setTimeout(() => void refresh(api, owner), pollSeconds * 1000)
+      }
+    }
+    void refresh(remote, sessionId)
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [remote, sessionId, enabled, requested, pollSeconds, pointLimit])
+  return view
+}
+
+function SettingInput({ setting, label, value, disabled, update }: {
+  setting: Setting
+  label: string
+  value: number
+  disabled: boolean
+  update: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  const { min, max } = trainingBounds[setting]
+  return <label className="gis-training-row">
+    {label}
+    <input type="number" min={min} max={max} step={1} value={draft ?? value} disabled={disabled}
+      onChange={(event) => { setDraft(event.currentTarget.value) }}
+      onBlur={() => {
+        if (draft !== undefined && !disabled) update(trainingSetting(setting, draft === '' ? undefined : Number(draft)))
+        setDraft(undefined)
+      }}
+      onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
+  </label>
+}
+
+interface Connection {
+  remote: TrainingRemote | undefined
+  sessionId: SessionId | undefined
+}
+
+function Experiment({ t, remote, sessionId, settings, update }: Connection & {
+  t: Copy
+  settings: Settings
+  update: (setting: Setting, value: number) => void
+}) {
   const picker = (window as Window & { showDirectoryPicker?: Picker }).showDirectoryPicker
   const input = useRef<HTMLInputElement>(null)
-  const [directory, setDirectory] = useState<FileSystemDirectoryHandle>()
+  const pickVersion = useRef(0)
+  const [manual, setManual] = useState<ManualSource>()
+  const [requested, setRequested] = useState<string>()
   const [data, setData] = useState<Snapshot>()
   const [failed, setFailed] = useState(false)
-  const version = useRef(0)
+  const live = useSessionTraining(remote, sessionId, manual === undefined, requested, settings)
+  const capacity = live.metricsMiB ?? settings.metricsMiB
+  const { pollSeconds, pointLimit } = settings
+  const manualPoll = manual?.kind === 'directory' ? pollSeconds : undefined
+  useEffect(() => () => { ++pickVersion.current }, [])
   useEffect(() => {
-    if (!directory) return
-    const current = ++version.current
+    if (!manual) return
+    let disposed = false
     let timer: number | undefined
-    async function refresh(handle: FileSystemDirectoryHandle) {
+    async function refresh(source: ManualSource) {
       try {
-        const result = await readExperiment(handle)
-        if (version.current !== current) return
-        setData(result)
-        setFailed(false)
+        const result = await (source.kind === 'directory' ? readExperiment(source.handle, capacity) : snapshot(source.files, capacity))
+        if (!disposed) {
+          setData(result)
+          setFailed(false)
+        }
       } catch (_error) {
-        if (version.current === current) setFailed(true)
+        if (!disposed) setFailed(true)
       }
-      if (version.current === current) timer = window.setTimeout(() => void refresh(handle), 2000)
+      if (!disposed && manualPoll !== undefined) timer = window.setTimeout(() => void refresh(source), manualPoll * 1000)
     }
-    void refresh(directory)
-    return () => { ++version.current; clearTimeout(timer) }
-  }, [directory])
+    void refresh(manual)
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [manual, capacity, manualPoll])
   const open = async () => {
     if (!picker) return
+    const current = ++pickVersion.current
     try {
       const handle = await picker.call(window, { mode: 'read' })
+      if (pickVersion.current !== current) return
       setData(undefined)
-      setDirectory(handle)
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true)
-    }
-  }
-  const load = async (files: File[]) => {
-    const current = ++version.current
-    try {
-      const value = await snapshot(files)
-      if (version.current !== current) return
-      setDirectory(undefined)
-      setData(value)
       setFailed(false)
-    } catch (_error) {
-      if (version.current === current) {
-        setDirectory(undefined)
-        setFailed(true)
-      }
+      setManual({ kind: 'directory', handle })
+    } catch (error) {
+      if (pickVersion.current === current && !(error instanceof DOMException && error.name === 'AbortError')) setFailed(true)
     }
   }
+  const selectRun = (index: string) => {
+    if (index === 'local') return
+    ++pickVersion.current
+    setFailed(false)
+    setManual(undefined)
+    setRequested(index === 'auto' ? undefined : live.runs[Number(index)]?.runId)
+  }
+  const manualCurves = useMemo(() => data ? experimentCurves(data.points, pointLimit) : [], [data, pointLimit])
+  const visibleRun = requested && live.runs.some(run => run.runId === requested) && live.selected?.runId !== requested
+    ? undefined : live.selected
+  const curves = manual ? manualCurves : visibleRun ? live.curves : []
   const last = data?.points.at(-1)
-  const labels: Record<Metric, string> = { loss: t.loss, mAP: 'mAP', mAP50: 'mAP50', mAP50_95: 'mAP50–95',
-    box_loss: t.boxLoss, cls_loss: t.clsLoss, dfl_loss: t.dflLoss, precision: t.precision, recall: t.recall,
-    miou: 'mIoU', dice: 'Dice', f1: 'F1', iou: 'IoU', pixel_accuracy: t.pixelAccuracy, foreground_fraction: t.foreground,
-    false_alarm_rate: t.falseAlarm, no_change_fraction: t.unchanged, r2: 'R²', val_loss: t.valLoss, val_rmse: t.valRmse,
-    val_ubrmse: t.valUbrmse, rmse: 'RMSE', mae: 'MAE', l1: 'L1', mse: 'MSE', huber: 'Huber' }
+  const local = last && ('step' in last ? { unit: 'step' as const, step: last.step } : { unit: 'epoch' as const, step: last.epoch })
+  const latest = manual ? local : visibleRun && live.latest
+  const mode = manual ? (manual.kind === 'directory' ? t.live : t.file) : visibleRun && t[visibleRun.status]
+  const selection = live.runs.findIndex(run => run.runId === (visibleRun?.runId ?? requested))
+  const labels = metricLabels(t)
   return <>
     <div className="gis-training-row">
       {picker && <button type="button" onClick={() => void open()}>{t.open}</button>}
@@ -138,54 +226,86 @@ function Experiment({ t }: { t: Copy }) {
       <input ref={input} hidden type="file" multiple accept=".jsonl,.json,.png" onChange={(event) => {
         const files = Array.from(event.target.files ?? [])
         event.target.value = ''
-        if (files.length) void load(files)
+        if (files.length) {
+          ++pickVersion.current
+          setManual({ kind: 'files', files })
+        }
       }}/>
     </div>
+    {remote && sessionId && <label className="gis-training-row">
+      {t.run}
+      <select value={manual ? 'local' : selection < 0 ? 'auto' : String(selection)}
+        onChange={(event) => { selectRun(event.currentTarget.value) }}>
+        <option value="auto">{t.automatic}</option>
+        {manual && <option value="local">{t.local}</option>}
+        {live.runs.map((run, index) => <option value={String(index)} key={run.runId}>
+          {index + 1} · {run.kind.toUpperCase()} · {run.model} · {t[run.status]}
+        </option>)}
+      </select>
+    </label>}
+    <details className="gis-training-settings">
+      <summary>{t.settings}</summary>
+      <SettingInput setting="metricsMiB" label={t.metricsMiB} value={capacity} disabled={live.metricsMiB !== undefined}
+        update={(value) => { update('metricsMiB', value) }}/>
+      <SettingInput setting="pointLimit" label={t.pointLimit} value={pointLimit} disabled={false}
+        update={(value) => { update('pointLimit', value) }}/>
+      <SettingInput setting="pollSeconds" label={t.pollSeconds} value={pollSeconds} disabled={false}
+        update={(value) => { update('pollSeconds', value) }}/>
+    </details>
     {failed && <div role="alert">{t.error}</div>}
-    {!data && !failed && <div>{t.empty}</div>}
-    {data && (last ? <>
+    {!manual && live.failed && <div role="alert">{t.sessionError}</div>}
+    {latest ? <>
       <div className="gis-training-row">
-        <strong>{t.epoch} {last.epoch}</strong>
-        {!failed && <span className="gis-read-mode">{directory ? t.live : t.file}</span>}
+        <strong>{t[latest.unit]} {latest.step}</strong>
+        {mode && !failed && (manual || !live.failed) && <span className="gis-read-mode">{mode}</span>}
       </div>
-      {metricFields.filter(field => last[field] !== undefined && (field !== 'mAP' || last.mAP50_95 === undefined))
-        .map(field => <Chart key={field} points={data.points} field={field} label={labels[field]}/>)}
-    </> : t.waiting)}
-    {data?.sample && <Overlay sample={data.sample} t={t}/>}
+      {curves.map(curve => <Chart key={curve.name} curve={curve}
+        label={latest.unit === 'epoch' && Object.hasOwn(labels, curve.name) ? labels[curve.name as Metric] : curve.name}/>)}
+    </> : (manual ? data : visibleRun) ? t.waiting : !failed && (manual || !live.failed) && <div>{t.empty}</div>}
+    {manual && data?.sample && <Overlay sample={data.sample} t={t}/>}
   </>
 }
 
-function Panel() {
+function Panel({ remote, sessionId }: Connection) {
   const [expanded, setExpanded] = useState(false)
+  const [settings, setSettings] = useState<Settings>({
+    metricsMiB: trainingBounds.metricsMiB.default, pointLimit: trainingBounds.pointLimit.default,
+    pollSeconds: trainingBounds.pollSeconds.default,
+  })
   const t = (document.documentElement.lang || navigator.language).startsWith('zh') ? zh : en
   return <section className="gis-training">
     <button className="gis-training-heading" type="button" aria-expanded={expanded} onClick={() => { setExpanded(!expanded) }}>
       <span>{t.title}</span><span aria-hidden="true">{expanded ? '−' : '+'}</span>
     </button>
-    {expanded && <Experiment t={t}/>}
+    {expanded && <Experiment t={t} remote={remote} sessionId={sessionId} settings={settings}
+      update={(setting, value) => { setSettings(prior => ({ ...prior, [setting]: value })) }}/>}
   </section>
 }
 
 /** Attach one disclosure to the active GIS preview. Release file handles when its pane closes.
  * @param root - Web shell container.
+ * @param remote - Optional authenticated Session reads. Without them the panel uses local selection.
  * @returns Observer and component disposer.
  */
-export function attachTraining(root: HTMLElement): () => void {
+export function attachTraining(root: HTMLElement, remote?: TrainingRemote): () => void {
   let active: HTMLElement | undefined
+  let owner: SessionId | undefined
   let dispose: (() => void) | undefined
   const sync = () => {
     const pane = Array.from(root.querySelectorAll<HTMLElement>('[data-sidebar-right-open] [data-testid="gis-preview"]'))
       .find(node => !node.closest('[hidden]'))
-    if (active === pane) return
+    const sessionId = pane?.closest<HTMLElement>('[data-sidebar-right-session]')?.dataset.sidebarRightSession as SessionId | undefined
+    if (active === pane && owner === sessionId) return
     dispose?.()
     dispose = undefined
     active = pane
+    owner = sessionId
     if (!pane) return
     const mount = document.createElement('div')
     mount.style.flexShrink = '0'
     pane.insertBefore(mount, pane.querySelector(':scope > header')?.nextSibling ?? null)
     const content = createRoot(mount)
-    content.render(<Panel/>)
+    content.render(<Panel remote={remote} sessionId={sessionId}/>)
     dispose = () => { content.unmount(); mount.remove() }
   }
   const observer = new MutationObserver((changes) => {
@@ -195,7 +315,8 @@ export function attachTraining(root: HTMLElement): () => void {
     }
     for (const change of changes) {
       if (change.type === 'attributes') {
-        if (change.target instanceof Element && change.target.querySelector('[data-testid="gis-preview"]')) {
+        if (change.target instanceof Element && (change.target === active ||
+          change.target.querySelector('[data-testid="gis-preview"]'))) {
           sync()
           return
         }
@@ -206,7 +327,9 @@ export function attachTraining(root: HTMLElement): () => void {
       }
     }
   })
-  observer.observe(root, { subtree: true, childList: true, attributeFilter: ['hidden', 'data-sidebar-right-open'] })
+  observer.observe(root, {
+    subtree: true, childList: true, attributeFilter: ['hidden', 'data-sidebar-right-open', 'data-sidebar-right-session'],
+  })
   sync()
   return () => { observer.disconnect(); dispose?.() }
 }

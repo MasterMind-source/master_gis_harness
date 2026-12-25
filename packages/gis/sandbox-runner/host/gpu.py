@@ -331,9 +331,17 @@ def prepare_vision(job, root, inputs):
     return ["--entrypoint=/opt/python/bin/python3.12", f"--volume={inputs}:/fit:ro,Z"], ["-IB", "/fit/driver.py"]
 
 
+def metrics_bytes(job):
+    """Only metrics.jsonl may consume this operator-selected allowance."""
+    limit = job.get("metricsMiB", 4)
+    if type(limit) is not int or not 1 <= limit <= 64:
+        raise Stop("CONFIG")
+    return limit * MIB
+
+
 def verify_vision(output, job):
     cfg = job["driver"]
-    files = {"metrics.jsonl": MIB, "result.json": MIB}
+    files = {"metrics.jsonl": metrics_bytes(job), "result.json": MIB}
     if cfg["exportFormat"] != "json":
         files["model." + cfg["exportFormat"]] = 96 * MIB
     if {item.name for item in output.iterdir()} != files.keys():
@@ -424,7 +432,7 @@ def verify_output(output, job):
     if job["mode"] == "vision":
         return verify_vision(output, job)
     detection = job.get("detection")
-    files = {"result.json": MIB, "metrics.jsonl": MIB}
+    files = {"result.json": MIB, "metrics.jsonl": metrics_bytes(job)}
     if detection:
         files.update({"best.safetensors": 32 * MIB, "best.onnx": 32 * MIB})
     else:
@@ -515,11 +523,14 @@ def supervise(job, notify, control, monitor=Nvidia):
     vision = job["mode"] == "vision"
     fields = {"status", "image", "trainerSha256", "directory", "mode", "allocatorFraction",
               "nvmlLimitBytes", "nvmlPollMs", "cgroupRamBytes", "timeoutMs"}
+    if "metricsMiB" in job:
+        fields.add("metricsMiB")
     if vision or yolo:
         fields.add("driver" if vision else "detection")
     if (job.keys() != fields or job["status"] != POLICY or job["image"] != GPU_IMAGE or
             job["trainerSha256"] != pins[job["mode"]]):
         raise Stop("BLOCKED_NO_HW_VRAM_ISOLATION")
+    metrics_bytes(job)
     if (type(job["allocatorFraction"]) not in (int, float) or
             any(type(job[key]) is not int for key in ("nvmlPollMs", "cgroupRamBytes", "nvmlLimitBytes", "timeoutMs")) or
             not 0 < job["allocatorFraction"] <= 1 or not 1 <= job["nvmlPollMs"] <= 100 or

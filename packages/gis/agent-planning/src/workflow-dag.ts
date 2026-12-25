@@ -14,19 +14,39 @@ const version = '0.1.0'
 const text = { type: 'string', required: true } as const
 const object = { type: 'object', required: true, additionalProperties: true } as const
 const workflowShape = gisWorkflowV2Schema.shape
-const workflow = {
-  ...object,
-  description: [
-    `Set schemaVersion to "${workflowShape.schemaVersion.value}". Required fields are ${Object.keys(workflowShape).join(', ')}.`,
-    `Set revision to 1 for a new graph. Pin the current assetSnapshotDigest from gis.asset.list when the review needs an asset snapshot. Use "none" for an unpinned graph. Budget fields are ${Object.keys(workflowShape.budget.shape).join(', ')}.`,
-    'Each node has nodeId, kind and params. Tool nodes add toolName. Input, output and fan_out nodes use params.dataType. Label spatial inputs with declaredCrs and declaredUnit when the tool requires them.',
-    'Each edge has edgeId, fromNodeId, fromPort, toNodeId and toPort. Connect tool ports by name. An input node emits output and an output node receives input.',
-    `For a CSV file batch, use these nodes and edges with the workflow fields above. \`${JSON.stringify(workflowCsvBatchExample)}\``,
-    'Use csv or rows per source. Map file ports to path columns and resource ports to resource columns. Use params.batch.outputs for distinct sample output paths.',
-    'A reduce node summarizes a batch. Connect fan_out.output to the tool input port, then connect the tool value port to reduce.input. For a numeric field set strategy to numeric-summary, strategyVersion to 2 and valueField to the field name. The reduce node exposes summary and chart ports.',
-    'For scientific datasets, gis_format_decode accepts input_path, emits value as JSON and emits artifact_ref as workspace-file. GeoParquet returns row_count in value. Connect reduce.chart to map.statistics.chart.chart to render a summary. The chart tool emits outputs as chart-artifact[].',
-  ].join(' '),
-} as const
+const csvGuidance = 'Use csv or rows per source. Map file ports to path columns and resource ports to resource columns. ' +
+  'Use params.batch.outputs for distinct sample output paths.'
+
+function workflowParameter(csvExample: string) {
+  return {
+    ...object,
+    description: [
+      `Set schemaVersion to "${workflowShape.schemaVersion.value}". Required fields are ${Object.keys(workflowShape).join(', ')}.`,
+      'Set revision to 1 for a new graph. ' +
+      'Pin the current assetSnapshotDigest from gis.asset.list when the review needs an asset snapshot. ' +
+      `Use "none" for an unpinned graph. Budget fields are ${Object.keys(workflowShape.budget.shape).join(', ')}.`,
+      'Each node has nodeId, kind and params. Tool nodes add toolName. Input, output and fan_out nodes use params.dataType. ' +
+      'Label spatial inputs with declaredCrs and declaredUnit when the tool requires them.',
+      'Each edge has edgeId, fromNodeId, fromPort, toNodeId and toPort. Connect tool ports by name. ' +
+      'An input node emits output and an output node receives input.',
+      csvExample,
+      csvGuidance,
+      'A reduce node summarizes a batch. ' +
+      'Connect fan_out.output to the tool input port, then connect the tool value port to reduce.input. ' +
+      'For a numeric field set strategy to numeric-summary, strategyVersion to 2 and valueField to the field name. ' +
+      'The reduce node exposes summary and chart ports.',
+      'For scientific datasets, gis_format_decode accepts input_path, emits value as JSON and emits artifact_ref as workspace-file. ' +
+      'GeoParquet returns row_count in value. Connect reduce.chart to map.statistics.chart.chart to render a summary. ' +
+      'The chart tool emits outputs as chart-artifact[].',
+    ].join(' '),
+  }
+}
+
+const createWorkflow = workflowParameter(
+  `For a CSV file batch, use these nodes and edges with the workflow fields above. \`${JSON.stringify(workflowCsvBatchExample)}\``,
+)
+const workflow = workflowParameter('For a CSV file batch, use workspace-file[] on the input node and workspace-file on fan_out. ' +
+  'Set params.batch with keyFields and sources. Each source declares columns and inputs. See the example in gis.workflow.create.')
 const run = { runId: text }
 const fence = {
   ...run, expectedRevision: { type: 'integer', required: true },
@@ -69,7 +89,8 @@ export function apply(ctx: Context): void {
     })))
   }
 
-  register('create', 'Compile a GIS workflow and create a run awaiting approval. Use the returned digests and fence values to request approval, then queue the approved run.', { workflow })
+  register('create', 'Compile a GIS workflow and create a run awaiting approval. Use the returned digests and fence values ' +
+    'to request approval, then queue the approved run.', { workflow: createWorkflow })
   register('validate', 'Check a GIS workflow for CRS, unit and tool contract errors. Compare dirty nodes with an existing run when supplied.',
     { workflow, runId: { type: 'string' } })
   register('import_v1', 'Import a reviewed workflow.v1 document with explicit asset, budget and spatial declarations.',

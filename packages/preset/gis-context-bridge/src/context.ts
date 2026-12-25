@@ -99,6 +99,11 @@ export async function installContext(ctx: Context, config: Config,
   activate: () => (agent: Agent, toolSet: ResolvedToolSet) => string[]): Promise<void> {
   const budget = gisContextBudgetSchema.parse(config)
   const { maxBytes, maxItems, selectionTurnBytes } = budget
+  const selectionContent = (snapshots: readonly string[]) =>
+    [{ type: 'text' as const, text: selectionPrefix + '[' + snapshots.join(',') + ']' }]
+  const serializedBytes = (snapshots: readonly string[]) => Buffer.byteLength(JSON.stringify(selectionContent(snapshots)))
+  const fits = (snapshots: readonly string[], used: number) => used + serializedBytes(snapshots) <= selectionTurnBytes
+  ctx.provide('gisSelectionBudget', { fits })
   const serviceLimits = ctx.gisAgentContext.limits
   const maxReferences = Math.min(budget.maxReferences, serviceLimits.maxReferences)
   const snapshotBytes = Math.min(budget.snapshotBytes, serviceLimits.snapshotBytes)
@@ -343,9 +348,8 @@ export async function installContext(ctx: Context, config: Config,
       prepared.delete(agent)
     } else {
       const complete = selections
-      const selectionContent = () => [{ type: 'text' as const, text: selectionPrefix + '[' + selections.join(',') + ']' }]
       selections = [...complete]
-      while (selections.length && selectionBytes + Buffer.byteLength(JSON.stringify(selectionContent())) > selectionTurnBytes) {
+      while (selections.length && !fits(selections, selectionBytes)) {
         selections.pop()
       }
       const omittedSelections = complete.length - selections.length
@@ -353,11 +357,11 @@ export async function installContext(ctx: Context, config: Config,
       if (snapshot?.omitted.unauthorized) selectionVersion = undefined
       prepared.set(agent, {
         workspaceRoot, turn, toolSet: admission, selectionVersion, candidates: admitted, omitted: omitted + omittedSelections,
-        selectionBytes: selectionBytes + (selections.length ? Buffer.byteLength(JSON.stringify(selectionContent())) : 0),
+        selectionBytes: selectionBytes + (selections.length ? serializedBytes(selections) : 0),
         activatedTools: admission ? readActivated(agent, admission) : [],
       })
       if (selections.length) {
-        const selection = selectionContent()
+        const selection = selectionContent(selections)
         decision = { ...decision, messages: [...decision.messages, createUserMessage({
           content: selection, source: { kind: source, key: digest(selections), digest: digest(selection) },
         })] }

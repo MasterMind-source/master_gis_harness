@@ -6,32 +6,37 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, describeWorkflowPorts, lookupWorkflowToolContract,
+  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, describeWorkflowParameters, describeWorkflowPorts,
+  lookupWorkflowToolContract,
   WorkflowExecutionError, WorkflowValidationError, workflowDagRequests, workflowDraftRequest,
   projectWorkflowCsvDraft, reportWorkflowValidation, WorkflowCsvDraftError, workflowDiagnosticField, workflowDiagnosticReport,
   SessionWorkflowDrafts, type CompiledGisWorkflowV2, type GapPlanningGuidance, type GisWorkflowV2,
   type SessionWorkflowDraftIdentity, type WorkflowCreationBackfill, type WorkflowCreationHandoff, type WorkflowCsvDraft,
   type WorkflowCsvScan, type WorkflowDagInput, type WorkflowDagResult, type WorkflowDagTools, type WorkflowApprovalDigests,
+  type WorkflowParameterField,
 } from '@deepseek-ai/dsh-gis-agent-planning'
 import { ResourceBroker, resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type {} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { workflowDisplayReason, workflowToolApproval } from './workflow-approval.ts'
 import { workflowFanOutProgress, type WorkflowBatchSummary } from './workflow-batch-summary.ts'
 import { workflowBusinessErrorCodes, type WorkflowBusinessErrorCode } from './workflow-batch-errors.ts'
 import { workflowComparisonCsv, workflowComparisonJson, type WorkflowComparison } from './workflow-compare.ts'
-import { WorkflowReceiptError, type WorkflowReceiptBundle } from './workflow-receipts.ts'
+import { readReceipt, WorkflowReceiptError, type WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
 import { MAX_AI_PROPOSALS, GisWorkflowStore, matchesWorkflowApproval, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
+import { readRunSummary } from './workflow-store-summary.ts'
 
 import type {
   WorkflowCreateRequest, WorkflowDraftPreview, WorkflowDraftRequest, WorkflowFence, WorkflowHardwareStatus,
-  WorkflowNodePorts, WorkflowRemoteSnapshot, WorkflowRunRequest, WorkflowRunSummary,
+  WorkflowNodePorts, WorkflowRemoteNodeEvidencePage, WorkflowRemoteNodeEvidenceRequest, WorkflowRemoteReceipt,
+  WorkflowRemoteRunSummary, WorkflowRemoteSnapshot, WorkflowRunRequest, WorkflowRunSummary,
 } from './workflow-remote-types.ts'
 
 /** Deployment-owned workflow database configuration. */
@@ -47,6 +52,46 @@ type Run = WorkflowRunRequest
 type Job = { runId: WorkflowRunId; cancel: AbortController; done: Promise<void>; runner?: GisWorkflowRunner }
 const comparisonRunIds = z.array(workflowDagRequests.status.shape.runId).min(2)
   .refine(ids => new Set(ids).size === ids.length)
+const evidenceRequest = z.strictObject({
+  offset: z.int().min(0).default(0),
+  limit: z.int().min(1).max(100).default(25),
+  scope: z.enum(['current', 'history']).default('current'),
+})
+
+// The history excludes completed checkpoints using the same membership rules as readNodeEvidence.
+class WorkflowHostStore extends GisWorkflowStore {
+  readReceiptHistory(sessionId: SessionId, runId: WorkflowRunId, nodeId: string, offset: number, limit: number):
+  WorkflowRemoteNodeEvidencePage {
+    this.db.exec('BEGIN')
+    try {
+      const { version, revision, nodes } = readRunSummary(this.db, sessionId, runId)
+      if (!nodes.some(node => node.nodeId === nodeId)) throw new WorkflowRunError('NODE_NOT_READY')
+      const rows = this.db.prepare(`SELECT r.* FROM workflow_step_receipts r WHERE r.run_id=? AND r.step_id=?
+        AND (r.step_status='published' OR (
+          NOT EXISTS (SELECT 1 FROM workflow_samples s WHERE s.run_id=r.run_id AND s.node_id=r.step_id
+            AND s.state='completed' AND s.receipt_digest=r.receipt_digest)
+          AND NOT EXISTS (SELECT 1 FROM workflow_nodes n WHERE n.run_id=r.run_id AND n.node_id=r.step_id AND n.revision=?
+            AND n.state='completed' AND n.verified=1 AND n.receipt_digest=r.receipt_digest
+            AND NOT EXISTS (SELECT 1 FROM workflow_samples s WHERE s.run_id=n.run_id AND s.node_id=n.node_id))
+        )) ORDER BY r.execution_seq DESC LIMIT ? OFFSET ?`).all(runId, nodeId, revision, limit + 1, offset)
+      const items = rows.slice(0, limit).map((row): WorkflowRemoteReceipt => {
+        try {
+          const { executionSeq, stepStatus, itemKey, revision: executedRevision, receiptDigest, outputArtifacts } = readReceipt(row)
+          if (executedRevision > revision) throw new WorkflowReceiptError()
+          return { executionSeq, itemKey, revision: executedRevision, receiptDigest, outputArtifacts,
+            status: stepStatus === 'published' ? 'incomplete' : 'historical' }
+        } catch (error) {
+          if (!(error instanceof WorkflowReceiptError)) throw error
+          return { status: 'verification_failed', executionSeq: Number(row.execution_seq) }
+        }
+      })
+      this.db.exec('COMMIT')
+      return { runId, nodeId, version, items, nextOffset: rows.length > limit ? offset + limit : null }
+    } finally {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+    }
+  }
+}
 
 // Only ESRCH proves the owner has stopped. UUID-only leases cannot establish that.
 function livePeer(ownerId: string | null) {
@@ -80,7 +125,7 @@ function diagnostic(error: unknown) {
   }
 }
 
-function portViews(workflow: GisWorkflowV2): WorkflowNodePorts[] {
+function portViews(workflow: GisWorkflowV2, fieldsByNode?: ReadonlyMap<string, WorkflowParameterField[]>): WorkflowNodePorts[] {
   return workflow.nodes.map((node) => {
     const contract = node.kind === 'tool' ? lookupWorkflowToolContract(node.toolName, node.params) : undefined
     const { inputs, outputs } = describeWorkflowPorts(node, contract)
@@ -93,7 +138,12 @@ function portViews(workflow: GisWorkflowV2): WorkflowNodePorts[] {
       const unit = port.unitPolicy === 'any_declared' ? node.declaredUnit ?? port.unitPolicy : port.unitPolicy
       return { name: port.name, dataType: port.dataType, crs, unit }
     }
-    return { nodeId: node.nodeId, inputs: inputs.map(view), outputs: outputs.map(view) }
+    const parameterFields = fieldsByNode?.get(node.nodeId)?.map(({ constraints, ...field }) => ({
+      ...field,
+      // Tool declarations already passed JSON Schema validation.
+      ...(constraints !== undefined && { constraints: constraints as JsonValue }),
+    }))
+    return { nodeId: node.nodeId, inputs: inputs.map(view), outputs: outputs.map(view), ...(parameterFields && { parameterFields }) }
   })
 }
 
@@ -112,7 +162,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     refreshIntervalMs: Schema.number().step(1).min(1).max(2_147_483_647).default(2000),
   })
 
-  private readonly store: GisWorkflowStore
+  private readonly store: WorkflowHostStore
   private readonly broker: ResourceBroker
   private readonly owner = `host:${process.pid}:${randomUUID()}`
   private readonly jobs = new Map<SessionId, Job>()
@@ -128,7 +178,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     if (!isAbsolute(config.databasePath)) throw new Error('Workflow databasePath must be absolute')
     this.broker = new ResourceBroker(resourceBrokerPath())
     try {
-      this.store = new GisWorkflowStore(config.databasePath, ctx.gisAgentPlanning.extensions)
+      this.store = new WorkflowHostStore(config.databasePath, ctx.gisAgentPlanning.extensions)
     } catch (error) {
       this.broker.close()
       throw error
@@ -176,6 +226,16 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   private queued(sessionId: SessionId, runId: string): boolean {
     const job = this.jobs.get(sessionId)
     return job?.runId === runId && !job.runner
+  }
+
+  private async parameterFields(sessionId: SessionId, workflow: GisWorkflowV2, signal?: AbortSignal) {
+    const lifetime = signal ? AbortSignal.any([signal, this.stopped.signal]) : this.stopped.signal
+    lifetime.throwIfAborted()
+    const agent = this.ctx.get('gisPluginActivation') && this.ctx.agents.get(sessionId)
+    if (!agent) return
+    const fields = await describeWorkflowParameters(this.ctx, agent, workflow, lifetime)
+    lifetime.throwIfAborted()
+    if (this.ctx.agents.get(sessionId) === agent) return fields
   }
 
   /** Only explicit resume with a confirmed dead PID may take over in-flight work. The job covers idle wait and dispatch. */
@@ -293,6 +353,49 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     return this.store.listRuns(sessionId).map(run => ({ ...run, queued: this.queued(sessionId, run.runId) }))
   }
 
+  /** Read polling metadata without loading the workflow graph or its execution payloads.
+   * @param sessionId - Session authorized by the Remote gateway and required to own the run.
+   * @param runId - Requested workflow run.
+   * @returns Current counters, approval digests, node progress and version. Compare the queued flag separately.
+   * @throws RemoteError if the run is missing, belongs to another Session, or cannot be queried.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  getRunSummary(sessionId: SessionId, runId: string): WorkflowRemoteRunSummary {
+    return this.remote(() => {
+      if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+      const id = brandString<WorkflowRunId>(workflowDagRequests.status.shape.runId.parse(runId))
+      return { ...this.store.getRunSummary(sessionId, id), queued: this.queued(sessionId, id) }
+    })
+  }
+
+  /** Inspect receipts for one node in the current revision.
+   * @param sessionId - Session authorized by the Remote gateway and required to own the run.
+   * @param runId - Requested workflow run.
+   * @param nodeId - Selected node.
+   * @param page - Scope and offset, with a default page size of 25 and a maximum of 100.
+   * @returns Evidence and a page version. On a version change restart at offset zero.
+   * @throws RemoteError if access is refused or a current checkpoint fails verification.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  listNodeEvidence(sessionId: SessionId, runId: string, nodeId: string, page?: WorkflowRemoteNodeEvidenceRequest):
+  WorkflowRemoteNodeEvidencePage {
+    return this.remote(() => {
+      if (this.closed) throw new WorkflowRunError('INVALID_STATE')
+      const id = brandString<WorkflowRunId>(workflowDagRequests.status.shape.runId.parse(runId))
+      const node = workflowDagRequests.run_node.shape.nodeId.parse(nodeId)
+      const { offset, limit, scope } = evidenceRequest.parse(page ?? {})
+      if (scope === 'history') return this.store.readReceiptHistory(sessionId, id, node, offset, limit)
+      try {
+        const result = this.store.listNodeEvidence(sessionId, id, node, { offset, limit })
+        return { ...result, items: result.items.map(item => ({ ...item, status: 'current' })) }
+      } catch (error) {
+        if (!(error instanceof WorkflowReceiptError)) throw error
+        throw new RemoteError('gis-workflow/refused', 'Checkpoint verification failed. Inspect the run before using its evidence.',
+          { code: error.code, nodeId: node })
+      }
+    })
+  }
+
   /**
    * Read Host hardware readiness and aggregate reservations across runs.
    * @param sessionId - Session authorized by the Remote gateway.
@@ -312,17 +415,38 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   /**
-   * Preview changes against the observed run without saving the draft.
+   * Compile a metadata preview for an in-process caller against the observed run.
    * @param sessionId - Session owning the previewed run.
    * @param input - Draft and observed revision and lease generation.
    * @returns Validated digests, ports and node reuse preview.
    */
-  @Remote({ resources: { session: sessionId => sessionId } })
   validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview {
     return this.remote(() => {
-      const { workflow, ...fence } = workflowDraftRequest.parse(input)
-      return this.preview(workflow, this.reviewedRun(sessionId, fence))
+      const { next, prior } = this.compileReviewedDraft(sessionId, input)
+      return this.previewCompiled(next, prior)
     })
+  }
+
+  /**
+   * Preview changes against the observed run for the Session's editor.
+   * @param sessionId - Session owning the previewed run.
+   * @param input - Draft and observed revision and lease generation.
+   * @param signal - Optional cancellation of parameter declaration lookup.
+   * @returns Validated digests, ports, admitted parameter fields and node reuse preview.
+   */
+  @Remote({ name: 'validateDraft', resources: { session: sessionId => sessionId } })
+  async previewEditorDraft(sessionId: SessionId, input: WorkflowDraftRequest, signal?: AbortSignal): Promise<WorkflowDraftPreview> {
+    return this.remote(async () => {
+      const { next, fence } = this.compileReviewedDraft(sessionId, input)
+      const fields = await this.parameterFields(sessionId, next.workflow, signal)
+      return this.previewCompiled(next, this.reviewedRun(sessionId, fence), fields)
+    })
+  }
+
+  private compileReviewedDraft(sessionId: SessionId, input: WorkflowDraftRequest) {
+    const { workflow, ...fence } = workflowDraftRequest.parse(input)
+    const prior = this.reviewedRun(sessionId, fence)
+    return { next: this.store.compileDraft(workflow), prior, fence }
   }
 
   /**
@@ -359,14 +483,15 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     return this.previewCompiled(this.store.compileDraft(workflow), prior)
   }
 
-  private previewCompiled(next: CompiledGisWorkflowV2, prior: WorkflowSnapshot | undefined): WorkflowDraftPreview {
+  private previewCompiled(next: CompiledGisWorkflowV2, prior: WorkflowSnapshot | undefined,
+    fields?: ReadonlyMap<string, WorkflowParameterField[]>): WorkflowDraftPreview {
     const completed = Object.fromEntries((prior?.nodes ?? []).filter(node => node.state === 'completed' && node.verified)
       .map(node => [node.nodeId, node.nodeFingerprint]))
     return { ...next.approvalDigests, revision: next.workflow.revision,
       removedNodeIds: (prior?.nodes ?? []).filter(node => !next.order.includes(node.nodeId)).map(node => node.nodeId),
       dirtyNodes: computeDirtyNodes(prior?.run.workflow ?? next, next, completed,
         { extensions: this.ctx.gisAgentPlanning.extensions, requireFrozenExtensions: true }).map(change => ({ ...change })),
-      ports: portViews(next.workflow) }
+      ports: portViews(next.workflow, fields) }
   }
 
   /**
@@ -454,20 +579,38 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   /**
-   * Read a run and its artifacts only within the owning Session.
+   * Read persisted run and evidence for an in-process caller.
+   * @param sessionId - Session owning the run.
+   * @param runId - Run owned by the Session.
+   * @returns Persisted run, ports and node/sample/artifact readback.
+   */
+  getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot {
+    return this.remote(() => this.readback(this.snapshotForReadback(sessionId, runId), this.queued(sessionId, runId)))
+  }
+
+  /**
+   * Read a run and its artifacts for the owning Session's editor.
    * @param sessionId - Session authorized by the Remote gateway.
    * @param runId - Run owned by the Session.
-   * @returns Persisted run and node/sample/artifact readback.
+   * @param signal - Optional cancellation of parameter declaration lookup.
+   * @returns Persisted run and evidence with ports and admitted parameter fields.
    */
-  @Remote({ resources: { session: sessionId => sessionId } })
-  getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot {
-    return this.remote(() => {
-      const snapshot = this.access(sessionId, workflowDagRequests.status.parse({ runId }).runId)
-      return this.readback(snapshot, this.queued(sessionId, runId))
+  @Remote({ name: 'getRunSnapshot', resources: { session: sessionId => sessionId } })
+  async readEditorRunSnapshot(sessionId: SessionId, runId: string, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot> {
+    return this.remote(async () => {
+      const snapshot = this.snapshotForReadback(sessionId, runId)
+      const queued = this.queued(sessionId, runId)
+      const fields = await this.parameterFields(sessionId, snapshot.run.workflow, signal)
+      return this.readback(snapshot, queued, fields)
     })
   }
 
-  private readback(snapshot: WorkflowSnapshot, queued = false): WorkflowRemoteSnapshot {
+  private snapshotForReadback(sessionId: SessionId, runId: string): WorkflowSnapshot {
+    return this.access(sessionId, workflowDagRequests.status.parse({ runId }).runId)
+  }
+
+  private readback(snapshot: WorkflowSnapshot, queued = false,
+    fields?: ReadonlyMap<string, WorkflowParameterField[]>): WorkflowRemoteSnapshot {
     const { run, fence } = snapshot
     const { workflow, approvedAt, error } = run
     const { runId, workflowId, revision, leaseGeneration, state, graphDigest, paramsDigest, assetSnapshotDigest,
@@ -477,7 +620,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       ...(state === 'awaiting_approval' && { displayReason: workflowDisplayReason(run, progress) }),
       run: { runId, workflowId, revision, leaseGeneration, state, graphDigest, paramsDigest, assetSnapshotDigest,
         budgetDigest, approvedBy, workflow, name: workflow.name, approvedAt, error, queued },
-      fence, queued, ports: portViews(workflow),
+      fence, queued, ports: portViews(workflow, fields),
       nodes: snapshot.nodes.map(({ nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts }) => {
         const fanOutProgress = progress.get(nodeId)
         return { nodeId, toolName, state, attempt, dirty, verified, diagnostic, verifiedFacts, ...(fanOutProgress && { fanOutProgress }) }
@@ -569,7 +712,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   private withContent<T>(sessionId: SessionId, workflow: unknown, commit: (workflow: unknown) => T,
-    signal?: AbortSignal, store = this.store): T | Promise<T> {
+    signal?: AbortSignal, store: GisWorkflowStore = this.store): T | Promise<T> {
     const draft = gisWorkflowV2Schema.safeParse(workflow)
     if (!draft.success || !draft.data.nodes.some(node => node.kind === 'input' && node.params.batch)) return commit(workflow)
     const agent = this.ctx.agents.get(sessionId)

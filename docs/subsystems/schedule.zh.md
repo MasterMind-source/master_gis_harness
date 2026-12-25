@@ -143,6 +143,8 @@ Session 收件箱持久化先于任务回执写入，因此两份存储之间崩
 
 `compareRuns` 返回同一 Session 内不同运行的 [`WorkflowComparison`](../../packages/schedule/schedule/src/workflow-remote-types.ts)。每行按数据集、数据划分、指标名、定义、单位和公式版本对观测值分组。单元格按请求中的运行顺序排列。检查点证据无效时，宿主拒绝比较和导出。
 
+[工作流读取类型](../../packages/schedule/schedule/src/workflow-remote-types.ts) 将轮询与回执检查分开。`WorkflowRemoteRunSummary` 包含当前版本和排队状态。`WorkflowRemoteNodeEvidenceRequest` 指定范围和分页参数。只有运行、节点、范围和版本均相同时，才能合并 `WorkflowRemoteNodeEvidencePage` 结果。Session 方法 `listTrainingRuns` 和 `readTrainingMetrics` 提供运行元数据和按游标分页的指标，不返回目录路径。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -194,6 +196,24 @@ exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
  */
 @Remote({ resources: { session: sessionId => sessionId } }) listRuns(sessionId: SessionId): WorkflowRunSummary[]
 
+/** Read polling metadata without loading the workflow graph or its execution payloads.
+ * @param sessionId - Session authorized by the Remote gateway and required to own the run.
+ * @param runId - Requested workflow run.
+ * @returns Current counters, approval digests, node progress and version. Compare the queued flag separately.
+ * @throws RemoteError if the run is missing, belongs to another Session, or cannot be queried.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) getRunSummary(sessionId: SessionId, runId: string): WorkflowRemoteRunSummary
+
+/** Inspect receipts for one node in the current revision.
+ * @param sessionId - Session authorized by the Remote gateway and required to own the run.
+ * @param runId - Requested workflow run.
+ * @param nodeId - Selected node.
+ * @param page - Scope and offset, with a default page size of 25 and a maximum of 100.
+ * @returns Evidence and a page version. On a version change restart at offset zero.
+ * @throws RemoteError if access is refused or a current checkpoint fails verification.
+ */
+@Remote({ resources: { session: sessionId => sessionId } }) listNodeEvidence(sessionId: SessionId, runId: string, nodeId: string, page?: WorkflowRemoteNodeEvidenceRequest): WorkflowRemoteNodeEvidencePage
+
 /**
  * Read Host hardware readiness and aggregate reservations across runs.
  * @param sessionId - Session authorized by the Remote gateway.
@@ -203,12 +223,21 @@ exportBatchSummary(sessionId: SessionId, runId: string): WorkflowBatchSummary
 @Remote({ resources: { session: sessionId => sessionId } }) async getHardwareStatus(sessionId: SessionId, signal: AbortSignal): Promise<WorkflowHardwareStatus>
 
 /**
- * Preview changes against the observed run without saving the draft.
+ * Compile a metadata preview for an in-process caller against the observed run.
  * @param sessionId - Session owning the previewed run.
  * @param input - Draft and observed revision and lease generation.
  * @returns Validated digests, ports and node reuse preview.
  */
-@Remote({ resources: { session: sessionId => sessionId } }) validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview
+validateDraft(sessionId: SessionId, input: WorkflowDraftRequest): WorkflowDraftPreview
+
+/**
+ * Preview changes against the observed run for the Session's editor.
+ * @param sessionId - Session owning the previewed run.
+ * @param input - Draft and observed revision and lease generation.
+ * @param signal - Optional cancellation of parameter declaration lookup.
+ * @returns Validated digests, ports, admitted parameter fields and node reuse preview.
+ */
+@Remote({ name: 'validateDraft', resources: { session: sessionId => sessionId } }) async previewEditorDraft(sessionId: SessionId, input: WorkflowDraftRequest, signal?: AbortSignal): Promise<WorkflowDraftPreview>
 
 /**
  * Commit a changed draft for fresh approval when the run is inactive.
@@ -258,12 +287,21 @@ requestDraftCreation(agent: Agent, draft: SessionWorkflowDraftIdentity, nodeId: 
 async backfillSessionDraft(agent: Agent, input: WorkflowCreationBackfill, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot>
 
 /**
- * Read a run and its artifacts only within the owning Session.
+ * Read persisted run and evidence for an in-process caller.
+ * @param sessionId - Session owning the run.
+ * @param runId - Run owned by the Session.
+ * @returns Persisted run, ports and node/sample/artifact readback.
+ */
+getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot
+
+/**
+ * Read a run and its artifacts for the owning Session's editor.
  * @param sessionId - Session authorized by the Remote gateway.
  * @param runId - Run owned by the Session.
- * @returns Persisted run and node/sample/artifact readback.
+ * @param signal - Optional cancellation of parameter declaration lookup.
+ * @returns Persisted run and evidence with ports and admitted parameter fields.
  */
-@Remote({ resources: { session: sessionId => sessionId } }) getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot
+@Remote({ name: 'getRunSnapshot', resources: { session: sessionId => sessionId } }) async readEditorRunSnapshot(sessionId: SessionId, runId: string, signal?: AbortSignal): Promise<WorkflowRemoteSnapshot>
 
 /**
  * Compile the workflow and persist an unapproved run in this Session.

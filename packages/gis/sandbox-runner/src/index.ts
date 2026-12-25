@@ -23,7 +23,9 @@ export * from './extension-snapshot.ts'
 export { extensionInvocation, extensionSchemas, parseContract as parseExtensionContract,
   type ExtensionInvocation } from './extension-invocation.ts'
 export * from './extension-revocation.ts'
-export { resourceBrokerPath, adviseHardware, hardwareGuidance, probeHardwareProfile, probeHardwareProfileAsync } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+export {
+  resourceBrokerPath, adviseHardware, hardwareGuidance, probeHardwareProfile, probeHardwareProfileAsync,
+} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 export type * from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 
 /** Validated files in one exclusive file or directory rename. */
@@ -215,7 +217,8 @@ export class SandboxError extends Error {
    */
   constructor(readonly code: string, readonly denial?: ResourceDenial, cause?: unknown) {
     super(code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
-      : code === 'APPROVAL_DIGEST_MISMATCH' ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
+      : code === 'APPROVAL_DIGEST_MISMATCH'
+        ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
         : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
           : denial ? code + ' — Check the device lease and host telemetry before retrying.'
             : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
@@ -585,7 +588,9 @@ async function transaction<T>(
       let target = dir
       if (components.length > 1) {
         const group = components[0]
-        if (!artifactsOnly || components.length !== 2 || !group || !Object.hasOwn(groups, group) || !groups[group]) throw new SandboxError('PATH_DENIED')
+        if (!artifactsOnly || components.length !== 2 || !group || !Object.hasOwn(groups, group) || !groups[group]) {
+          throw new SandboxError('PATH_DENIED')
+        }
         target = groups[group]
       }
       if (started === (dir === input)) throw new SandboxError('INVALID_PHASE')
@@ -595,7 +600,9 @@ async function transaction<T>(
       if (inputBytes > spec.inputBytes || outputBytes > spec.outputBytes) throw new SandboxError('BUDGET_EXCEEDED')
       const disk = await statfs(dir)
       if (disk.bavail * disk.bsize < size + (dir === input ? spec.outputBytes : 0)) throw new SandboxError('DISK_FULL')
-      await writeFile(join(target, filename), content, { flag: 'wx', mode: dir === input && process.platform !== 'win32' ? 0o400 : 0o600, signal })
+      await writeFile(join(target, filename), content, {
+        flag: 'wx', mode: dir === input && process.platform !== 'win32' ? 0o400 : 0o600, signal,
+      })
       hashes[name] = createHash('sha256').update(content).digest('hex')
     }
     const value = await inspect({
@@ -781,7 +788,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
   if (workflow?.budget.allowGpu === false) throw new SandboxError('BUDGET_GPU_DISALLOWED')
   const mode = 'mode' in request ? request.mode : undefined
   const allowed = new Set(['status', 'image', 'trainerSha256', 'directory', 'mode', 'allocatorFraction',
-    'nvmlLimitBytes', 'nvmlPollMs', 'cgroupRamBytes', 'timeoutMs', 'gpuDeviceUuid'])
+    'nvmlLimitBytes', 'nvmlPollMs', 'cgroupRamBytes', 'timeoutMs', 'gpuDeviceUuid', 'metricsMiB'])
   if (mode === 'vision') allowed.add('driver')
   if (mode === 'yolo_detect') allowed.add('detection')
   if (Object.keys(request).some(key => !allowed.has(key)) ||
@@ -792,7 +799,11 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
   if (uuid !== undefined && (typeof uuid !== 'string' || !uuid)) throw new SandboxError('CONFIG')
   if (mode === 'vision' && (!uuid || !('driver' in request) || !request.driver || typeof request.driver !== 'object'
     || !('uuid' in request.driver) || request.driver.uuid !== uuid)) throw new SandboxError('CONFIG')
-  const job = { ...request }
+  const metricsMiB = 'metricsMiB' in request ? request.metricsMiB : 4
+  if (typeof metricsMiB !== 'number' || !Number.isInteger(metricsMiB) || metricsMiB < 1 || metricsMiB > 64) {
+    throw new SandboxError('CONFIG')
+  }
+  const job = { ...request, metricsMiB }
   if ('gpuDeviceUuid' in job) delete job.gpuDeviceUuid
   const ram = 'cgroupRamBytes' in request ? request.cgroupRamBytes : undefined
   const limit = 'nvmlLimitBytes' in request ? request.nvmlLimitBytes : undefined

@@ -2,8 +2,9 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type {
-  WorkflowApprovalDigests, WorkflowFailure, WorkflowHardwareStatusView, WorkflowNodeId, WorkflowPanelController,
-  WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView, WorkflowRunState, WorkflowRunSummary,
+  WorkflowApprovalDigests, WorkflowFailure, WorkflowHardwareStatusView, WorkflowNodeEvidencePageView, WorkflowNodeEvidenceRequest,
+  WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView,
+  WorkflowRunState, WorkflowRunSummary,
 } from '../../workflow-types.ts'
 
 /** Digests displayed and submitted together for approval. */
@@ -38,6 +39,7 @@ interface WorkflowPanelSnapshot {
   readonly runs?: readonly WorkflowRunSummary[] | undefined
   readonly run?: WorkflowRunSnapshotView | undefined
   readonly runId?: WorkflowRunId | undefined
+  readonly runVersion?: string | undefined
   readonly hardware?: WorkflowHardwareStatusView | undefined
   readonly readFailure?: WorkflowFailure | undefined
   readonly actionFailure?: WorkflowFailure | undefined
@@ -55,6 +57,7 @@ interface WorkflowPanel {
   exportRunComparison: ((runIds: readonly WorkflowRunId[]) => Promise<WorkflowReply<string>>) | undefined
   validateDraft: WorkflowPanelController['validateDraft']
   saveDraft: WorkflowPanelController['saveDraft']
+  inspectNode: (runId: WorkflowRunId, nodeId: WorkflowNodeId, scope: EvidenceScope) => ReturnType<typeof createNodeEvidence>
 }
 
 const permissions: Readonly<Record<WorkflowCommand['kind'], readonly WorkflowRunState[]>> = {
@@ -112,6 +115,56 @@ function send(remote: WorkflowPanelController, command: WorkflowCommand, run: Wo
   }
 }
 
+type EvidenceScope = NonNullable<WorkflowNodeEvidenceRequest['scope']>
+type EvidenceState = {
+  busy: boolean
+  page?: WorkflowNodeEvidencePageView
+  failure?: WorkflowFailure
+}
+
+function createNodeEvidence(remote: WorkflowPanelController, runId: WorkflowRunId, nodeId: WorkflowNodeId, scope: EvidenceScope) {
+  const store = createSnapshotStore<EvidenceState>({ busy: true })
+  let subscribers = 0
+  let generation = 0
+
+  async function read(append = false): Promise<void> {
+    const prior = store.getSnapshot()
+    const offset = append ? prior.page?.nextOffset : 0
+    if (subscribers === 0 || offset == null) return
+    const current = ++generation
+    store.set({ busy: true, ...(append && prior.page && { page: prior.page }) })
+    let reply = await invoke(() => remote.listNodeEvidence(runId, nodeId, { scope, offset }))
+    if (current !== generation) return
+    const sameVersion = reply.ok && reply.value.version === prior.page?.version
+    if (offset > 0 && reply.ok && !sameVersion) {
+      store.set({ busy: true })
+      reply = await invoke(() => remote.listNodeEvidence(runId, nodeId, { scope, offset: 0 }))
+      if (current !== generation) return
+    }
+    if (reply.ok) {
+      const page = append && sameVersion && prior.page
+        ? { ...reply.value, items: [...prior.page.items, ...reply.value.items] }
+        : reply.value
+      store.set({ busy: false, page })
+    } else {
+      store.set({ busy: false, failure: reply })
+    }
+  }
+
+  function subscribe(listener: () => void): () => void {
+    const unsubscribe = store.subscribe(listener)
+    if (++subscribers === 1) void read()
+    return () => {
+      unsubscribe()
+      if (--subscribers === 0) generation++
+    }
+  }
+
+  return {
+    subscribe, getSnapshot: () => store.getSnapshot(), read,
+  }
+}
+
 /**
  * Bind one Session's Workflow view. The renderer subscribes while the pane is mounted.
  * @param remote - Session-scoped Remote operations and navigation.
@@ -142,15 +195,24 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
 
     const prior = store.getSnapshot()
     const runs = inventory.ok ? inventory.value : prior.runs
-    const runId = runs?.find(run => run.runId === selected)?.runId ?? runs?.[0]?.runId
-    const snapshot = runId === undefined ? undefined : await invoke(() => remote.getRunSnapshot(runId))
+    const entry = runs?.find(run => run.runId === selected) ?? runs?.[0]
+    const runId = entry?.runId
+    const light = runId === undefined ? undefined : await invoke(() => remote.getRunSummary(runId))
+    if (current !== generation) return
+    const version = light?.ok ? JSON.stringify([light.value.version, light.value.queued, entry]) : undefined
+    const priorRun = prior.run?.runId === runId ? prior.run : undefined
+    const snapshot = runId !== undefined && light?.ok && (!priorRun || prior.runVersion !== version)
+      ? await invoke(() => remote.getRunSnapshot(runId))
+      : undefined
     if (current !== generation) return
 
-    const readFailure = [inventory, snapshot, hardware].find(result => result?.ok === false)
-    const freshRun = snapshot?.ok ? snapshot.value : undefined
+    const runFailure = [light, snapshot].find(result => result?.ok === false)
+    const readFailure = [inventory, runFailure, hardware].find(result => result?.ok === false)
+    const missing = runFailure?.ok === false && runFailure.code === 'RUN_NOT_FOUND'
     publish({
       runs, runId,
-      run: freshRun ?? (prior.run?.runId === runId ? prior.run : undefined),
+      run: snapshot?.ok ? snapshot.value : missing ? undefined : priorRun,
+      runVersion: snapshot?.ok ? version : priorRun && !missing ? prior.runVersion : undefined,
       hardware: hardware.ok ? hardware.value : prior.hardware,
       readFailure: readFailure?.ok === false ? readFailure : undefined,
       busy: false,
@@ -174,7 +236,7 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
 
   function selectRun(runId: WorkflowRunId): void {
     if (store.getSnapshot().busy || !store.getSnapshot().runs?.some(run => run.runId === runId)) return
-    publish({ runId, run: undefined, actionFailure: undefined, busy: true })
+    publish({ runId, run: undefined, runVersion: undefined, actionFailure: undefined, busy: true })
     void read(runId, true)
   }
 
@@ -226,6 +288,7 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
   return {
     hooks: { workflow: { subscribe, getSnapshot: () => store.getSnapshot() } },
     refresh, selectRun, execute, openArtifact, openCanvas, validateDraft, saveDraft,
+    inspectNode: (runId, nodeId, scope) => createNodeEvidence(remote, runId, nodeId, scope),
     compareRuns: compareRuns && (runIds => withSessionRuns(runIds, () => compareRuns(runIds))),
     exportRunComparison: exportRunComparison && (runIds => withSessionRuns(runIds, () => exportRunComparison(runIds))),
   }

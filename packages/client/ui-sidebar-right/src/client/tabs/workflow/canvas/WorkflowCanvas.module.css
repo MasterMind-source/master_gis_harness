@@ -7,6 +7,7 @@
 }
 
 .controls button,
+.parameterField select,
 .inspector textarea {
   padding: 4px 8px;
   color: inherit;
@@ -96,4 +97,7 @@
 }
 
 .inspector textarea { width: 100%; min-height: 6rem; resize: vertical; }
+.parameterField, .parameterField label { display: grid; gap: 4px; min-width: 0; }
+.parameterField small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.inspector details > form { margin-block-start: 8px; }
 .digests code { overflow-wrap: anywhere; }

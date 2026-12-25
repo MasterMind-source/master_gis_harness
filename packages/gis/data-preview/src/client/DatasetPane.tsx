@@ -1,6 +1,7 @@
 /** Decoupled M2.5 / M2-UI+ GIS dataset workbench: Canvas 2D map, FID lookup, multi-layer/swipe, raster studio, and state persistence. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { maxSelectionFeatures } from '../click-back.ts'
 import type {
   DatasetPreview,
   DatasetPreviewRequest,
@@ -73,6 +74,14 @@ function nextReqId(counter: { current: number }, prefix: string): string {
   return `${prefix}-${counter.current}`
 }
 
+function addFid(fids: string[], fid: string): string[] {
+  return fids.length < maxSelectionFeatures && !fids.includes(fid) ? [...fids, fid] : fids
+}
+
+function toggleFid(fids: string[], fid: string): string[] {
+  return fids.includes(fid) ? fids.filter(value => value !== fid) : addFid(fids, fid)
+}
+
 export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: DatasetProps) {
   const [metadata, setMetadata] = useState<DatasetPreviewResult | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
@@ -108,7 +117,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: Dat
       )}
       {metadata && (!metadata.ok || metadata.value.kind !== 'metadata') && (
         <div className={css.alert} role="alert">
-          <span>{errorMessage(metadata.ok ? 'READ_FAILED' : metadata.code, t)} ({metadata.ok ? 'READ_FAILED' : metadata.code})</span>
+          <span>{errorMessage(metadata.ok ? 'READ_FAILED' : metadata.code, t)} {!metadata.ok && <>({metadata.code})</>}</span>
           <button type="button" className={css.btn} onClick={retry}>{t('retry')}</button>
         </div>
       )}
@@ -183,6 +192,7 @@ function DatasetWorkbench({
 
   // Exact FID selection & zoom state
   const [selectedOverlay, setSelectedOverlay] = useState<OverlayLayerState | null>(null)
+  const [selectedFids, setSelectedFids] = useState<string[]>([])
   const [selectedFid, setSelectedFid] = useState<string | null>(null)
   const [highlightedFeature, setHighlightedFeature] = useState<MapFeature | null>(null)
   const [highlightedBounds, setHighlightedBounds] = useState<PreviewWindow | null>(null)
@@ -190,6 +200,7 @@ function DatasetWorkbench({
   const [focusNonce, setFocusNonce] = useState(0)
   const [fidNotice, setFidNotice] = useState('')
   const fidAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => fidAbortRef.current?.abort(), [])
 
   const selectedLayer = metadata.layers[layer]
   const isRaster = Boolean(metadata.raster)
@@ -328,6 +339,7 @@ function DatasetWorkbench({
     const controller = new AbortController()
     fidAbortRef.current = controller
     const owned = AbortSignal.any([controller.signal, signal])
+    if (selectedOverlay) setSelectedFids([])
     setSelectedOverlay(null)
     setHighlightedFeature(null)
     setSelectedFid(fid)
@@ -351,11 +363,13 @@ function DatasetWorkbench({
       return
     }
     if (result.value.kind === 'vector-feature') {
-      if (!result.value.feature) {
+      const { feature } = result.value
+      if (!feature || feature.id !== fid) {
         setFidNotice(t('fidNotFound'))
         return
       }
-      setHighlightedFeature(result.value.feature)
+      setHighlightedFeature(feature)
+      setSelectedFids(fids => addFid(fids, feature.id))
       setHighlightedBounds(result.value.bounds)
       if (result.value.bounds) {
         setFocusBounds(result.value.bounds)
@@ -363,7 +377,7 @@ function DatasetWorkbench({
       }
       setFidNotice(`${t('fidLocated')} #${fid}`)
     }
-  }, [isVector, sessionId, path, metadata.revision, layer, signal, inspect, t])
+  }, [isVector, sessionId, path, metadata.revision, layer, signal, inspect, selectedOverlay, t])
 
   // 5. Add overlay/comparison layer (vector or raster, enforcing known CRS!)
   const addOverlay = useCallback(async () => {
@@ -526,10 +540,10 @@ function DatasetWorkbench({
   const shownPage = Math.floor(offset / pageSize) + 1
   const shownRange = attributes?.rows.length ? `${fmtNum(offset + 1)}–${fmtNum(offset + attributes.rows.length)}` : attributes ? '0' : ''
 
-  const intent: SelectionIntent | undefined = isVector && selectedFid !== null && highlightedFeature?.id === selectedFid
+  const intent: SelectionIntent | undefined = isVector && selectedFids.length > 0
     && (!selectedOverlay || overlays.some(item => item.features === selectedOverlay.features))
     ? { kind: 'vector', path: selectedOverlay?.path ?? path, sha256: selectedOverlay?.sha256 ?? metadata.sha256,
-      layer: selectedOverlay ? 0 : layer, fids: [selectedFid] }
+      layer: selectedOverlay ? 0 : layer, fids: selectedFids, revision: selectedOverlay?.revision ?? metadata.revision }
     : isRaster && raster && !rasterLoading && !rasterError
       ? { kind: 'raster', left: { path, sha256: metadata.sha256, bands, window: windowBounds, noDataMask,
         stretch: stretchMode === 'percentile' ? { mode: stretchMode, low: stretchLow, high: stretchHigh } : { mode: stretchMode } },
@@ -538,6 +552,15 @@ function DatasetWorkbench({
       : undefined
   const activeHistogram = raster?.histogram[0] ?? []
   const maxHistBin = Math.max(1, ...activeHistogram)
+  const clearVectorSelection = () => {
+    fidAbortRef.current?.abort()
+    setSelectedOverlay(null)
+    setSelectedFids([])
+    setSelectedFid(null)
+    setHighlightedFeature(null)
+    setHighlightedBounds(null)
+    setFidNotice('')
+  }
 
   return (
     <>
@@ -545,7 +568,7 @@ function DatasetWorkbench({
         ? <button type="button" className={css.btn} onClick={() => { setRasterSelectionCleared(false) }}>
           {t('selectionCurrentRaster')}
         </button>
-        : <SelectionButton key={JSON.stringify(intent)} {...{ sessionId, intent, attach, signal, t }}
+        : <SelectionButton key={JSON.stringify([sessionId, intent])} {...{ sessionId, intent, attach, signal, t }}
           details={intent.kind === 'vector'
             ? { layer: selectedOverlay?.label ?? selectedLayer?.name,
               crs: selectedOverlay?.crs ?? (selectedLayer?.crsKnown ? selectedLayer.crs : undefined) }
@@ -555,23 +578,22 @@ function DatasetWorkbench({
               setRasterSelectionCleared(true)
               return
             }
-            fidAbortRef.current?.abort()
-            setSelectedOverlay(null)
-            setSelectedFid(null)
-            setHighlightedFeature(null)
-            setHighlightedBounds(null)
-            setFidNotice('')
+            clearVectorSelection()
           }}
           label={intent.kind === 'vector'
-            ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer))) + ' #' + intent.fids.join(', ')
+            ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer)))
+              + ' · ' + t('selectionFeatures').replace('{count}', String(intent.fids.length))
             : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />)}
+      {intent?.kind === 'vector' && <button type="button" className={css.btn} onClick={clearVectorSelection}>
+        {t('selectionReselect')}
+      </button>}
       {/* Compact Professional Artifact Header */}
       <section className={css.card} data-testid="gis-artifact-header">
         <div className={css.headerBlock}>
           <div className={css.headerTitleRow}>
             <h3 className={css.fileName}>{metadata.name}</h3>
             <div className={css.badgeRow}>
-              <span className={css.badge}>{metadata.format} · {fmtNum(metadata.bytes / 1048576, 2)} MiB</span>
+              <span className={css.badge}>{metadata.format} · {fmtNum(metadata.bytes / 1048576, 2)} {t('sizeUnit')}</span>
               <span className={`${css.badge} ${primaryCrsKnown ? css.badgeCrs : css.badgeUnknown}`} data-testid="gis-crs-badge">
                 {primaryCrsKnown ? primaryCrs : `${t('crs')}: ${t('unknownCount')}`}
               </span>
@@ -590,9 +612,9 @@ function DatasetWorkbench({
                 {selectedLayer.geometry} · {t('featureTotal')}: {totalRows === null ? t('unknownCount') : fmtNum(totalRows)}
                 {selectedLayer.bounds && (
                   <>
-                    {' · X '}
+                    {' · '}{t('axisX')}{' '}
                     {fmtNum(selectedLayer.bounds.west, 2)}…{fmtNum(selectedLayer.bounds.east, 2)}
-                    {' · Y '}
+                    {' · '}{t('axisY')}{' '}
                     {fmtNum(selectedLayer.bounds.south, 2)}…{fmtNum(selectedLayer.bounds.north, 2)}
                   </>
                 )}
@@ -616,7 +638,7 @@ function DatasetWorkbench({
               <div><dt>{t('session')}</dt><dd>{metadata.source.sessionId}</dd></div>
               <div><dt>{t('call')}</dt><dd>{metadata.source.callId ?? t('unknown')}</dd></div>
               <div><dt>{t('qc')}</dt><dd>{metadata.source.qc ?? t('unknown')}</dd></div>
-              <div><dt>{t('verifiedBinding')}</dt><dd>{verifiedScience ? 'VERIFIED' : 'UNKNOWN'}</dd></div>
+              <div><dt>{t('verifiedBinding')}</dt><dd>{verifiedScience ? t('bindingVerified') : t('bindingUnknown')}</dd></div>
               <div><dt>{t('hash')}</dt><dd>{metadata.sha256}</dd></div>
               <div><dt>{t('recordedHash')}</dt><dd>{metadata.source.recordedHash ?? t('unknown')}</dd></div>
             </dl>
@@ -637,14 +659,12 @@ function DatasetWorkbench({
                     data-testid="gis-layer-select"
                     value={layer}
                     onChange={(e) => {
-                      fidAbortRef.current?.abort()
+                      clearVectorSelection()
+                      setAttributes(null)
+                      setViewport(null)
                       setLayer(Number(e.target.value))
                       setOffset(0)
                       setWindowBounds(null)
-                      setSelectedOverlay(null)
-                      setSelectedFid(null)
-                      setHighlightedFeature(null)
-                      setHighlightedBounds(null)
                     }}
                   >
                     {metadata.layers.map((item, idx) => <option key={idx} value={idx}>{item.name}</option>)}
@@ -696,10 +716,15 @@ function DatasetWorkbench({
               swipePos={swipePos}
               onSwipePosChange={setSwipePos}
               onSelectFeature={(feature) => {
+                if (!feature) return
                 fidAbortRef.current?.abort()
-                setSelectedOverlay(feature ? overlays.find(item => item.features.includes(feature)) ?? null : null)
-                setSelectedFid(feature?.id ?? null)
-                setHighlightedFeature(feature)
+                const overlay = overlays.find(item => item.features.includes(feature)) ?? null
+                const sameLayer = overlay === selectedOverlay
+                const deselected = sameLayer && selectedFids.includes(feature.id)
+                setSelectedFids(fids => toggleFid(sameLayer ? fids : [], feature.id))
+                setSelectedOverlay(overlay)
+                setSelectedFid(deselected ? null : feature.id)
+                setHighlightedFeature(deselected ? null : feature)
                 setHighlightedBounds(null)
               }}
               onLoadWindow={(next) => { setWindowBounds(next) }}
@@ -833,7 +858,7 @@ function DatasetWorkbench({
                   <thead>
                     <tr>
                       <th scope="col">{t('locateFid')}</th>
-                      <th scope="col">FID</th>
+                      <th scope="col">{t('fidColumn')}</th>
                       {attributes.fields.map((field, idx) => (
                         <th key={idx} scope="col" title={field.type}>{field.name}</th>
                       ))}
@@ -841,7 +866,8 @@ function DatasetWorkbench({
                   </thead>
                   <tbody>
                     {attributes.rows.map((row) => {
-                      const active = selectedFid === row.id
+                      const active = !selectedOverlay && selectedFids.includes(row.id)
+                      const atLimit = !selectedOverlay && !active && selectedFids.length >= maxSelectionFeatures
                       return (
                         <tr
                           key={row.id}
@@ -850,6 +876,23 @@ function DatasetWorkbench({
                           onClick={() => void locateFid(row.id)}
                         >
                           <td>
+                            <input
+                              type="checkbox"
+                              aria-label={t('selectionFid').replace('{id}', row.id)}
+                              checked={active}
+                              disabled={attributesLoading || atLimit}
+                              onClick={(event) => { event.stopPropagation() }}
+                              onChange={() => {
+                                fidAbortRef.current?.abort()
+                                if (selectedOverlay) clearVectorSelection()
+                                setSelectedFids(fids => toggleFid(selectedOverlay ? [] : fids, row.id))
+                                if (active && selectedFid === row.id) {
+                                  setSelectedFid(null)
+                                  setHighlightedFeature(null)
+                                  setHighlightedBounds(null)
+                                }
+                              }}
+                            />
                             <button
                               type="button"
                               className={css.btn}
@@ -1110,9 +1153,9 @@ function DatasetWorkbench({
               )}
 
               <div className={css.muted} data-testid="gis-raster-stats">
-                {raster.sampledWidth} × {raster.sampledHeight} · {raster.dataType} · NoData {raster.noData ?? '—'}
+                {raster.sampledWidth} × {raster.sampledHeight} · {raster.dataType} · {t('rasterNoData')} {raster.noData ?? '—'}
                 {raster.range && <> · [{raster.range.map(v => Number(v.toPrecision(5))).join(' … ')}]</>}
-                {' · '}Overviews: {raster.overviews}
+                {' · '}{t('rasterOverviews')}: {raster.overviews}
               </div>
 
               {activeHistogram.length > 0 && (

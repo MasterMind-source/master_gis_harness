@@ -2,8 +2,24 @@
 import { z } from 'zod'
 import type { QgisSelectionIdentity } from './types.ts'
 
-const fid = z.union([z.int(), z.string().refine(value =>
-  /^(?:0|-?[1-9][0-9]{0,18})$/u.test(value) && BigInt.asIntN(64, BigInt(value)) === BigInt(value))])
+/** Maximum number of verified FIDs in a dataset selection. */
+export const maxSelectionFeatures = 1000
+/** Maximum detail page size, also enforced by the dataset worker. */
+export const maxSelectionDetailFeatures = 32
+/** Maximum attributes per detail row, also enforced by the dataset worker. */
+export const maxSelectionDetailAttributes = 24
+
+/** Resolve the host's detail limits. The GIS context bridge separately accounts for the whole turn. */
+export const selectionPolicySchema = z.strictObject({
+  maxDetailFeatures: z.int().min(1).max(maxSelectionDetailFeatures).default(8),
+  maxDetailAttributes: z.int().min(1).max(maxSelectionDetailAttributes).default(6),
+}).prefault({})
+
+/** Canonical signed 64-bit dataset FID without JavaScript number rounding. */
+export const datasetFid = z.string().refine(value =>
+  /^(?:0|-?[1-9][0-9]{0,18})$/u.test(value) && BigInt.asIntN(64, BigInt(value)) === BigInt(value))
+
+const fid = z.union([z.int(), datasetFid])
 
 const qgisFields = {
   revision: z.int().nonnegative(),

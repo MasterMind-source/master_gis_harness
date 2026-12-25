@@ -155,7 +155,7 @@ export function Viewer3DPane({
             className={`${css.input} ${css.inputMono}`}
             style={{ flex: 1, minWidth: 180 }}
             value={shaInput}
-            placeholder="64-hex SHA-256"
+            placeholder={t('viewer3dShaPlaceholder')}
             onChange={(e) => { setShaInput(e.target.value) }}
             onKeyDown={(e) => { if (e.key === 'Enter') submitSha() }}
           />

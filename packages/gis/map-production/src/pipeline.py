@@ -23,6 +23,9 @@ from symbol_worker import SymbolError, encode, prepare_symbols
 MAX_QA_ROUNDS = 3
 QA_PADDING_MM = (1, 2)
 ATLAS_QA_PNG = "atlas-preview.png"
+MAX_ATLAS_QA_BYTES = 128 * 1024
+MAX_SELECTION_DETAIL_FEATURES = 32
+DEFAULT_SELECTION_DETAIL_FEATURES = 8
 
 
 def sha(path):
@@ -39,21 +42,30 @@ def studio_digest(path, layer):
     return hashlib.sha256(json.dumps(descriptor).encode()).hexdigest()
 
 
-def selected_ids(binding, change, digest, exists):
+def selection_feature_limit(request):
+    policy = request.get("selectionPolicy", {})
+    require(isinstance(policy, dict), "INVALID_SELECTION", "Use a selectionPolicy object.")
+    limit = policy.get("maxDetailFeatures", DEFAULT_SELECTION_DETAIL_FEATURES)
+    require(type(limit) is int and 1 <= limit <= MAX_SELECTION_DETAIL_FEATURES,
+            "INVALID_SELECTION", "Use an integer maxDetailFeatures from 1 to 32.")
+    return limit
+
+
+def selected_ids(binding, change, digest, exists, limit=DEFAULT_SELECTION_DETAIL_FEATURES):
     """Reject stale identity or FIDs before changing the renderer."""
     selection = change["selection"]
     snapshot = binding.get("snapshot")
     require(snapshot and snapshot == {key: selection[key] for key in ("revision", "layerId", "dataDigest")}
             and digest == snapshot["dataDigest"], "SELECTION_DRIFT", "The frozen target layer differs from the click-back selection.")
     fids = [str(value) for value in selection.get("fids", [selection["fid"]])]
-    require(1 <= len(fids) <= 8 and len(set(fids)) == len(fids) and str(selection["fid"]) in fids
+    require(1 <= len(fids) <= limit and len(set(fids)) == len(fids) and str(selection["fid"]) in fids
             and all(re.fullmatch(r"0|-?[1-9][0-9]{0,18}", fid) and -(2**63) <= int(fid) < 2**63 for fid in fids)
             and sorted(fids, key=int) == change["fids"] and all(exists(int(fid)) for fid in fids),
             "INVALID_SELECTION", "One or more selected FIDs are absent from the frozen vector layer.")
     return sorted(fids, key=int)
 
 
-def apply_tweaks(changes, rows, layers, inputs, output, version, asset_digest):
+def apply_tweaks(changes, rows, layers, inputs, output, version, asset_digest, selection_limit):
     from qgis.PyQt.QtXml import QDomDocument
     from qgis.core import (QgsExpression, QgsFeatureRenderer, QgsReadWriteContext, QgsRuleBasedRenderer,
                            QgsSingleSymbolRenderer, QgsVectorLayer)
@@ -65,7 +77,7 @@ def apply_tweaks(changes, rows, layers, inputs, output, version, asset_digest):
         layer, row = layers[target], bindings[target]
         require(isinstance(layer, QgsVectorLayer), "INVALID_SELECTION", "Apply click-back styles to a vector layer.")
         fids = selected_ids(row, change, studio_digest(inputs / row["alias"], layer),
-                            lambda fid: layer.getFeature(fid).isValid())
+                            lambda fid: layer.getFeature(fid).isValid(), selection_limit)
         geometry = int(layer.geometryType())
         require(0 <= geometry <= 2, "INVALID_STYLE", "The selected layer needs point, line or polygon geometry.")
         symbol = make_symbol(["point", "line", "polygon"][geometry], change["symbol"], {})
@@ -371,17 +383,91 @@ def export_atlas(project, rows, layers, spec, output, scratch, budget, inputs=No
     return pages
 
 
-def atlas_preview(project, rows, layers, spec, output, inputs, template):
-    layout, primary, index, title = atlas_layout(project, rows, layers, spec, inputs, template)
-    pages, _ = atlas_worker.page_manifest(layout, primary, index, title, spec, None, None, 0)
+def atlas_qa_policy(request):
+    policy = request.get("atlasQaPolicy", {})
+    require(isinstance(policy, dict) and policy.keys() <= {"mode", "maxPages"},
+            "INVALID_ATLAS_QA_POLICY", "Use only mode and maxPages for Atlas QA.")
+    mode, cap = policy.get("mode", "smart"), policy.get("maxPages", 3)
+    require(mode in ("smart", "even", "all") and type(cap) is int and 1 <= cap <= atlas_worker.MAX_PAGES,
+            "INVALID_ATLAS_QA_POLICY", "Choose smart, even or all and an integer maxPages from 1 to 24.")
+    return {"mode": mode, "maxPages": cap}
+
+
+def atlas_qa_indices(total, policy):
+    mode, cap = policy["mode"], policy["maxPages"]
+    if mode == "all":
+        require(total <= atlas_worker.MAX_PAGES, "ATLAS_QA_PAGE_LIMIT", "All-page Atlas QA supports at most 24 pages.")
+        return list(range(total))
+    count = min(total, cap)
+    if count <= 1:
+        return list(range(count))
+    if mode == "smart":
+        return [0, total - 1] if count == 2 else [0, (total - 1) // 2, total - 1]
+    return [i * (total - 1) // (count - 1) for i in range(count)]
+
+
+def atlas_qa_budget(policy, size):
+    require(policy["mode"] != "all" or size <= MAX_ATLAS_QA_BYTES,
+            "ATLAS_QA_BUDGET_EXCEEDED", "All-page Atlas QA previews and summary must fit in 128 KiB.")
+
+
+def atlas_qa_filename(page_index):
+    return ATLAS_QA_PNG if page_index == 0 else f"atlas-qa-{page_index + 1:03}.png"
+
+
+def plan_all_atlas_pages(request, inputs, policy):
+    from qgis.core import QgsProject
+
+    spec, rows = request["spec"], request["layers"]
+    atlas_worker.validate(spec, rows)
+    project = QgsProject()
+    layout = None
+    try:
+        layers = load_layers(rows, inputs, project)
+        atlas_worker.apply_labels(rows, layers, inputs)
+        layout, primary, index, title = atlas_worker.create_layout(project, layers, spec)
+        atlas = layout.atlas()
+        require(atlas.beginRender(), "EMPTY_ATLAS", "The atlas filter selected no usable pages.")
+        try:
+            # Check the all-page cap before the shared manifest reader applies its general export limit.
+            atlas_qa_indices(atlas.count(), policy)
+        finally:
+            atlas.endRender()
+        pages, _ = atlas_worker.page_manifest(layout, primary, index, title, spec, None, None, 0)
+        return {"pages": pages}
+    finally:
+        del layout
+        project.clear()
+
+
+def atlas_preview(project, rows, layers, spec, output, inputs, template, policy):
+    layout, _, _, title = atlas_layout(project, rows, layers, spec, inputs, template)
     atlas = layout.atlas()
     require(atlas.beginRender(), "EMPTY_ATLAS", "The atlas filter selected no usable pages.")
     try:
-        require(atlas.seekTo(0), "ATLAS_FAILED", "Unable to render the first atlas page.")
-        if title is not None:
-            title.setText(pages[0]["pageName"])
-        _, metrics = layout_png(layout, spec["page"], output / ATLAS_QA_PNG)
-        return 0, 0, metrics
+        total = atlas.count()
+        selected = atlas_qa_indices(total, policy)
+        require(1 <= total <= atlas_worker.MAX_PAGES, "INVALID_ATLAS", "Select 1 to 24 atlas pages per export.")
+        inspected, preview_bytes = [], 0
+        for page_index in selected:
+            require(atlas.seekTo(page_index), "ATLAS_FAILED", f"Unable to render Atlas QA page {page_index + 1}.")
+            if title is not None:
+                name = atlas.nameForPage(page_index) if "pageName" in spec else str(atlas.createExpressionContext().feature().id())
+                require("[%" not in name, "INVALID_ATLAS", "Use page names without template expressions.")
+                title.setText(name)
+            path = output / atlas_qa_filename(page_index)
+            _, metrics = layout_png(layout, spec["page"], path)
+            size = path.stat().st_size
+            preview_bytes += size
+            inspected.append({"pageIndex": page_index, "pageNumber": page_index + 1, "metrics": metrics,
+                              "artifact": {"file": path.name, "sha256": sha(path), "bytes": size}})
+            atlas_qa_budget(policy, preview_bytes)
+        count = len(inspected)
+        evidence = {**policy, "totalPageCount": total, "pages": inspected,
+                    "coverage": {"inspectedPageCount": count, "ratio": count / total, "complete": count == total},
+                    "passed": all(qa_penalty(page["metrics"]) == 0 for page in inspected)}
+        atlas_qa_budget(policy, preview_bytes + len(encode(evidence)))
+        return evidence
     finally:
         atlas.endRender()
 
@@ -415,7 +501,7 @@ def qa_penalty(metrics):
 
 def visual_qa(draw, spec, allow_padding, limit, scratch, output, png_name):
     """Keep the lowest-penalty round in the atomic publication staging directory."""
-    candidate = scratch / "visual-qa"
+    candidate = scratch / f"visual-qa-{png_name}"
     candidate.mkdir()
     rounds, best_penalty = [], math.inf
     current, adjustments = spec, {}
@@ -450,10 +536,25 @@ def visual_qa(draw, spec, allow_padding, limit, scratch, output, png_name):
             "selectedArtifact": artifact, "stopReason": reason}, selected_spec, placed, frames
 
 
+def atlas_visual_qa(project, rows, layers, spec, inputs, template, policy, limit, scratch, output):
+    evidence = []
+
+    def draw(current, candidate):
+        round_evidence = atlas_preview(project, rows, layers, current, candidate, inputs, template, policy)
+        evidence.append(round_evidence)
+        # The legacy preview governs padding. Coverage passes only when every selected page passes.
+        return 0, 0, round_evidence["pages"][0]["metrics"]
+
+    preview, selected_spec, _, _ = visual_qa(draw, spec, not template, limit, scratch, output, ATLAS_QA_PNG)
+    return preview, evidence[preview["selectedRound"] - 1], selected_spec
+
+
 def render(request, inputs, output, scratch):
     from qgis.core import Qgis, QgsLabelingEngineSettings, QgsProject
 
     rounds = qa_round_limit(request)
+    policy = atlas_qa_policy(request)
+    selection_limit = selection_feature_limit(request)
     rows = [dict(row) for row in request["layers"]]
     project = QgsProject()
     project.setEllipsoid("NONE")
@@ -469,7 +570,7 @@ def render(request, inputs, output, scratch):
         export_styles(request, rows, inputs, output, scratch)
         layers = load_layers(rows, inputs, project)
         tweaks = apply_tweaks(request["tweaks"], rows, layers, inputs, output, request["qgisVersion"],
-                             request["assetSnapshotDigest"])
+                              request["assetSnapshotDigest"], selection_limit)
         labeled = [row for row in rows if row["labelRequested"]]
         export_labels(labeled, layers, inputs, output)
         layout = request.get("layout")
@@ -481,9 +582,13 @@ def render(request, inputs, output, scratch):
                 lambda spec, folder: print_layout(project, layers, spec, folder, inputs, template),
                 layout, not template, rounds, scratch, output, "layout.png")
         else:
-            visual, atlas, placed, frame_count = visual_qa(
-                lambda spec, folder: atlas_preview(project, rows, layers, spec, folder, inputs, atlas_template),
-                atlas, not atlas_template, rounds, scratch, output, ATLAS_QA_PNG)
+            placed, frame_count = 0, 0
+        if atlas:
+            preview, atlas_evidence, atlas = atlas_visual_qa(
+                project, rows, layers, atlas, inputs, atlas_template, policy, rounds, scratch, output)
+            if not (layout or template):
+                visual = preview
+            visual["atlas"] = atlas_evidence
         budget = request["outputBytes"] - sum(path.stat().st_size for path in output.iterdir())
         require(budget > 0, "BUDGET_EXCEEDED", "The styles and layout exceed the configured export limit.")
         pages = export_atlas(project, rows, layers, atlas, output, scratch, budget,
@@ -498,8 +603,10 @@ def render(request, inputs, output, scratch):
                     "frameCount": frame_count, "pages": pages, "files": files, "visualQa": visual}
         if request.get("boundAssets"):
             manifest["boundAssets"] = request["boundAssets"]
-        data = (json.dumps(manifest, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
-        require(len(data) <= 128 * 1024 and len(data) + sum(row["bytes"] for row in files) <= request["outputBytes"],
+        data = encode(manifest)
+        if atlas:
+            atlas_qa_budget(policy, len(data) + sum(page["artifact"]["bytes"] for page in atlas_evidence["pages"]))
+        require(len(data) <= MAX_ATLAS_QA_BYTES and len(data) + sum(row["bytes"] for row in files) <= request["outputBytes"],
                 "BUDGET_EXCEEDED", "The complete production bundle exceeds the configured limit.")
         (output / "production.json").write_bytes(data)
         return {"manifestSha256": hashlib.sha256(data).hexdigest()}
@@ -510,14 +617,16 @@ def render(request, inputs, output, scratch):
 
 def run(request, inputs, output):
     """Plan atlas pages or export both compositions in one offscreen QGIS process."""
-    if request.get("operation") == "plan":
+    planning = request.get("operation") == "plan"
+    policy = atlas_qa_policy(request)
+    if planning and policy["mode"] != "all":
         return atlas_worker.run({**request, "outputBytes": 0}, inputs, output)
     with TemporaryDirectory(prefix="gis-production-", dir="/tmp") as temp:
         scratch = Path(temp)
         app = configure_qgis(scratch, request["qgisPrefix"], request["qgisVersion"])
         failure = None
         try:
-            result = render(request, inputs, output, scratch)
+            result = plan_all_atlas_pages(request, inputs, policy) if planning else render(request, inputs, output, scratch)
         except (Refusal, LayerRefusal) as error:
             failure = (error.code, str(error))
         finally:

@@ -39,7 +39,7 @@ interface CanvasStore extends Pick<SnapshotStore<CanvasState>, 'set'> {
   sync(run: WorkflowRunSnapshotView): void
   readonly discard: () => void
   moveNode(nodeId: string, ui: Point): void
-  editNode(nodeId: string, params: WorkflowDraftNode['params']): void
+  editNode(nodeId: string, params: WorkflowDraftNode['params']): boolean
   connect(edge: WorkflowEdgeV2): void
   removeEdge(edgeId: string): void
 }
@@ -63,6 +63,29 @@ function documentFor(workflow: GisWorkflowV2, previous?: WorkflowDraft) {
 
 function dirtyFrom(run: WorkflowRunSnapshotView) {
   return new Map(run.nodes.map(node => [node.nodeId, node.dirty]))
+}
+
+/**
+ * Resolve view locks for both editors against the currently displayed draft.
+ * @param state - Canvas document and last Host projection.
+ * @param node - Node being edited.
+ * @returns Parameter names whose presence and values must be preserved.
+ */
+export function lockedParameterNames(state: CanvasState, node: WorkflowDraftNode): ReadonlySet<string> {
+  const names = new Set(state.workflow.edges.filter(edge => edge.toNodeId === node.nodeId).map(edge => edge.toPort))
+  const binding = node.kind === 'tool' ? node.extensionBinding : undefined
+  if (binding) {
+    names.add('snapshot_id')
+    names.add('expected_manifest_sha256')
+    names.add(binding.kind === 'codec' ? 'codec_extension_id' : 'extension_id')
+    if (binding.kind === 'operator' && names.has('input')) names.add('inputs')
+    if (binding.kind === 'qgis_script' || binding.kind === 'qgis_model') names.add('algorithmId')
+  }
+  const fields = state.ports.find(ports => ports.nodeId === node.nodeId)?.parameterFields ?? []
+  for (const field of fields) {
+    if (field.frozen || (field.wired && (state.draftBase === null || state.preview !== null))) names.add(field.name)
+  }
+  return names
 }
 
 /**
@@ -117,7 +140,7 @@ export function createCanvasStore(run: WorkflowRunSnapshotView, workflow: GisWor
         if (state.savedRevision !== null && run.revision >= state.savedRevision) reset(run)
         else update({ run })
       } else if (run.revision !== state.run.revision) reset(run)
-      else update({ run, dirty: dirtyFrom(run) })
+      else update({ run, dirty: dirtyFrom(run), ports: run.ports ?? [] })
     },
     discard: () => { reset(store.getSnapshot().run) },
     moveNode(nodeId: string, ui: Point) {
@@ -125,8 +148,16 @@ export function createCanvasStore(run: WorkflowRunSnapshotView, workflow: GisWor
       update({ workflow: { ...workflow, nodes: workflow.nodes.map(node => node.nodeId === nodeId ? { ...node, ui } : node) } })
     },
     editNode(nodeId: string, params: WorkflowDraftNode['params']) {
-      const { workflow } = store.getSnapshot()
+      const state = store.getSnapshot()
+      const { workflow } = state
+      const node = workflow.nodes.find(candidate => candidate.nodeId === nodeId)
+      if (!node) return false
+      for (const name of lockedParameterNames(state, node)) {
+        if (Object.hasOwn(params, name) !== Object.hasOwn(node.params, name) ||
+          JSON.stringify(params[name]) !== JSON.stringify(node.params[name])) return false
+      }
       change({ ...workflow, nodes: workflow.nodes.map(node => node.nodeId === nodeId ? { ...node, params } : node) })
+      return true
     },
     connect(edge: WorkflowEdgeV2) {
       const { workflow } = store.getSnapshot()

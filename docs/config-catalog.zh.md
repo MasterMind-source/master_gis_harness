@@ -1724,7 +1724,7 @@ export interface Config {
 
 - `inject`: `agents` · `tools`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/gis/agent-planning/src/index.ts:279`](../packages/gis/agent-planning/src/index.ts)
+- `source`: [`packages/gis/agent-planning/src/index.ts:280`](../packages/gis/agent-planning/src/index.ts)
 
 ```ts config-catalog
 /** Trusted configuration for planning and workflow dispatch. */
@@ -1958,7 +1958,8 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-data-preview`
 
 - `inject`: `workspaceFiles` · `typert`
-- `source`: [`packages/gis/data-preview/src/index.ts:43`](../packages/gis/data-preview/src/index.ts)
+- `refs`: `input` (`zod`)
+- `source`: [`packages/gis/data-preview/src/index.ts:50`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
@@ -1966,7 +1967,13 @@ export interface Config {
   /** Python executable for the configured worker. */
   python: string
   /** Authorized root for Session files. */
-  workspaceRoot: string }
+  workspaceRoot: string
+  /** Bounds verified vector details and the serialized selection preview. */
+  selectionPolicy?: SelectionPolicy
+}
+
+/** Deployment limits for selection detail and its serialized preview. */
+export type SelectionPolicy = NonNullable<input<typeof selectionPolicySchema>>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-data-preview -->
 
@@ -2469,11 +2476,13 @@ export interface Dataset {
 ## `@deepseek-ai/dsh-gis-geoai-lab`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/geoai-lab/src/index.ts:23`](../packages/gis/geoai-lab/src/index.ts)
+- `source`: [`packages/gis/geoai-lab/src/index.ts:24`](../packages/gis/geoai-lab/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment settings. No configuration grants execution. */
 export interface Config {
+  /** Whole MiB for metrics.jsonl, 1 through 64, default 4. The overall script budget still applies. */
+  metricsMiB?: number
   /** Absolute private workspace containing assets and runs, matching the writable Session root. */
   workspaceRoot: string
   /** Optional read-only Python dependencies outside the workspace. Omit to use the image environment. */

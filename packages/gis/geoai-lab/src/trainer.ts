@@ -1,10 +1,12 @@
 /** Configuration for the separate reviewed trainer host. Free scripts cannot select this entry. */
+import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type ScheduleService from '@deepseek-ai/dsh-schedule'
 import { SandboxError, superviseGpu, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { HardwareDevice } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
 import { driverRegistry, pixelRegression, pixelRegressionUnit } from './driver-registry.ts'
 
@@ -115,7 +117,39 @@ const gpu = z.strictObject({
 /** Explicit drivers take frozen inputs. Omitting the driver preserves the pinned image entry points. */
 export const trainerConfig = z.union([cpu, gpu])
 
-async function runCpu(config: z.infer<typeof cpu>, root: string, signal: AbortSignal) {
+/** Host registration follows the run until publication or failure. */
+export interface TrainingRegistration {
+  metricsMiB: number
+  stage(path: string): void
+  publish(path: string): void
+  cancel(): void
+}
+
+/** Host registration for approved trainers monitored by the Schedule plugin. */
+export interface GisTrainingMonitor {
+  /** Register a reviewed producer in its live Session.
+   * @param session - Live Session.
+   * @param kind - Device selected by the approved trainer.
+   * @param model - Fixed driver name.
+   * @returns Host-only lifecycle handle.
+   */
+  registerTraining(session: Session, kind: 'cpu' | 'gpu',
+    model: keyof typeof driverRegistry | 'reviewed_cpu' | 'yolo_detect'): TrainingRegistration
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    gisTrainingMonitor: GisTrainingMonitor
+  }
+}
+
+/** Whole MiB allocated solely to metrics.jsonl. */
+export const metricsCapacity = z.int().min(1).max(64).default(4)
+
+async function runCpu(config: z.infer<typeof cpu>, root: string, signal: AbortSignal, metricsMiB: number,
+  registration?: TrainingRegistration) {
+  const metricsBytes = metricsMiB * 2 ** 20
+  const jsonBytes = 2 ** 20
   const { driver, trainerSha256, cgroupRamBytes } = config
   const files = ['metrics.jsonl', 'model.json', 'manifest.json', 'receipt.json']
   await withSandbox({
@@ -123,22 +157,29 @@ async function runCpu(config: z.infer<typeof cpu>, root: string, signal: AbortSi
     checks: { '/app/backend.py': trainerSha256 }, governance: { workload: 'geoai_train', cpuThreads: 1 },
     inputs: [{ name: 'train.json', path: 'train.json', sha256: driver.trainSha256, maxBytes: 8 * 2 ** 20,
       sameMount: true, exactBytes: true }],
-    memoryBytes: cgroupRamBytes, inputBytes: 8 * 2 ** 20, outputBytes: 2 ** 20, stdoutBytes: 4096,
+    memoryBytes: cgroupRamBytes, inputBytes: 8 * 2 ** 20, outputBytes: metricsBytes + jsonBytes, stdoutBytes: 4096,
     destination: { path: 'published', directory: true, files },
   }, signal, async (job) => {
+    // The Linux supervisor gives us a pinned /proc/<pid>/fd directory until commit.
+    registration?.stage(await realpath(job.output))
     const { outputs } = await job.run({ epochs: driver.epochs })
+    const metrics = outputs['metrics.jsonl']
+    const model = outputs['model.json']
+    if (!metrics || metrics.bytes > metricsBytes || !model || model.bytes > jsonBytes) throw new SandboxError('OUTPUT_QC_FAILED')
     await job.readback()
     const artifacts = Object.entries(outputs).map(([path, { sha256, bytes }]) => ({ path, sha256, sizeBytes: bytes }))
     const manifest = JSON.stringify({ driver, trainerSha256, files: artifacts }) + '\n'
     const sha256 = createHash('sha256').update(manifest).digest('hex')
-    await job.artifact('manifest.json', manifest)
-    await job.artifact('receipt.json', JSON.stringify({
+    const receipt = JSON.stringify({
       receiptVersion: 'gis.receipt.v2', driver: driver.id, success: true,
       output: { path: 'manifest.json', sha256, sizeBytes: Buffer.byteLength(manifest) },
       verifiedFacts: [{ name: 'experimentFiles', value: artifacts.length, unit: 'files', definition: 'Hashed experiment files',
         sourceField: 'files.length', formulaVersion: '1', readbackHash: sha256 }],
       deliveryCard: `experimentFiles=${artifacts.length} files (Hashed experiment files)`,
-    }) + '\n')
+    }) + '\n'
+    if (model.bytes + Buffer.byteLength(manifest) + Buffer.byteLength(receipt) > jsonBytes) throw new SandboxError('BUDGET_EXCEEDED')
+    await job.artifact('manifest.json', manifest)
+    await job.artifact('receipt.json', receipt)
   })
 }
 
@@ -155,7 +196,8 @@ export interface ApprovedTrainer {
 }
 
 type Watch = NonNullable<ScheduleService['batches']>['watchTraining']
-type Source = Parameters<Watch>[1]
+type Source = Extract<Parameters<Watch>[1], { job: object }>
+type MonitorSettings = Omit<Extract<Parameters<Watch>[0], { taskId: string }>, 'directory' | 'taskId' | 'vramStopMiB'>
 const eventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('lease'), directory: z.string(), budget: z.int().positive() }),
   z.object({ event: z.literal('sample'), used: z.int().nonnegative() }),
@@ -172,10 +214,25 @@ export function approvedTrainer(host: {
   trainerSha256: string
   timeoutMs: number
   batches: { watchTraining: Watch }
-  monitoring: Omit<Parameters<Watch>[0], 'directory' | 'taskId' | 'vramStopMiB'>
+  monitoring: MonitorSettings & { metricsMiB?: number }
+  /** Web Hosts supply the live owner. Standalone offline jobs have no Session or Remote visibility. */
+  owner?: { ctx: Context; session: Session }
   report: Source['report']
 }): ApprovedTrainer {
-  const { root, image, trainerSha256, timeoutMs } = host
+  const { root, image, trainerSha256, timeoutMs, owner } = host
+  const configured = host.monitoring?.metricsMiB
+  const capacity = metricsCapacity.parse(configured)
+  function register(kind: 'cpu' | 'gpu', model: keyof typeof driverRegistry | 'yolo_detect') {
+    if (!owner) return
+    const monitor = owner.ctx.get('gisTrainingMonitor')
+    if (!monitor) throw new SandboxError('WATCHDOG_LOST')
+    const registration = monitor.registerTraining(owner.session, kind, model)
+    if (configured !== undefined && registration.metricsMiB !== capacity) {
+      registration.cancel()
+      throw new SandboxError('CONFIG')
+    }
+    return registration
+  }
   return {
     async run(input, experimentId, signal) {
       const parsed = trainerConfig.safeParse(input)
@@ -189,7 +246,15 @@ export function approvedTrainer(host: {
         if (await realpath(directory) !== directory || ((await lstat(directory)).mode & 0o077)) {
           throw new SandboxError('PATH_DENIED')
         }
-        return runCpu(parsed.data, directory, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))
+        const run = register('cpu', parsed.data.driver.id)
+        try {
+          await runCpu(parsed.data, directory, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), run?.metricsMiB ?? capacity, run)
+          run?.publish(join(directory, 'published'))
+        } catch (error) {
+          run?.cancel()
+          throw error
+        }
+        return
       }
       const { status, allocatorFraction, nvmlLimitBytes, nvmlPollMs, cgroupRamBytes, driver, detection, gpuDeviceUuid } = parsed.data
       const task = driver?.task
@@ -200,9 +265,11 @@ export function approvedTrainer(host: {
       const abort = new AbortController()
       const probe: ReturnType<Source['probe']> = { heartbeatAt: Date.now(), vramMiB: 0, oom: false }
       let watch: ReturnType<Watch> | undefined
+      const run = register('gpu', driver?.id ?? (detection ? 'yolo_detect' : 'linear_binary'))
+      const metricsMiB = run?.metricsMiB ?? capacity
       try {
         await superviseGpu({
-          directory, image, trainerSha256, timeoutMs, status, allocatorFraction, nvmlPollMs, cgroupRamBytes,
+          metricsMiB, directory, image, trainerSha256, timeoutMs, status, allocatorFraction, nvmlPollMs, cgroupRamBytes,
           ...(driver ? { mode: 'vision', driver, gpuDeviceUuid: driver.uuid, nvmlLimitBytes: driver.vramBudgetMiB * 2 ** 20 }
             : { ...(detection ? { mode: 'yolo_detect', detection } : { mode: 'train' }), gpuDeviceUuid, nvmlLimitBytes }),
         }, AbortSignal.any([signal, abort.signal]), (raw) => {
@@ -210,8 +277,14 @@ export function approvedTrainer(host: {
           if (watch && !watch.active && !abort.signal.aborted) throw new SandboxError('WATCHDOG_LOST')
           probe.heartbeatAt = Date.now()
           if (event.event === 'lease') {
-            watch = host.batches.watchTraining({ ...host.monitoring, taskId, directory: event.directory,
-              ...(task ? { task } : {}), vramStopMiB: Math.ceil(event.budget / 2 ** 20) }, {
+            if (watch) throw new SandboxError('WATCHDOG_LOST')
+            if (dirname(event.directory) !== directory || !/^\.gpu-[\w-]+$/.test(basename(event.directory))) {
+              throw new SandboxError('PATH_DENIED')
+            }
+            run?.stage(event.directory)
+            const settings = { ...host.monitoring, metricsMiB, taskId, directory: event.directory,
+              ...(task ? { task } : {}), vramStopMiB: Math.ceil(event.budget / 2 ** 20) }
+            watch = host.batches.watchTraining(settings, {
               report: host.report, probe: () => probe,
               job: {
                 running: () => probe.exitCode === undefined,
@@ -237,7 +310,10 @@ export function approvedTrainer(host: {
             }
           }
         })
+        if (!watch || probe.exitCode !== 0 || probe.failure || probe.oom || abort.signal.aborted) throw new SandboxError('WATCHDOG_LOST')
+        run?.publish(join(directory, 'published'))
       } catch (error) {
+        run?.cancel()
         if (watch?.active && error instanceof SandboxError && error.quarantine) {
           probe.failure = 'QUARANTINED'
           watch.check()

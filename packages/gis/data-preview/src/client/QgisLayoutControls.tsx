@@ -6,20 +6,26 @@ import type { GisKey } from './locales.ts'
 import css from './GisPreview.module.css'
 
 const numericFields = {
-  xMm: { label: 'qgisX', min: -10000, max: 10000 },
-  yMm: { label: 'qgisY', min: -10000, max: 10000 },
-  widthMm: { label: 'qgisWidth', min: 0.1, max: 10000 },
-  heightMm: { label: 'qgisHeight', min: 0.1, max: 10000 },
-  rotation: { label: 'qgisRotation', min: -360, max: 360 },
-  fontSize: { label: 'qgisFontSize', min: 1, max: 144 },
-  scale: { label: 'qgisScale', min: 1, max: 1e9 },
+  xMm: { labelKey: 'qgisX', min: -10000, max: 10000 },
+  yMm: { labelKey: 'qgisY', min: -10000, max: 10000 },
+  widthMm: { labelKey: 'qgisWidth', min: 0.1, max: 10000 },
+  heightMm: { labelKey: 'qgisHeight', min: 0.1, max: 10000 },
+  rotation: { labelKey: 'qgisRotation', min: -360, max: 360 },
+  fontSize: { labelKey: 'qgisFontSize', min: 1, max: 144 },
+  scale: { labelKey: 'qgisScale', min: 1, max: 1e9 },
 } as const
 type NumericField = keyof typeof numericFields
 
 const geometryFields = ['xMm', 'yMm', 'widthMm', 'heightMm', 'rotation'] as const
 
-const itemLabel: Record<QgisLayoutItem['kind'], GisKey> = {
-  label: 'qgisLabelItem', map: 'qgisMapItem', legend: 'legend', scalebar: 'qgisScalebarItem', other: 'qgisOtherItem',
+function itemLabelKey(kind: QgisLayoutItem['kind']): GisKey {
+  switch (kind) {
+    case 'label': return 'qgisLabelItem'
+    case 'map': return 'qgisMapItem'
+    case 'legend': return 'legend'
+    case 'scalebar': return 'qgisScalebarItem'
+    case 'other': return 'qgisOtherItem'
+  }
 }
 
 function layoutChanges(item: QgisLayoutItem, values: FormData): QgisLayoutChanges | null {
@@ -68,8 +74,8 @@ function LayoutForm({ item, disabled, apply, t }: LayoutFormProps) {
   const [mapMode, setMapMode] = useState<'extent' | 'scale'>('scale')
   const [error, setError] = useState(false)
   const numberInput = (field: NumericField, initial: number) => {
-    const { label, min, max } = numericFields[field]
-    return <label key={field} className={css.fieldLabel}>{t(label)}
+    const { labelKey, min, max } = numericFields[field]
+    return <label key={field} className={css.fieldLabel}>{t(labelKey)}
       <input type="number" step="any" name={field} defaultValue={initial} min={min} max={max} className={css.input} />
     </label>
   }
@@ -173,7 +179,7 @@ export function QgisLayoutControls({ project, disabled, signal, request, change,
           <select className={css.select} value={item.itemId} disabled={disabled || !current}
             onChange={(event) => { setItem(event.currentTarget.value) }}>
             {items.map((value, index) =>
-              <option key={value.itemId} value={value.itemId}>{value.name || `${t(itemLabel[value.kind])} ${index + 1}`}</option>)}
+              <option key={value.itemId} value={value.itemId}>{value.name || `${t(itemLabelKey(value.kind))} ${index + 1}`}</option>)}
           </select>
         </label>}
       </div>

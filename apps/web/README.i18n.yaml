@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/web/README.md
 /gis-training-monitor:
-  en: 36efb38f312dfcc1
-  zh: 14f541469acf51d8
+  en: b72cb4cd8529ec45
+  zh: 190e6f8a229a5dcc

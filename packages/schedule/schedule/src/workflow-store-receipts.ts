@@ -10,7 +10,7 @@ import {
 import { isWorkflowBusinessError } from './workflow-batch-errors.ts'
 import { buildWorkflowComparison, type WorkflowComparison } from './workflow-compare.ts'
 import { checkpointPorts, readReceipt, receiptHash, WorkflowReceiptError, type WorkflowStepReceipt } from './workflow-receipts.ts'
-import type { WorkflowRemoteFact } from './workflow-remote-types.ts'
+import type { WorkflowNodeEvidence } from './workflow-remote-types.ts'
 import { WorkflowRunError } from './workflow-run-error.ts'
 import { batchSample, collectBatch, keyedBatchScopes, type IndexedBatch } from './workflow-runner-batch.ts'
 import { readAuthorizedRun, snapshotVerifiedFacts, type WorkflowRunId } from './workflow-store-reads.ts'
@@ -63,18 +63,7 @@ export interface WorkflowNodeEvidencePageRequest {
   limit?: number
 }
 
-/** Receipt-backed metadata for a current completed checkpoint, including reused executions. */
-export interface WorkflowNodeEvidence {
-  itemKey: string
-  executionSeq: number
-  revision: number
-  receiptDigest: string
-  outputPorts: string[]
-  outputsDigest: string | null
-  verifiedFactsDigest: string | null
-  verifiedFacts: WorkflowRemoteFact[]
-  outputArtifacts: WorkflowStepReceipt['outputArtifacts']
-}
+export type { WorkflowNodeEvidence } from './workflow-remote-types.ts'
 
 /** One page of current node evidence. Compare versions for the same run and node before combining pages. */
 export interface WorkflowNodeEvidencePage {

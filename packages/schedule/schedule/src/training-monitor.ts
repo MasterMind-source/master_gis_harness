@@ -1,16 +1,23 @@
 /** File-backed trainer telemetry and reservations under the batch supervisor lease. */
-import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readSync, statfsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  closeSync, constants, fstatSync, openSync, readSync, realpathSync, statfsSync, statSync, type BigIntStats,
+} from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { bindTypertRemote, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
+import type { TrainingRun, TrainingMetrics } from './workflow-remote-types.ts'
 import type { Watchdog } from './batch-watchdog.ts'
 
 const positive = z.int().positive()
 const task = z.enum(['object_detection', 'semantic_segmentation', 'change_detection', 'continuous_regression', 'tabular_spatial_ml'])
 const rate = z.number().min(0).max(1)
+const capacity = positive.max(64).default(4)
 const optionsSchema = z.strictObject({
-  taskId: z.uuidv4(), directory: z.string().refine(isAbsolute),
+  metricsMiB: capacity, taskId: z.uuidv4(), directory: z.string().refine(isAbsolute),
   pollMs: positive.max(2_147_483_647), heartbeatMs: positive,
   vramStopMiB: positive, minFreeBytes: positive, budgetMicros: z.int().nonnegative(), perCallMicros: positive,
   cooldownMs: positive, intervalMs: positive.min(60_000), timeoutMs: positive.max(2_147_483_647),
@@ -94,14 +101,16 @@ type TaskAdviceSchema = z.ZodObject<typeof commonAdvice & {
  * @param family - Trainer task, or undefined for the legacy schema.
  * @returns Closed response schema for the Host and proxy.
  */
-export function adviceFor(family: TrainingOptions['task']): typeof advice | TaskAdviceSchema {
+export function adviceFor(family: WatchOptions['task']): typeof advice | TaskAdviceSchema {
   return family === undefined ? advice : z.strictObject({
     ...commonAdvice, suggestion: z.enum([...commonSuggestions, ...suggestions[family]]),
   })
 }
 
 /** Operator-supplied limits and durable task UUID. */
-export type TrainingOptions = z.input<typeof optionsSchema>
+type WatchOptions = z.input<typeof optionsSchema>
+/** A native job watch or a Web Host subscription to Session training telemetry. */
+export type TrainingOptions = WatchOptions | { kind: 'sessions'; metricsMiB?: number }
 /** Numeric observations only. Identifiers travel in transport headers. */
 export type Advisor = (input: z.infer<typeof trainingPayload>,
   ids: Parameters<Watchdog>[1], signal: AbortSignal) => Promise<unknown>
@@ -110,7 +119,7 @@ type Report = { status: 'advice_blocked'; reason: 'TASK_LIMIT' | 'COOLDOWN'; mod
   | { status: 'advice'; value: Advice } | { status: 'advice_unavailable' }
 
 /** Trusted Host probes and native job guard. The advisor receives none of these callbacks. */
-export interface TrainingSource {
+export interface TrainingJobSource {
   job: { running(): boolean; stop(reason: string): { outcome: 'requested' | 'already-finished' } }
   /** Hard failures come from the native supervisor. Exit 0 closes the watch. */
   probe(): {
@@ -122,6 +131,8 @@ export interface TrainingSource {
   }
   report(event: Report): void
 }
+/** A Web subscription supplies its plugin scope instead of a native probe. */
+export type TrainingSource = TrainingJobSource | { ctx: Context }
 /** Producers can signal OOM synchronously, independently of the polling interval. */
 export interface TrainingWatch {
   /** False after the queue stops sampling, including during Host teardown. */
@@ -136,9 +147,15 @@ type Point = { task: undefined; values: z.infer<typeof metric> }
   | { task: 'change_detection'; values: z.infer<typeof change> }
   | { task: 'continuous_regression'; values: z.infer<typeof regression> }
   | { task: 'tabular_spatial_ml'; values: z.infer<typeof tabular> }
-interface History { hash: string; points: Point[] }
+interface FileVersion {
+  stat: BigIntStats
+  generation: string
+  start: Buffer
+  end: Buffer
+}
+interface History { file: FileVersion; points: Point[] }
 
-function parsePoint(raw: unknown, family: TrainingOptions['task']): Point {
+function parsePoint(raw: unknown, family: WatchOptions['task']): Point {
   switch (family) {
     case 'object_detection': return { task: family, values: detection.parse(raw) }
     case 'semantic_segmentation': return { task: family, values: segmentation.parse(raw) }
@@ -155,36 +172,93 @@ function parsePoint(raw: unknown, family: TrainingOptions['task']): Point {
   }
 }
 
-function readPoints({ directory, trendEpochs, task }: TrainingOptions, previous?: History): History {
-  const fd = openSync(join(directory, 'metrics.jsonl'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    const file = fstatSync(fd)
-    if (!file.isFile() || file.size > 1024 * 1024) throw new Error('Invalid metrics file')
-    const bytes = Buffer.alloc(file.size)
-    if (readSync(fd, bytes) !== bytes.length) throw new Error('Incomplete metrics read')
-    const hash = createHash('sha256').update(bytes).digest('hex')
-    if (hash === previous?.hash) return previous
-    const points: Point[] = []
-    for (const line of new TextDecoder('utf8', { fatal: true }).decode(bytes).split('\n')) {
-      if (line === '') continue
-      // Only literal keys can carry quotes in these flat numeric records. Count them to catch duplicates.
-      if (line.length > 512 || line.includes('\\')) throw new Error('Invalid record')
-      const raw: unknown = JSON.parse(line)
-      const point = parsePoint(raw, task)
-      const { values } = point
-      if (!raw || typeof raw !== 'object' ||
-        line.split('"').length !== 2 * Object.keys(raw).length + 1 ||
-        ('mAP' in values && 'mAP50_95' in raw && values.mAP !== raw.mAP50_95) ||
-        values.epoch <= (points.at(-1)?.values.epoch ?? -1)) {
-        throw new Error('Invalid metric sequence')
-      }
-      points.push(point)
-      if (points.length > trendEpochs) points.shift()
-    }
-    return { hash, points }
-  } finally {
-    closeSync(fd)
+function readBytes(fd: number, offset: number, length: number) {
+  const bytes = Buffer.alloc(length)
+  if (readSync(fd, bytes, 0, length, offset) !== length) throw new Error('Incomplete metrics read')
+  return bytes
+}
+
+function sameFile(a: BigIntStats, b: BigIntStats) {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+function version(fd: number, stat: BigIntStats, previous?: FileVersion): FileVersion {
+  const size = Number(stat.size)
+  const sample = Math.min(size, 512)
+  let append = false
+  if (previous && sameFile(previous.stat, stat)) {
+    const old = previous.stat
+    if (old.size === stat.size && old.mtimeNs === stat.mtimeNs && old.ctimeNs === stat.ctimeNs) return previous
+    // A rewritten unterminated last line must be parsed again, even on the same inode.
+    append = old.size < stat.size && previous.end.at(-1) === 10 &&
+      readBytes(fd, 0, previous.start.length).equals(previous.start) &&
+      readBytes(fd, Number(old.size) - previous.end.length, previous.end.length).equals(previous.end)
   }
+  return {
+    stat, generation: append && previous ? previous.generation : randomUUID(),
+    start: readBytes(fd, 0, sample), end: readBytes(fd, size - sample, sample),
+  }
+}
+
+function withMetrics<T>(directory: string, metricsMiB: number, previous: FileVersion | undefined,
+  read: (fd: number, current: FileVersion) => T, identity?: BigIntStats): T {
+  const path = join(directory, 'metrics.jsonl')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd, { bigint: true })
+      // A rename between open and fstat can unlink the previously published vision file.
+      if (!stat.nlink) continue
+      if (!stat.isFile() || stat.nlink !== 1n || stat.size > BigInt(metricsMiB * 2 ** 20)) throw new Error('Invalid metrics file')
+      if (identity && (realpathSync(directory) !== directory || !sameFile(identity, statSync(directory, { bigint: true })))) {
+        throw new Error('Directory changed')
+      }
+      return read(fd, version(fd, stat, previous))
+    } finally {
+      closeSync(fd)
+    }
+  }
+  throw new Error('Unstable metrics file')
+}
+
+// Complete lines only at page boundaries. A final record need not have a newline.
+function page(fd: number, size: number, offset: number) {
+  const bytes = readBytes(fd, offset, Math.min(size - offset, 128 * 1024))
+  const length = offset + bytes.length === size ? bytes.length : bytes.lastIndexOf(10) + 1
+  if (!length && offset < size) throw new Error('Invalid metrics line')
+  const lines = new TextDecoder('utf8', { fatal: true }).decode(bytes.subarray(0, length)).split('\n')
+  return { lines, offset: offset + length }
+}
+
+function record(line: string, named = false) {
+  if (line.length > 512 || line.includes('\\')) throw new Error('Invalid record')
+  const raw: unknown = JSON.parse(line)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+    line.split('"').length !== 2 * Object.keys(raw).length + (named ? 3 : 1)) throw new Error('Invalid metric keys')
+  if ('mAP' in raw && 'mAP50_95' in raw && raw.mAP !== raw.mAP50_95) throw new Error('Invalid mAP')
+  return raw
+}
+
+function readPoints({ directory, trendEpochs, task, metricsMiB }: z.output<typeof optionsSchema>, previous?: History): History {
+  return withMetrics(directory, metricsMiB, previous?.file, (fd, file) => {
+    if (previous?.file === file) return previous
+    const prior = previous?.file.generation === file.generation ? previous : undefined
+    const points = prior?.points.slice() ?? []
+    let offset = Number(prior?.file.stat.size ?? 0)
+    const size = Number(file.stat.size)
+    while (offset < size) {
+      const next = page(fd, size, offset)
+      for (const line of next.lines) {
+        if (!line) continue
+        const point = parsePoint(record(line), task)
+        if (point.values.epoch <= (points.at(-1)?.values.epoch ?? -1)) throw new Error('Invalid metric sequence')
+        points.push(point)
+        if (points.length > trendEpochs) points.shift()
+      }
+      offset = next.offset
+    }
+    return { file, points }
+  })
 }
 
 function diagnostic(points: Point[], first: Point, last: Point, options: z.output<typeof optionsSchema>,
@@ -255,7 +329,7 @@ function diagnostic(points: Point[], first: Point, last: Point, options: z.outpu
   }
 }
 
-function hazard(options: TrainingOptions, probe: ReturnType<TrainingSource['probe']>, now: number): Reason | undefined {
+function hazard(options: WatchOptions, probe: ReturnType<TrainingJobSource['probe']>, now: number): Reason | undefined {
   if (probe.oom || probe.exitCode === 137 && !probe.failure) return 'OOM'
   if (probe.failure) return probe.failure
   if (probe.exitCode !== undefined && probe.exitCode !== 0) return 'CRASH'
@@ -271,8 +345,71 @@ const state = z.object({
   stopped: stopReason.nullable(), cooldown: positive, budget: z.int().nonnegative(), reserved: z.int().nonnegative(),
 })
 
+const namedMetric = z.strictObject({
+  step: z.int().nonnegative(), name: z.string().regex(/^[a-zA-Z][\w.-]{0,63}$/), value: z.number(),
+})
+const families = {
+  reviewed_cpu: undefined, linear_binary: undefined, yolo_detect: undefined, yolo11: 'object_detection',
+  pytorch_segmentation: 'semantic_segmentation', pytorch_change_detection: 'change_detection',
+  pytorch_pixel_regression: 'continuous_regression',
+} as const satisfies Record<TrainingRun['model'], string | undefined>
+type TrainingModel = TrainingRun['model']
+type TrainingRow = TrainingMetrics['rows'][number]
+const modelSchema = z.enum(Object.keys(families) as TrainingModel[])
+
+interface TrainingRegistration {
+  metricsMiB: number
+  stage(path: string): void
+  publish(path: string): void
+  cancel(): void
+}
+interface Registration {
+  info: TrainingRun
+  directory?: { path: string; identity: BigIntStats }
+  file?: FileVersion
+}
+interface Subscription {
+  ctx: Context
+  metricsMiB: number
+  runs: Map<Session, Map<string, Registration>>
+  close(): void
+}
+
+function trainingRow(line: string, { model, kind }: TrainingRun): TrainingRow {
+  if (model === 'reviewed_cpu') return namedMetric.parse(record(line, true))
+  const raw = record(line)
+  if (kind === 'cpu') return epoch.parse(raw)
+  const family = families[model]
+  if (!family) return fileMetric.parse(raw)
+  const values = family === 'continuous_regression' ? regressionHistory.parse(raw) : parsePoint(raw, family).values
+  const numeric: Record<string, number> = {}
+  for (const [key, value] of Object.entries(values)) if (value !== undefined) numeric[key] = value
+  return numeric
+}
+
+function metricsPage(run: Registration, limit: number, cursor?: string): TrainingMetrics {
+  const location = run.directory
+  const empty = { rows: [], cursor: '', reset: true, more: false }
+  if (!location) return empty
+  const { path, identity } = location
+  return withMetrics(path, limit, run.file, (fd, current) => {
+    const size = Number(current.stat.size)
+    const prefix = current.generation + ':'
+    const start = cursor?.startsWith(prefix) ? Number(cursor.slice(prefix.length)) : NaN
+    const resume = Number.isSafeInteger(start) && start >= 0 && start <= size &&
+      (start === size || !start || readBytes(fd, start - 1, 1)[0] === 10)
+    const { lines, offset } = page(fd, size, resume ? start : 0)
+    const rows = lines.filter(Boolean).map(line => trainingRow(line, run.info))
+    run.file = current
+    return { rows, cursor: prefix + offset, reset: !resume, more: offset < size }
+  }, identity)
+}
+
 /** Task wakeups commit before dispatch, including timeouts and rejected replies. */
 export class TrainingMonitor {
+  /** Exposes Session-scoped training reads while the monitor is subscribed. */
+  readonly typertRemote = bindTypertRemote(this, 'gisTrainingMonitor', { namespace: 'session' })
+  private subscription?: Subscription
   private readonly watches = new Map<string, TrainingWatch>()
   private closed = false
 
@@ -284,12 +421,113 @@ export class TrainingMonitor {
       cooldown INTEGER NOT NULL, budget INTEGER NOT NULL, reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved BETWEEN 0 AND budget))`)
   }
 
+  private subscribe(ctx: Context, metricsMiB: number): TrainingWatch {
+    if (this.closed || this.subscription) throw new Error('Training monitor unavailable')
+    const runs: Subscription['runs'] = new Map()
+    const unregister = ctx.provide('gisTrainingMonitor', this)
+    const dispose = ctx.on('session/disposed', (session) => {
+      runs.get(session)?.clear()
+      runs.delete(session)
+    }, { global: true })
+    const active = () => this.subscription === subscription
+    const close = () => {
+      if (!active()) return
+      delete this.subscription
+      for (const registrations of runs.values()) registrations.clear()
+      runs.clear()
+      dispose()
+      unregister()
+    }
+    const subscription: Subscription = { ctx, runs, metricsMiB, close }
+    this.subscription = subscription
+    ctx.effect(() => close)
+    return {
+      get active() { return active() },
+      check() { if (!active()) throw new Error('Training monitor unavailable') },
+      close,
+    }
+  }
+
+  /** Register a host-approved producer until failure, Session disposal or plugin teardown.
+   * @param session - The live owner, checked by reference on reads and registration.
+   * @param kind - Execution device.
+   * @param model - Fixed trainer identity, independent of user-controlled experiment names.
+   * @returns Private directory transition and cancellation callbacks.
+   */
+  registerTraining(session: Session, kind: 'cpu' | 'gpu', model: TrainingModel): TrainingRegistration {
+    const sub = this.subscription
+    if (!sub || sub.ctx.sessions.get(session.id) !== session) throw new Error('Training Session unavailable')
+    const runId = randomUUID()
+    const run: Registration = { info: {
+      runId, kind: z.enum(['cpu', 'gpu']).parse(kind), model: modelSchema.parse(model), status: 'active', startedAt: Date.now(),
+    } }
+    const runs = sub.runs.get(session) ?? new Map<string, Registration>()
+    sub.runs.set(session, runs)
+    runs.set(runId, run)
+    function locate(path: string) {
+      if (runs.get(runId) !== run || run.info.status !== 'active') return
+      const identity = statSync(path, { bigint: true })
+      if (!identity.isDirectory() || realpathSync(path) !== path) throw new Error('Invalid training directory')
+      run.directory = { path, identity }
+      delete run.file
+    }
+    return {
+      metricsMiB: sub.metricsMiB,
+      stage: locate,
+      publish(path: string) {
+        if (run.info.status !== 'active') return
+        locate(path)
+        run.info = { ...run.info, status: 'completed', finishedAt: Date.now() }
+      },
+      cancel() { runs.delete(runId) },
+    }
+  }
+
+  /** List live and published tasks for the authorized Session.
+   * @param sessionId - Session checked by the gateway.
+   * @returns Safe task fields and the current metrics capacity.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  listTrainingRuns(sessionId: SessionId): { metricsMiB: number; runs: TrainingRun[] } {
+    const sub = this.subscription
+    const owner = sub?.ctx.sessions.get(sessionId)
+    const entries = owner && sub?.runs.get(owner)
+    return { metricsMiB: sub?.metricsMiB ?? 4, runs: entries ? Array.from(entries.values(), run => ({ ...run.info })) : [] }
+  }
+
+  /** Read one bounded page of validated telemetry. File errors never cross the gateway.
+   * @param sessionId - Session checked by the gateway.
+   * @param runId - Opaque identity returned by listTrainingRuns.
+   * @param cursor - Previous page cursor, omitted for a new graph.
+   * @returns Null for unavailable tasks, including foreign runs, or invalid data.
+   */
+  @Remote({ resources: { session: sessionId => sessionId } })
+  readTrainingMetrics(sessionId: SessionId, runId: string, cursor?: string): TrainingMetrics | null {
+    const sub = this.subscription
+    const owner = sub?.ctx.sessions.get(sessionId)
+    const run = owner && sub?.runs.get(owner)?.get(runId)
+    if (!sub || !run || (cursor !== undefined && (typeof cursor !== 'string' ||
+      (cursor !== '' && !/^[a-f0-9-]{36}:[0-9]{1,8}$/.test(cursor))))) return null
+    try {
+      return metricsPage(run, sub.metricsMiB, cursor)
+    } catch (error) {
+      if (run.info.status === 'active' && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return { rows: [], reset: false, more: false, cursor: cursor ?? '' }
+      }
+      return null
+    }
+  }
+
   /** Start one fail-closed monitor per active task.
    * @param input - Operator settings.
    * @param source - Host telemetry and control.
    * @returns Disposer and synchronous event probe.
    */
   watch(input: TrainingOptions, source: TrainingSource): TrainingWatch {
+    if ('kind' in input && input.kind === 'sessions' && 'ctx' in source) {
+      return this.subscribe(source.ctx, capacity.parse(input.metricsMiB))
+    }
+    if ('ctx' in source) throw new Error('Training source unavailable')
     const options = optionsSchema.parse(input)
     const { taskId, cooldownMs, intervalMs, perCallMicros, task } = options
     if (this.closed || this.watches.has(taskId)) throw new Error('Training monitor unavailable')
@@ -401,6 +639,7 @@ export class TrainingMonitor {
   /** Release timers and abort pending diagnostics before the queue relinquishes its lease. */
   close(): void {
     this.closed = true
+    this.subscription?.close()
     for (const watch of this.watches.values()) watch.close()
   }
 }

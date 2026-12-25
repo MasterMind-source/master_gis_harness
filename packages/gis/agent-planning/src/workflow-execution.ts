@@ -10,14 +10,17 @@ import {
 import { withWorkflowSandbox, type WorkflowSandboxContext } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import {
-  assertObjectJsonSchema, validateJsonSchemaValue, type JsonSchemaNode, type ResolvedToolSet, type ToolExecutionSuccess,
+  assertObjectJsonSchema, JsonSchemaError, validateJsonSchemaValue, type JsonSchemaNode, type ResolvedToolSet, type ToolExecutionSuccess,
 } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import {
   acceptsWorkflowOutputTarget, compileGisWorkflowV2, WorkflowValidationError, type CompiledGisWorkflowV2,
   type CompiledWorkflowNode, type WorkflowBudget, type WorkflowExtensionBinding, type WorkflowExtensionConfig,
 } from './workflow-v2.ts'
-import { qgisProcessingKind, qgisProcessingTool, workflowExtensionTool, type WorkflowToolContract } from './workflow-contracts.ts'
+import {
+  qgisProcessingKind, qgisProcessingTool, workflowExtensionIdField, workflowExtensionTool, type WorkflowToolContract,
+} from './workflow-contracts.ts'
+import type { GisWorkflowV2, WorkflowNodeV2 } from './workflow-types.ts'
 import { extractVerifiedFacts, type WorkflowEvidence, type WorkflowFactContext } from './verified-facts.ts'
 import { isWorkflowHardFault, WorkflowExecutionError } from './workflow-error.ts'
 import type { WorkflowExpectedInput } from './workflow-content.ts'
@@ -95,6 +98,87 @@ declare module '@deepseek-ai/dsh-tools' {
 interface Activation {
   workflowAdmission(agent: Agent, pluginId: string, name: string, toolSet: ResolvedToolSet,
     signal: AbortSignal): Promise<(() => boolean) | undefined>
+}
+
+/** An authorized tool property and its editability in the observed graph. */
+export interface WorkflowParameterField {
+  name: string
+  type?: JsonSchemaNode['type']
+  enum?: JsonSchemaNode['enum']
+  const?: JsonSchemaNode['const']
+  description?: string
+  default?: JsonSchemaNode['default']
+  constraints?: Pick<JsonSchemaNode, 'oneOf' | 'items' | 'properties' | 'required' | 'additionalProperties'>
+  required: boolean
+  wired: boolean
+  frozen: boolean
+}
+
+function describeFields(node: Extract<WorkflowNodeV2, { kind: 'tool' }>, schema: Record<string, unknown>,
+  incoming: ReadonlySet<string>): WorkflowParameterField[] {
+  // Rollback dispatch translates two workflow-only fields into the native target.
+  if (node.toolName === 'gis.asset.rollback') return []
+  try {
+    assertObjectJsonSchema(schema)
+  } catch (error) {
+    if (error instanceof JsonSchemaError) return []
+    throw error
+  }
+  const binding = node.extensionBinding
+  const frozen = new Set(binding ? ['snapshot_id', 'expected_manifest_sha256', workflowExtensionIdField(binding.kind)] : [])
+  if (binding && node.toolName === qgisProcessingTool) frozen.add('algorithmId')
+  const required = new Set(schema.required)
+  return Object.entries(schema.properties ?? {}).map(([name, property]) => {
+    const { type, enum: choices, const: constant, description, default: fallback,
+      title: _title, examples: _examples, ...constraints } = structuredClone(property)
+    return {
+      name, required: required.has(name),
+      wired: incoming.has(name) || (binding?.kind === 'operator' && name === 'inputs' && incoming.has('input')),
+      frozen: constant !== undefined || frozen.has(name),
+      ...(type !== undefined && { type }), ...(choices !== undefined && { enum: choices }),
+      ...(constant !== undefined && { const: constant }), ...(description !== undefined && { description }),
+      ...(fallback !== undefined && { default: fallback }), ...(Object.keys(constraints).length > 0 && { constraints }),
+    }
+  })
+}
+
+/**
+ * Read the declaration of each currently executable workflow tool for the Session's editor.
+ * @param ctx - Host context with tools and GIS activation.
+ * @param agent - Live Agent owning the reviewed run.
+ * @param workflow - Reviewed graph or validated draft.
+ * @param signal - Lifetime of the read.
+ * @returns Detached parameter fields by node ID. Unavailable declarations are omitted.
+ */
+export async function describeWorkflowParameters(ctx: Context, agent: Agent, workflow: GisWorkflowV2,
+  signal: AbortSignal): Promise<ReadonlyMap<string, WorkflowParameterField[]>> {
+  const result = new Map<string, WorkflowParameterField[]>()
+  const activation = ctx.get('gisPluginActivation') as Activation | undefined
+  const modelSelection = agent.model.current()
+  if (!activation?.workflowAdmission || !modelSelection || ctx.agents.get(agent.id) !== agent ||
+    !workflow.nodes.some(node => node.kind === 'tool' && node.enabled !== false)) return result
+  return ctx.agents.withInitiator(agent, async () => {
+    const resolved = await ctx.tools.resolve({ agent, modelSelection, signal })
+    try {
+      const incoming = Map.groupBy(workflow.edges, edge => edge.toNodeId)
+      const routes = new Map<string, (() => boolean) | undefined>()
+      for (const node of workflow.nodes) {
+        if (node.kind !== 'tool' || node.enabled === false) continue
+        const { toolName } = node
+        const pluginId = gisCapability(toolName)?.id ?? workflowExtensionTool(toolName, node.params)?.pluginId
+        if (!pluginId || !ctx.tools.executable(toolName, agent, resolved)) continue
+        const key = `${pluginId}:${toolName}`
+        if (!routes.has(key)) routes.set(key, await activation.workflowAdmission(agent, pluginId, toolName, resolved, signal))
+        const tool = ctx.tools.executable(toolName, agent, resolved)
+        if (!tool || !routes.get(key)?.()) continue
+        const fields = describeFields(node, tool.parameters, new Set(incoming.get(node.nodeId)?.map(edge => edge.toPort)))
+        if (fields.length > 0) result.set(node.nodeId, fields)
+      }
+      return result
+    } finally {
+      resolved.dispose()
+    }
+  })
 }
 
 interface ReadbackFilesystem {

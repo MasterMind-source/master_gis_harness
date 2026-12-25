@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { csvTableRecords } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { extensionFixture } from '../../../gis/agent-planning/tests/fixtures/workflow-extensions.mjs'
 import { workflowComparisonCsv, workflowComparisonJson } from '../src/workflow-compare.ts'
 import GisWorkflowDagHost from '../src/workflow-dag-host.ts'
@@ -77,6 +78,154 @@ function pointTo(writer, runId, digest, facts) {
 }
 
 const readings = report => report.rows[0].cells.map(cell => [cell.observations[0]?.value, cell.delta])
+
+test('run and draft readbacks project admitted parameters against their own edges and preserve approval checks', async t => {
+  const ctx = new Context()
+  const root = mkdtempSync(join(tmpdir(), 'workflow-parameters-'))
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = join(root, 'broker.sqlite')
+  t.after(async () => {
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+      else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+  const agent = { id: sessionId, model: { current: () => ({ model: 'test' }) } }
+  const parameters = { type: 'object', required: ['input', 'distance_m'], properties: {
+    input: { type: 'string' }, distance_m: { type: 'number', default: 5 }, mode: { type: 'string', const: 'planar' },
+    options: { type: 'object', properties: { cap: { type: 'string', enum: ['flat', 'round'] } } },
+  } }
+  const admissions = t.mock.fn(async () => () => true)
+  ctx.provide('agents', { get: id => id === sessionId ? agent : undefined, withInitiator: (_, fn) => fn() })
+  ctx.provide('gisAgentPlanning', {})
+  ctx.provide('gisPluginActivation', { workflowAdmission: admissions })
+  ctx.provide('tools', {
+    async resolve() { return { dispose() {} } },
+    executable: name => name === 'vector.buffer' ? { parameters } : undefined,
+  })
+  await ctx.plugin(GisWorkflowDagHost, { databasePath: join(root, 'runs.sqlite') })
+  const host = ctx.gisWorkflowDag
+  const endpoint = name => {
+    const marker = remoteMethods(host).find(({ method, exportName }) => (exportName ?? method) === name)
+    assert.ok(marker, `Missing Remote endpoint ${name}`)
+    return host[marker.method].bind(host)
+  }
+  const getRunSnapshot = endpoint('getRunSnapshot')
+  const validateDraft = endpoint('validateDraft')
+  const crs = { declaredCrs: 'EPSG:26918', declaredUnit: 'meter' }
+  const original = { ...workflow, nodes: [
+    { nodeId: 'parcels', kind: 'input', ...crs, params: { dataType: 'vector', path: 'parcels.gpkg' } },
+    { nodeId: 'buffer', kind: 'tool', ...crs, toolName: 'vector.buffer', params: { distance_m: 5, output: 'buffer.gpkg' } },
+  ], edges: [{ edgeId: 'buffer', fromNodeId: 'parcels', fromPort: 'output', toNodeId: 'buffer', toPort: 'input' }] }
+  const { run, fence } = await host.createRun(sessionId, { workflow: original })
+  const request = { runId: run.runId, ...fence }
+  const next = structuredClone(original)
+  next.edges = []
+  next.nodes[1].params.input = 'other.gpkg'
+  const draft = { ...request, workflow: next }
+  const refused = code => error => error.code === 'gis-workflow/refused' && error.details.code === code
+  await assert.rejects(getRunSnapshot('another-session', run.runId), refused('RUN_NOT_FOUND'))
+  for (const counter of Object.keys(fence)) {
+    await assert.rejects(validateDraft(sessionId, { ...draft, [counter]: fence[counter] + 1 }),
+      refused('STALE_REVISION_OR_LEASE'))
+  }
+  assert.equal(admissions.mock.callCount(), 0)
+
+  const snapshot = await getRunSnapshot(sessionId, run.runId)
+  const preview = await validateDraft(sessionId, draft)
+  const fields = reply => reply.ports.find(port => port.nodeId === 'buffer').parameterFields
+  const expected = [
+    { name: 'input', type: 'string', required: true, wired: true, frozen: false },
+    { name: 'distance_m', type: 'number', required: true, wired: false, frozen: false, default: 5 },
+    { name: 'mode', type: 'string', required: false, wired: false, frozen: true, const: 'planar' },
+    { name: 'options', type: 'object', required: false, wired: false, frozen: false,
+      constraints: { properties: parameters.properties.options.properties } },
+  ]
+  assert.deepEqual(fields(snapshot), expected)
+  assert.deepEqual(fields(preview), [{ ...expected[0], wired: false }, ...expected.slice(1)])
+  assert.notEqual(preview.graphDigest, snapshot.run.graphDigest)
+  assert.deepEqual(snapshot.fence, fence)
+  assert.equal(admissions.mock.callCount(), 2)
+
+  const { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = snapshot.run
+  const digests = { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest }
+  assert.throws(() => host.approveRun(sessionId, { ...request, ...digests, graphDigest: preview.graphDigest }),
+    refused('APPROVAL_DIGEST_MISMATCH'))
+  for (const key of Object.keys(digests)) {
+    assert.throws(() => host.approveRun(sessionId, { ...request, ...digests, [key]: hash }), refused('APPROVAL_DIGEST_MISMATCH'))
+  }
+  const approved = host.approveRun(sessionId, { ...request, ...digests })
+  assert.equal(approved.run.state, 'ready')
+  assert.deepEqual(approved.fence, fence)
+})
+
+test('Session-owned summary and evidence read checkpoints and receipt history without a full snapshot', async t => {
+  const ctx = new Context()
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  t.after(async () => {
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+      else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+    }
+  })
+  const { root, path, complete, runner, writer } = setup(t)
+  const facts = [metric(8)]
+  const runId = await complete(facts)
+  process.env.GIS_RESOURCE_BROKER_DB = join(root, 'broker.sqlite')
+  ctx.provide('agents', { get() { assert.fail('Readback must not activate a Session') } })
+  ctx.provide('gisAgentPlanning', {})
+  await ctx.plugin(GisWorkflowDagHost, { databasePath: path })
+  const host = ctx.gisWorkflowDag
+  t.mock.method(host.store, 'getRunSnapshot', () => assert.fail('Light reads must not load a snapshot'))
+  const refused = code => error => error.code === 'gis-workflow/refused' && error.details.code === code
+  assert.throws(() => host.getRunSummary('another-session', runId), refused('RUN_NOT_FOUND'))
+  assert.throws(() => host.listNodeEvidence('another-session', runId, 'measure'), refused('RUN_NOT_FOUND'))
+  assert.throws(() => host.listNodeEvidence('another-session', runId, 'measure', { scope: 'history' }), refused('RUN_NOT_FOUND'))
+  assert.throws(() => host.listNodeEvidence(sessionId, runId, 'unknown'), refused('NODE_NOT_READY'))
+  assert.throws(() => host.listNodeEvidence(sessionId, runId, 'measure', { limit: 101 }), refused('INVALID_WORKFLOW_REQUEST'))
+  const original = runner.getStepReceipt(runId, 'measure')
+  const first = host.getRunSummary(sessionId, runId)
+  assert.equal(first.state, 'completed')
+  assert.equal(first.queued, false)
+  const page = host.listNodeEvidence(sessionId, runId, 'measure')
+  assert.deepEqual(page.items.map(({ status, receiptDigest, verifiedFacts }) => ({ status, receiptDigest, verifiedFacts })), [
+    { status: 'current', receiptDigest: original.receiptDigest, verifiedFacts: facts },
+  ])
+  assert.equal(page.nextOffset, null)
+  assert.equal(host.listNodeEvidence(sessionId, runId, 'measure', { offset: 1 }).version, page.version)
+
+  const { receiptDigest, stepStatus, outputArtifacts, ...body } = original
+  const claim = { ...body, executionSeq: 2, attempt: body.attempt + 1 }
+  const published = persistReceipt(writer, claim, [])
+  const pending = host.getRunSummary(sessionId, runId)
+  const history = host.listNodeEvidence(sessionId, runId, 'measure', { scope: 'history', limit: 1 })
+  assert.deepEqual(history.items.map(item => [item.status, item.receiptDigest]), [['incomplete', published]])
+  const completed = persistReceipt(writer, claim, [], { ports: {}, result: undefined, verifiedFacts: facts })
+  const settled = host.getRunSummary(sessionId, runId)
+  assert.notEqual(settled.version, pending.version)
+  assert.equal(settled.revision, pending.revision)
+  assert.equal(settled.leaseGeneration, pending.leaseGeneration)
+  const newer = host.listNodeEvidence(sessionId, runId, 'measure', { scope: 'history', limit: 1 })
+  assert.notEqual(newer.version, history.version)
+  assert.deepEqual(newer.items.map(item => [item.status, item.receiptDigest]), [['historical', completed]])
+
+  const corrupt = persistReceipt(writer, { ...claim, executionSeq: 3 }, [])
+  writer.prepare("UPDATE workflow_step_receipts SET metadata_json='{}' WHERE receipt_digest=?").run(corrupt)
+  const corruptPage = host.listNodeEvidence(sessionId, runId, 'measure', { scope: 'history', limit: 1 })
+  assert.deepEqual(corruptPage.items, [{ status: 'verification_failed', executionSeq: 3 }])
+  assert.equal(corruptPage.nextOffset, 1)
+  const older = host.listNodeEvidence(sessionId, runId, 'measure', { scope: 'history', offset: corruptPage.nextOffset, limit: 1 })
+  assert.equal(older.version, corruptPage.version)
+  assert.equal(older.items[0].receiptDigest, completed)
+
+  pointTo(writer, runId, receiptDigest, [metric(9)])
+  assert.throws(() => host.listNodeEvidence(sessionId, runId, 'measure'), refused('INVALID_STEP_RECEIPT'))
+})
 
 test('one read snapshot retains current cross-run checkpoints through a concurrent commit', async t => {
   const { complete, store, runner, writer } = setup(t)

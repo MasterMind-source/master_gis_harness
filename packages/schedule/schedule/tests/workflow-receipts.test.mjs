@@ -5,7 +5,7 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { compileGisWorkflowV2 } from '@deepseek-ai/dsh-gis-agent-planning'
-import { claimReceipt, persistReceipt, receiptHash } from '../src/workflow-receipts.ts'
+import { claimReceipt, persistReceipt, readReceipt, receiptHash } from '../src/workflow-receipts.ts'
 import {
   GisWorkflowRunner, GisWorkflowStore, verifyStepReceipt, WorkflowReceiptError, workflowBatchSummaryJson, workflowBatchSummaryCsv,
 } from '../src/index.ts'
@@ -57,6 +57,55 @@ function publish(root, request) {
   renameSync(stagedPath, targetPath)
   confirm()
 }
+
+test('stores independent Atlas QA coverage beside layout QA and verifies legacy v4 receipts', t => {
+  const { runner } = setup(t)
+  const { id } = ready(runner)
+  const { run } = runner.getRunSnapshot(id)
+  const [plan] = compileGisWorkflowV2(base).nodePlans
+  const claim = () => ({
+    ...claimReceipt(runner.db, plan, { ...run, bindings: {}, itemKey: '', attempt: 1 }, []),
+    toolName: 'map.produce_cartography',
+  })
+  const metrics = { blankRatio: 0.5, edgeClipRatio: 0, clippedEdges: [], contrastRatio: 5, labelOverlapRate: 0 }
+  const layout = { file: 'layout.png', bytes: 30, sha256: hash('layout') }
+  const legacy = {
+    maxRounds: 3, selectedRound: 1, selectedArtifact: layout, stopReason: 'passed',
+    rounds: [{ round: 1, adjustments: {}, metrics, pngSha256: layout.sha256 }],
+  }
+  const pages = [0, 3].map((pageIndex, i) => ({
+    pageIndex, pageNumber: pageIndex + 1, metrics,
+    artifact: { file: i === 0 ? 'atlas-preview.png' : 'atlas-qa-004.png', bytes: 50 + i, sha256: hash(String(i)) },
+  }))
+  const atlas = { mode: 'even', maxPages: 2, totalPageCount: 4, pages, passed: true,
+    coverage: { inspectedPageCount: 2, ratio: 0.5, complete: false } }
+  const manifest = { pages: [{}, {}, {}, {}], files: [layout, ...pages.map(page => page.artifact)] }
+  const commit = visualQa => persistReceipt(runner.db, claim(), [], {
+    ports: {},
+    result: { ...result({ compiled: compileGisWorkflowV2(base), nodeId: 'list' }), value: { manifest: { ...manifest, visualQa } } },
+  })
+  const legacyDigest = commit(legacy)
+  assert.throws(() => commit({ ...legacy, atlas: { ...atlas, coverage: { ...atlas.coverage, ratio: 1 } } }), WorkflowReceiptError)
+  assert.throws(() => commit({ ...legacy, atlas: { ...atlas, totalPageCount: 5 } }), WorkflowReceiptError)
+  const alteredPages = [{ ...pages[0], artifact: { ...pages[0].artifact, sha256: hash('other') } }, pages[1]]
+  assert.throws(() => commit({ ...legacy, atlas: { ...atlas, pages: alteredPages } }), WorkflowReceiptError)
+  const digest = commit({ ...legacy, atlas })
+  const [oldRow, currentRow] = runner.db.prepare('SELECT * FROM workflow_step_receipts ORDER BY execution_seq').all()
+  const old = readReceipt(oldRow)
+  const current = readReceipt(currentRow)
+  assert.equal(runner.db.prepare('PRAGMA user_version').get().user_version, 4)
+  assert.equal(old.receiptDigest, legacyDigest)
+  assert.deepEqual(old.metadata.visualQa, legacy)
+  assert.equal(current.receiptDigest, digest)
+  assert.deepEqual(current.metadata.visualQa, { ...legacy, atlas })
+  assert.notEqual(current.receiptDigest, old.receiptDigest)
+  assert.equal(current.paramsDigest, old.paramsDigest)
+  assert.equal(current.inputDigest, old.inputDigest)
+  assert.equal(current.dagDigest, old.dagDigest)
+  assert.deepEqual(current.upstreamReceiptDigests, old.upstreamReceiptDigests)
+  current.metadata.visualQa.atlas.coverage.complete = true
+  assert.equal(verifyStepReceipt(current), false)
+})
 
 test('sandbox confirmation and verified completion each commit their matching evidence atomically', async t => {
   const { runner, root, path } = setup(t, (_, request) => {

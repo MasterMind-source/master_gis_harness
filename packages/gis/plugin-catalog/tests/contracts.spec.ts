@@ -4,6 +4,7 @@ import {
   matchesReceiptV2, nativeFacts, watchdogCode,
 } from '../src/contracts.ts'
 import catalog from '../src/catalog.generated.ts'
+import { cartographyFacts } from '../src/cartography-facts.ts'
 import { producerReceipt, producerReceiptV1 } from '../../../preset/gis-workbench-policy/src/receipt.ts'
 
 function readReceipt(identity: { tool: string; sessionId: string; callId: string }, value: object,
@@ -94,7 +95,7 @@ it.each([
     'opera_rtc_gamma0_power_to_db_v1', 'GAMMA0_BACKSCATTER', 'SIGMA0_BACKSCATTER', 'Valid gamma zero in decibels'],
   ['raster.thermal.decode_surface_temperature', 'gis-rs-thermal', 'gis-harness/landsat-temperature-result@1.0',
     'landsat8_c2_l2sp_temperature_with_uncertainty_v1', 'SURFACE_TEMPERATURE', 'BRIGHTNESS_TEMPERATURE', 'Valid surface temperatures'],
-])('checks the physical quantity before projecting facts for %s', (tool, plugin, schema_id, recipe_id, quantity, otherQuantity, definition) => {
+])('checks the quantity before projecting facts for %s', (tool, plugin, schema_id, recipe_id, quantity, otherQuantity, definition) => {
   const identity = { tool, plugin, callId: 'call', sessionId: 'session' }
   const receipt = {
     schema_id, recipe_id, quantity, status: 'SUCCEEDED', call_id: identity.callId, session_id: identity.sessionId,
@@ -154,7 +155,8 @@ it('binds typed ZIP members and CRS to the independently read manifest', async (
   ]
   const plan = bundle(inputs.map((file, index) => {
     const mediaType = 'application/geopackage+sqlite3'
-    const member = typedMember('gpkg', index, 'EPSG:4326', mediaType)!
+    const member = typedMember('gpkg', index, 'EPSG:4326', mediaType)
+    if (!member) throw new Error('Expected GeoPackage member')
     return { ...file, ...member, size: file.sizeBytes, mediaType, source: {
       sessionId: 'session', callId: String(index), tool: 'vector.buffer', version: '0.1.0', schema: 1,
       producerQc: { status: 'PASSED', readbackPassed: true },
@@ -256,9 +258,74 @@ it('continues to validate an existing workbench card over a nested producer card
     qc: { geometry_readback: 'PASS', schema: 'PASS' }, counts: { vertices: 3, triangles: 1 },
     evidence: { receiptVersion: 'gis.receipt.v2' },
   }
-  const facts = nativeFacts(output, workbench, true)!
+  const facts = nativeFacts(output, workbench, true)
+  if (!facts) throw new Error('Expected historical workbench facts')
   expect(facts).toHaveLength(2)
   expect(nativeFacts(output, workbench)).toBeUndefined()
   expect(matchesReceiptV2({ ...output, workbench, verifiedFacts: facts, deliveryCard: renderVerifiedFacts(facts),
     receiptVersion: 'gis.receipt.v2' })).toBe(true)
+})
+
+function atlasCartography(mode: 'smart' | 'even' | 'all', total: number, maxPages: number, indices: number[]) {
+  const sha256 = 'b'.repeat(64)
+  const metrics = { blankRatio: 0.5, edgeClipRatio: 0, clippedEdges: [], contrastRatio: 5, labelOverlapRate: 0 }
+  const layout = { file: 'layout.png', bytes: 8, sha256 }
+  const pages = indices.map(pageIndex => ({
+    pageIndex, pageNumber: pageIndex + 1, metrics,
+    artifact: { file: pageIndex === 0 ? 'atlas-preview.png' : `atlas-qa-${String(pageIndex + 1).padStart(3, '0')}.png`,
+      bytes: 8, sha256: 'a'.repeat(64) },
+  }))
+  const atlas = { mode, maxPages, totalPageCount: total, pages, passed: true,
+    coverage: { inspectedPageCount: indices.length, ratio: indices.length / total, complete: indices.length === total } }
+  return {
+    tool: 'map.produce_cartography', plugin: 'gis-map-production', pluginVersion: '1.0.0',
+    sessionId: 's', callId: 'c', success: true, receiptVersion: 'gis.receipt.v2',
+    execution: { state: 'completed', exitCode: 0 }, qc: { status: 'PASSED', readbackPassed: true },
+    output: { path: 'runs/map/production.json', sha256, sizeBytes: 700, mediaType: 'application/json' },
+    manifest: {
+      assetSnapshotDigest: sha256, layerCount: 1, selectedFeatureCount: 0, frameCount: 1, placedLabelCount: 0,
+      labeledLayerCount: 0, styledLayerCount: 0, files: [layout, ...pages.map(page => page.artifact)],
+      pages: Array.from({ length: total }, () => ({ files: [{ file: 'page.pdf', format: 'pdf', bytes: 8, sha256 }] })),
+      visualQa: { maxRounds: 1, selectedRound: 1, selectedArtifact: layout, stopReason: 'passed',
+        rounds: [{ round: 1, adjustments: {}, metrics, pngSha256: sha256 }], atlas },
+    },
+  }
+}
+
+it('projects exact Atlas coverage and binds the page evidence independently of layout QA', () => {
+  const raw = atlasCartography('smart', 8, 3, [0, 3, 7])
+  const evidence = cartographyFacts(raw, raw.tool)
+  expect(evidence?.verifiedFacts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: 'visualQa.passed', value: true }),
+    expect.objectContaining({ name: 'visualQa.atlas.mode', value: 'smart' }),
+    expect.objectContaining({ name: 'visualQa.atlas.totalPageCount', value: 8 }),
+    expect.objectContaining({ name: 'visualQa.atlas.pageIndices', value: '0,3,7' }),
+    expect.objectContaining({ name: 'visualQa.atlas.pageNumbers', value: '1,4,8' }),
+    expect.objectContaining({ name: 'visualQa.atlas.coverage.ratio', value: 3 / 8 }),
+    expect.objectContaining({ name: 'visualQa.atlas.coverage.complete', value: false }),
+  ]))
+  expect(matchesReceiptV2({ ...raw, ...evidence })).toBe(true)
+  const even = atlasCartography('even', 8, 4, [0, 2, 4, 7])
+  expect(cartographyFacts(even, even.tool)).toBeDefined()
+  for (const invalid of [
+    atlasCartography('smart', 8, 3, [0, 1, 7]),
+    atlasCartography('even', 8, 4, [0, 2, 5, 7]),
+    atlasCartography('smart', 8, 3, [0, 0, 7]),
+    { ...raw, manifest: { ...raw.manifest, files: raw.manifest.files.slice(0, -1) } },
+    { ...raw, manifest: { ...raw.manifest, files: raw.manifest.files.slice(1) } },
+  ]) expect(cartographyFacts(invalid, invalid.tool)).toBeUndefined()
+})
+
+it('accepts all-page Atlas evidence only for complete coverage within both hard limits', () => {
+  const raw = atlasCartography('all', 24, 1, Array.from({ length: 24 }, (_, i) => i))
+  const bytes = raw.manifest.visualQa.atlas.pages.reduce((sum, page) => sum + page.artifact.bytes, 0)
+  raw.output.sizeBytes = 128 * 1024 - bytes
+  expect(cartographyFacts(raw, raw.tool)?.verifiedFacts).toContainEqual(
+    expect.objectContaining({ name: 'visualQa.atlas.coverage.ratio', value: 1 }),
+  )
+  for (const invalid of [
+    { ...raw, output: { ...raw.output, sizeBytes: raw.output.sizeBytes + 1 } },
+    atlasCartography('all', 25, 3, Array.from({ length: 25 }, (_, i) => i)),
+    atlasCartography('all', 5, 3, [0, 2, 4]),
+  ]) expect(cartographyFacts(invalid, invalid.tool)).toBeUndefined()
 })
