@@ -4,7 +4,7 @@
 
 运行 `node scripts/gis-pack/tasks.mjs` 校验并列出[任务清单](tasks/)。每份 JSON 指定 v3 业务包（清单版本 5）、配置、模型技能、各步插件与工具和预期产物。注册表要求 `kind: "task-manifest"` 和 `installablePack: false`。清单不携带软件包，也可使用从 `gis-pack-workbench-all` 安装的匹配配置。
 
-先构建 DSH。用 `GIS_EXPERIMENTS_DIR` 指定外部构建区，在其 `m4` 子目录下创建空目录 `PACK_OUT`。
+打包前先运行 `pnpm run build --serial`。对发布 `lib/*.js` 的 GIS 包，构建会替换 `lib/` 顶层的 JavaScript 文件并保留 `lib/types/`。业务包构建器跳过包内脚本，直接归档磁盘上的文件。用 `GIS_EXPERIMENTS_DIR` 指定外部构建区，在其 `m4` 子目录下创建空目录 `PACK_OUT`。
 
 构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景、旗舰和兼容别名归档携带包引用。QGIS 归档另含 QGIS Desktop 连接器及其工作区 MCP 依赖。GeoAI 开发归档的 `skills/` 包含已激活扩展声明的技能。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
 

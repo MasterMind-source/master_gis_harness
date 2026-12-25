@@ -48,7 +48,8 @@ export default defineConfig(({ env }) => {
     target: 'es2024',
     fixedExtension: false,
     dts: false,
-    clean: false,
+    // Shared Host chunks live beside independently generated Typert and Client modules.
+    clean: client ? false : ['lib/*-*.js', '!lib/typert.*.js', '!lib/client.*.js'],
     copy: client ? undefined : copyGisResources,
     plugins: client ? [] : [decoratorPlugin()],
   }

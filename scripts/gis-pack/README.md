@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 Run `node scripts/gis-pack/tasks.mjs` to validate and list the [task manifests](tasks/). Each JSON file names a v3 business pack (manifest version 5), its profile, model skills, plugin and tool per step, and expected artifacts. The registry requires `kind: "task-manifest"` and `installablePack: false`. These files carry no packages. A matching profile installed from `gis-pack-workbench-all` also works.
 
-Build DSH first. Set `GIS_EXPERIMENTS_DIR` to an external build area and create an empty `PACK_OUT` directory under its `m4` subdirectory.
+Run `pnpm run build --serial` before packing. The build replaces top-level JavaScript in GIS packages that publish `lib/*.js` and preserves `lib/types/`. The pack builder skips package scripts and archives the files already on disk. Set `GIS_EXPERIMENTS_DIR` to an external build area and create an empty `PACK_OUT` directory under its `m4` subdirectory.
 
 The builder writes legacy v3 archives under `packs/` and v3 `gis-composition` archives under `balanced/`. The latter contain the reviewed composition and disjoint plugin tarballs. The foundation also ships shared runtime packages. Scenario, flagship and compatibility alias archives carry pack references. The QGIS archive also carries the QGIS Desktop connector and its workspace MCP dependencies. The GeoAI developer archive includes the Skills declared by its active extensions under `skills/`. Run `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` to check identities, ownership, payloads and the complete SHA-256 index.
 

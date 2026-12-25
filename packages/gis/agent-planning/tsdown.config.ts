@@ -7,5 +7,5 @@ export default defineConfig({
   outDir: 'lib',
   fixedExtension: false,
   dts: false,
-  clean: false,
+  clean: ['lib/*.js'],
 })

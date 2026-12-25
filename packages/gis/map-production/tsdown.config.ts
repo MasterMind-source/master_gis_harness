@@ -11,7 +11,7 @@ export default defineConfig({
   format: 'esm',
   fixedExtension: false,
   dts: false,
-  clean: false,
+  clean: ['lib/*.js'],
   copy: ['pipeline.py', 'composite.py', 'backend.py', 'files.py', 'thematic.py', 'runtime.py'].map(name => ({ from: `src/${name}`, to: 'lib' })),
   hooks: {
     'build:done': ({ options }) => {

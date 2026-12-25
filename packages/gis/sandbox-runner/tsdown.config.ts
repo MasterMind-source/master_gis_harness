@@ -7,6 +7,6 @@ export default defineConfig({
   outDir: 'lib',
   fixedExtension: false,
   dts: false,
-  clean: false,
+  clean: ['lib/*.js'],
   external: ['@deepseek-ai/dsh-gis-sandbox-runner/hardware'],
 })
