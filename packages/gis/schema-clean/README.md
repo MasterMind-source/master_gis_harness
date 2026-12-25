@@ -46,9 +46,9 @@ A minimal Host deployment uses an explicit patch entry, not a package installati
     timeoutMs: 30000
 ```
 
-The selected interpreter, GDAL 3.11.5 build, its native libraries and their licenses remain deployment-owned. Historical verification used `/path/to/gis-python/bin/python3`, GDAL 3.11.5 and PROJ 9.6.2; this is evidence for that local Linux host only. It is not Fedora compatibility or a complete dependency/license approval. No QGIS, second dataset inspector, or conversion backend is required.
+The deployment supplies the Python interpreter, GDAL/OGR 3.11.5 and its native libraries, including PROJ. Verify native compatibility and dependency licenses for the target system. The tools use OGR for both operations.
 
-Set `SCHEMA_CLEAN_BACKEND_PYTHON` or `GIS_BACKEND_PYTHON` and `SCHEMA_CLEAN_WORKSPACE_ROOT` before loading the sample `cordis.patch.yml`. The isolated test falls back to its invoking interpreter and uses `SCHEMA_CLEAN_PROJ_DATABASE` to select the PROJ database recorded in evidence (default `/usr/share/proj/proj.db`).
+Set `SCHEMA_CLEAN_BACKEND_PYTHON` or `GIS_BACKEND_PYTHON` and `SCHEMA_CLEAN_WORKSPACE_ROOT` before loading the sample `cordis.patch.yml`.
 
 -----
 
@@ -73,20 +73,13 @@ See the [GDAL/OGR vector API](https://gdal.org/en/stable/api/vector_layers.html)
 
 -----
 
-<a id="model-experience"></a>
-
 ## Interaction details
 
 The model can request the two registered tools with explicit field and validation parameters. Outputs contain bounded findings or a cleaning receipt; unsupported rules, unsafe paths and invalid mappings fail closed. These tools make no claim about topology, positional accuracy, or the truth of domain rules.
 
 ## Dev Note
 
-<details>
-<summary>Maintainer verification evidence</summary>
-
-Package checks use local GeoPackages from OGR and exercise the declared tool through built Cordis peers, the native executor and the managed subprocess.
-
-</details>
+None.
 
 ## Workflow execution
 
@@ -110,8 +103,5 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- <a id="known-limitations-and-deferred-work"></a>
-
-Only Linux path pinning and the stated local GDAL 3.11.5 runtime have been exercised. Use a deployment-controlled local filesystem: inode checks detect the tested replacements, but are not an operating-system sandbox against a hostile concurrent writer. Output byte limits are checked before publication, not enforced as a filesystem quota while OGR writes. Cleanup verifies exact device/inode ownership and preserves unknown or replaced temporary entries for operator recovery. PATH failures omit absolute filesystem paths; uncertain publication reports the Session-relative output and expected SHA-256 and retains the output. A detected source change before publication refuses delivery; a change after exclusive publication returns PUBLICATION_UNKNOWN and preserves the published file. No automatic retry or deletion of uncertain output is permitted. Other operating systems, Fedora packages, native ABI compatibility, transitive licenses and full profile installation require independent deployment verification. OGR driver semantics can vary by build. The accepted helper uses no QGIS and does not certify scientific or business correctness.
-
-<a id="dev-note"></a>
+- Use a deployment-controlled local filesystem and prevent hostile concurrent writes. Linux path pinning is the validated runtime. OGR behavior can vary by build. Output byte limits are checked before publication, so provision disk space for temporary writes.
+- Cleanup preserves temporary entries whose device and inode ownership cannot be confirmed. If the source changes before publication, delivery stops. A detected source change after publication returns `PUBLICATION_UNKNOWN` and preserves the output. Inspect the reported Session-relative path and expected SHA-256 before deciding whether to retry or delete the output.

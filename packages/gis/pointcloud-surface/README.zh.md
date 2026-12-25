@@ -21,7 +21,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-首个交付切片只提供 `pointcloud.surface` 的 `dsm` 操作：使用 PDAL 2.9.3 `writers.gdal` 的 `max` 聚合，在显式网格、半径、投影米制 CRS 和 NoData 合同下生成 GeoTIFF。输入来自授权 Session 工作区，输出为不可覆盖的新文件，并返回包含哈希、网格 元数据和独立读回结果的收据。
+使用 `pointcloud.surface` 的 `dsm` 操作，从已授权 Session 工作区中的 LAS 或 LAZ 生成数字表面模型。需指定网格、半径、米制投影 CRS 和 GeoTIFF 的 NoData 值。PDAL 2.9.3 的 `writers.gdal` 使用 `output_type=max` 和 `window_size=0`。工具发布新的 GeoTIFF，拒绝覆盖已有文件，并返回包含哈希及网格元数据的读回收据。
 
 0.1.0 不启用 DTM/CHM。科学有效性、树冠解释、地面分类质量和 Windows 运行仍分别标为 `UNVERIFIED`/`NOT_RUN`。
 

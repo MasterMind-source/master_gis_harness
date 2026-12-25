@@ -20,9 +20,9 @@ Strict GDAL viewshed and line-of-sight analysis for projected metre DEM GeoTIFFs
 
 ## Usage
 
-`terrain.visibility` is a bounded III-A thin adapter around GDAL 3.11 `ViewshedGenerate`.
+Use `terrain.visibility` to calculate terrain visibility from a DEM with GDAL 3.11 `ViewshedGenerate`.
 
-The first slice supports two explicit operations:
+Choose one of the supported operations.
 
 - `viewshed`: writes a new Byte GeoTIFF whose cells are visible (`1`), blocked (`0`) or unknown (`255`).
 - `line_of_sight`: writes a new JSON artifact with `visible`, `blocked` or `indeterminate` status.

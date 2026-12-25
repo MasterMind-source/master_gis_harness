@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A thin local adapter that associates authorized existing Sessions and their recorded file references with a native Workspace. The Workspace ID is the lightweight project ID; no second Session or project identity is created. QGS/QGZ files are ordinary existing artifact references; this package does not load QGIS or run algorithms.
+Organize authorized Sessions and their recorded GIS datasets and artifacts in a Workspace. Use the Workspace ID as the project ID to query those references later. QGS and QGZ files are supported as references to existing artifacts.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@ A thin local adapter that associates authorized existing Sessions and their reco
 
 ## Usage
 
-The following reference includes deployment and verification details.
+Use the project tools to link an existing Session and its recorded GIS results to an authorized Workspace.
 
 ## Deployment
 
@@ -66,7 +66,7 @@ Only bounded descriptions and compound reference keys persist in native storage-
 
 ## Verification
 
-Run `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>` to check the package against built Host peers. See [implementation details](DEVELOPMENT.md).
+Run `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>` to check the package against built Host peers.
 
 ## Dev Note
 
@@ -94,4 +94,6 @@ Tool schemas remain stable until registration changes. Results append to the cal
 
 ## Known Limitations and Deferred Work
 
-- Local trusted single-Host deployment only; no native user ACL, hostile concurrent directory mutation isolation, cross-process metadata writers, UI, Windows validation, production profile enablement, QGIS parsing, job control, deep cross-plugin adapters or scientific validation. The native SessionPersistence reader supports plain JSONL and the default Zstandard JSONL. The Host checks both physical and decoded byte budgets before reading compressed history, then checks the logical events and recorded Session revision. Workspace file hashes use bounded byte ranges through Workspace Files. Producers with non-JSON or multiple-text-block results require a future explicit adapter; arbitrary text is not interpreted as a file reference. File deletion during an operation may fail the query and is retried explicitly.
+- Use a trusted local filesystem and a single Host metadata writer with explicit Session grants. Windows and full production profiles lack validation. The tools manage recorded references and leave UI, QGIS parsing, algorithm execution, job control and scientific validation outside their scope.
+- Session history supports plain JSONL and the default Zstandard JSONL. The Host checks stored and decoded byte limits before reading compressed history, then checks the event count and recorded Session revision. Workspace file hashing uses bounded reads. File removal during a query may require an explicit retry.
+- Linking a result requires one successful call and its JSON result. Results with non-JSON content or multiple text blocks require an explicit adapter. When a Session leaves the Workspace through native controls, its association is reported as `detached`. Reattaching the Session restores access subject to grants and source checks.

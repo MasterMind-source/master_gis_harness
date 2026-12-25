@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`gis-pointcloud-processing` owns `pointcloud.filter`. The first executable slice applies one inclusive PDAL range to `Z` or `Intensity` in a workspace-relative, uncompressed LAS 1.2 point-format-0 file and creates a new LAS file. Only the PDAL 2.9.3 Release binary is accepted.
+Use `pointcloud.filter` to retain points within one inclusive range on `Z` or `Intensity`. The tool reads a workspace-relative, uncompressed LAS 1.2 point-format-0 file and writes a new LAS file. It requires PDAL 2.9.3 Release.
 
 ## Table of Contents
 
@@ -68,4 +68,4 @@ Changes to the active tool set can invalidate the cached prefix.
 
 ## Known Limitations and Deferred Work
 
-- The input deliberately excludes LAS versions, records, metadata and coordinate reference systems outside the exact supported profile. Filtering is inclusive at both bounds. Statistical and radius filters, downsampling, arbitrary pipelines, URLs, LAZ, COPC, classification and derived surfaces are not registered. PDAL 2.9.3 on Fedora 43 is the only runtime exercised here; distribution licensing closure and scientific applicability remain unverified.
+- Inputs must conform to the LAS profile above. Filtering includes both bounds. Statistical and radius filters, downsampling, arbitrary pipelines, URLs, LAZ, COPC, classification and derived surfaces are unsupported. Deploy on Linux and verify binary compatibility and distribution licensing for the target environment. Scientific applicability remains unverified.

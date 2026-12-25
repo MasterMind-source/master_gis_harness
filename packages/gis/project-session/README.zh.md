@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-在原生工作区和会话记录之上管理已授权的轻量 GIS 项目。
+在工作区中归集已授权的 Session 及其记录的 GIS 数据集和成果。用工作区 ID 作为项目 ID，后续可查询这些引用。QGS 和 QGZ 文件可作为现有成果引用。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
+使用项目工具将现有 Session 及其记录的 GIS 结果关联到已授权的工作区。
 
 <a id="deployment"></a>
 ## 部署
@@ -71,7 +71,7 @@ Only bounded descriptions and compound reference keys persist in native storage-
 <a id="verification"></a>
 ## 验证
 
-运行 `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>`，使用已构建的宿主依赖检查此包。参见[实现说明](DEVELOPMENT.md)。
+运行 `python3 packages/gis/project-session/scripts/verify.py --host <built-host> --output <output-directory>`，使用已构建的宿主依赖检查此包。
 
 <a id="dev-note"></a>
 ## 开发备注
@@ -102,4 +102,6 @@ Tool schemas remain stable until registration changes. Results append to the cal
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅适用于可信的单宿主部署，未提供原生用户访问控制。
+- 使用可信的本地文件系统，由单个 Host 写入元数据，并显式配置 Session 授权。Windows 和完整生产 profile 尚未验证。工具负责管理已记录的引用，范围不包括 UI、QGIS 解析、算法执行、作业控制或科学验证。
+- 会话历史支持普通 JSONL 和默认的 Zstandard 压缩 JSONL。Host 在读取压缩历史前检查存储和解码后的字节限额，再核对事件数量及记录的 Session 修订号。工作区文件哈希使用有界读取。查询期间文件被移除时，可能需要显式重试。
+- 关联结果需要唯一的成功调用及其 JSON 结果。非 JSON 内容和含多个文本块的结果需要显式适配器。通过原生功能将 Session 移出工作区时，其关联状态为 `detached`。重新加入工作区后，在通过授权和来源检查的前提下可恢复访问。

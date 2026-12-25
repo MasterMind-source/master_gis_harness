@@ -47,9 +47,9 @@ Host 部署使用显式 patch 项，而不是包安装命令：
     timeoutMs: 30000
 ```
 
-指定解释器、GDAL 3.11.5 构建、本机库及其许可证由部署方负责。历史验证使用 `/path/to/gis-python/bin/python3`、GDAL 3.11.5 和 PROJ 9.6.2；这只证明在该 Linux 主机上的本地行为，不代表 Fedora 兼容性或完整依赖及许可证审批。插件不依赖 QGIS、第二个数据集检查器或转换后端。
+部署方提供 Python 解释器、GDAL/OGR 3.11.5 及其所需的原生库，包括 PROJ。请核对目标系统的原生库兼容性及依赖许可证。两个工具均使用 OGR 执行操作。
 
-加载示例 `cordis.patch.yml` 前，请设置 `SCHEMA_CLEAN_BACKEND_PYTHON` 或 `GIS_BACKEND_PYTHON`，并设置 `SCHEMA_CLEAN_WORKSPACE_ROOT`。隔离测试默认使用启动测试的解释器，可通过 `SCHEMA_CLEAN_PROJ_DATABASE` 指定写入证据记录的 PROJ 数据库（默认为 `/usr/share/proj/proj.db`）。
+加载示例 `cordis.patch.yml` 前，请设置 `SCHEMA_CLEAN_BACKEND_PYTHON` 或 `GIS_BACKEND_PYTHON`，并设置 `SCHEMA_CLEAN_WORKSPACE_ROOT`。
 
 -----
 
@@ -83,12 +83,7 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 <a id="dev-note"></a>
 ## 开发备注
 
-<details>
-<summary>维护者验证证据</summary>
-
-包验证使用 OGR 创建的本地 GeoPackage，经过已构建的 Cordis 依赖、原生执行器和受管理子进程调用已声明的工具。
-
-</details>
+无。
 
 ## 工作流执行
 
@@ -114,4 +109,5 @@ Host 部署使用显式 patch 项，而不是包安装命令：
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 仅在 Linux 路径固定机制和上述本地 GDAL 3.11.5 运行时完成验证。部署必须使用受控的本地文件系统：inode 核验能检测测试覆盖的替换，但不能充当抵御恶意并发写入进程的操作系统沙箱。输出字节限额在发布前检查，不是 OGR 写入期间的文件系统配额。清理严格核对设备号和 inode；未知或被替换的临时对象保留给操作人员恢复。PATH 错误不暴露绝对文件路径；发布不确定时报告 Session 相对输出路径和预期 SHA-256，并保留成果。发布前检测到源变化则拒绝交付；独占发布后检测到变化则返回 PUBLICATION_UNKNOWN 并保留已发布文件。禁止自动重试或删除不确定成果。其他操作系统、Fedora 软件包、本机 ABI 兼容性、传递许可证和完整 profile 安装仍需独立验证。OGR 驱动语义可能随构建而异。本 helper 不使用 QGIS，也不认证科学或业务正确性。
+- 使用部署方控制的本地文件系统，防止恶意并发写入。经过验证的运行环境使用 Linux 路径固定机制。OGR 行为可能随构建而异。输出字节限额在发布前检查，请为临时写入预留磁盘空间。
+- 清理时保留无法通过设备号和 inode 确认归属的临时条目。发布前检测到源文件变化时停止交付。发布后检测到变化时返回 `PUBLICATION_UNKNOWN` 并保留输出。请核对报告的 Session 相对路径及预期 SHA-256，再决定是否重试或删除输出。

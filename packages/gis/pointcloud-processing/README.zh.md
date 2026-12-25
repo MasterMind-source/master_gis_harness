@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-`gis-pointcloud-processing` 独占 Tool `pointcloud.filter`。首个可执行切片对工作区相对路径中的未压缩 LAS 1.2、point format 0 文件按 `Z` 或 `Intensity` 执行一次含边界的 PDAL 范围筛选，并生成新 LAS。仅接受 PDAL 2.9.3 Release。
+使用 `pointcloud.filter`，按 `Z` 或 `Intensity` 的一个闭区间保留点。工具从工作区相对路径读取未压缩的 LAS 1.2 点格式 0 文件，并写出新的 LAS 文件。运行需要 PDAL 2.9.3 Release。
 
 ## 目录
 
@@ -74,4 +74,4 @@ backend 使用 PDAL 重开结果、扫描每条 LAS 记录，核验保留记录�
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 输入仅支持上述精确格式，其他 LAS 版本、记录、元数据与坐标参考信息均不在支持范围。范围两端均包含。统计/半径滤波、下采样、任意 pipeline、URL、LAZ、COPC、分类与表面生成均未注册。本环境仅运行 Fedora 43 的 PDAL 2.9.3；发行许可闭包与科学适用性尚未验证。
+- 输入须符合上述 LAS 格式要求。筛选范围包含两端。不支持统计滤波、半径滤波、下采样、任意 pipeline、URL、LAZ、COPC、分类或表面生成。请在 Linux 上部署，并核对目标环境的二进制兼容性和分发许可。科学适用性尚未验证。

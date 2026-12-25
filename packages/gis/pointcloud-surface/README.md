@@ -20,7 +20,7 @@ Bounded DSM max-grid products from LAS/LAZ through PDAL.
 
 ## Usage
 
-The first delivery slice owns `pointcloud.surface` with one fixed operation: `dsm`. It runs PDAL 2.9.3 `writers.gdal` with `output_type=max`, `window_size=0`, an explicit grid, radius, projected metre CRS and GeoTIFF NoData value. It reads LAS/LAZ from the authorized Session workspace, publishes a new GeoTIFF without overwriting, and returns a read-back receipt with hashes and grid metadata.
+Use the `dsm` operation of `pointcloud.surface` to generate a digital surface model from LAS or LAZ in the authorized Session workspace. Specify the grid, radius, projected metre CRS and GeoTIFF NoData value. PDAL 2.9.3 `writers.gdal` uses `output_type=max` and `window_size=0`. The tool publishes a new GeoTIFF without overwriting and returns a readback receipt with hashes and grid metadata.
 
 DTM and CHM are intentionally not enabled in version 0.1.0. Scientific validity, canopy interpretation, ground classification quality and Windows support remain `UNVERIFIED`/`NOT_RUN`.
 

@@ -21,9 +21,9 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-`terrain.visibility` 是围绕 GDAL 3.11 `ViewshedGenerate` 的受控 III-A 薄适配器。
+使用 `terrain.visibility`，通过 GDAL 3.11 的 `ViewshedGenerate` 根据 DEM 计算地形可视性。
 
-首个切片支持：
+选择下列操作之一。
 
 - `viewshed`：输出 Byte GeoTIFF，像元值 `1` 可见、`0` 遮挡、`255` 未知。
 - `line_of_sight`：输出 JSON，状态为 `visible`、`blocked` 或 `indeterminate`。
