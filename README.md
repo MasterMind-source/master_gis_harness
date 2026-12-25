@@ -43,6 +43,7 @@ Open the local URL printed by `dsh`, select your workspace and configure your pr
 - **Inspect, join and map spatial data.** Check coordinate systems, attach features selected in the map or table, and use local GIS engines for overlays, spatial statistics and QGIS cartography.
 - **Compare workflows across datasets.** Read scientific grids and spatial tables, review workflow nodes and compare batch results. Export an engineering ZIP with checked outputs or an RO-Crate with the workflow, receipts and data digests.
 - **Explore terrain and plan GeoAI experiments.** Open a WebGL2 terrain mesh or prepare spatial splits for remote-sensing and tabular models. Follow approved training in the monitor and score the geographic holdout separately on CPU.
+- **Author, approve, and manage local extensions.** In an authorized developer instance, draft a Python operator, custom reader, or QGIS script or model, run an offline trial, sign and mount the approved snapshot with an instance-isolated Ed25519 key, discover and run it in a fresh session, and revoke it when retired.
 
 <a id="architecture"></a>
 
@@ -79,6 +80,10 @@ The examples use live `deepseek-flash` conversations. Flash plans, requests tool
 
 ![WebGL2 terrain mesh open next to the Flash conversation](docs/assets/manual/terrain-viewer.png)
 
+**Local GIS extension lifecycle.** In an authorized developer instance, Flash authors a Sichuan station-summary Python operator, passes an offline trial, signs and mounts the approved snapshot, discovers and runs it in a fresh session across 843 stations, and verifies `EXTENSION_REVOKED` after lock-scoped revocation.
+
+![Local extension publish, lock-scoped revoke, and post-revoke block in Flash conversations](docs/assets/showcase/extension-creation-loop.webp)
+
 <a id="validation"></a>
 
 <a id="scorecard"></a>
@@ -89,7 +94,7 @@ The examples use live `deepseek-flash` conversations. Flash plans, requests tool
 
 - **Sandboxed compute.** Supported jobs run in disposable network-isolated Bubblewrap or OCI sandboxes. The signed launcher keeps provider credentials on the host. Live model requests send prompts and any attached context to the configured provider and can incur charges. [Safety guide](docs/project/SAFETY.md)
 - **Four-digest approval.** The user reviews digests for the workflow graph, parameters, pinned assets and resource budget. The approval also binds the revision and execution lease generation. Changes to the approved scope require fresh approval. [Workflow approvals](docs/gis/workflows.md#use-the-workbench-and-confirm-the-run)
-- **Three Ed25519 trust domains.** Publisher releases, developer-test packs and locally authored extensions use separate trusted keys. GeoAI developer access requires a separate grant and a separate instance from the flagship pack. GPU training uses approved drivers under a host lease. [Extension and runtime requirements](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
+- **Three Ed25519 trust domains.** Publisher releases, developer-test packs and locally authored extensions use separate trusted keys. GeoAI developer access requires a separate grant and a separate instance from the flagship pack, with per-instance `0700`/`0600` local extension keys and optional `--check-runtime` archive verification before signing. GPU training uses approved drivers under a host lease. [Extension and runtime requirements](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
 - **Zero-pickle GeoAI evaluation.** The offline CPU evaluator scores published JSON tabular models or ONNX vision models against a frozen geographic holdout. A completed Sichuan water-change run missed all eight labeled changes and scored zero F1 and IoU on that holdout. Use independent scores and sample counts when deciding where a model is suitable. [Read the training and holdout results](docs/gis/geoai.md#interpret-offline-evaluation)
 - **Environment-dependent capabilities.** QGIS Mode B serves background preview and Processing on a configured host. Mode A desktop streaming requires QGIS, Xvfb and HTML5-capable Xpra. Dense reconstruction needs compatible photogrammetry engines. The cloud connectors are cataloged separately from the 20 local packs. [QGIS requirements](docs/gis/qgis-studio.md#stream-the-optional-mode-a-desktop) · [3D requirements](docs/gis/3d-survey.md#honest-boundaries-and-advanced-tips)
 

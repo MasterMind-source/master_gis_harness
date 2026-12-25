@@ -48,6 +48,18 @@ Use a writable workspace and a trusted `.qgs` or `.qgz` project whose local laye
 
 **Expected result.** The three derivative rasters open independently and align with the source DEM. In the separate 735 m water-level example, the screening result contains 14,390 wet cells and reaches the DEM edge. [Interpretation limits](#verify-deliverables-and-scientific-limits)
 
+### Compute a terrain viewshed
+
+1. Prepare a projected DEM in metres with a declared CRS and NoData value, and install `gis-pack-terrain-hydro.dspack`.
+2. Specify the observer coordinates in the DEM's CRS, observer height above ground, and an explicit maximum analysis distance (`max_distance_m`).
+3. Reopen the resulting GeoTIFF in GDAL or QGIS to check dimensions, CRS, and visible vs. non-visible cell counts.
+
+> Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan at easting 367,700 m, northing 3,430,040 m, observer height 2 m, maximum distance 5,000 m. Save as `sichuan-viewshed.tif` and report the pixel counts.
+
+**Expected result.** The 5,000 m Dujiangyan viewshed produces a 335 × 335 `EPSG:32648` raster with 6,779 visible cells, 105,446 non-visible cells, and 0 NoData cells, matching independent GDAL viewshed readback pixel for pixel. The fixed GDAL backend runs a straight-line model without Earth curvature or refraction correction.
+
+![Dujiangyan 5,000 m viewshed pixel counts and model notes](../assets/manual/sichuan-viewshed.png)
+
 <a id="produce-and-check-maps"></a>
 
 <a id="生产与检查地图"></a>
@@ -132,7 +144,7 @@ The map below shows the building-intersection count for each parcel. Use the Pro
 | --- | --- | --- |
 | Terrain is hidden in the draft | The sub-basin fill is opaque. | Hide the fill, keep the towns and river above the DEM, and render a new PNG for review. |
 | Chinese labels are missing glyphs or obscure the main map | The rendering font lacks the required glyphs, or labels and map items overlap. | Install a font with the required glyphs in the rendering runtime, adjust the layout, and inspect a new PNG. |
-| Extent clip fails / `BACKEND_ERROR` | A GDAL-backed clip requires `qgis_process`, the host `gdal_translate` executable, and any other GDAL commands the recipe invokes. A missing utility leaves no verified output. | Check the approved runtime and install the missing host command before retrying. |
+| Extent clip fails / `BACKEND_ERROR` | A GDAL-backed clip (`gdal:cliprasterbyextent`) requires `qgis_process` and an optional `gdal_translate` executable visible on the native worker's `/usr/bin:/bin` PATH (not only the interactive host shell PATH). A missing utility leaves no verified output. | Run `gis-doctor` or the Launcher environment check to compare host vs. worker PATH, and install the missing command before retrying. |
 | `EXTENSION_NOT_ACTIVE` | The selected extension is disabled and execution is blocked. | Check the selected snapshot's status and reason. Run an active, reviewed snapshot. [Extension review](operations.md#approve-and-activate-extensions) |
 | `EXTENSION_REVOKED` | The signed snapshot has been revoked. Retries produce no new files. | Confirm the revocation, stop using that snapshot, and review an eligible replacement before running again. |
 | Desktop fails to launch / `MODE_A_FAILED` | A host helper such as `xpra` may be missing, or layer paths may be incompatible with desktop streaming. | Abort the failed handover. Check [desktop prerequisites](#stream-the-optional-mode-a-desktop) and layer paths before retrying. Continue previewing in Mode B while the desktop is unavailable. |

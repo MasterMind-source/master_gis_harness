@@ -111,12 +111,18 @@ description: "配置 GIS 工作台，检查第一批数据，审阅成图，并�
 
 <a id="approve-and-activate-extensions"></a>
 
-### 审核并启用签名扩展
+### 创作、审批并管理本地扩展
 
-1. 为 `gis-pack-geoai-dev.dspack` 使用单独的可信开发发行版，并在验签和启动时分别授权。组合限制见[已知限制](#boundaries-and-advanced-tips)。
-2. 查看宿主离线试跑结果，批准对应的签名快照。如果扩展写入草稿，在批准运行前重新审核生成的工作流。[扩展审核与启用](../../packages/gis/agent-plugin-creation/README.zh.md)
+1. 为 `gis-pack-geoai-dev.dspack` 使用单独的可信开发发行版，并在验签和启动时分别授权。宿主会为该实例初始化独立的 `0700` 密钥目录（仅含单个 `0600` Ed25519 私钥）、独立公钥、快照存储和撤销日志，并将同一信任配置接入插件激活、自定义读取器及可选的 QGIS 后台处理。组合限制见[已知限制](#boundaries-and-advanced-tips)。
+2. 让助手编写 Python 算子、自定义编解码器或 QGIS 脚本与模型（`gis_extension_author`）。宿主在隔离进程中执行静态审计与离线试跑；对可恢复错误同轮最多允许自修复一次，遇到清理、信任、撤销、安全发现或审计截断立即停止。
+3. 核对单次绑定审批卡（**允许一次**），确认宿主 OS 审核主体、会话、轮次、调用和候选摘要。批准后宿主复核授权与摘要，再执行本地签名并挂载。
+4. 在同一实例开启新会话，不注入快照线索，直接通过 `gis_discover_capabilities` 与 `gis_extension_run_operator` 验证自动发现和执行，并独立读回成果文件。日常管理通过 `gis_extension_manage`（`status`、`setEnabled`、`rollback` 及带 `expectedSnapshotId` 的锁内 `revoke`）完成。[扩展审核与启用](../../packages/gis/agent-plugin-creation/README.zh.md)
 
-**预期结果。** 工作流使用已批准的扩展快照。
+> 请在工作台里找出刚安装的本地 GIS 扩展，用它处理工作区里的 `data/sichuan-stations.csv`。把统计 JSON 保存到新的输出目录，并报告各类站点数。
+
+**预期结果。** 新挂载的快照在新会话中被自动发现并产出已核验结果（实测示例统计全部 843 条四川站点，涵盖五类）。在活动选择锁内撤销后，再次尝试执行返回 `EXTENSION_REVOKED` 且不写入新文件。
+
+![本地 Python GIS 扩展试跑通过、发布状态与快照摘要](../assets/manual/extension-creation-publish.png)
 
 <a id="pin-hot-plug-assets"></a>
 
@@ -136,6 +142,8 @@ description: "配置 GIS 工作台，检查第一批数据，审阅成图，并�
 | 审批与当前运行不匹配 | 输入已变更。DEM 中一个像元的修改也可使审批失效。 | 刷新任务并核对新摘要，再重新审批。下一次运行会重算受影响的部分，并复用未受影响的成果。 |
 | 附加选区已过期 | 草稿包含已过期的地图或属性表选区。 | 移除旧附件，重新选择要素并附到新消息。[选区恢复](vector-analytics.zh.md#recover-from-common-errors) |
 | 就绪状态过期或未知 | 当前环境缺少有效的就绪检查结果。 | 在启动器中运行**环境体检**。 |
+| `EXTENSION_REVOKED` 或扩展存储缺失 | 快照已在活动选择锁内撤销，或配置的扩展存储根目录不可用（归为 `unknown`）。 | 确认撤销状态或恢复存储目录；缺失存储根目录不会误触发创建模式。需先审核并批准替代快照后再运行。 |
+| 签名前归档与构建不一致 | 暂存的 `.dspack` 归档与当前构建的 `lib/` 文件不匹配。 | 使用带 `--check-runtime` 的签名工具做纯数据比对（不执行任何未签名代码），按报错包名与文件重新暂存后再签名。 |
 | 重型栅格等待或无法启动 | 可用内存不足，或已有独占租约。 | 核对[内存和并发要求](#boundaries-and-advanced-tips)，等待当前独占租约释放。 |
 
 ### 恢复纽约地形和地块数据

@@ -60,7 +60,7 @@ Install `gis-pack-foundation.dspack` for scientific import, the workflow canvas,
 
 1. **Run an offline trial.** Use a small approved input with the exact Python operator, custom reader (codec), or QGIS script or model you intend to use.
 2. **Verify the outputs and trial receipt.** For a scoring operator, check the declared range, such as 0–1. For a station reader, check point retention and DEM-sampled elevations. For a buffer model, check the polygons and their corresponding center points.
-3. **Approve, sign, and mount the reviewed revision.** Have the operator approve the trial, sign the reviewed bytes locally, and mount that revision. Review the updated workflow if it uses the extension. [QGIS review and approval](qgis-studio.md)
+3. **Approve, sign, and mount the reviewed revision.** In a separately authorized developer instance, confirm the bound single-use approval card so the host rechecks digests, signs the bytes with the instance-isolated Ed25519 key, and mounts that revision across activation, custom readers, and optional QGIS Processing. Review the updated workflow if it uses the extension. [Author, approve, and manage local extensions](operations.md#approve-and-activate-extensions) · [QGIS review and approval](qgis-studio.md)
 
 **Expected result** · The mounted extension matches the locally signed revision and the reviewed trial receipt.
 
@@ -70,7 +70,7 @@ Install `gis-pack-foundation.dspack` for scientific import, the workflow canvas,
 
 ## Aggregate and compare batch runs
 
-1. **Prepare the batch CSV.** Use one basin per row with a unique key, input path, and output location. For a threshold comparison, keep the four basins and quality rule fixed. Vary only the elevation threshold, for example 900 m and 1,500 m.
+1. **Prepare the batch CSV.** Use one basin per row with a unique key (`string`), a file column declared as `path` or `resource`, and output locations. For a threshold comparison, keep the four basins and quality rule fixed. Vary only the elevation threshold, for example 900 m and 1,500 m.
 2. **Review and run each revision.** Have the operator save the drafts and request approval for each run. Fan-out processes each CSV row separately. The reduce step summarizes verified row outputs.
 3. **Compare completed runs in Workflow.** Check completed, reused, skipped, and failed counts before comparing values. Match rows by key and compare only runs with the same units, metric definitions, and sample groups.
 

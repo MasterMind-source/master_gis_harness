@@ -63,6 +63,18 @@ Use local files for these procedures. For an existing PostGIS source, have the a
 
 ![Lower Manhattan parcels shaded by building-intersection count](../assets/showcase/parcel-map.png)
 
+### Query a local spatial database with SQL
+
+1. With `gis-pack-vector-data.dspack`, have the operator bind the current session ID in the private spatial-database catalog allowlist with the registered GeoPackage digests, revisions, primary keys, and typed columns.
+2. Specify the study bounding box in the registered layers' projected CRS (`EPSG:32648` for the Sichuan corridor) and ask for single-layer spatial SQL queries (`gis_spatial_db.query`) plus saved detail outputs.
+3. Reopen the outputs or query the source GeoPackages independently with OGR/SQLite to verify row counts, station kinds, and sub-basin areas.
+
+> Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, query the registered `stations` and `subbasins` layers with spatial SQL, count intersecting features, save both detail files, and include the SQL used.
+
+**Expected result.** In the Dujiangyan window, the session-scoped native SQL queries return 37 stations and 6 sub-basins with `QC: PASS`, matching independent OGR and SQLite readback.
+
+![Spatial SQL queries and CRS verification for Dujiangyan stations and sub-basins](../assets/manual/sichuan-spatial-sql.png)
+
 <a id="inspect-selection-and-local-counts"></a>
 
 ## Map selections and local statistics

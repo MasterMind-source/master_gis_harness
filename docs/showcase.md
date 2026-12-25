@@ -89,6 +89,24 @@ The host ran the approved 40-epoch trainer and scored the fixed eastern holdout 
 
 ![Change-detection plan, 40-epoch training monitor and Flash discussion of the missed changes](assets/showcase/change-detection-training.webp)
 
+### Author, run across sessions, and revoke a local GIS extension
+
+> Find the local GIS extension that was just installed in the workbench and run it on the Sichuan stations table `data/sichuan-stations.csv` in the workspace. Save the summary JSON produced by the extension to a new output directory, and report the total count, counts by station kind, and the output file location.
+
+In Session 1 on an authorized developer instance, Flash authored a Python station-summary operator, passed the host's offline trial on the first attempt, and mounted the locally Ed25519-signed snapshot after single-use approval. In Session 2 on the same instance—with zero injected extension hints—Flash discovered the mounted snapshot, ran it on `data/sichuan-stations.csv`, and produced counts across all 843 stations that matched an independent OGR check. After a second bound approval revoked that snapshot under the active-selection lock, retrying execution returned `EXTENSION_REVOKED` with zero side effects.
+
+![Local extension publication, lock-scoped revocation, and post-revoke refusal across two live sessions](assets/showcase/extension-creation-loop.webp)
+
+### Run Sichuan viewshed and spatial SQL checks
+
+> Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan. Place the observer at easting 367,700 m, northing 3,430,040 m, 2 m above ground, with a 5,000 m maximum distance. Save the result as `sichuan-viewshed.tif` and report the visible, non-visible, and NoData pixel counts.
+
+The terrain pack produced a 335 × 335 `EPSG:32648` GeoTIFF with 6,779 visible cells, 105,446 non-visible cells, and 0 NoData cells, matching an independent GDAL viewshed calculation pixel for pixel while noting straight-line curvature and refraction limits. In a separate vector-data session with a session-bound spatial catalog allowlist, native spatial SQL queries over Dujiangyan returned 37 stations and 6 sub-basins verified independently with OGR and SQLite.
+
+![Dujiangyan 5,000 m viewshed counts and CRS summary beside the Flash reply](assets/manual/sichuan-viewshed.png)
+
+![Session-scoped spatial SQL queries over Sichuan stations and sub-basins](assets/manual/sichuan-spatial-sql.png)
+
 <a id="domain-11"></a>
 
 ## Runtime requirements and limits

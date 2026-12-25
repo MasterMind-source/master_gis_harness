@@ -48,6 +48,18 @@ description: "预览 QGIS 工程，提取地形图层，调整中文流域地图
 
 **预期结果。** 三份派生栅格均可独立打开，并与源 DEM 对齐。单独按 735 米水位估算淹没范围时，初筛结果包含 14,390 个淹没像元，范围延伸到 DEM 边缘。[结果解读限制](#verify-deliverables-and-scientific-limits)
 
+### 计算地形通视范围（视域）
+
+1. 准备以米为单位的投影 DEM（明确声明 CRS 和 NoData），并选用 `gis-pack-terrain-hydro.dspack`。
+2. 指定与 DEM 同坐标系的观察点坐标、地面以上观察高度和显式最大分析距离（`max_distance_m`）。
+3. 用 GDAL 或 QGIS 重新打开输出的 GeoTIFF，核对尺寸、CRS 以及可见与不可见像元数。
+
+> 请用 `data/dem-utm48n.tif` 做一张都江堰附近的通视范围图。观察点东 367700 米、北 3430040 米，观察高度 2 米，最远分析 5000 米，保存为 `sichuan-viewshed.tif` 并报告像元统计。
+
+**预期结果。** 都江堰 5,000 米视域生成 335 × 335 的 `EPSG:32648` 栅格，可见像元 6,779、不可见 105,446、无数据 0，与独立 GDAL 复算逐像元一致。当前固定 GDAL 后端采用关闭地球曲率和零折射系数的直线通视模型。
+
+![都江堰 5,000 米通视像元统计与模型边界说明](../assets/manual/sichuan-viewshed.png)
+
 <a id="produce-and-check-maps"></a>
 
 <a id="生产与检查地图"></a>
@@ -132,7 +144,7 @@ description: "预览 QGIS 工程，提取地形图层，调整中文流域地图
 | --- | --- | --- |
 | 初稿中地形被遮挡 | 子流域填色不透明。 | 隐藏填色，将城镇和干流置于高程底图上方，重新渲染 PNG 并审阅。 |
 | 中文标注缺字或遮挡主图 | 渲染字体缺少所需字形，或标注与地图要素重叠。 | 在渲染环境中安装包含所需字形的字体，调整版面并检查新 PNG。 |
-| 按范围裁剪失败 / `BACKEND_ERROR` | 基于 GDAL 的裁剪需要 `qgis_process`、宿主上的 `gdal_translate` 可执行文件，以及配方调用的其他 GDAL 命令。缺少所需工具时没有可核验成果。 | 检查已批准的运行环境，在宿主安装缺少的命令后重试。 |
+| 按范围裁剪失败 / `BACKEND_ERROR` | 基于 GDAL 的裁剪（`gdal:cliprasterbyextent`）需要 `qgis_process`，以及在原生 worker 的 `/usr/bin:/bin` 路径中可见的可选 `gdal_translate` 命令（仅存在于交互式宿主 shell PATH 不够）。缺少所需工具时没有可核验成果。 | 运行 `gis-doctor` 或启动器环境体检对比宿主与 worker PATH，补齐所需命令后重试。 |
 | `EXTENSION_NOT_ACTIVE` | 所选扩展已停用，执行被阻止。 | 核实所选快照的状态和原因。使用已启用且已审核的快照。[扩展审核](operations.zh.md#approve-and-activate-extensions) |
 | `EXTENSION_REVOKED` | 签名快照已撤销，重试不会写入新文件。 | 确认撤销状态，停止使用该快照。审核可用的替代版本后再运行。 |
 | 桌面启动失败 / `MODE_A_FAILED` | 宿主可能缺少 `xpra` 等组件，或图层路径不符合桌面串流要求。 | 取消失败的交接。重试前检查[桌面前提条件](#stream-the-optional-mode-a-desktop)和图层路径。桌面不可用时继续使用模式 B 预览。 |

@@ -111,12 +111,18 @@ Install the signed release with the trusted launcher obtained separately. Comple
 
 <a id="approve-and-activate-extensions"></a>
 
-### Approve and activate a signed extension
+### Author, approve, and manage a local extension
 
-1. Use a separate trusted developer release for `gis-pack-geoai-dev.dspack`. Authorize the pack at verification and again at startup. See the compatibility restriction under [Known limitations](#boundaries-and-advanced-tips).
-2. Read the host's offline trial result and approve the exact signed snapshot. If the extension is inserted into a draft, review the resulting workflow before approval. [Extension review and activation](../../packages/gis/agent-plugin-creation/README.md)
+1. Use a separate trusted developer release for `gis-pack-geoai-dev.dspack` and authorize the pack at verification and again at startup. The host provisions an instance-isolated `0700` key directory with a single `0600` Ed25519 private key, separate public key, snapshot store, and revocation log, and shares that trusted configuration across plugin activation, custom readers, and optional QGIS Processing. See the compatibility restriction under [Known limitations](#boundaries-and-advanced-tips).
+2. Ask the assistant to author a Python operator, custom codec, or QGIS script or model (`gis_extension_author`). The host audits and runs an offline trial in an isolated worker, allows at most one same-turn self-repair for recoverable schema or runtime errors, and stops immediately on cleanup, trust, revocation, security, or truncated audit findings.
+3. Review the bound single-use approval card (`Allow once`), which ties the host OS reviewer identity, session, turn, call, and candidate digest. After confirmation, the host rechecks authorization and digests, signs the snapshot locally, and mounts it.
+4. Start a fresh session on the same instance to verify clean discovery and execution (`gis_discover_capabilities` and `gis_extension_run_operator`) without injecting snapshot hints, then reopen the generated file independently. Use `gis_extension_manage` (`status`, `setEnabled`, `rollback`, `revoke` with `expectedSnapshotId`) to inspect or retire the snapshot under the active-selection lock. [Extension review and activation](../../packages/gis/agent-plugin-creation/README.md)
 
-**Expected result.** The workflow uses the approved extension snapshot.
+> Find the local GIS extension that was just installed in the workbench and run it on `data/sichuan-stations.csv`. Save the summary JSON to a new output directory and report the counts by station kind.
+
+**Expected result.** The newly mounted snapshot is discovered automatically in a fresh session and produces verified output (843 Sichuan stations across five kinds in the live example). After lock-scoped revocation, any further execution attempt returns `EXTENSION_REVOKED` and writes no files.
+
+![Local Python GIS extension trial pass, publication status, and snapshot hashes](../assets/manual/extension-creation-publish.png)
 
 <a id="pin-hot-plug-assets"></a>
 
@@ -136,6 +142,8 @@ Pin approved styles and rule data to an asset snapshot so a later run can use th
 | Approval no longer matches the run | An input changed. Even a one-pixel DEM edit can invalidate an approval. | Refresh the run and review the new digests before approving. The next run recomputes affected work and reuses unchanged results. |
 | Attached selection has expired | The draft contains an expired map or table selection. | Remove it, reselect the feature, and attach it to a new message. [Selection recovery](vector-analytics.md#recover-from-common-errors) |
 | Readiness is stale or unknown | The environment has no up-to-date readiness result. | Run **Environment check** in the launcher. |
+| `EXTENSION_REVOKED` or extension store missing | The snapshot was revoked under the active-selection lock, or the configured extension store directory is unavailable (`unknown`). | Confirm revocation or restore the extension store directory; a missing store root never triggers creation mode. Review and approve a replacement snapshot before running again. |
+| Pack runtime mismatch before signing | Staged `.dspack` archives differ from the current built `lib/` files. | Run the release signing tool with `--check-runtime` (pure-data check; executes no unsigned code) and re-stage the flagged package files before signing. |
 | Heavy raster waits or fails admission | Available memory is below the requirement, or an exclusive lease is held. | Check the [memory and concurrency requirements](#boundaries-and-advanced-tips) and wait for the active lease to clear. |
 
 ### Recover the New York terrain and parcels

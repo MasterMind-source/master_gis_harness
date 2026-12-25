@@ -89,6 +89,24 @@ Flash 拟定了试验方案。宿主操作者锁定空间划分，用租约管�
 
 ![变化检测草案、40 轮训练监控和 Flash 对漏检的解读](assets/showcase/change-detection-training.webp)
 
+### 创作、跨会话运行并撤销本地 GIS 扩展
+
+> 请在工作台里找出刚安装的本地 GIS 扩展，用它处理工作区里四川的站点表 data/sichuan-stations.csv。请把扩展产生的统计 JSON 保存到一个新的结果目录，并告诉我总数、各类站点数和结果文件的位置。
+
+在获授权的开发实例上，Session 1 中 Flash 编写四川站点统计 Python 算子，一次通过宿主离线试跑，在单次绑定审批后由实例隔离的 Ed25519 密钥签名并挂载。同一实例切入 Session 2 后，在零提示、零线索注入条件下，Flash 自动发现并运行该快照，对 `data/sichuan-stations.csv` 产出的全部 843 条站点分类统计与独立 OGR 复算一致。经第二张绑定审批卡在活动选择锁内撤销后，再次在 Web 中调用返回 `EXTENSION_REVOKED`，工作区无新增写入。
+
+![双会话中的本地扩展发布、锁内撤销及撤销后拦截](assets/showcase/extension-creation-loop.webp)
+
+### 都江堰视域分析与空间 SQL 查询
+
+> 请用 data/dem-utm48n.tif 做一张都江堰附近的通视范围图。观察点用栅格坐标东 367700 米、北 3430040 米，观察高度为地面以上 2 米，最远分析 5000 米。请把结果保存为 sichuan-viewshed.tif，并告诉我可见、不可见和无数据的像元数量。
+
+地形水文包生成 335 × 335 的 `EPSG:32648` 视域栅格，可见像元 6,779、不可见 105,446、无数据 0，与独立 GDAL 复算逐像元一致，并说明了直线通视模型的曲率与折射边界。另一组绑定会话白名单的矢量数据包实测中，针对都江堰窗口执行原生空间 SQL 查询，命中 37 个站点和 6 个子流域，与独立 OGR 和 SQLite 核对一致。
+
+![Flash 回复中的都江堰 5,000 米通视像元统计与坐标系说明](assets/manual/sichuan-viewshed.png)
+
+![四川站点与子流域的会话级空间 SQL 查询与核查说明](assets/manual/sichuan-spatial-sql.png)
+
 <a id="domain-11"></a>
 
 ## 运行条件与边界

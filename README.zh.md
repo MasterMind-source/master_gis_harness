@@ -43,6 +43,7 @@ pnpm dsh --profile gis-core
 - **检查数据、做空间关联并出图。** 核对坐标系，将地图或表格中选中的要素附到对话，调用本地 GIS 引擎完成叠加分析、空间统计和 QGIS 制图。
 - **比较不同数据上的工作流结果。** 读取科学格网和空间表格，检查工作流节点与批处理对比。可导出含已核验成果的工程 ZIP，也可导出记录工作流、收据和数据摘要的 RO-Crate。
 - **查看地形并规划 GeoAI 试验。** 打开 WebGL2 地形网格，或为空间表格和遥感影像设计地理划分。通过监控查看获准的训练，再用 CPU 对独立留出区评分。
+- **创作、审批并管理本地扩展。** 在单独授权的开发实例中，编写 Python 算子、自定义读取器或 QGIS 脚本与模型，通过离线试跑后使用实例隔离的 Ed25519 密钥签名挂载，在新会话中自动发现并运行，并在停用后撤销拦截。
 
 <a id="architecture"></a>
 
@@ -79,6 +80,10 @@ pnpm dsh --profile gis-core
 
 ![Flash 对话旁打开的 WebGL2 地形网格](docs/assets/manual/terrain-viewer.png)
 
+**本地 GIS 扩展闭环。** 在获授权的开发实例中，Flash 编写四川站点统计 Python 算子，一次通过离线试跑并在审批后签名挂载；切换新会话后零提示发现并统计全部 843 条站点，锁内撤销后重试准确返回 `EXTENSION_REVOKED`。
+
+![Flash 对话中的本地扩展发布、锁内撤销与撤销后拦截](docs/assets/showcase/extension-creation-loop.webp)
+
 <a id="validation"></a>
 
 <a id="scorecard"></a>
@@ -89,7 +94,7 @@ pnpm dsh --profile gis-core
 
 - **沙箱内计算。** 支持的任务在一次性、网络隔离的 Bubblewrap 或 OCI 沙箱内运行。签名启动器将提供方凭据留在宿主。实时模型请求会向配置的提供方发送提示词和附加上下文，并可能产生费用。[安全说明](docs/project/SAFETY.zh.md)
 - **四摘要审批。** 用户核对工作流图、参数、锁定资产和资源预算的摘要。审批同时绑定修订版本和执行租约代次。获准范围变化后须重新批准。[工作流审批](docs/gis/workflows.zh.md#use-the-workbench-and-confirm-the-run)
-- **三域 Ed25519 信任。** 发布者发行版、开发测试包和本地创作扩展各自使用独立的可信密钥。GeoAI 开发包须单独授权，并与旗舰包分开实例启动。GPU 训练在宿主租约下使用获准的驱动。[扩展和运行要求](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
+- **三域 Ed25519 信任。** 发布者发行版、开发测试包和本地创作扩展各自使用独立的可信密钥。GeoAI 开发包须单独授权，并与旗舰包分开实例启动，使用实例隔离的 `0700`/`0600` 本地扩展密钥，签名发布前可选用 `--check-runtime` 做纯数据归档一致性校验。GPU 训练在宿主租约下使用获准的驱动。[扩展和运行要求](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
 - **零 pickle GeoAI 评估。** 离线 CPU 评估器在预先锁定的地理留出集上为发布的 JSON 表格模型或 ONNX 视觉模型评分。一次完成的四川水面变化试验漏掉留出区全部八个变化标签，F1 和 IoU 都是零。结合独立分数和样本量判断模型的适用范围。[查看训练和留出结果](docs/gis/geoai.zh.md#interpret-offline-evaluation)
 - **能力取决于运行环境。** QGIS Mode B 可在配置好的宿主上提供后台预览与处理。Mode A 桌面串流需要 QGIS、Xvfb 和支持 HTML5 的 Xpra。密集重建需要兼容的摄影测量引擎。云连接器独立列入目录，20 个离线包供本地使用。[QGIS 运行要求](docs/gis/qgis-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维运行要求](docs/gis/3d-survey.zh.md#honest-boundaries-and-advanced-tips)
 

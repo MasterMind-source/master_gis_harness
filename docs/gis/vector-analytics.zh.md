@@ -63,6 +63,18 @@ description: "筛选岷江沿线居民点，按纽约地块统计建筑，并对
 
 ![按相交建筑数量着色的下曼哈顿地块](../assets/showcase/parcel-map.png)
 
+### 用空间 SQL 查询本地空间数据库
+
+1. 选用 `gis-pack-vector-data.dspack` 时，由操作员在私有空间库目录白名单中绑定当前会话 ID，并登记 GeoPackage 摘要、修订号、主键及类型化字段。
+2. 按已登记图层的投影坐标系（川西走廊为 `EPSG:32648`）指定研究窗口，发起单图层原生空间 SQL 查询（`gis_spatial_db.query`）并保存明细文件。
+3. 用 OGR 或 SQLite 独立核对输出与源 GeoPackage 的行数、站点类别及子流域面积。
+
+> 请以 UTM 48N 东坐标 363000–372000 米、北坐标 3427000–3435000 米为都江堰窗口，用空间 SQL 查询已登记的 `stations` 和 `subbasins` 图层，统计相交要素、保存两份明细并附上对应 SQL。
+
+**预期结果。** 都江堰窗口下的会话级原生 SQL 查询命中 37 个站点和 6 个子流域，质量检查状态为 `QC: PASS`，与独立 OGR 和 SQLite 核对一致。
+
+![都江堰站点与子流域的空间 SQL 查询及坐标核查说明](../assets/manual/sichuan-spatial-sql.png)
+
 <a id="inspect-selection-and-local-counts"></a>
 
 ## 地图选区与局部统计

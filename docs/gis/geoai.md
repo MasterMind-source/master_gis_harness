@@ -32,7 +32,7 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 ## Plan hardware and prevent spatial leakage
 
-1. **Inventory the host.** Record the GPU model and device ID, live free VRAM, and available system RAM. Size tiles and batches to fit both budgets. For example, plan small tiles for one process with 4 GiB of free VRAM if the host can supply it.
+1. **Inventory the host.** Record the GPU model and device ID, live free VRAM, and available system RAM. The planning readout reports generic OCI GPU probe status and approved direct-UUID trainer status separately (`executionAuthorized: false` until the host operator approves and launches under `superviseGpu`). Size tiles and batches to fit both budgets. For example, plan small tiles for one process with 4 GiB of free VRAM if the host can supply it.
 2. **Define spatial groups.** Use projected coordinates in metres for scene footprints or sample blocks. Assign distinct areas to training, validation, and final testing, with a buffer between splits. For the corridor, use the west for training, the center for validation, and the entire east for testing. A bridge detection example uses 10 m imagery and an 800 m separation.
 3. **Freeze the split before resampling or tiling.** Record block size, buffer, seed, reference grid, and input digests. Keep holdout files out of the fit and model selection. Keep spatial group identifiers out of the predictors.
 
