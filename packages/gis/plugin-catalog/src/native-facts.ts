@@ -414,6 +414,9 @@ const sources: Record<string, Measurement[]> = {
   ...engines,
   ...geospatial,
   ...analytical,
+  'dataset.schema_validate': [['checkedFeatures', 'schemaReport.checkedFeatures', 'features', 'Features checked against the schema'],
+    ['validationPassed', 'validationStatus', 'boolean', 'Declared schema checks passed']],
+  'vector.buffer': [feature, ['areaM2', 'report.areaM2', 'm²', 'Sum of buffer feature areas']],
   'vector.reproject': [['featureCount', 'qc.featureCount', 'features', 'Reprojected features']],
   'vector.overlay.difference': [feature],
   'vector.overlay.erase': [feature],
@@ -517,7 +520,9 @@ function analyticalResult(tool: string, r: Fields, identity: unknown) {
 }
 
 /**
- * Bind a native result to its workbench dispatch. Remote sensing cards preserve the source's
+ * Bind a native result to its workbench dispatch. Schema checks bind the source digest and
+ * distinguish completed validation from passing findings. Buffers require output readback.
+ * Remote sensing cards preserve the source's
  * scientific status, require the reviewed physical quantity where declared, and omit the
  * agreement fraction when no labels can be paired.
  * @param native - Rendered native fields without the workbench additions.
@@ -545,7 +550,20 @@ export function nativeFacts(native: Fields, identity: unknown, historical = fals
       if (actual !== undefined && actual !== expected && !(tool === 'project.session' && key === 'sessionId')) return
     }
   }
-  if (Object.hasOwn(thematic, tool)) {
+  if (tool === 'dataset.schema_validate' || tool === 'vector.buffer') {
+    const version = auditedProducer(tool)?.version
+    const schema = tool === 'dataset.schema_validate'
+    const source = schema ? native.source : native.input
+    if (!version || native.pluginVersion !== version || native.toolVersion !== version || native.schemaVersion !== 1
+      || native.success !== true || native.tool !== tool || !invocation(native, tool, identity)
+      || !relativeFile(field(source, 'path')) || !digest(field(source, 'sha256'))
+      || native.artifacts !== undefined || native.outputs !== undefined || native.files !== undefined) return
+    if (schema) {
+      if (native.output !== undefined || native.plugin !== undefined) return
+    } else if (native.plugin !== plugin || !relativeFile(field(native.output, 'path')) || !digest(field(native.output, 'sha256'))
+      || !['readbackPassed', 'operationPassed', 'validGeometry', 'featureCountMatches', 'fieldSchemaMatches']
+        .every(key => field(native.qc, key) === true)) return
+  } else if (Object.hasOwn(thematic, tool)) {
     if (!thematicResult(tool, native, identity)) return
   } else if (remote) {
     if (native.status !== 'SUCCEEDED' || (remote.quantity !== undefined && native.quantity !== remote.quantity)) return
@@ -603,7 +621,8 @@ export function nativeFacts(native: Fields, identity: unknown, historical = fals
     if (tool === 'raster.classification.agreement' && name === 'agreement' && raw === null) continue
     if (raw === undefined && tool === 'vector.geometry.measure' && name !== 'featureCount') continue
     let value: boolean | number
-    if (name === 'created' && raw === 'create') value = true
+    if (name === 'validationPassed' && (raw === 'passed' || raw === 'failed')) value = raw === 'passed'
+    else if (name === 'created' && raw === 'create') value = true
     else if (name === 'available' && (raw === 'available' || raw === 'unauthorized')) value = raw === 'available'
     else if (name === 'attached' && (raw === 'attach' || raw === 'detach')) value = raw === 'attach'
     else if (['geoidHeightM', 'orthometricHeightM', 'minZM', 'maxZM'].includes(name)

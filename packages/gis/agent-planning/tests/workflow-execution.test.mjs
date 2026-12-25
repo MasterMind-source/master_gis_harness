@@ -156,6 +156,45 @@ test('unrecognized, cross-call, incomplete and forged evidence yields no facts',
   }
 })
 
+test('schema checks bind the source and findings without claiming a published file', () => {
+  const workbench = { tool: 'dataset.schema_validate', plugin: 'gis-schema-clean', sessionId: 'session', callId: 'call' }
+  const native = { success: true, tool: workbench.tool, sessionId: 'session', callId: 'call',
+    schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
+    source: { path: 'basins.gpkg', layer: 'basins', sha256: digest },
+    schemaReport: { checkedFeatures: 5 }, validationStatus: 'passed' }
+  const verifiedFacts = nativeFacts(native, workbench)
+  assert.deepEqual(verifiedFacts?.map(fact => fact.value), [5, true])
+  const card = { ...native, workbench, receiptVersion: 'gis.receipt.v2', verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) }
+  const ctx = { ...context, toolName: workbench.tool }
+  const evidence = extractVerifiedFacts({ content: [text(card)], value: native }, ctx)
+  assert.equal(evidence.verified, true)
+  assert.deepEqual(evidence.artifacts, [])
+  assert.equal(nativeFacts({ ...native, validationStatus: 'failed' }, workbench)[1].value, false)
+  for (const change of [{ source: {} }, { validationStatus: 'unknown' }, { schemaReport: {} }, { callId: 'other' },
+    { output: { path: 'fake.gpkg', sha256: digest } }]) {
+    assert.equal(nativeFacts({ ...native, ...change }, workbench), undefined)
+  }
+})
+
+test('buffer receipts bind reopened features and area to the published GeoPackage', () => {
+  const workbench = { tool: 'vector.buffer', plugin: 'gis-vector-geometry', sessionId: 'session', callId: 'call' }
+  const output = { path: 'buffer.gpkg', count: 5, sha256: 'b'.repeat(64) }
+  const native = { ...workbench, success: true, schemaVersion: 1, pluginVersion: '0.2.2-rc.1', toolVersion: '0.2.2-rc.1',
+    input: { path: 'basins.gpkg', sha256: digest }, output, report: { areaM2: 125.5 },
+    qc: { readbackPassed: true, operationPassed: true, validGeometry: true, featureCountMatches: true, fieldSchemaMatches: true } }
+  const verifiedFacts = nativeFacts(native, workbench)
+  assert.deepEqual(verifiedFacts?.map(fact => fact.value), [5, 125.5])
+  const card = { ...native, workbench, receiptVersion: 'gis.receipt.v2', verifiedFacts, deliveryCard: renderVerifiedFacts(verifiedFacts) }
+  const ctx = { ...context, toolName: workbench.tool }
+  const evidence = extractVerifiedFacts({ content: [text(card)], value: native }, ctx)
+  assert.equal(evidence.verified, true)
+  assert.deepEqual(evidence.artifacts, [{ path: output.path, sha256: output.sha256 }])
+  for (const change of [{ qc: {} }, { qc: { ...native.qc, readbackPassed: false } }, { input: {} },
+    { output: { ...output, sha256: '' } }, { pluginVersion: 'other' }, { report: {} }]) {
+    assert.equal(nativeFacts({ ...native, ...change }, workbench), undefined)
+  }
+})
+
 test('workbench-only receipt binds native output, CRS and QC to the invocation', () => {
   const workbench = { tool: 'vector.reproject', plugin: 'gis-coordinate', sessionId: 'session', callId: 'call' }
   const output = { path: 'area.gpkg', sha256: digest, layer: 'reproject', crs: 'EPSG:26918' }
