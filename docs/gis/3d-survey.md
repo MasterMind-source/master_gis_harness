@@ -1,88 +1,102 @@
 ---
-description: "Inspect LiDAR, pick a location on a 3D terrain mesh, and verify leveling, traverse and satellite-positioning results."
+description: "Process LiDAR point clouds, pick coordinates on a WebGL2 3D terrain mesh, inspect aerial imagery, and verify leveling, traverse, and GNSS outputs."
 ---
 
-# 3D point clouds and geodetic surveying
+# 3D Point Clouds and Geodetic Surveying
 
 English | [中文](3d-survey.zh.md)
 
-Inspect LiDAR and aerial imagery, prepare an interactive terrain preview, and verify leveling, traverse closure, and standalone GPS positioning outputs.
-
 <a id="what-problems-it-solves"></a>
+
+This manual covers **Pillar 2 (3D & Surveying Operators)** and **Pillar 5 (Open-Source Geospatial Engines)**: LiDAR/LAZ inspection and DSM generation, WebGL2 3D mesh picking, aerial photogrammetry checks (COLMAP / OpenDroneMap), leveling adjustment (GNU Gama), traverse closure, and GNSS positioning (GeoRinex / RTKLIB).
+
+**Contents**
+
+- [Prerequisites and integrated packs](#prepare-data-and-activate-capabilities)
+- [Point clouds and 3D terrain preview](#ask-the-ai-directly)
+- [Aerial imagery inspection and reconstruction](#aerial-imagery-reconstruction)
+- [Control network adjustment and GNSS positioning](#control-network-and-gnss)
+- [Output verification](#verify-deliverables-and-scientific-limits)
+- [Troubleshooting](#recover-from-common-errors)
+- [Runtime boundaries](#honest-boundaries-and-advanced-tips)
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
-## Prerequisites and packs
+## Prerequisites and integrated packs
 
-Copy source files into an authorized workspace. Record the horizontal coordinate reference system (CRS), height units, and vertical datum. Have the operator verify the packs, register the inputs, and approve the output directory. [Choose and verify packs](operations.md#activate-domain-tools)
+Copy source files into an authorized workspace and record horizontal CRS, height units, and vertical datum. Have the operator verify integrated packs, register inputs, and approve output folders. [Pack selection](operations.md#activate-domain-tools)
 
-| Task | Pack and example inputs |
+| Task | Signed integrated pack & example inputs |
 | --- | --- |
-| Inspect LiDAR and preview terrain | Use `gis-pack-3d-pointcloud.dspack` with a compatible PDAL runtime. Register USGS 3DEP New York City LAZ and the uncompressed LAS 1.2 point-format 1 subset as separate inputs. Use a projected metre grid for the digital surface model (DSM), and a WebGL2 browser for the approved preview. |
-| Adjust leveling and check a traverse | Use `gis-pack-geodesy-survey.dspack` with pinned GNU Gama. For the Stroner 1D leveling example, retain the fixed benchmark, weights, and original tolerance. Use the four-leg Jezerka example for a 2D traverse closure check. |
-| Inspect GNSS observations and solve standalone GPS positions | Use the geodesy survey pack with the pinned offline GeoRinex runtime for GPS RINEX 2.11 observation inspection, such as the York station file. For single-point positioning, provision the pinned RTKLIB `rnx2rtkp` runtime and register the GPS RINEX 2.10 observation and broadcast navigation pair, such as Japan's GSI 0759 station files. |
-| Inspect and reconstruct aerial imagery | Use `gis-pack-photogrammetry.dspack`. The three original Aukerman JPEGs published by OpenDroneMap are an example input. Retain their EXIF metadata. Check engine readiness before requesting reconstruction. |
+| Point clouds and 3D preview | `gis-pack-3d-pointcloud.dspack` with compatible PDAL — USGS 3DEP NYC LAZ and uncompressed LAS 1.2 (point-format 1) subset, projected metre DSM grid, and WebGL2 browser. |
+| Leveling and traverse checks | `gis-pack-geodesy-survey.dspack` with pinned GNU Gama — Stroner 1D leveling (fixed benchmark, weights, tolerance) and 4-leg Jezerka 2D traverse closure. |
+| GNSS quality & standalone GPS | `gis-pack-geodesy-survey.dspack` with pinned GeoRinex (York RINEX 2.11) and RTKLIB `rnx2rtkp` (GSI 0759 RINEX 2.10 observation + navigation pair). |
+| Aerial imagery & reconstruction | `gis-pack-photogrammetry.dspack` — three original Aukerman JPEGs with EXIF intact; verify engine readiness before reconstruction. |
 
-In the Launcher, `gis-pack-scenario-survey-model.dspack` selects point-cloud processing and surveying. `gis-pack-scenario-aerial-reconstruction.dspack` selects photogrammetry and point-cloud processing.
+Launcher scenario shortcuts: `gis-pack-scenario-survey-model.dspack` combines point-cloud and surveying integrated packs; `gis-pack-scenario-aerial-reconstruction.dspack` combines photogrammetry and point-cloud integrated packs.
 
 <a id="ask-the-ai-directly"></a>
 
 <a id="use-the-workbench-and-confirm-the-selection"></a>
 
-## Process point clouds and preview a 3D mesh
+## Point clouds and 3D terrain preview
 
-1. **Inspect both registrations.** Use the approved LAZ reader for the compressed file and the dedicated LAS 1.2 inspector for the uncompressed subset. Compare point counts, bounds, and horizontal CRS with the source notes. Verify height units and vertical datum separately.
-2. **Generate the DSM.** Enable point-cloud surface generation. Set bounds in the source projected metre coordinates, then choose the cell size and search radius. For the New York example, the west, south, east, and north bounds are 583,720, 4,507,520, 584,200, and 4,507,920 in EPSG:26918. Use a 4 m grid and a 6 m radius. Save the GeoTIFF and retain its checksum.
-3. **Prepare the preview.** Register the DSM with its height reference before conversion to GLB. Approve the exact GLB for preview. Match the authorized GLB, local frame, origin, and units to the viewer receipt. If the viewer requests authorization, use the viewer file digest shown in the receipt. [Viewer setup](../../packages/gis/3d-web/README.md)
-4. **Pick and attach a location.** Open the viewer in a WebGL2 browser, orbit or zoom, then click the surface to read local X, Y, and Z in metres. In the embedded workbench viewer, select **Attach selection** and send the message before the countdown expires.
+1. **LAZ/LAS inspection.** Inspect compressed LAZ with the LAZ reader and uncompressed LAS 1.2 with the dedicated LAS inspector; compare point counts, bounds, and CRS against source metadata.
+2. **DSM generation.** Generate a projected metre DSM (e.g., `EPSG:26918`, 583,720–584,200 m E, 4,507,520–4,507,920 m N, 4 m grid, 6 m radius) and retain its checksum.
+3. **WebGL2 mesh preview.** Register the DSM with its height reference, convert to GLB, approve the exact GLB digest, and match frame/origin/units to the viewer receipt. [Viewer setup](../../packages/gis/3d-web/README.md)
+4. **3D surface picking.** Orbit/zoom in WebGL2, click the mesh to read local X/Y/Z in metres, and click **Attach selection** before the countdown expires.
 
 > Inspect the registered LAZ and LAS subset, then generate a DSM from the LAZ using the supplied extent and grid settings. Prepare a browser preview of its terrain mesh.
 
-**Expected result** · Separate inspection reports identify each source. The DSM and its checksum identify the surface used for the GLB. The preview shows an interactive mesh and returns a local hit position.
+**Expected result.** Separate inspection reports, checksummed DSM, and an interactive WebGL2 terrain preview returning local surface coordinates.
 
 ![WebGL2 terrain mesh preview with a local surface selection](../assets/manual/terrain-viewer.png)
 
-## Inspect and reconstruct aerial imagery
+<a id="aerial-imagery-reconstruction"></a>
 
-1. **Inspect the original JPEGs.** Review camera metadata and EXIF for the registered images. Keep the total JPEG size within the camera inspection limit.
-2. **Check overlap.** Use an approved feature matcher, when available, to find and verify correspondences between adjacent images. Treat the matches as evidence of overlap.
-3. **Check and run each reconstruction stage.** Confirm that the host has an approved compatible engine and processing configuration for the requested step. Use COLMAP where configured for matching or sparse reconstruction. For a dense point cloud or drone orthophoto, select and approve the corresponding supported recipe separately, for example in OpenDroneMap.
-4. **Review the outputs.** Check the input image list and engine receipt, then open each published product and check its reported coverage before delivery.
+## Aerial imagery inspection and reconstruction
+
+1. **Camera inspection.** Inspect EXIF and camera metadata within the 16 MiB per-request JPEG limit.
+2. **Overlap matching.** Run an approved feature matcher to verify adjacent-image correspondences as overlap evidence.
+3. **Engine-checked reconstruction.** Confirm host engine readiness per stage: COLMAP for matching/sparse reconstruction, or an approved OpenDroneMap recipe for dense clouds/orthophotos.
+4. **Product review.** Check input lists, engine receipts, and output coverage before delivery.
 
 > Inspect these aerial photos and check adjacent-image overlap. List the reconstruction stages this host can run and the engine each requires.
 
-**Expected result** · Camera inspection produces a metadata report. A matching run reports the image pairs and correspondences it could verify. A product appears only after its approved reconstruction stage completes.
+**Expected result.** Camera metadata report, verified match pairs where available, and explicit stage/engine readiness.
 
-## Adjust control networks and solve GNSS positions
+<a id="control-network-and-gnss"></a>
 
-1. **Adjust the 1D leveling network.** Use GNU Gama with one fixed height. Check the benchmark, observation weights, and source tolerance before running. Save the adjustment report with the unknown heights, residuals, and global test.
-2. **Check 2D traverse closure.** Set linear, angular, and height tolerances from the survey specification. For the four-leg example, use 0.1 m, 60 arcseconds, and 0 m respectively. Run the separate closure check and save its report.
-3. **Inspect observation quality.** Run the registered York RINEX 2.11 observations through the approved GeoRinex runtime. Check the scanned epochs, scan coverage, and missing observation fields.
-4. **Solve single-point GPS positions.** Select the registered rover station ID and its approved RINEX 2.10 observation and navigation pair. Run offline RTKLIB and save the raw and per-epoch position reports.
+## Control network adjustment and GNSS positioning
+
+1. **1D leveling adjustment.** Run GNU Gama with one fixed benchmark, verified weights, and declared tolerance; save unknown heights, residuals, and global test results.
+2. **2D traverse closure.** Run closure verification against project tolerances (e.g., 0.1 m linear, 60″ angular, 0 m height).
+3. **GNSS quality inspection.** Inspect RINEX 2.11 observations via pinned GeoRinex for scanned epochs, coverage, and missing fields.
+4. **Single-point GPS solution.** Run offline RTKLIB on the registered RINEX 2.10 observation/navigation pair and save raw and per-epoch position reports.
 
 > Adjust the registered leveling network and check the closed traverse against the supplied tolerances. Save both reports and flag any failed checks.
 
 > Inspect the York observation file and run single-point positioning for the registered GSI observation and navigation pair. Save the quality report and the solved and unsolved epoch counts.
 
-**Expected result** · The leveling and traverse runs publish separate reports. GNSS inspection publishes observation coverage. RTKLIB publishes solutions matched to observation epochs and records any unsolved epochs.
+**Expected result.** Separate leveling, traverse, GNSS quality, and RTKLIB epoch-solution reports.
 
 ![Traverse closure and offline GPS positioning reports](../assets/manual/survey-positioning.png)
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
-## Verify outputs
+## Output verification
 
-1. **Verify the terrain products.** Reopen the DSM, match its checksum and CRS to the receipt, and record the bounds, cell size, and search radius. Compare the mesh triangle count, local frame, origin, and units with the viewer receipt.
-2. **Verify the survey reports.** Check the fixed benchmark, unknown-height and observation counts, weights, and signed residuals. Compare each traverse closure value with its own tolerance, including height.
-3. **Verify the GNSS reports.** Check the station ID and GPS time. Compare matched and unsolved counts with the total observed epochs. Check how much of the source the separate quality inspection scanned before interpreting missing fields.
+1. **Terrain products.** Match DSM checksum/CRS and mesh triangle count, frame, origin, and units against receipts.
+2. **Surveying reports.** Check fixed benchmark, unknown/observation counts, weights, signed residuals, and each traverse closure tolerance.
+3. **GNSS reports.** Check station ID, GPS time, solved vs. unsolved epoch ratios, and scanned observation scope.
 
-| Metric | What it measures | How to read it |
+| Metric | Meaning | Reading guide |
 | --- | --- | --- |
-| Signed residual and maximum absolute residual | Adjusted minus observed height difference for each observation, and the largest absolute value. | Check the sign, unit, and affected observation. Review large residuals alongside the observation weights and declared tolerance. |
-| 95% global test (χ²) | Tests weighted residual consistency with the a priori unit-weight variance and the network's degrees of freedom. | Check the reported two-sided result. If it fails, review the observations and weights before accepting the adjustment. |
-| Linear, angular, and height closure | Horizontal offset, angular misclosure, and accumulated height difference around the closed traverse. | Compare each absolute value with its own tolerance in metres or arcseconds. |
-| Scanned epochs and missing observation fields | Observation times inspected and declared satellite/code fields that were blank or zero. | Use the scanned scope when interpreting completeness. A single epoch can have multiple missing fields. |
-| Solved and unsolved epochs | Observation times with and without a matched RTKLIB position. | Check both counts against the observed total. The solved fraction measures availability. |
+| Signed / max absolute residual | Adjusted minus observed height difference and largest magnitude. | Inspect sign, unit, weights, and declared tolerance. |
+| 95% global test (χ²) | Weighted residual consistency vs. unit-weight variance and DOF. | If failed, audit observations and weights before accepting. |
+| Linear / angular / height closure | Closed traverse offsets in metres or arcseconds. | Compare each absolute value against its own tolerance. |
+| Scanned epochs & missing fields | Inspected epochs and blank/zero satellite/code fields. | Interpret completeness strictly within the scanned scope. |
+| Solved / unsolved epochs | Observed epochs with and without RTKLIB positions. | Compare against total epochs to gauge availability. |
 
 <a id="recover-from-common-errors"></a>
 
@@ -90,18 +104,17 @@ In the Launcher, `gis-pack-scenario-survey-model.dspack` selects point-cloud pro
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| LAS inspection refuses a compressed file | The dedicated LAS 1.2 inspector accepts uncompressed data. | Use the approved LAZ reader and generate a DSM before preparing a terrain preview. |
-| The viewer will not open or authorize the preview | WebGL2 is unavailable or the preview approval is missing. | Open the viewer in a WebGL2 browser and match the approved GLB and viewer file digest to the receipt. |
-| The surface selection expired | The attachment countdown ended before the message was sent. | Clear the old selection, pick again, and attach and send the new selection before expiry. |
-| The photo task stops at the engine check | COLMAP, OpenDroneMap, or another engine required for the selected stage is unavailable or unconfigured. | Keep the camera report and any verified matches. Provision and approve the required engine and configuration before retrying. |
-| Camera inspection rejects the request size | JPEGs in one request exceed 16 MiB in total. | Inspect smaller approved groups while retaining the original EXIF metadata. |
-| GNSS inspection or positioning cannot start | The pinned GeoRinex or RTKLIB runtime is missing, or the registered RINEX inputs do not match the selected operation. | Provision the approved runtime and verify the station, input version, and registered observation file or observation/navigation pair. |
+| LAS inspector refuses compressed file | Dedicated LAS 1.2 inspector accepts uncompressed data only. | Use the approved LAZ reader and generate a DSM first. |
+| Viewer refuses to open or authorize | Missing WebGL2 or unapproved GLB digest. | Use a WebGL2 browser and match approved GLB and viewer digests to the receipt. |
+| Surface selection expired | Attachment countdown elapsed before send. | Clear selection, pick again, and send before expiry. |
+| Aerial task stops at engine check | Required COLMAP / OpenDroneMap engine unconfigured. | Retain camera/match reports and provision the required engine before retrying. |
+| Camera inspection rejects size | Request JPEGs exceed 16 MiB total. | Split into smaller groups while retaining EXIF. |
+| GNSS tool cannot start | Missing GeoRinex/RTKLIB runtime or mismatched RINEX pair. | Provision the pinned runtime and verify station ID and RINEX version/pair. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 
-## Known limitations
+## Runtime boundaries
 
-- WebGL2 picking returns an intersection on a triangle mesh derived from a gridded surface. Raw LAZ returns are outside this picking mode. The dedicated LAS 1.2 inspector reports uncompressed file contents. Bounded class counts describe sampled points only. Leave unresolved CRS, height units, or vertical datum explicitly unknown.
-- Camera inspection accepts at most 16 MiB of JPEGs per request. Metadata and correspondences support overlap assessment. Dense models and orthophotos require a compatible engine and an approved processing configuration. A terrain preview made from a separate DSM provides no evidence of aerial reconstruction. [Camera inspection limits](../../packages/gis/photo-camera/README.md)
-- GNU Gama adjusts one fixed-datum 1D leveling network. The separate 2D traverse check evaluates closure against supplied tolerances. A passing global test or acceptable closure leaves field accuracy and benchmark stability for separate verification.
-- RTKLIB single-point positioning uses standalone GPS without differential corrections. Matched solution counts describe epoch coverage. Verify positioning accuracy separately.
+- **3D picking scope.** WebGL2 picking intersects the gridded triangle mesh (not raw LAZ returns); leave unresolved CRS, height units, or vertical datum explicitly unknown.
+- **Photogrammetry scope.** Camera inspection caps requests at 16 MiB; dense models and orthophotos require a configured engine (an independent DSM mesh is not evidence of aerial reconstruction). [Camera inspection limits](../../packages/gis/photo-camera/README.md)
+- **Surveying & GNSS scope.** GNU Gama runs 1D fixed-datum leveling; RTKLIB runs standalone GPS without differential corrections. Verify field accuracy and benchmark stability independently. [Back to overview](../../README.md)

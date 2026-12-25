@@ -3,47 +3,50 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/qgis-studio.md
 /:
-  en: 6a14616380cb6c53
-  zh: 3dc155525ca8740f
-/terrain-hydrology-thematic-cartography-and-qgis-studio:
-  en: 1c8fcbe86de0fd00
-  zh: 8213bbc85a707e3d
-/terrain-hydrology-thematic-cartography-and-qgis-studio/prerequisites-and-packs:
-  en: 431009ba900f8e32
-  zh: 17d757e1a173529e
-/terrain-hydrology-thematic-cartography-and-qgis-studio/terrain-derivatives-and-watershed-analysis:
-  en: 1d60997799797da9
-  zh: e265ccae015cc576
-/terrain-hydrology-thematic-cartography-and-qgis-studio/terrain-derivatives-and-watershed-analysis/compute-a-terrain-viewshed:
-  en: 794eed8e6023c88c
-  zh: 0e1b60b4b31560df
-/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export:
-  en: a132189fb61e8f0d
+  en: c1074a73018e40da
+  zh: 4bb0952616eba6ff
+/terrain-hydrology-cartography-and-qgis-studio:
+  en: 69416d0d3b455768
+  zh: bf5c7e8ef9d89369
+/terrain-hydrology-cartography-and-qgis-studio/prerequisites-and-integrated-packs:
+  en: 255000efd5863433
+  zh: 618ce01b7003a8ea
+/terrain-hydrology-cartography-and-qgis-studio/terrain-derivatives-viewshed-and-hydrology:
+  en: 0926603d38315ce6
+  zh: 1b9ebad05f6c9d73
+/terrain-hydrology-cartography-and-qgis-studio/terrain-derivatives-viewshed-and-hydrology/slope-aspect-hillshade-and-watersheds:
+  en: b549f1ecd716d14c
+  zh: f74b67e3b6de027a
+/terrain-hydrology-cartography-and-qgis-studio/terrain-derivatives-viewshed-and-hydrology/terrain-viewshed:
+  en: 9fc810449c74369f
+  zh: 2b895bfbc425be96
+/terrain-hydrology-cartography-and-qgis-studio/map-layouts-and-geopdf-atlases:
+  en: 667845397d1432df
   zh: 4a871a4a9736e435
-/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export/preview-the-project-and-render-a-draft:
-  en: 0b911b9f3540c0ca
-  zh: 33e143840fbfddc4
-/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export/review-the-png-and-export-the-atlas:
-  en: 31e2625a6cfbd0ad
-  zh: dbfad807b31a7174
-/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts:
-  en: eed46f9d4b0be076
+/terrain-hydrology-cartography-and-qgis-studio/map-layouts-and-geopdf-atlases/mode-b-preview-and-draft-rendering:
+  en: 599aa5dcc77a52f7
+  zh: c66d63d07b175eb1
+/terrain-hydrology-cartography-and-qgis-studio/map-layouts-and-geopdf-atlases/visual-review-and-geopdf-atlas-export:
+  en: 039829a52a4859a4
+  zh: cc81eae8fd9590fe
+/terrain-hydrology-cartography-and-qgis-studio/qgis-processing-and-custom-scripts:
+  en: e691d91f78822b97
   zh: 3baab2e0eb73ed21
-/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts/run-a-catalog-recipe:
-  en: 3f5664b9741f2f74
-  zh: 765b13bc8916bc66
-/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts/run-a-reviewed-script-and-model:
-  en: 7ac1d31f01fa25d7
-  zh: cd262a1e1663778e
-/terrain-hydrology-thematic-cartography-and-qgis-studio/output-verification:
-  en: 70b3c9d1bc963aa6
-  zh: 004f33b9ea99ff2a
-/terrain-hydrology-thematic-cartography-and-qgis-studio/troubleshooting:
-  en: 51dd3388fb65b1e5
-  zh: e7bc7211db2d946f
-/terrain-hydrology-thematic-cartography-and-qgis-studio/known-limitations:
-  en: df0eb036da81a9b9
-  zh: b59d7a63b4e8dbae
-/terrain-hydrology-thematic-cartography-and-qgis-studio/known-limitations/optional-mode-a-desktop-streaming:
-  en: bde3246de9646d74
-  zh: cd1caff90b8188d1
+/terrain-hydrology-cartography-and-qgis-studio/qgis-processing-and-custom-scripts/catalog-processing-recipes:
+  en: 2a3c2029893e24dc
+  zh: 531cacd06b11fd23
+/terrain-hydrology-cartography-and-qgis-studio/qgis-processing-and-custom-scripts/reviewed-custom-scripts-and-models:
+  en: f1b5f69fe4242efa
+  zh: 4ed2204135fa7a40
+/terrain-hydrology-cartography-and-qgis-studio/output-verification:
+  en: eda3a44f7cf1a008
+  zh: 64a79d888e8aa413
+/terrain-hydrology-cartography-and-qgis-studio/troubleshooting:
+  en: c5da0a5d0daaf0e2
+  zh: a6b0737a37ea1c05
+/terrain-hydrology-cartography-and-qgis-studio/runtime-boundaries-and-mode-a-desktop:
+  en: 9f581d0b34c05f91
+  zh: 924e2387844cc6a9
+/terrain-hydrology-cartography-and-qgis-studio/runtime-boundaries-and-mode-a-desktop/optional-mode-a-desktop-streaming:
+  en: 7debb83063ecf40a
+  zh: 8306725a5df224e5

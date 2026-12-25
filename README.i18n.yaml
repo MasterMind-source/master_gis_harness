@@ -3,29 +3,44 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis-harness:
-  en: d1df4be284fd5500
-  zh: 5367365b10d24b79
+  en: 182c8233ba00b596
+  zh: 31de50afac286149
+/master-gis-harness/core-capabilities:
+  en: 5b0eb8bd3bde8a29
+  zh: 458ddc2a6ec95be9
+/master-gis-harness/core-capabilities/1-spatial-agent-loop-task-planning:
+  en: f86f65705cef4d73
+  zh: 185d73c1db8dde80
+/master-gis-harness/core-capabilities/2-spatial-data-formats-core-operators-cartography:
+  en: 591df92022931642
+  zh: df26fe46d7779495
+/master-gis-harness/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
+  en: 721b51a817445d7a
+  zh: ec78c0c04784e492
+/master-gis-harness/core-capabilities/4-geoai-modeling-training-evaluation:
+  en: a34ca006919d1b69
+  zh: 435678b9cce7e963
+/master-gis-harness/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
+  en: 0da8ba736f4756ee
+  zh: b60b8d0dd40f8030
+/master-gis-harness/integrated-packs-and-manuals:
+  en: 39c9f57595336e36
+  zh: 00f378f4dca66252
 /master-gis-harness/quick-start:
-  en: 9ccac74d34597b0e
-  zh: cb96dec5914037ff
-/master-gis-harness/quick-start/run-from-source-on-linux-x86-64:
-  en: 4d9e25775f969099
-  zh: 1d25e083fa0e1590
-/master-gis-harness/what-you-can-do:
-  en: c3bb5e68bb468e53
-  zh: eb3b14ecb543027e
-/master-gis-harness/offline-packs-and-manuals:
-  en: 334b02a4eaea4e47
-  zh: 92fc7b0bd64f269c
-/master-gis-harness/from-a-chat-request-to-a-checked-result:
-  en: bab8c938dc2bba0f
-  zh: 275e8030fc9a23f4
+  en: 90528f7da38b2591
+  zh: 6f94a760b406a7b4
+/master-gis-harness/quick-start/source-launch-on-linux-x86-64:
+  en: 16c95a97b91d3ae7
+  zh: cb4a4239f7ca5766
+/master-gis-harness/live-showcase:
+  en: f3a934c56b587e2f
+  zh: 94abdbbefcfad7be
 /master-gis-harness/safety-and-runtime-limits:
-  en: 2805249a94b6bfd9
-  zh: c63b6ed781c14b93
+  en: 40cd7674b96e5b54
+  zh: 06e7d408d64baaac
 /master-gis-harness/workbench-components:
-  en: 797a46cf7a7b4f07
-  zh: b1ddd136b7dee73f
+  en: 1e118a8f2e83dedb
+  zh: 7cb2d31c14c2ac46
 /master-gis-harness/license-and-notices:
   en: 1cb804546c357eef
-  zh: 611b6e330caf6d2c
+  zh: 11c5139cd25c3826

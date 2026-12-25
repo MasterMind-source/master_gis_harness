@@ -1,12 +1,10 @@
 ---
-description: "Plan Sichuan remote-sensing experiments, review GPU training, and check independent spatial holdout scores."
+description: "Plan hardware-aware remote-sensing experiments, prevent spatial leakage, monitor leased GPU training, and score frozen holdouts offline on CPU."
 ---
 
-# Multi-source remote sensing and GeoAI modeling and evaluation
+# Remote Sensing and GeoAI Modeling & Evaluation
 
 English | [中文](geoai.zh.md)
-
-Plan bridge detection, land-cover segmentation, two-date water-change detection, or pixel-level elevation regression from satellite imagery. Use CPU models for tabular water classification and slope prediction. Reserve independent areas for final evaluation.
 
 <a id="geoai-hardware-training-and-evaluation"></a>
 
@@ -14,15 +12,27 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 <a id="what-problems-it-solves"></a>
 
+This manual covers **Pillar 4 (GeoAI Modeling, Training & Evaluation)**: hardware and VRAM inventory, leak-free spatial splits, spatial tabular modeling, leased GPU vision training (detection, change detection, segmentation, pixel regression), and zero-pickle offline CPU evaluation.
+
+**Contents**
+
+- [Prerequisites and integrated packs](#prepare-data-and-activate-capabilities)
+- [Hardware inventory and spatial splits](#plan-for-available-hardware)
+- [Spatial tabular modeling](#spatial-tabular-modeling)
+- [Vision training and monitoring](#prepare-data-and-train)
+- [Offline zero-pickle CPU evaluation](#verify-deliverables-and-scientific-limits)
+- [Troubleshooting](#recover-from-common-errors)
+- [Runtime boundaries](#honest-boundaries-and-advanced-tips)
+
 <a id="prepare-data-and-activate-capabilities"></a>
 
-## Prerequisites and packs
+## Prerequisites and integrated packs
 
-| Task | Pack and inputs |
+| Task | Signed integrated pack and inputs |
 | --- | --- |
-| Prepare imagery and labels | Use `gis-pack-remote-sensing.dspack`. The `gis-pack-scenario-change-detection.dspack` scenario also selects the terrain pack. For the Sichuan Minjiang corridor example, register two dates of Copernicus Sentinel-2 L2A imagery with aligned bands and a shared validity mask. Record acquisition dates and label sources. |
-| Train or score a model | Stage a trusted release with `--include-dev` and select `gis-pack-geoai-dev.dspack` in a separate instance. Pass `--authorize-geoai-dev` for both CLI verification and startup, or confirm each action separately in the desktop Launcher. |
-| Configure execution | For vision training, provision a compatible NVIDIA CUDA GPU and an approved local GPU runtime. For tabular fitting and independent scoring, provide the approved offline CPU runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
+| Imagery and label preparation | `gis-pack-remote-sensing.dspack` (or `gis-pack-scenario-change-detection.dspack`, which also adds terrain). For the Minjiang corridor, register two aligned Sentinel-2 L2A dates with a shared validity mask and record acquisition dates and label sources. |
+| Model training and scoring | Stage a trusted developer release with `--include-dev`, select `gis-pack-geoai-dev.dspack` in a separate instance, and pass `--authorize-geoai-dev` at both verification and startup (or confirm both separately in the Launcher). |
+| Compute runtimes | NVIDIA CUDA GPU + approved local GPU runtime for vision training; approved offline CPU runtime for tabular fitting and independent scoring. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
 
 <a id="plan-for-available-hardware"></a>
 
@@ -30,25 +40,27 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 <a id="ask-the-ai-directly"></a>
 
-## Plan hardware and prevent spatial leakage
+## Hardware inventory and spatial splits
 
-1. **Inventory the host.** Record the GPU model and device ID, live free VRAM, and available system RAM. The planning readout reports generic OCI GPU probe status and approved direct-UUID trainer status separately (`executionAuthorized: false` until the host operator approves and launches under `superviseGpu`). Size tiles and batches to fit both budgets. For example, plan small tiles for one process with 4 GiB of free VRAM if the host can supply it.
-2. **Define spatial groups.** Use projected coordinates in metres for scene footprints or sample blocks. Assign distinct areas to training, validation, and final testing, with a buffer between splits. For the corridor, use the west for training, the center for validation, and the entire east for testing. A bridge detection example uses 10 m imagery and an 800 m separation.
-3. **Freeze the split before resampling or tiling.** Record block size, buffer, seed, reference grid, and input digests. Keep holdout files out of the fit and model selection. Keep spatial group identifiers out of the predictors.
+1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately (`executionAuthorized: false` until approved and launched under `superviseGpu`). Size tiles and batches within both budgets.
+2. **Spatial grouping.** Define disjoint training, validation, and final test areas in projected metres with spatial buffers (e.g., west/center/east across the Minjiang corridor, or 800 m separation on 10 m bridge imagery).
+3. **Frozen split.** Freeze block size, buffer, seed, reference grid, and input digests before resampling or tiling; keep holdout files out of training/selection and exclude group IDs from predictors.
 
 > Check the GPU and available memory, then propose a tile size, batch size, and geographic holdout for this dataset.
 
-**Expected result** · A plan identifies the physical device and memory budgets. The frozen split and its input records identify the training, validation, and final test areas.
+**Expected result.** The plan binds physical device and memory budgets to a frozen geographic split with recorded input digests.
 
-## Fit and assess spatial tabular models
+<a id="spatial-tabular-modeling"></a>
 
-1. **Prepare the sample table.** Use elevation, distance to watercourses, and vegetation indices from two dates as numeric predictors. Use ESA WorldCover water labels for classification and DEM-derived slope in degrees as a regression proxy. Keep coordinates for spatial grouping. A starting configuration is 2 km blocks with a 100 m buffer. Check that each split contains enough samples and represents the intended classes.
-2. **Review and approve the CPU fit.** Review the generated preparation and fitting script, feature and target fields, split, input files, and output location. Have the host operator start the approved fit and save the JSON model and development metrics.
-3. **Check the table outputs.** Review samples per split, the classification confusion matrix, and validation errors in degrees for slope regression. Send the frozen test set to the separate CPU scoring run after model selection.
+## Spatial tabular modeling
+
+1. **Sample table.** Use elevation, watercourse distance, and two-date vegetation indices as numeric features; use ESA WorldCover water labels for classification and DEM slope (degrees) for regression, with 2 km blocks and 100 m buffers.
+2. **Approved CPU fit.** Review the preparation/fitting script, features, target, split, inputs, and output path; launch the approved CPU fit to save the JSON model and development metrics.
+3. **Validation checks.** Inspect split counts, confusion matrices, and degree errors before sending the frozen test set to independent CPU scoring.
 
 > Fit a water classifier and a slope regressor on this sample table. Use spatial blocks and report the split counts and validation metrics.
 
-**Expected result** · The output includes a frozen split, a readable JSON model with coefficients for a linear fit, and metrics that identify the evaluated samples.
+**Expected result.** Produces a frozen split, readable JSON model (with linear coefficients), and split-level validation metrics.
 
 ![Tabular spatial holdout report with classification and regression results](../assets/manual/spatial-holdout-results.png)
 
@@ -58,18 +70,18 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
 
-## Plan and monitor vision training
+## Vision training and monitoring
 
-1. **Enable vision planning and prepare a draft.** Use the workbench's on-demand vision planner to generate the task setup and CPU data preparation script. Check image and label alignment, validity masks, the geographic split, and the proposed training driver.
-2. **Review and approve one training process.** Check the exact input digests, GPU ID, driver, VRAM budget, tile and batch sizes, and output location. Confirm the fit mounts contain only training and validation data. Have the host operator launch the approved trainer under the GPU lease.
-3. **Monitor the run.** Open **Training monitor** in the Web GIS preview. Use **Open experiment** for live refresh when the browser supports directory access, or **Select files** to load a `metrics.jsonl` snapshot. Choose the model and any confidence threshold using validation data.
+1. **On-demand planning.** Enable vision planning to generate task configuration and CPU data preparation scripts; verify image/label alignment, validity masks, geographic split, and fixed trainer selection.
+2. **Single-process GPU approval.** Check exact input digests, GPU UUID, driver, VRAM budget, tile/batch sizes, and mounts (training/validation only); launch under the host GPU lease.
+3. **Live monitoring.** Open **Training monitor** in Web GIS preview via **Open experiment** (live refresh) or **Select files** (`metrics.jsonl` snapshot) and pick checkpoints/thresholds on validation data.
 
-| Task | Setup | Monitor |
+| Task | Setup | Monitored metrics |
 | --- | --- | --- |
-| YOLO11 bridge detection | Use OpenStreetMap bridge boxes and a single detection class. Check the boxes against the source imagery and preserve the geographic buffer when tiling. | Loss, mAP at 0.50 and 0.50–0.95 box overlap, and recall. |
-| Two-date water-change detection | Align both dates to one grid with a shared mask. Use a Landsat water-change reference, check acquisition date differences, and consider 256 × 256 tiles. | Loss, change-class F1, IoU, recall, and false-alarm rate. |
-| Land-cover segmentation | Align ESA WorldCover forest and permanent water labels with the image. Mask other classes and invalid pixels for this two-class task. | Loss, mean IoU, Dice, and foreground fraction. |
-| Continuous pixel regression | Use an aligned Copernicus DEM as the target in metres. Start with 256 × 256 tiles and a batch size of one if the memory budget requires it. | Loss, validation RMSE, and unbiased RMSE. |
+| YOLO11 bridge detection | Single class from OSM bridge boxes; preserve geographic buffer during tiling. | Loss, mAP@0.50, mAP@0.50–0.95, recall. |
+| Two-date water-change detection | Two aligned dates + shared mask + Landsat change reference; 256 × 256 tiles. | Loss, change F1, IoU, recall, false-alarm rate. |
+| Land-cover segmentation | Aligned ESA WorldCover forest and permanent water labels; mask other/invalid pixels. | Loss, mIoU, Dice, foreground fraction. |
+| Continuous pixel regression | Aligned Copernicus DEM target (metres); start at 256 × 256 tiles, batch size 1 under tight VRAM. | Loss, validation RMSE, unbiased RMSE. |
 
 > Draft a single-class YOLO11 experiment for the registered bridge boxes. Include spatial splits and a data preparation script.
 
@@ -83,7 +95,7 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 > Draft a pixel regression experiment to estimate elevation in metres from the registered imagery and DEM.
 
-**Expected result** · The approved trainer records learning and validation metrics and publishes a model with a receipt. Use the independent holdout report to judge geographic performance.
+**Expected result.** Approved trainers record training/validation history and publish a model with a receipt; evaluate transfer on the independent holdout.
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
@@ -91,24 +103,24 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 <a id="解读离线评估"></a>
 
-## Score the holdout offline on CPU
+## Offline zero-pickle CPU evaluation
 
-1. **Select the published model.** For vision, match the ONNX graph and manifest digests to the training receipt. For tabular models, use the published JSON model and match its feature order.
-2. **Approve and run independent scoring.** Match the original split and test files to their recorded digests. Keep held-out table rows in the frozen test order. Have the host operator start the separately approved CPU evaluation after model selection.
-3. **Read the holdout report.** Check the valid sample, pixel, or object counts alongside scores. For bridge detection, check false positives and missed bridges at the confidence threshold chosen on validation. For rare water and change classes, inspect positive-class recall and the confusion counts alongside aggregate scores.
+1. **Published model selection.** Match ONNX graph and manifest digests (vision) or JSON feature order (tabular) to the training receipt.
+2. **Independent CPU scoring.** Match original split and test file digests and run the separately approved offline CPU evaluator.
+3. **Holdout interpretation.** Read scores alongside valid sample/pixel/object counts, confusion counts, and positive-class recall (especially for rare water/change labels).
 
 > Score the published model on its frozen holdout. Report the sample counts, task metrics, and the largest sources of error.
 
-**Expected result** · The report binds scores to the model and the independent test files. Pixel scoring counts each valid source pixel once, including where tiles overlap.
+**Expected result.** Scores bind to model and test-file digests, counting each valid source pixel once across overlapping tiles.
 
-| Metric | What it measures | How to read it |
+| Metric | Meaning | Reading guide |
 | --- | --- | --- |
-| Macro F1 | The unweighted mean of per-class F1, where F1 combines precision and recall. | Check individual class scores and counts alongside the mean, especially for rare water samples. |
-| IoU, mean IoU (mIoU), Dice | IoU divides overlap by union. mIoU averages across classes. Dice divides twice the overlap by the sum of predicted and reference areas. | Higher values indicate better overlap. Inspect the water or change class separately from common classes. |
-| Recall, false-alarm rate, foreground fraction | Recall is the share of positives detected. False-alarm rate is the share of reference negatives flagged. Foreground fraction is the share of valid pixels labeled foreground. | Check missed positives and false alarms together. Compare predicted foreground fraction with the reference to spot a model that predicts only the dominant class. |
-| mAP@0.50, mAP@0.50–0.95 | Mean average precision across classes at box IoU 0.50, or averaged over IoU thresholds from 0.50 to 0.95. | Higher is better. Use the threshold sweep to assess localization and check false positives and misses at the selected confidence threshold. |
-| MAE, RMSE, unbiased RMSE, mean bias | MAE averages absolute errors. RMSE gives more weight to large errors. Unbiased RMSE removes the mean error before computing RMSE. Mean bias is the average signed prediction error. | Read these in target units, metres for elevation or degrees for slope. Compare RMSE with unbiased RMSE to gauge the effect of systematic error. |
-| R² | Compares squared error with the error of predicting the holdout mean. | A negative value indicates worse performance than the mean baseline. A constant target or a single valid pixel has no R². |
+| Macro F1 | Unweighted mean of per-class F1. | Always pair with per-class scores and sample counts for rare classes. |
+| IoU / mIoU / Dice | Overlap ratios (intersection/union and `2×overlap/(pred+ref)`). | Inspect water/change classes separately from dominant classes. |
+| Recall / false-alarm / foreground fraction | Positive hit rate, negative false-flag rate, predicted positive share. | Compare predicted vs. reference foreground fraction to detect collapse to the majority class. |
+| mAP@0.50 / mAP@0.50–0.95 | Mean average precision at box IoU 0.50 and averaged over 0.50–0.95. | Check false positives and missed objects at the validation-chosen threshold. |
+| MAE / RMSE / unbiased RMSE / mean bias | Absolute, squared, bias-removed, and signed errors in target units (m or °). | Compare RMSE vs. unbiased RMSE to isolate systematic bias. |
+| R² | Variance explained relative to holdout mean baseline. | Negative values underperform the mean; undefined for constant targets or 1 valid pixel. |
 
 <a id="recover-from-common-errors"></a>
 
@@ -116,18 +128,18 @@ Plan bridge detection, land-cover segmentation, two-date water-change detection,
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| `DEVELOPER_GRANT_REQUIRED` | The developer pack lacks explicit authorization at verification or startup. | Stage the trusted developer release with `--include-dev` and authorize verification and startup separately. For CLI use, pass `--authorize-geoai-dev` at each step. |
-| `SPLIT_MISMATCH` | The training split digest is missing or differs from the supplied split. The evaluator publishes no score. | Restore the exact original split and corresponding test files. If block size, buffer, seed, or the reference grid changes, freeze a new split and retrain before scoring. |
-| GPU training cannot start within the budget | Live free VRAM or system RAM is insufficient, or the device lease is unavailable. | Refresh the inventory. Review smaller tiles or batches, or wait for an eligible device, then approve the revised plan. |
-| GPU is quarantined after training | Cleanup telemetry failed or was unavailable. | Have the host operator inspect the same device and reconcile the lease with a fresh passing telemetry check. |
-| Training monitor cannot open the experiment directory | The browser lacks directory access. | Use **Select files** to load the experiment's `metrics.jsonl` snapshot. |
-| `VISION_GRAPH_REQUIRED` | The evaluation request contains weights without a verified ONNX graph. | Use the published ONNX graph and the manifest bound to the training receipt. |
+| `DEVELOPER_GRANT_REQUIRED` | Missing explicit developer grant at verification or startup. | Stage with `--include-dev` and pass `--authorize-geoai-dev` at both verification and startup (or confirm both in Launcher). |
+| `SPLIT_MISMATCH` | Missing or altered split digest; evaluator publishes no score. | Restore original split/test files, or freeze a new split and retrain before scoring. |
+| GPU training refused under budget | Insufficient free VRAM/RAM or active lease conflict. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
+| GPU quarantined after exit | Post-run cleanup telemetry failed or was unavailable. | Have the host operator inspect the device and reconcile the lease with a passing telemetry check. |
+| Training monitor cannot open directory | Browser lacks directory access API. | Use **Select files** to load `metrics.jsonl`. |
+| `VISION_GRAPH_REQUIRED` | Evaluation request supplies weights without a verified ONNX graph. | Point evaluation to the published ONNX graph and manifest bound to the training receipt. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 
-## Known limitations
+## Runtime boundaries
 
-- `gis-pack-workbench-all.dspack` rejects `gis-pack-geoai-dev.dspack` even with a developer grant. Pack authorization grants tool access. CPU fitting, GPU training, and independent scoring each require execution approval.
-- The assistant can plan experiments and interpret results. The host operator launches approved fits and scoring. Vision training uses four fixed trainers and one leased GPU for a single process. Free-form GPU scripts are prohibited. After exit, verify zero compute processes and memory at most 16 MiB above baseline on that GPU.
-- Independent vision scoring uses offline ONNX Runtime on CPU. Pickle and NumPy object arrays are prohibited.
-- Training and scoring completion establish execution only. Treat the example vision models as exploratory for bridge, water-change, and elevation mapping. Base operational use on independent errors, missed positives, and class counts. Small samples and proxy labels limit generalization. Keep the holdout out of tuning and check transfer on a new independent area.
+- **Pack exclusivity & approvals.** `gis-pack-workbench-all.dspack` rejects `gis-pack-geoai-dev.dspack` even with developer authorization. Pack grants unlock tools; CPU fitting, GPU training, and evaluation each require separate execution approval.
+- **Fixed trainers & GPU hygiene.** Vision training uses four fixed trainers and one leased GPU per process; free-form GPU scripts are prohibited. Verify zero compute PIDs and ≤ 16 MiB VRAM delta above baseline after exit.
+- **Zero-pickle scoring.** Offline CPU vision scoring uses ONNX Runtime; pickle and NumPy object arrays are prohibited.
+- **Scientific scope.** Completed runs establish execution only; base operational decisions on independent holdout error, missed positives, and sample counts. [Back to overview](../../README.md)

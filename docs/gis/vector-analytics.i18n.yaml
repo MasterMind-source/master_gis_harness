@@ -3,47 +3,47 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/vector-analytics.md
 /:
-  en: 0022e74fe1c0dca9
-  zh: edcf384f2c9adcf2
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison:
-  en: 86c856becc50088e
-  zh: 3cd0efb4d70defc5
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/prerequisites-and-packs:
-  en: 031f4e71c541aaa0
-  zh: 7b9a082228b9eeed
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins:
-  en: 2348ce1046320e1b
-  zh: 5cb61237a1f81f84
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins/identify-settlements-and-stations-near-the-minjiang:
-  en: 6ef14a62b52cfd73
-  zh: 08d60718bb25259b
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins/count-building-intersections-and-calculate-parcel-coverage:
-  en: 9d90001c9db572d3
-  zh: 1d458a0ccd40d97d
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins/query-a-local-spatial-database-with-sql:
-  en: e7672601b1990588
-  zh: 6a71dc2b6016bbf4
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/map-selections-and-local-statistics:
-  en: 9bfcd91a7055e606
-  zh: bcf8cc7617d90232
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation:
+  en: 558cd786978ec05a
+  zh: 32811eaa26f9e013
+/vector-analysis-spatial-statistics-and-cross-run-comparison:
+  en: 10323c9c894a1536
+  zh: 3c55b966215b8dba
+/vector-analysis-spatial-statistics-and-cross-run-comparison/prerequisites-and-integrated-packs:
+  en: 1a43bd195d9fe815
+  zh: 783cfe94874100bb
+/vector-analysis-spatial-statistics-and-cross-run-comparison/vector-overlays-joins-and-spatial-sql:
+  en: efdc4390a065da4a
+  zh: 12cde708df7f46f1
+/vector-analysis-spatial-statistics-and-cross-run-comparison/vector-overlays-joins-and-spatial-sql/minjiang-buffer-and-sub-basin-join:
+  en: a3e309845c704451
+  zh: f31dcdeea88a0f4d
+/vector-analysis-spatial-statistics-and-cross-run-comparison/vector-overlays-joins-and-spatial-sql/lower-manhattan-parcel-counts-and-coverage:
+  en: aad882829c821f10
+  zh: 547729927a10034b
+/vector-analysis-spatial-statistics-and-cross-run-comparison/vector-overlays-joins-and-spatial-sql/local-spatial-database-sql:
+  en: 7a6860877fe39292
+  zh: 6021efaa8ef875f9
+/vector-analysis-spatial-statistics-and-cross-run-comparison/map-selections-and-local-counts:
+  en: 9d9c2b3b8adaf291
+  zh: b9d9964e03eba1bc
+/vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation:
   en: f094b9efe74008df
   zh: 5420090a87b395b1
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/calculate-road-network-accessibility:
-  en: 14c1510e1e3b7a18
-  zh: 79bae73574321ccd
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/measure-spatial-association-with-moran-s-i:
-  en: 02945bea8ad460de
-  zh: f1139903fabfe5b0
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/interpolate-precipitation-and-assess-error:
-  en: 6b8164724336b22f
-  zh: 4c4e2da28d443065
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/output-verification:
-  en: 64a4427d7491e705
-  zh: bc98477dab3d6c54
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/troubleshooting:
-  en: d92032ae12ad4293
-  zh: e8488efd3ca9401e
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/known-limitations:
-  en: 55c071131105c216
-  zh: 1fff5ad5661f9227
+/vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/road-network-accessibility:
+  en: 1f2765a097da0fdf
+  zh: 97457e09b4c3f470
+/vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/global-moran-s-i:
+  en: 4eb3a963305e726e
+  zh: ea52083c09e5685d
+/vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/precipitation-interpolation-and-cross-validation:
+  en: 2469822d25e93f0b
+  zh: 693f499a3e8c6030
+/vector-analysis-spatial-statistics-and-cross-run-comparison/output-verification-and-comparison:
+  en: 6053d0b65b7973ad
+  zh: 92fe6902cb05dbf1
+/vector-analysis-spatial-statistics-and-cross-run-comparison/troubleshooting:
+  en: 97357440e0b059b1
+  zh: 3a98543c213f7daa
+/vector-analysis-spatial-statistics-and-cross-run-comparison/runtime-boundaries:
+  en: f0b125e0c0600838
+  zh: e420814bfbc9909f

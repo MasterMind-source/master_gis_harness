@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/3d-survey.md
 /:
-  en: 33b6aa7c0b8e88e5
-  zh: 5dcdfe792cd082b7
+  en: d13c3710741468fb
+  zh: 08172f1ca0f002b4
 /3d-point-clouds-and-geodetic-surveying:
-  en: a8f5b358f0e3b278
-  zh: f4e210d57e807086
-/3d-point-clouds-and-geodetic-surveying/prerequisites-and-packs:
-  en: 5b6c5bc9276a2e8d
-  zh: a3410f78dc8dd09b
-/3d-point-clouds-and-geodetic-surveying/process-point-clouds-and-preview-a-3d-mesh:
-  en: e9039b69f5e4ad33
-  zh: 690d18cd8acf718f
-/3d-point-clouds-and-geodetic-surveying/inspect-and-reconstruct-aerial-imagery:
-  en: df9a0b0f8969b338
-  zh: 507edcbf579850c8
-/3d-point-clouds-and-geodetic-surveying/adjust-control-networks-and-solve-gnss-positions:
-  en: 062bde2a48aa2616
-  zh: 30c7a0385566e8f5
-/3d-point-clouds-and-geodetic-surveying/verify-outputs:
-  en: 7b573b22d07c2c26
-  zh: 1a58dcc97555dac6
+  en: 5c18eafa430cdd3e
+  zh: e51bf7137545c206
+/3d-point-clouds-and-geodetic-surveying/prerequisites-and-integrated-packs:
+  en: 0e5a48e77b067972
+  zh: 56728058780aa585
+/3d-point-clouds-and-geodetic-surveying/point-clouds-and-3d-terrain-preview:
+  en: abcd92f5915e42f0
+  zh: ccfebee98cf185e3
+/3d-point-clouds-and-geodetic-surveying/aerial-imagery-inspection-and-reconstruction:
+  en: 39d4a72d6640e42b
+  zh: 3496278b95df26c5
+/3d-point-clouds-and-geodetic-surveying/control-network-adjustment-and-gnss-positioning:
+  en: 48588aa911151750
+  zh: f631f29af4e57685
+/3d-point-clouds-and-geodetic-surveying/output-verification:
+  en: 5d76c6b9a4f47235
+  zh: 371e603c3c87c44b
 /3d-point-clouds-and-geodetic-surveying/troubleshooting:
-  en: d531a1e18e177bbf
-  zh: 2716961a2df8fef4
-/3d-point-clouds-and-geodetic-surveying/known-limitations:
-  en: 5f4b6c6425f745f4
-  zh: f1cfe843af70c8a0
+  en: 545c7031e810a4d4
+  zh: 23edc31625e8c569
+/3d-point-clouds-and-geodetic-surveying/runtime-boundaries:
+  en: a7b20e509aaf8d36
+  zh: 984f4beca834f126

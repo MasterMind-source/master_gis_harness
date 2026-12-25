@@ -1,91 +1,91 @@
 ---
-description: "Find settlements near the Minjiang, count buildings by New York parcel, and compare spatial statistics that use the same data and validation rules."
+description: "Run vector overlays, local spatial SQL queries, network accessibility, spatial statistics, and cross-run comparisons."
 ---
 
-# Urban vector analysis, spatial statistics and cross-run comparison
+# Vector Analysis, Spatial Statistics and Cross-Run Comparison
 
 English | [中文](vector-analytics.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-Use local vector layers to find features near a river, count buildings by parcel, and analyze spatial patterns. Verify results against the source data and compare runs with matching analysis settings.
+This manual covers **Pillar 2 (Spatial Formats, Operators & Cartography)** for vector data: geometry validation, buffers and spatial joins, session-scoped spatial SQL, map selections, road network accessibility, spatial autocorrelation, interpolation, and cross-run comparison.
 
 **Contents**
 
-- [Prerequisites and packs](#prepare-data-and-activate-capabilities)
-- [Vector validation, overlay, and spatial joins](#ask-the-ai-directly)
-- [Map selections and local statistics](#inspect-selection-and-local-counts)
+- [Prerequisites and integrated packs](#prepare-data-and-activate-capabilities)
+- [Vector overlays, joins, and spatial SQL](#ask-the-ai-directly)
+- [Map selections and local counts](#inspect-selection-and-local-counts)
 - [Network accessibility and spatial interpolation](#analyze-networks-and-interpolate)
-- [Output verification](#use-the-workbench-and-check-results)
+- [Output verification and comparison](#use-the-workbench-and-check-results)
 - [Troubleshooting](#recover-from-common-errors)
-- [Known limitations](#verify-deliverables-and-scientific-limits)
+- [Runtime boundaries](#verify-deliverables-and-scientific-limits)
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
-## Prerequisites and packs
+## Prerequisites and integrated packs
 
-Open the workbench in an authorized, writable workspace. Close GeoPackages after saving edits. Preserve Chinese names in UTF-8, use a projected coordinate reference system (CRS) in metres for buffer and area calculations, and keep sources separate from outputs. [Workbench setup and host requirements](operations.md#choose-and-verify-packs)
+Open an authorized writable workspace, close GeoPackages after edits, preserve UTF-8 attributes, use a projected metre CRS for buffers and areas, and keep sources separate from outputs. [Workbench setup](operations.md#choose-and-verify-packs)
 
-| Task | Signed pack archive | Data and environment |
+| Task | Signed integrated pack | Data and environment |
 | --- | --- | --- |
-| Minjiang corridor vector analysis | `gis-pack-vector-data.dspack` | Prepare OpenStreetMap waterways, railway, stations, and settlements for the Sichuan Minjiang–Dujiangyan–Chengdu–Kunming corridor, plus the prepared sub-basin polygons. Keep the Minjiang main stem in a separate layer. Align the inputs to `EPSG:32648`. |
-| Lower Manhattan parcel mapping | `gis-pack-scenario-parcel-map.dspack` with the vector-data and cartography packs it references | Clip NYC Open Data parcels and building footprints to the same study area in `EPSG:26918`. Use a working PyQGIS/GDAL renderer with Chinese fonts for the map. |
-| Road network accessibility | `gis-pack-scenario-accessibility.dspack`, which references the vector-data and spatial analytics packs | Prepare an approved directed road graph in a projected CRS in metres, with static distance or time costs and a known facility node. |
-| Precipitation statistics | `gis-pack-spatial-analytics.dspack` | Prepare 42 NOAA GHCN-Daily stations for 24 January 2024, a projected point layer in `EPSG:26918`, and station polygons for defining neighbors. Retain station IDs and daily precipitation in millimetres. |
+| Minjiang corridor vector analysis & SQL | `gis-pack-vector-data.dspack` | OpenStreetMap waterways, railway, stations, settlements, and sub-basins aligned to `EPSG:32648`, with the Minjiang main stem in a separate layer. |
+| Lower Manhattan parcel mapping | `gis-pack-scenario-parcel-map.dspack` (references vector-data and cartography packs) | Clipped NYC Open Data parcels and building footprints in `EPSG:26918`, with a PyQGIS/GDAL renderer supporting Chinese fonts. |
+| Road network accessibility | `gis-pack-scenario-accessibility.dspack` (references vector-data and spatial analytics packs) | Approved directed road graph in a projected metre CRS with static distance or time costs and a resolved facility node. |
+| Precipitation statistics & interpolation | `gis-pack-spatial-analytics.dspack` | 42 NOAA GHCN-Daily stations (24 Jan 2024) in `EPSG:26918` with station polygons (`station_id`, `precipitation_mm`). |
 
-Use local files for these procedures. For an existing PostGIS source, have the administrator configure and authorize it separately. Check its CRS and feature IDs against the local extraction. [Pack activation](operations.md#activate-domain-tools)
+These procedures run on local files; external PostGIS sources require separate administrator authorization and CRS/ID verification. [Pack activation](operations.md#activate-domain-tools)
 
 <a id="ask-the-ai-directly"></a>
 
-## Vector validation, overlay, and spatial joins
+## Vector overlays, joins, and spatial SQL
 
-### Identify settlements and stations near the Minjiang
+### Minjiang buffer and sub-basin join
 
-1. Inspect the waterways, railway, stations, settlements, and sub-basins for a common metre-based CRS and empty or invalid geometries. Check waterway and sub-basin boundary topology. Perform the initial inspection in read-only mode.
-2. Buffer the separate main-stem layer by 1 km on each side. Use a spatial overlay to select settlements or stations in the buffer. Save a new spatial layer and keep its Chinese names and metre coordinates.
-3. Join the settlements to sub-basins by location. Save a new layer with sub-basin IDs, preserving the source geometry and names. Count named settlements by sub-basin and report unmatched points separately.
+1. Inspect waterways, railway, stations, settlements, and sub-basins read-only for a shared metre CRS, valid geometry, and boundary topology.
+2. Buffer the separate main-stem layer by 1 km on each side and extract intersecting settlements or stations into a new layer.
+3. Spatially join settlements to sub-basins, count named settlements per sub-basin, and report unmatched points separately.
 
 > Select the settlements within 1 km of the Minjiang main stem. Save the selected features and report the count.
 
-**Expected result.** The Sichuan buffer example yields 13 settlement records. The sub-basin join preserves the geometry and names of all 312 named settlement records and reports zero unmatched points.
+**Expected result.** The buffer selects 13 settlements; the sub-basin join retains all 312 named settlements with zero unmatched points.
 
 ![Sichuan vector outputs and feature counts](../assets/manual/sichuan-vector-processing.png)
 
-### Count building intersections and calculate parcel coverage
+### Lower Manhattan parcel counts and coverage
 
-1. Intersect parcels with building footprints and count buildings per parcel. Keep all parcels and record zero where none intersect. A building that intersects several parcels contributes to each parcel's count.
-2. For area and coverage, clip building footprints at the parcel boundaries. Check that overlaps do not inflate the area totals. Sum the area inside each parcel and use the parcel area as the denominator for its coverage percentage.
-3. Save the computed results and the count map. Open the saved map and read the count classes from its legend. Ask the assistant to summarize the distribution, explain the colors, and give the image path.
+1. Count building footprints intersecting each parcel while keeping parcels with zero intersections (multi-parcel buildings count toward each intersected parcel).
+2. For coverage percentage, clip footprints to parcel boundaries, guard against overlapping polygons inflating totals, and divide clipped area by parcel area.
+3. Save the table and rendered map, then summarize the distribution from the legend.
 
 > Count buildings intersecting each parcel, including parcels with zero buildings. Save the counts and render a map by count.
 
-**Expected result.** The Lower Manhattan count map covers 799 parcels. Sixteen have zero intersections and the maximum is 11 buildings. Darker colors indicate higher counts.
+**Expected result.** Across 799 Lower Manhattan parcels, 16 have zero intersections and the maximum is 11 buildings.
 
 ![Lower Manhattan parcels shaded by building-intersection count](../assets/showcase/parcel-map.png)
 
-### Query a local spatial database with SQL
+### Local spatial database SQL
 
-1. With `gis-pack-vector-data.dspack`, have the operator bind the current session ID in the private spatial-database catalog allowlist with the registered GeoPackage digests, revisions, primary keys, and typed columns.
-2. Specify the study bounding box in the registered layers' projected CRS (`EPSG:32648` for the Sichuan corridor) and ask for single-layer spatial SQL queries (`gis_spatial_db.query`) plus saved detail outputs.
-3. Reopen the outputs or query the source GeoPackages independently with OGR/SQLite to verify row counts, station kinds, and sub-basin areas.
+1. With `gis-pack-vector-data.dspack`, bind the active session ID in the private spatial-database catalog allowlist with GeoPackage digests, revisions, primary keys, and typed columns.
+2. Query registered layers inside a projected bounding box (`EPSG:32648` for Sichuan) using `gis_spatial_db.query` and save query details.
+3. Verify row counts, station categories, and sub-basin areas independently in OGR or SQLite.
 
 > Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, query the registered `stations` and `subbasins` layers with spatial SQL, count intersecting features, save both detail files, and include the SQL used.
 
-**Expected result.** In the Dujiangyan window, the session-scoped native SQL queries return 37 stations and 6 sub-basins with `QC: PASS`, matching independent OGR and SQLite readback.
+**Expected result.** Session-scoped native SQL queries return 37 stations and 6 sub-basins (`QC: PASS`), matching independent OGR and SQLite readback.
 
 ![Spatial SQL queries and CRS verification for Dujiangyan stations and sub-basins](../assets/manual/sichuan-spatial-sql.png)
 
 <a id="inspect-selection-and-local-counts"></a>
 
-## Map selections and local statistics
+## Map selections and local counts
 
-1. Select a map feature or its row in the attribute table. Click **Attach selection** (添加选择到对话) and check the label in the draft.
-2. Ask about the attached record. For local counts, use the subset or spatial grouping defined by the analysis, such as the Minjiang buffer or the sub-basin join.
-3. Check the reply against the source name and feature type. If a workflow requests approval, review the steps, inputs and parameters, pinned assets, and resource budget before allowing it. Reject the run if any item differs from the intended scope. [Workflow approval](operations.md#use-the-workbench-and-review-approvals)
+1. Pick a map feature or attribute row, click **Attach selection (添加选择到对话)**, and confirm the draft label.
+2. Query the attached record or request counts within an explicit spatial subset (such as the Minjiang buffer or sub-basin join).
+3. Cross-check the reply against source names and types, and review workflow approval digests before running any derived job. [Workflow approval](operations.md#use-the-workbench-and-review-approvals)
 
 > Give me the name and feature type of the attached record.
 
-**Expected result.** The reply identifies the current selection. For example, if a Dujiangyan selection expires and you attach Yingxiu, check that the reply identifies Yingxiu Town.
+**Expected result.** The reply matches the currently attached feature (for instance, identifying Yingxiu Town after replacing an expired Dujiangyan selection).
 
 ![Sichuan settlement selected on the map and in the attribute table](../assets/manual/map-feature-selection.png)
 
@@ -93,42 +93,42 @@ Use local files for these procedures. For an existing PostGIS source, have the a
 
 ## Network accessibility and spatial interpolation
 
-### Calculate road network accessibility
+### Road network accessibility
 
-1. Supply the pinned road graph manifest, the facility node, and positive thresholds in the graph's cost unit, metres or seconds.
-2. Set the direction from the facility for outbound access or toward it for inbound access. Check the count at each threshold against the reachable nodes and minimum costs in the saved result. [Network accessibility inputs and outputs](../../packages/gis/network-access/README.md#deployment-and-contract)
+1. Supply the pinned road graph manifest, facility node, and positive cost thresholds in the graph's unit (metres or seconds).
+2. Choose outbound (from facility) or inbound (toward facility) traversal and verify counts at each threshold against saved minimum costs. [Network accessibility contract](../../packages/gis/network-access/README.md#deployment-and-contract)
 
 > List the road nodes reachable from this facility within 600 seconds. Use the approved directed graph and save the result.
 
-**Expected result.** The output lists reachable nodes and their minimum costs, with counts by threshold including nodes exactly at the threshold.
+**Expected result.** The saved table lists reachable nodes, minimum costs, and inclusive threshold counts.
 
-### Measure spatial association with Moran's I
+### Global Moran's I
 
-1. Enable the global Moran's I capability. Use the registered asset `ghcn-voronoi`, layer `ghcn_moran_voronoi`, with `station_id` as the identifier and `precipitation_mm` as the value.
-2. Define neighbors by a shared edge, standardize weights by row, and use 999 permutations. Save the result separately.
+1. Enable global Moran's I on registered asset `ghcn-voronoi` (layer `ghcn_moran_voronoi`, ID `station_id`, value `precipitation_mm`).
+2. Use rook/shared-edge neighbors, row-standardized weights, and 999 permutations.
 
 > Calculate global Moran's I for `precipitation_mm` using shared-edge neighbors in `ghcn_moran_voronoi`. Save the permutation result.
 
-**Expected result.** For the prepared stations and settings, global Moran's I is approximately 0.318 and the permutation p-value is 0.001.
+**Expected result.** Global Moran's I is approximately `0.318` with permutation `p = 0.001`.
 
-### Interpolate precipitation and assess error
+### Precipitation interpolation and cross-validation
 
-1. Use `ghcn_interpolation_sites` with `precipitation_mm` in millimetres. Set a 2 km grid in `EPSG:26918` with west, south, east, and north bounds of 530,000, 4,470,000, 640,000, and 4,560,000 metres respectively. Set the inverse distance weighting power to 2.
-2. Use three spatial cross-validation folds with 10 km blocks and seed `20240124`. Save the prediction map and validation errors. Include stations without predictions in the denominator for coverage.
+1. Run inverse distance weighting (power `2`) on `ghcn_interpolation_sites` (`precipitation_mm`) over an `EPSG:26918` 2 km grid (530,000–640,000 m E, 4,470,000–4,560,000 m N).
+2. Evaluate with three spatial CV folds (10 km blocks, seed `20240124`), including unpredicted stations in the coverage denominator.
 
 > Interpolate `precipitation_mm` by inverse distance weighting on the configured grid. Save the raster and the spatial cross-validation report.
 
-**Expected result.** The root mean square error is approximately 0.557 mm for the 31 of 42 holdout stations with predictions. The other 11 count toward coverage.
+**Expected result.** RMSE is approximately `0.557 mm` across 31 predicted holdout stations (with 11 unpredicted stations retained in coverage).
 
 <a id="use-the-workbench-and-check-results"></a>
 
-## Output verification
+## Output verification and comparison
 
-1. Check the cartography and vector result cards for layer name, feature count, CRS, and output path. Reopen the saved files in a separate GIS reader. Compare positions and Chinese names with the source and verify unmatched rows, zero counts, and the denominator used for parcel coverage.
-2. In **Workflow → Compare runs**, select completed runs from the current session, choose a baseline, and generate the comparison. Before interpreting differences, check that the input data, splits, units, and metric definitions match.
-3. Download the CSV after confirming the report reflects the current runs. [Workflow comparison and CSV](workflows.md)
+1. Check vector/cartography result cards for layer name, feature count, CRS, and path, then reopen files in an independent GIS reader.
+2. In **Workflow → Compare runs**, select completed runs from the same session and a baseline only after confirming identical inputs, splits, units, and metric definitions.
+3. Export the comparison CSV after verifying the report matches the selected runs. [Batch comparison](workflows.md)
 
-**Expected result.** Each saved result matches its source and analysis settings. The comparison and CSV describe the selected completed runs and baseline.
+**Expected result.** Outputs match source geometry and settings, and the comparison CSV matches the selected runs and baseline.
 
 <a id="recover-from-common-errors"></a>
 
@@ -136,15 +136,15 @@ Use local files for these procedures. For an existing PostGIS source, have the a
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| Selection has expired | The draft references an old map or table selection. | Remove the attachment, select the correct feature again, and attach the fresh selection. |
-| Layers are far apart or distances are implausible | The CRS declaration or coordinate units may be wrong. | Pause the overlay, confirm CRS and units with the data provider, and save a corrected copy from the verified original. [Terrain and CRS recovery](operations.md#recover-from-common-errors) |
-| Overlay exceeds its resource budget | The study subset is too large for the available resources. | Restrict the overlay to a valid subset of the study area and check the resources before retrying. |
-| Approval or comparison is stale | The input or run revision changed. | Review the changed input, approve again when prompted, and regenerate the comparison before downloading the CSV. [Approval recovery and resource limits](operations.md#recover-from-common-errors) |
+| Selection has expired | Draft references an outdated selection. | Clear the attachment, reselect, and attach again. |
+| Displaced layers or implausible distances | Wrong CRS declaration or coordinate units. | Pause the overlay, confirm CRS/units with the provider, and reproject from verified originals. [CRS recovery](operations.md#recover-from-common-errors) |
+| Overlay exceeds resource budget | Study subset exceeds host budget. | Clip to a smaller valid subset and check resources before retrying. |
+| Stale approval or comparison | Input or run revision changed. | Review updated inputs, reapprove, and regenerate the comparison before exporting CSV. [Approval recovery](operations.md#recover-from-common-errors) |
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
-## Known limitations
+## Runtime boundaries
 
-- **Spatial interpretation.** A buffer finds features within the chosen distance. Parcel intersection counts measure contacts and footprint coverage measures area. Global Moran's I measures overall spatial association under the chosen field and neighbor rule.
-- **Road accessibility.** The node-based procedure uses a pre-resolved facility node and static graph costs. Assess real travel rules and field coverage separately. [Network accessibility limitations](../../packages/gis/network-access/README.md#known-limitations-and-deferred-work)
-- **Interpolation comparisons.** Ordinary kriging is available through a pinned extension with separate host verification. A matched error comparison against inverse distance weighting remains unavailable for the example. Score both methods using the same stations, date, spatial folds, coverage denominator, and metric definition.
+- **Metric semantics.** Buffers test distance proximity; parcel intersection counts measure contacts while clipped-area ratios measure coverage; global Moran's I summarizes overall association under the chosen neighbor rule.
+- **Road accessibility.** Node-based analysis uses a pre-resolved facility node and static graph weights; field traffic rules require separate assessment. [Network limits](../../packages/gis/network-access/README.md#known-limitations-and-deferred-work)
+- **Interpolation comparisons.** Ordinary kriging is available via a pinned extension with separate host verification; matched cross-validation comparisons against IDW require identical stations, dates, folds, and coverage denominators. [Back to overview](../../README.md)

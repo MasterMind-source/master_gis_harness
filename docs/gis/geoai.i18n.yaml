@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/geoai.md
 /:
-  en: 9e460afb18771677
-  zh: 37c4a5b22fad86b0
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation:
-  en: fb5db2d149547870
-  zh: a6669d6e8e13a4b8
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/prerequisites-and-packs:
-  en: 3ec3e1eb2278df1e
-  zh: b8fd6a12fa049dd6
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/plan-hardware-and-prevent-spatial-leakage:
-  en: 41548d84eece026d
-  zh: a63df7c198621088
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/fit-and-assess-spatial-tabular-models:
-  en: 11088adb7c9c5961
-  zh: cce58c5b777e1a2d
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/plan-and-monitor-vision-training:
-  en: 2c0eaf56640a98a8
-  zh: b9b5805b63821eff
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/score-the-holdout-offline-on-cpu:
-  en: a3ee651a3847dbe2
-  zh: 0a2b9a5726aa458e
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/troubleshooting:
-  en: a75121e474b4067b
-  zh: 87886b01d790a286
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/known-limitations:
-  en: bfd54e3ba22845c0
-  zh: 63c4fae8087593b8
+  en: da6731347549407b
+  zh: e689794b4fa8da04
+/remote-sensing-and-geoai-modeling-evaluation:
+  en: 6fee6ca854e03b64
+  zh: f6afcba0fc7f5e86
+/remote-sensing-and-geoai-modeling-evaluation/prerequisites-and-integrated-packs:
+  en: 3b60b01e54296055
+  zh: 9502c93c1aab7bbd
+/remote-sensing-and-geoai-modeling-evaluation/hardware-inventory-and-spatial-splits:
+  en: 866d734534bccb79
+  zh: 43f47e8e98af59a7
+/remote-sensing-and-geoai-modeling-evaluation/spatial-tabular-modeling:
+  en: f42bdf5714a608fb
+  zh: 138f9f2c90a34983
+/remote-sensing-and-geoai-modeling-evaluation/vision-training-and-monitoring:
+  en: 8e6af2ae28afbf10
+  zh: 8d3c13f6a7a18243
+/remote-sensing-and-geoai-modeling-evaluation/offline-zero-pickle-cpu-evaluation:
+  en: 1598cecc4a4e10d8
+  zh: 77649c510181a194
+/remote-sensing-and-geoai-modeling-evaluation/troubleshooting:
+  en: ac15c396160a5107
+  zh: 96f11d0a4715aaad
+/remote-sensing-and-geoai-modeling-evaluation/runtime-boundaries:
+  en: 32096f7476feeb55
+  zh: 35d438239cf0c56a

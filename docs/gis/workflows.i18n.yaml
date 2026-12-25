@@ -3,32 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/workflows.md
 /:
-  en: 00dcb2e86013c01c
-  zh: 1a13eeeb2fc66e2d
-/scientific-data-batch-aggregation-and-research-reproducibility:
-  en: bc30ff89b860745b
-  zh: 3970c33fd786eae4
-/scientific-data-batch-aggregation-and-research-reproducibility/prerequisites-and-packs:
-  en: a5cd9c7c321d06ce
-  zh: a11a93d6f31fdf2f
-/scientific-data-batch-aggregation-and-research-reproducibility/import-scientific-formats-and-refresh-the-catalog:
-  en: c0339f3a47a34ff5
-  zh: df228e253c3c51dc
-/scientific-data-batch-aggregation-and-research-reproducibility/build-and-approve-a-multi-step-workflow:
-  en: 040a220b8624d839
-  zh: f036ebf8046de838
-/scientific-data-batch-aggregation-and-research-reproducibility/build-and-approve-a-multi-step-workflow/review-and-enable-a-signed-extension:
-  en: 20c4d24076d70929
-  zh: 1b5c1d19341bdc58
-/scientific-data-batch-aggregation-and-research-reproducibility/aggregate-and-compare-batch-runs:
-  en: be8d8b9be8314c9b
-  zh: 51d668b538a38d9f
-/scientific-data-batch-aggregation-and-research-reproducibility/export-an-engineering-archive-and-ro-crate:
-  en: 3d262937cd35b624
-  zh: 0800a42b72f544b5
-/scientific-data-batch-aggregation-and-research-reproducibility/troubleshooting:
-  en: 4868581c5025637a
-  zh: ed281594de75db6b
-/scientific-data-batch-aggregation-and-research-reproducibility/known-limitations:
-  en: 00c7dcd930c99c14
-  zh: 62c1861402269ea0
+  en: 3f2a1e2bbca8814d
+  zh: 516abd50f4ea42ff
+/scientific-data-batch-workflows-and-reproducible-delivery:
+  en: 16d4011251ce5110
+  zh: d4b81e47145496e5
+/scientific-data-batch-workflows-and-reproducible-delivery/prerequisites-and-integrated-packs:
+  en: 9c7c57eee0b51934
+  zh: 525ab3afa35efd9c
+/scientific-data-batch-workflows-and-reproducible-delivery/scientific-format-import-and-catalog-refresh:
+  en: 998c9da2877512fe
+  zh: 4ad846f02a3c7211
+/scientific-data-batch-workflows-and-reproducible-delivery/visual-node-workflows-and-approval:
+  en: 4129f411d42a0907
+  zh: 61b68998af3b468e
+/scientific-data-batch-workflows-and-reproducible-delivery/visual-node-workflows-and-approval/local-extension-trial-and-mounting:
+  en: f0e226517e3cdd68
+  zh: bfdaabd3e96a3689
+/scientific-data-batch-workflows-and-reproducible-delivery/table-driven-batch-aggregation-and-comparison:
+  en: d0f69c092664d6f4
+  zh: 7e7d4ceed2d2ac1a
+/scientific-data-batch-workflows-and-reproducible-delivery/engineering-zip-and-ro-crate-delivery:
+  en: bb7018347847aa96
+  zh: 7c08637f5981f946
+/scientific-data-batch-workflows-and-reproducible-delivery/troubleshooting:
+  en: 1cb54f6b7d778ea8
+  zh: 7d0f24f77dc2c79a
+/scientific-data-batch-workflows-and-reproducible-delivery/runtime-boundaries:
+  en: 17fec28da3bc7162
+  zh: 6c0184b5e6a27d8d

@@ -3,35 +3,50 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/showcase.md
 /master-gis-harness-showcase:
-  en: bde1e3a3d90e89b8
-  zh: 8a1653845a8220d7
-/master-gis-harness-showcase/find-a-gis-manual:
-  en: 93b1d3db88e60b9e
-  zh: 403e79775a9f46ab
-/master-gis-harness-showcase/examples-from-the-workbench:
-  en: 9cec5dfd0ceaaf55
-  zh: a7eab627a904f268
-/master-gis-harness-showcase/examples-from-the-workbench/read-a-parcel-map-in-lower-manhattan:
-  en: b4a0b65021d95339
-  zh: a8dcff0bc03ce13f
-/master-gis-harness-showcase/examples-from-the-workbench/revise-the-minjiang-atlas-from-the-rendered-map:
-  en: 29573269508f8b47
-  zh: b8d6c259fd33c7a1
-/master-gis-harness-showcase/examples-from-the-workbench/compare-two-runs-across-four-sichuan-watersheds:
-  en: 7cacafa70a6229ca
-  zh: e1a0de37b9d4afbe
-/master-gis-harness-showcase/examples-from-the-workbench/open-a-3d-terrain-preview-for-new-york:
-  en: fc537b4a23658389
-  zh: 671f6d4839e188ef
-/master-gis-harness-showcase/examples-from-the-workbench/plan-geoai-experiments-and-check-the-geographic-holdout:
-  en: 097b2493f5172681
-  zh: bd17046fb1ed238e
-/master-gis-harness-showcase/examples-from-the-workbench/author-run-across-sessions-and-revoke-a-local-gis-extension:
-  en: 38b471e0e4a57be5
-  zh: 7cb323c2d2f7fba6
-/master-gis-harness-showcase/examples-from-the-workbench/run-sichuan-viewshed-and-spatial-sql-checks:
-  en: fb3f719195bbabf0
-  zh: 87c9ce88a10cd1e6
+  en: 18871790f7516cfd
+  zh: bb95c626971c3ac7
+/master-gis-harness-showcase/overview-and-manual-map:
+  en: 7ba9f6b36b253465
+  zh: b194beea5bb6a3d3
+/master-gis-harness-showcase/live-workbench-examples:
+  en: 8d4cd8993124a8b3
+  zh: 64a8b87f39844991
+/master-gis-harness-showcase/live-workbench-examples/1-spatial-agent-loop-creation-mode:
+  en: 7d95f6bb22d86c14
+  zh: 3cf6978f1af2c834
+/master-gis-harness-showcase/live-workbench-examples/1-spatial-agent-loop-creation-mode/local-gis-extension-author-cross-session-execution-and-revocation:
+  en: a19503125baafad6
+  zh: 903935fb5fe83ff6
+/master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography:
+  en: 7a29c27ad0ecc805
+  zh: 10956a53d7b34117
+/master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography/lower-manhattan-parcel-building-counts:
+  en: 9336727d63dd26c9
+  zh: eee39e557a066f37
+/master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography/dujiangyan-viewshed-and-spatial-sql:
+  en: 6098bf2ddd18d5f4
+  zh: 17f05b023142f082
+/master-gis-harness-showcase/live-workbench-examples/2-spatial-data-formats-core-operators-cartography/new-york-3d-terrain-mesh-preview:
+  en: 0032cd7e22ae99cc
+  zh: 3e649c296482b2a6
+/master-gis-harness-showcase/live-workbench-examples/3-node-workflows-batch-processing-reproducible-delivery:
+  en: 5f5ac7d7c71ed42d
+  zh: 38a72cd865287de3
+/master-gis-harness-showcase/live-workbench-examples/3-node-workflows-batch-processing-reproducible-delivery/four-basin-dual-threshold-batch-comparison:
+  en: e41a70301d9f80c8
+  zh: 34b09510dcacc728
+/master-gis-harness-showcase/live-workbench-examples/4-geoai-modeling-training-evaluation:
+  en: b4b4eb6b250748fd
+  zh: 30cbe2aa413f8a4c
+/master-gis-harness-showcase/live-workbench-examples/4-geoai-modeling-training-evaluation/minjiang-bridge-detection-and-water-change-evaluation:
+  en: 998d5bf46bd6d259
+  zh: f9cbf909c54773ec
+/master-gis-harness-showcase/live-workbench-examples/5-qgis-studio-open-source-geospatial-ecosystem:
+  en: 1ccb89f7a77538ca
+  zh: b6bbdd24244f0252
+/master-gis-harness-showcase/live-workbench-examples/5-qgis-studio-open-source-geospatial-ecosystem/minjiang-watershed-atlas-visual-review-and-geopdf-export:
+  en: 0290b4246b50e911
+  zh: 747d5fe5a299516f
 /master-gis-harness-showcase/runtime-requirements-and-limits:
-  en: a567d82374dea693
-  zh: 231b9078e4462f73
+  en: a32bbcadb4286766
+  zh: 65c3c2b1d2e4cd2d

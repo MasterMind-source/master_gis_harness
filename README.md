@@ -1,28 +1,83 @@
 # Master GIS Harness
 
-**An open-source AI workbench for geospatial engineering. Describe the job, review the proposed run and open the checked maps, data and reports.**
+**An open-source AI workbench for geospatial engineering, organized around a five-pillar spatial Agent architecture and 20 signed integrated packs.**
 
-[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![20 offline packs](https://img.shields.io/badge/offline_packs-20-21618c)](#packs)
+[![MIT License](https://img.shields.io/badge/license-MIT-17695c)](LICENSE) [![Node.js ≥ 24.9](https://img.shields.io/badge/Node.js-%E2%89%A524.9-17695c)](package.json) [![20 signed packs](https://img.shields.io/badge/integrated_packs-20-21618c)](#packs)
 
 English | [中文](README.zh.md)
 
-[Quick start](#run) · [Capabilities](#overview) · [Offline packs and manuals](#architecture) · [Showcase](#live-showcase) · [Safety and limits](#validation) · [License](#license)
+[Core capabilities](#overview) · [Integrated packs and manuals](#architecture) · [Quick start](#run) · [Live showcase](#live-showcase) · [Safety and limits](#validation) · [License](#license)
+
+<a id="overview"></a>
+
+## Core capabilities
+
+Master GIS Harness pairs an AI planning loop with sandboxed geospatial engines, visual workflows, GeoAI pipelines, and QGIS Studio. Every job moves through the same closed loop: spatial preflight, explicit approval, isolated local execution, independent readback, and traceable delivery.
+
+### 1. Spatial Agent Loop & Task Planning
+
+- **Spatial context and tool discovery.** Manages project sessions and workspace metadata, discovers and mounts up to 158 registered tools on demand, and passes features or surface points picked directly in 2D map and 3D terrain views to the Agent.
+- **Spatial preflight and safe execution.** Checks CRS, units, and local hardware/memory budgets before execution; runs jobs inside network-isolated sandboxes with automatic readback verification and traceable receipts.
+- **Self-extending Creation Mode.** When a required format or algorithm is missing, the AI drafts a Python operator, custom codec, or QGIS script/model, verifies it in an offline trial sandbox, and—after single-use approval—signs and hot-mounts it locally with zero restart, cross-session discovery, and lock-scoped revocation.
+
+### 2. Spatial Data Formats, Core Operators & Cartography
+
+- **Multi-source formats and streaming compute.** Supports GeoTIFF, Shapefile, GeoPackage, and LAS/LAZ alongside native NetCDF, HDF5, Zarr, COG, and GeoParquet (with time slicing and QA mask decoding), plus tiled streaming compute for large rasters on standard workstations.
+- **Full-domain spatial and scientific operators.** Packages 118 local plugin modules (30 core + 88 on-demand library domains) spanning vector/raster analysis, topology and projection, terrain/hydrology, multi-source remote sensing (spectral, change detection, SAR, hyperspectral, LiDAR), surveying adjustment, photogrammetry, 3D point clouds, and network/trajectory analysis, paired with an offline scientific container for time-series trends, spatiotemporal validation, conservative resampling, and kriging.
+- **Cartography and publication charts.** Produces thematic classifications, smart labeling, cartographic QC, multi-page georeferenced GeoPDF atlases, and publication-grade statistical charts (scatter density, time series, boxplots, error distributions, feature importance/PDP in PNG/SVG/PDF).
+
+### 3. Node Workflows, Batch Processing & Reproducible Delivery
+
+- **Visual node workflows.** Provides a ComfyUI-style node canvas chaining spatial analysis, cartography, QGIS Processing, and custom operators into end-to-end DAGs with incremental recomputation and single-node inspection.
+- **Table-driven multi-dimensional batching.** Imports CSV/Manifest tables keyed by composite identifiers (such as product × year × region/station) with checkpoint resume, skip-on-failure, and cross-run comparison tables.
+- **Dual engineering and research delivery.** Exports an engineering ZIP (checked data, maps/atlases, charts, and QC reports) or an RO-Crate 1.1 research archive pinning input digests, workflow graphs, parameters, receipts, and runtime versions.
+
+### 4. GeoAI Modeling, Training & Evaluation
+
+- **Spatial vision and tabular modeling.** Covers imagery tiling, leak-free geographic splits, projection mosaics, vision training (detection, classification, segmentation, pixel regression), and tabular spatial machine learning with feature attribution.
+- **Hardware adaptation and VRAM governance.** Detects local CPU, RAM, and NVIDIA CUDA GPUs, proposes budget-fit training configs, and enforces single-process GPU leases and telemetry checks against OOM.
+- **Offline zero-pickle evaluation.** Scores published ONNX vision models and JSON tabular models on frozen geographic holdouts inside an offline CPU sandbox with zero pickle deserialization risk.
+
+### 5. QGIS Studio & Open-Source Geospatial Ecosystem
+
+- **Embedded QGIS Studio.** Embeds a PyQGIS interactive preview and attribute workspace supporting layer styling, filter expressions, map-table selection sync, print layout tuning, multi-project switching, and crash draft recovery, with optional on-demand native Mode A desktop streaming.
+- **QGIS Processing expansion and hot-plugging.** Extends common QGIS Processing families (including multi-output hydrology) and supports hot-plugging styles (`.qml`), layout templates (`.qpt`), and sandboxed custom scripts and `.model3` models.
+- **Open-source engine integration and pack distribution.** Integrates GDAL/OGR, GRASS GIS, SAGA GIS, WhiteboxTools, PDAL, OTB, COLMAP, OpenDroneMap, RTKLIB, and PostGIS inside unified network-isolated sandboxes, distributed as **20 signed integrated packs (`.dspack`)** for local deployment.
+
+<a id="architecture"></a>
+
+## Integrated packs and manuals
+
+<a id="plugin-architecture"></a>
+
+<a id="packs"></a>
+
+The **20 signed integrated `.dspack` packs** organize all 118 local modules into foundation, domain, extension, scenario, and full-workbench bundles. Start with the pack matching your task; the workbench discovers and mounts authorized tools on demand. [Pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
+
+| Pillar | Primary integrated packs | Manual |
+| --- | --- | --- |
+| 1. Agent loop, onboarding & Creation Mode | `gis-pack-foundation`, `gis-pack-geoai-dev` | [Quick start, onboarding and Creation Mode](docs/gis/operations.md) |
+| 2. Vector, spatial SQL, statistics & cartography | `gis-pack-vector-data`, `gis-pack-spatial-analytics`, `gis-pack-scenario-parcel-map` | [Vector analysis, spatial statistics and comparison](docs/gis/vector-analytics.md) |
+| 2 & 5. Terrain, hydrology, cartography & QGIS Studio | `gis-pack-terrain-hydro`, `gis-pack-cartography-pro`, `gis-pack-qgis`, `gis-pack-scenario-watershed-map` | [Terrain, hydrology, cartography and QGIS Studio](docs/gis/qgis-studio.md) |
+| 2 & 3. Scientific formats, node workflows & delivery | `gis-pack-foundation`, `gis-pack-geoai-dev` | [Scientific data, batch workflows and delivery](docs/gis/workflows.md) |
+| 4. Remote sensing & GeoAI modeling | `gis-pack-remote-sensing`, `gis-pack-scenario-change-detection`, `gis-pack-geoai-dev` | [Remote sensing and GeoAI modeling](docs/gis/geoai.md) |
+| 2 & 5. 3D point clouds, photogrammetry & surveying | `gis-pack-3d-pointcloud`, `gis-pack-photogrammetry`, `gis-pack-geodesy-survey` | [3D point clouds and geodetic surveying](docs/gis/3d-survey.md) |
 
 <a id="run"></a>
 
 ## Quick start
 
-1. Install a signed release with a trusted GIS Launcher obtained separately. Use Native with Bubblewrap on Linux, or OCI with a container engine and the required images. Use OCI on Windows and macOS. [Release installation](scripts/gis-pack/README.md) · [Launcher setup](apps/gis-launcher-desktop/README.md#host-setup)
-2. In the Launcher, set the model and spending policy, save the provider credential in the system credential store and create an instance with its own workspace. Choose the packs for the job, run the environment check and verify the release and packs before starting the workbench. [Four-step setup](docs/gis/operations.md#choose-and-verify-packs)
-3. Open the Web workspace on copies of your data. Ask the assistant to check the layers' coordinate systems and geometry first. Review the run before allowing it and reopen the output files to check the result. [Result cards and approvals](docs/gis/operations.md#use-the-workbench-and-review-approvals)
+1. **Install a signed release.** Obtain the trusted GIS Launcher separately and install a signed release. Use Native with Bubblewrap or OCI on Linux, and OCI on Windows and macOS. [Release installation](scripts/gis-pack/README.md) · [Launcher setup](apps/gis-launcher-desktop/README.md#host-setup)
+2. **Configure packs and environment.** Set the model and budget policy, store the provider credential in the system credential store, create an instance workspace, select integrated packs, run the environment check, verify signatures, and start the workbench. [Four-step setup](docs/gis/operations.md#choose-and-verify-packs)
+3. **Run, approve, and verify.** Work on copies of your data. Inspect CRS and geometry first, review approval digests before execution, and reopen output files independently. [Approvals and verification](docs/gis/operations.md#use-the-workbench-and-review-approvals)
 
 ![GIS Web workspace with DeepSeek Flash selected](docs/assets/showcase/workspace.png)
 
 <a id="run-from-source"></a>
 
-### Run from source on Linux x86_64
+### Source launch on Linux x86_64
 
-Prepare Node.js 24.9 or later, the pnpm version pinned in [package.json](package.json), and the [GIS runtime dependencies](deploy/README.md). From the checkout, build and check the environment, then open a source profile with a dedicated workspace.
+Install Node.js 24.9+, the pnpm version pinned in [package.json](package.json), and the [GIS runtime dependencies](deploy/README.md), then build, run the doctor check, and start a dedicated workspace:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -34,55 +89,29 @@ export DSH_FS_READ_ROOTS="$GIS_WORKSPACE_ROOT"
 pnpm dsh --profile gis-core
 ```
 
-Open the local URL printed by `dsh`, select your workspace and configure your provider under **Settings → Models**. [Source profiles and deployment](deploy/README.md)
-
-<a id="overview"></a>
-
-## What you can do
-
-- **Inspect, join and map spatial data.** Check coordinate systems, attach features selected in the map or table, and use local GIS engines for overlays, spatial statistics and QGIS cartography.
-- **Compare workflows across datasets.** Read scientific grids and spatial tables, review workflow nodes and compare batch results. Export an engineering ZIP with checked outputs or an RO-Crate with the workflow, receipts and data digests.
-- **Explore terrain and plan GeoAI experiments.** Open a WebGL2 terrain mesh or prepare spatial splits for remote-sensing and tabular models. Follow approved training in the monitor and score the geographic holdout separately on CPU.
-- **Author, approve, and manage local extensions.** In an authorized developer instance, draft a Python operator, custom reader, or QGIS script or model, run an offline trial, sign and mount the approved snapshot with an instance-isolated Ed25519 key, discover and run it in a fresh session, and revoke it when retired.
-
-<a id="architecture"></a>
-
-## Offline packs and manuals
-
-<a id="plugin-architecture"></a>
-
-<a id="packs"></a>
-
-The **20 signed offline `.dspack` packs** include foundation, domain and extension packs, as well as scenario and workbench collections that combine them. Start with a pack for your task. The workbench discovers and mounts additional authorized tools from the selected packs as needed. [Pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
-
-- [GIS quick start, onboarding and creation mode](docs/gis/operations.md)
-- [Urban vector analysis, spatial statistics and cross-run comparison](docs/gis/vector-analytics.md)
-- [Terrain, hydrology, thematic cartography and QGIS Studio](docs/gis/qgis-studio.md)
-- [Scientific data, batch aggregation and research reproducibility](docs/gis/workflows.md)
-- [Multi-source remote sensing and GeoAI modeling and evaluation](docs/gis/geoai.md)
-- [3D point clouds and geodetic surveying](docs/gis/3d-survey.md)
+Open the printed local URL, select the workspace, and configure your model provider under **Settings → Models**. [Deployment guide](deploy/README.md)
 
 <a id="live-showcase"></a>
 
-## From a chat request to a checked result
+## Live showcase
 
-The examples use live `deepseek-flash` conversations. Flash plans, requests tool actions and explains results. The user decides whether to approve the proposed workflow. The host executes allowed steps and checks the resulting files. [Full showcase and original prompts](docs/showcase.md)
+All examples below come from real `deepseek-flash` sessions where Flash plans, requests tool calls, and explains checked outputs while the host enforces approval, sandbox execution, and independent readback. [Full showcase and prompts](docs/showcase.md)
 
-**Lower Manhattan parcels.** The thematic map shows the number of buildings intersecting each parcel and keeps parcels with zero intersections. Flash explains how to read the published map.
+- **Local extension lifecycle (Pillar 1).** In an authorized developer instance, Flash authors a Sichuan station-summary Python operator, passes an offline trial, signs and mounts it, discovers and runs it in a fresh session across 843 stations, and verifies `EXTENSION_REVOKED` after lock-scoped revocation.
+
+![Local extension publish, lock-scoped revoke, and post-revoke block in Flash conversations](docs/assets/showcase/extension-creation-loop.webp)
+
+- **Lower Manhattan parcel counts (Pillar 2).** Counts building footprints intersecting each parcel while retaining zero-intersection parcels and explaining the published legend.
 
 ![Lower Manhattan building counts by parcel and the Flash explanation](docs/assets/showcase/parcel-map.png)
 
-**Minjiang watershed atlas.** Flash reviews attached map drafts, adjusts layers and layout, and exports georeferenced PDF pages for Wenchuan and Dujiangyan. The host checks and combines the two pages.
+- **Minjiang watershed atlas (Pillar 5).** Reviews rendered map drafts, adjusts layer order and layout, and exports georeferenced GeoPDF pages for Wenchuan and Dujiangyan.
 
 ![Minjiang atlas visual review, terrain previews and georeferenced pages](docs/assets/showcase/watershed-map-review.webp)
 
-**New York terrain.** Open, rotate and zoom a WebGL2 terrain mesh with 23,562 checked triangles. Surface picks return local metre coordinates on the mesh.
+- **New York 3D terrain mesh (Pillar 2 & 5).** Opens a verified 23,562-triangle WebGL2 terrain preview with local metre surface picking.
 
 ![WebGL2 terrain mesh open next to the Flash conversation](docs/assets/manual/terrain-viewer.png)
-
-**Local GIS extension lifecycle.** In an authorized developer instance, Flash authors a Sichuan station-summary Python operator, passes an offline trial, signs and mounts the approved snapshot, discovers and runs it in a fresh session across 843 stations, and verifies `EXTENSION_REVOKED` after lock-scoped revocation.
-
-![Local extension publish, lock-scoped revoke, and post-revoke block in Flash conversations](docs/assets/showcase/extension-creation-loop.webp)
 
 <a id="validation"></a>
 
@@ -92,17 +121,17 @@ The examples use live `deepseek-flash` conversations. Flash plans, requests tool
 
 ## Safety and runtime limits
 
-- **Sandboxed compute.** Supported jobs run in disposable network-isolated Bubblewrap or OCI sandboxes. The signed launcher keeps provider credentials on the host. Live model requests send prompts and any attached context to the configured provider and can incur charges. [Safety guide](docs/project/SAFETY.md)
-- **Four-digest approval.** The user reviews digests for the workflow graph, parameters, pinned assets and resource budget. The approval also binds the revision and execution lease generation. Changes to the approved scope require fresh approval. [Workflow approvals](docs/gis/workflows.md#use-the-workbench-and-confirm-the-run)
-- **Three Ed25519 trust domains.** Publisher releases, developer-test packs and locally authored extensions use separate trusted keys. GeoAI developer access requires a separate grant and a separate instance from the flagship pack, with per-instance `0700`/`0600` local extension keys and optional `--check-runtime` archive verification before signing. GPU training uses approved drivers under a host lease. [Extension and runtime requirements](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
-- **Zero-pickle GeoAI evaluation.** The offline CPU evaluator scores published JSON tabular models or ONNX vision models against a frozen geographic holdout. A completed Sichuan water-change run missed all eight labeled changes and scored zero F1 and IoU on that holdout. Use independent scores and sample counts when deciding where a model is suitable. [Read the training and holdout results](docs/gis/geoai.md#interpret-offline-evaluation)
-- **Environment-dependent capabilities.** QGIS Mode B serves background preview and Processing on a configured host. Mode A desktop streaming requires QGIS, Xvfb and HTML5-capable Xpra. Dense reconstruction needs compatible photogrammetry engines. The cloud connectors are cataloged separately from the 20 local packs. [QGIS requirements](docs/gis/qgis-studio.md#stream-the-optional-mode-a-desktop) · [3D requirements](docs/gis/3d-survey.md#honest-boundaries-and-advanced-tips)
+- **Sandboxed execution.** Supported jobs execute in disposable, network-isolated Bubblewrap or OCI sandboxes. Provider credentials stay on the host proxy; live model calls send prompts and attached context to the configured provider and can incur charges. [Safety guide](docs/project/SAFETY.md)
+- **Four-digest approval.** Workflow runs bind digests for the graph, parameters, pinned assets, and resource budget alongside revision and lease generation. Any scope change requires fresh approval. [Workflow approvals](docs/gis/workflows.md#use-the-workbench-and-confirm-the-run)
+- **Three Ed25519 trust domains.** Publisher releases, developer-test packs, and local extensions use separate pinned keys. Developer instances require a separate grant from the flagship pack, provision instance-isolated `0700`/`0600` extension keys, and support pre-signing `--check-runtime` archive checks. GPU training uses approved drivers under a host lease. [GeoAI and extension boundaries](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
+- **Zero-pickle GeoAI evaluation.** Offline CPU scoring evaluates published JSON tabular models or ONNX vision models on frozen holdouts. A completed Sichuan water-change run missed all eight labeled changes (0 F1/IoU); judge operational suitability from independent scores and sample counts. [Offline evaluation](docs/gis/geoai.md#interpret-offline-evaluation)
+- **Environment-dependent capabilities.** QGIS Mode B runs headless preview and Processing on a configured host; Mode A desktop streaming additionally requires QGIS, Xvfb, and HTML5-capable Xpra. Dense photogrammetry requires configured engines (COLMAP / OpenDroneMap). Two cloud connectors (GEE, OGC Processes/WPS) are cataloged separately from the 20 local integrated packs. [QGIS requirements](docs/gis/qgis-studio.md#stream-the-optional-mode-a-desktop) · [3D requirements](docs/gis/3d-survey.md#honest-boundaries-and-advanced-tips)
 
 <a id="repository-layout"></a>
 
 ## Workbench components
 
-Master GIS Harness builds on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and [Cordis](https://github.com/cordiverse/cordis). Explore the [GIS services](docs/subsystems/gis.md), [Desktop Launcher](apps/gis-launcher-desktop/README.md) or [deployment options](deploy/README.md).
+Built on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and [Cordis](https://github.com/cordiverse/cordis). See [GIS services](docs/subsystems/gis.md), [Desktop Launcher](apps/gis-launcher-desktop/README.md), and [Deployment](deploy/README.md).
 
 <a id="license"></a>
 
