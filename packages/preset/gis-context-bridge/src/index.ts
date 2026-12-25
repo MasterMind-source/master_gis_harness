@@ -10,6 +10,9 @@ import { z } from 'zod'
 import { installActivation, type ThematicActivationConfig } from './activation.ts'
 import { installContext, type ContextConfig } from './context.ts'
 
+export { gisContextBudgetSchema, type GisContextBudgetConfig } from './budget.ts'
+export { type GisSelectionState, type GisWorkflowState } from './request-state.ts'
+
 export const name = 'gis-context-bridge'
 export const inject = ['agents', 'tools', 'sessions', 'skills', 'systemPrompt', 'sessionProjections',
   'sandboxPolicy', 'workspaceFiles', 'gisAgentContext', 'gisPluginCatalog', 'gisAgentToolDiscovery',
@@ -104,8 +107,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return catalog.complete ? catalog.skills.filter(skill => skillNames.has(skill.name) && isModelInvocable(skill))
       .map(skill => skill.name).sort() : undefined
   }
-  await installContext(ctx, config, readSkills)
-  installActivation(ctx, config.deferredTools ?? [], config.thematicActivation)
+  await installContext(ctx, config, readSkills, () =>
+    installActivation(ctx, config.deferredTools ?? [], config.thematicActivation))
   installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
     const [skillRead, doctorRead] = await Promise.allSettled([
       readSkills(agent, signal),

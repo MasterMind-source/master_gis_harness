@@ -205,10 +205,12 @@ export function compileProfiles() {
       config: activationConfig(selection.revision, isCore ? coreIds : [...staticIds, ...thematicIds]),
     }
     if (discovery) hosts['gis-agent-tool-discovery'].config = discovery
-    Object.assign(hosts['gis-context-bridge'].config, { profile: id, modelSkillAllowlist: modelSkills })
+    Object.assign(hosts['gis-context-bridge'].config, {
+      profile: id, modelSkillAllowlist: modelSkills, bundleVersion: source.version,
+      enabledPacks: selection.enabledPacks, packRevision: selection.revision,
+    })
     if (thematicIds.length) {
       Object.assign(hosts['gis-context-bridge'].config, {
-        enabledPacks: selection.enabledPacks, packRevision: selection.revision,
         deferredTools: thematicIds.flatMap(plugin => entries.get(plugin).tools).sort(),
         thematicActivation: themedConfig(thematicIds, selection, developerAuthorization, {}, 'linux'),
       })
@@ -216,7 +218,7 @@ export function compileProfiles() {
     const { 'gis-plugin-catalog': catalog, ...otherHosts } = hosts
     const hostRows = [catalog, { id: `preset-${id}`, name: prefix + 'agent-preset', config: preset }, ...Object.values(otherHosts)]
     if (qgisHosts.length) hostRows.push({ id: qgisHostGroup, name: 'cordis:group', group: true, config: qgisHosts })
-    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }]
+    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }, ...gisCompactionPatch()]
     const bundle = {
       schema_id: 'gis-harness/bundle', schema_version: '1.0', id, name, version: source.version,
       includes_plugins: staticIds, optional_plugins: thematicIds, includes_skills: skills,
@@ -229,6 +231,20 @@ export function compileProfiles() {
       .sort().map(name => [name, 'workspace:*']))
     return [id, { patch, preset, bundle, packProfile, dependencies }]
   }))
+}
+
+/**
+ * Re-enable compaction after the Web layer while preserving receipt-bearing tool results.
+ * @param config - Optional native compaction settings.
+ * @returns Patch rows for the existing Web composition.
+ */
+export function gisCompactionPatch(config) {
+  if (config !== undefined && !isRecord(config)) throw new Error('Invalid compaction-basic configuration')
+  return [
+    { id: 'compaction-basic', disabled: false, ...(config !== undefined && { config: literalConfig(config) }) },
+    { id: 'command-compact', disabled: false },
+    { id: 'tool-result-pruner', disabled: true },
+  ]
 }
 
 /**
@@ -263,12 +279,13 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     const bundled = preset.plugins.find(row => row.id === 'skill-gis-bundled')
     bundled.config.skillsRoot = expression('process.env.GIS_SKILLS_ROOT ?? ' + JSON.stringify(join(root, 'skills')))
   }
-  const patch = []
+  const patch = gisCompactionPatch(configs['compaction-basic'])
   if (developerAuthorized) patch.push({ insert: [{ ...developerHost(), name: moduleURL(developerService),
     ...(devExtensions && { config: { devExtensions } }) }] })
   const qgisHosts = Object.keys(source.qgisHosts)
   const presetRows = new Map(preset.plugins.map(row => [row.id, row]))
   for (const [id, config] of Object.entries(configs)) {
+    if (id === 'compaction-basic') continue
     if (!id.startsWith('gis-') || !selected.includes(id)
       || !([...thematicIds, ...extensionHosts, ...qgisHosts].includes(id) || presetRows.has(id))) {
       throw new Error('Unselected plugin configuration ' + id)
@@ -307,7 +324,7 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
   }
   const bridge = structuredClone(base.patch[1].insert.find(row => row.id === 'gis-context-bridge').config)
   Object.assign(bridge, { modelSkillAllowlist: modelSkills, enabledPacks: selection.enabledPacks,
-    packRevision: selection.revision, deferredTools: thematicIds.flatMap(id => entries.get(id).tools).sort() })
+    packRevision: selection.revision, bundleVersion: source.version, deferredTools: thematicIds.flatMap(id => entries.get(id).tools).sort() })
   if (thematicIds.length) {
     bridge.thematicActivation = themedConfig(thematicIds, selection, developerAuthorized && expression('true'), configs, platform)
     const modules = JSON.stringify(Object.fromEntries(thematicIds.map(id => [id, moduleURL(id)])))

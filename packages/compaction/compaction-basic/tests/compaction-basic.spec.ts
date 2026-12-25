@@ -3,9 +3,12 @@ import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
-import { selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
+import { compactSurfaceRegion, selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
 import { frameSummary } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { CompactionId, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import {
   resolveCompactSpec,
@@ -25,7 +28,7 @@ import type {
   StreamChunk,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { agentEvents, type Agent, type RequestErrorAction } from '@deepseek-ai/dsh-agent'
@@ -456,6 +459,19 @@ describe('compact configuration and defaults', () => {
       .toThrow(/retainTokens \(80\) must be less than threshold tokens 80/)
   })
 
+  it('accepts zero retention and enforces the exact model budget boundaries', () => {
+    const target = { provider: MODEL, model: MODEL }
+    const policy = (headroomTokens: number, retainTokens: number) => resolveTargetPolicy(resolveConfig({
+      modelPolicies: [{ ...target, headroomTokens, retainTokens, maxTokens: 64 }],
+    }), target)
+    expect(resolveCompactSpec(policy(499, 0), 1_000, 500)).toMatchObject({ retainTokens: 0, thresholdTokens: 1 })
+    expect(() => resolveCompactSpec(policy(499, 1), 1_000, 500)).toThrow(/must be less than threshold tokens 1/)
+    expect(() => resolveCompactSpec(policy(500, 0), 1_000, 500)).toThrow(/leaving no pressure budget/)
+    expect(resolveTargetPolicy(resolveConfig({
+      maxTokens: 64, modelPolicies: [{ ...target, headroomTokens: 0, retainRatio: 0 }],
+    }), target)).toMatchObject({ headroomTokens: 0, retainRatio: 0, maxTokens: 64 })
+  })
+
   it('rejects a reserve that leaves no message budget or is not a count', () => {
     const policy = resolveTargetPolicy(resolveConfig({}), { provider: MODEL, model: MODEL })
 
@@ -868,7 +884,7 @@ describe('pressure measurement and retention', () => {
       thresholdRatio: 0.3,
       retainTokens: 180,
     })
-    compact.summary = Array.from({ length: 7 }, (_, index) => ({
+    compact.summary = Array.from({ length: 12 }, (_, index) => ({
       type: 'text',
       text: `summary ${index}`,
     }))
@@ -1351,6 +1367,79 @@ class ScriptedAdapter extends LlmAdapter {
   }
 }
 
+it('prices the actual projected tool pair across turns, exemptions and revocation without rewriting the audit log', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(TokenMeter)
+  const historicalCodePolicy = { toolOutputBytes: 800 }
+  await ctx.plugin(AgentLoop, { agents: [], historicalCodePolicy })
+  const output = JSON.stringify({ producerReceipt: 'receipt-1', rows: 'feature '.repeat(400) })
+  const name = 'gis_operator'
+  const id = ToolCallId('historical-call')
+  ctx.tools.register(defineContentToolFixture({
+    name, description: 'Read features.', parameters: {},
+    async execute() { return [{ type: 'text', text: output }] },
+  }))
+  const requests: GenerateOptions[] = []
+  const adapter = new class extends LlmAdapter {
+    override async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
+      requests.push(request)
+      const response = requests.length === 1
+        ? new ScriptedAdapter([{ type: 'tool-call', id, name, arguments: '{}' }], { kind: 'tool-calls' })
+        : new ScriptedAdapter([{ type: 'text', text: 'done' }])
+      response.usage = { inputTokens: 20000, outputTokens: 10 }
+      yield* response.stream(request)
+    }
+  }()
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const owner = await ctx.agentLoop.create(SessionId('history-requests'), { provider: 'mock', model: MODEL })
+  const { session } = owner
+  const turn = async () => {
+    owner.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue' }], source: { kind: 'user' } }))
+    await owner.whenIdle()
+  }
+  const tool = (index: number) => requests[index]?.messages.find(message => message.role === 'tool')
+  const measure = () => ctx.tokenMeter.measure(session)
+  await turn()
+  expect(tool(1)).toMatchObject({ toolCallId: id, content: [{ type: 'text', text: output }] })
+  const audit = structuredClone(session.snapshotEvents())
+  expect(session.projectModelMessages().evictions).toHaveLength(0)
+  const projected = session.projectModelMessages({ historicalCodePolicy })
+  const handle = projected.evictions[0]!.handle
+  expect(handle).toMatchObject({ kind: 'tool-output', valid: true, requiresReadBack: true })
+  const reduced = measure()
+  expect(reduced.baseline.kind).toBe('estimated')
+  expect(reduced.surfaceTokens).toBe(projected.messages.reduce((sum, message) => sum + ctx.tokenMeter.estimateMessage(message), 0))
+  const unpin = ctx.on('session/model-message-options', (_session, next) => ({ ...next(), protectedTurns: new Set([1]) }))
+  const full = measure()
+  expect(full.baseline.kind).toBe('usage')
+  expect(reduced.surfaceTokens).toBeLessThan(full.surfaceTokens)
+  expect(reduced.totalTokens).toBeLessThan(full.totalTokens)
+  unpin()
+  await turn()
+  expect(tool(2)).toMatchObject({ toolCallId: id, content: [{ type: 'text', text: JSON.stringify(handle) }] })
+  expect(JSON.stringify(requests[2]?.messages)).not.toContain('feature ')
+  expect(measure().baseline.kind).toBe('usage')
+  const restore = ctx.on('session/model-message-options', (_session, next) => ({
+    ...next(), invalidations: new Map([[handle.readBackRef, 'revoked' as const]]),
+  }))
+  expect(measure().baseline.kind).toBe('estimated')
+  await turn()
+  expect(tool(3)).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('"invalidReason":"revoked"') }] })
+  const revoked = measure()
+  restore()
+  expect(session.projectModelMessages({ historicalCodePolicy }).evictions[0]!.handle.valid).toBe(false)
+  expect(measure()).toMatchObject({ baseline: { kind: 'usage' }, surfaceTokens: revoked.surfaceTokens })
+  const events = session.snapshotEvents()
+  const restored = Session.fromRestore(session.id, events, session.header, SessionLogOffset(0), 'detached')
+  expect(ctx.tokenMeter.measure(restored)).toMatchObject({ baseline: { kind: 'estimated' }, surfaceTokens: restored.projectModelMessages({ historicalCodePolicy }).messages
+    .reduce((sum, message) => sum + ctx.tokenMeter.estimateMessage(message), 0) })
+  expect(events.slice(0, audit.length)).toEqual(audit)
+  expect(events.filter(event => event.type === 'tool/result')).toHaveLength(1)
+  expect(session.deriveMessages().find(message => message.role === 'tool')?.content).toEqual([{ type: 'text', text: output }])
+})
+
 class ExposedCompactionEngine extends BasicCompactionEngine {
   runSummarize(
     input: SummarizationInput,
@@ -1385,6 +1474,122 @@ async function summarizerHarness(
 }
 
 describe('default one-shot summarizer', () => {
+  it('masks multiline and split secrets before summarization and checkpoint publication', async () => {
+    const ctx = createContext()
+    onTestFinished(() => ctx.fiber.dispose())
+    const session = conversation(2, 'preserved map geometry '.repeat(100))
+    const tagged = { type: 'text' as const, text: 'forbidden-tagged', source: { kind: 'gis-agent-context' } }
+    const blocks: ContentBlock[] = [
+      { type: 'text', text: 'nonce: \r\n  forbidden-nonce\naccess_token=\nforbidden-token\nAPI key:' },
+      { type: 'text', text: 'forbidden-key\nAuthorization: Bearer' },
+      { type: 'text', text: 'forbidden-bearer\nprivate_key=-----BEGIN RSA PRIVATE KEY-----\nforbidden-first' },
+      { type: 'text', text: 'forbidden-last\n-----END RSA PRIVATE KEY-----\npassword: "forbidden-a\nforbidden-b"' },
+      { type: 'text', text: '/root/forbidden-root /home/fixture/forbidden-home /Users/fixture/forbidden-user' },
+      { type: 'text', text: 'C:\\Users\\fixture\\forbidden-win /var/run/forbidden-socket\nnonce' },
+      { type: 'text', text: 'forbidden-split\nKeep CRS.\naccess_token: |\n  forbidden-part1\n  forbidden-part2' },
+      { type: 'text', text: '-----BEGIN CERTIFICATE-----\nforbidden-cert\n-----END CERTIFICATE-----' },
+      { type: 'text', text: '{"keys":["forbidden-one","forbidden-two"],"projection":"EPSG:4326"}' },
+      { type: 'text', text: 'Authorization: bearer\nforbidden-wrapped' },
+      tagged,
+    ]
+    session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: blocks }), { surfaceOp: 'append' })
+    const live = session.append('user/message', createUserMessage({
+      source: { kind: 'gis-agent-context', key: 'workspace', digest: 'fixture' },
+      content: [{ type: 'text', text: 'forbidden-selection' }, { type: 'text', text: 'forbidden-file' }],
+    }), { surfaceOp: 'append' })
+    const before = session.snapshotEvents()
+    const summarize = vi.fn(async (input: SummarizationInput) => {
+      expect(JSON.stringify(input)).not.toContain('forbidden-')
+      expect(JSON.stringify(input)).not.toContain('gis-agent-context')
+      expect(summarizedText(input)).toContain('Keep CRS.')
+      const hidden = { type: 'text' as const, text: 'forbidden-cross-role' }
+      const rawOutput: ContentBlock[] = [...blocks, { type: 'reasoning', text: 'token:\nforbidden-raw\nsecret key:' }, hidden]
+      return { summary: [...blocks, hidden], rawOutput, provider: MODEL, model: MODEL }
+    })
+    const result = await compactSurfaceRegion({ meter: ctx.tokenMeter, summarize, recover: () => false }, session,
+      session.surface.nodes[0]!, live.seq, agent(session), { owner: 'current-turn', stability: 'whole-surface' })
+    expect(summarize).toHaveBeenCalledOnce()
+    const after = session.snapshotEvents()
+    expect(after.slice(0, before.length)).toEqual(before)
+    const event = after[result.summarySeq]!
+    if (event.type !== 'compaction/summary') throw new Error('missing checkpoint')
+    for (const output of [event.data.summary, event.data.rawOutput, result.summary]) {
+      expect(JSON.stringify(output)).toContain('Keep CRS.')
+      expect(JSON.stringify(output)).not.toContain('forbidden-')
+    }
+    expect(JSON.stringify(after.slice(before.length))).not.toContain('forbidden-')
+  })
+
+  it('redacts provider input and durable summary and raw output without altering the audit trail', async () => {
+    const hostPath = 'C:\\Users\\alice\\work\\private-sheet.csv'
+    const input = JSON.stringify({
+      geometry: 'buffer 10m',
+      nested: { oneTimeToken: 'input-one-use', nonce: 8753182, api_key: 'input-api-secret' },
+      headers: { authorization: 'Basic input-basic-secret' },
+      hostPath,
+    })
+    const { adapter, compact } = await summarizerHarness([
+      { type: 'text', text: 'Keep maps. nonce: output-nonce at /Users/alice/private/data' },
+      { type: 'reasoning', text: 'Authorization: Bearer output-bearer\nAPI key: output-inline-key' },
+      { type: 'tool-call', id: ToolCallId('ignored-call'), name: 'ignored', arguments: JSON.stringify({ clientSecret: 'output-secret' }) },
+    ])
+    vi.spyOn(adapter, 'imageRequestPricing').mockReturnValue({
+      priceImages: images => images.map(() => ({
+        text: 'Image copy: "/home/alice/private/image.png"', visualTokens: 50,
+      })),
+    })
+    const session = conversation(2, 'repeatable geometry data '.repeat(60))
+    const original = session.append('user/message', createUserMessage({
+      content: [
+        { type: 'text', text: input },
+        { type: 'text', text: 'url=https://example.test?access_token=input-query-secret&coordinate=10' },
+        { type: 'file', attachment: { attachmentId: AttachmentId('sha256:' + 'a'.repeat(64)), bytes: 12, name: '/home/alice/private/input.csv' } },
+        {
+          type: 'image',
+          attachment: { attachmentId: AttachmentId('sha256:' + 'b'.repeat(64)), bytes: 1, width: 1, height: 1, mediaType: 'image/png' },
+        },
+      ],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const state = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'currently authorized asset-id-123' }],
+      source: { kind: 'request-state' },
+    }), { surfaceOp: 'append' })
+    const tool = {
+      name: 'test_tool', description: 'Read /home/alice/private/config',
+      parameters: { properties: { apiKey: { type: 'string', default: 'schema-secret' } } },
+    }
+    session.append('request/header', { header: { config: { provider: MODEL, model: MODEL }, tools: [tool] }, reason: 'change' })
+    const before = session.snapshotEvents()
+    const start = session.surface.nodes[0]!
+    const result = await compact.compactRegion(start, state.seq, agent(session, MODEL), SIGNAL)
+    const providerInput = JSON.stringify(adapter.lastOptions)
+    expect(providerInput).toContain('buffer 10m')
+    expect(providerInput).toContain('[redacted]')
+    expect(providerInput).toContain('coordinate=10')
+    expect(providerInput).toContain('Image omitted from summarization')
+    for (const secret of ['input-one-use', '8753182', 'input-api-secret', 'input-basic-secret', 'input-query-secret',
+      'private-sheet.csv', 'asset-id-123', '/home/alice', 'schema-secret']) {
+      expect(providerInput).not.toContain(secret)
+    }
+    const after = session.snapshotEvents()
+    const durable = JSON.stringify(after.slice(before.length))
+    for (const secret of ['output-nonce', '/Users/alice', 'output-bearer', 'output-inline-key', 'output-secret']) {
+      expect(durable).not.toContain(secret)
+    }
+    expect(result.summary).toEqual([{ type: 'text', text: 'Keep maps. nonce: "[redacted]" at [redacted]' }])
+    expect(after[result.summarySeq]).toMatchObject({
+      type: 'compaction/summary',
+      data: { llmStreamCall: true, rawOutput: expect.arrayContaining([
+        { type: 'tool-call', id: 'ignored-call', name: 'ignored', arguments: '{"clientSecret":"[redacted]"}' },
+      ]) },
+    })
+    expect(after.slice(0, before.length)).toEqual(before)
+    expect(original.data.content[0]).toEqual({ type: 'text', text: input })
+    expect(Session.create(SessionId('redacted-checkpoint'), after).projectModelMessages().messages)
+      .toEqual(session.projectModelMessages().messages)
+  })
+
   it.each([undefined, '', 'SYSTEM HEAD\n精确前缀\n'])('preserves the routed prefix through region summarization with system %j', async (system) => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const session = conversation(3, undefined, system)

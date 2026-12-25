@@ -40,7 +40,7 @@
         "properties": {
           "input": {
             "type": "string",
-            "description": "Session-relative read-only plain .gpkg; no links or sidecars. Only the documented stock GDAL GeoPackage schema, canonical triggers and declared RTree indexes are supported; custom schemas are refused."
+            "description": "Up to 100000 features and 128 MiB including domain. Session-relative read-only plain .gpkg; no links or sidecars. Only the documented stock GDAL GeoPackage schema, canonical triggers and declared RTree indexes are supported; custom schemas are refused."
           },
           "layer": {
             "type": "string",

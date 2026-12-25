@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -9,6 +10,9 @@ import { Context } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { PluginPackages } from '@deepseek-ai/dsh-app-boot'
+import SessionStore from '../../../core/session/src/index.ts'
+import LocalFileSystem from '../../../fs/fs-local/src/index.ts'
+import GisAgentContext, { GIS_CONTEXT_LIMITS } from '../src/index.ts'
 
 const name = '@deepseek-ai/dsh-gis-agent-context'
 const cwd = process.cwd()
@@ -17,7 +21,7 @@ const fixtures = process.env.GIS_CONTEXT_INPUTS
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex')
 const size = value => Buffer.byteLength(JSON.stringify(value))
 
-test('published GIS context resolves only current authorized Session references', async t => {
+test('published GIS context resolves only current authorized Session references', { skip: !fixtures || !reportPath }, async t => {
   const ctx = new Context()
   const checks = []
   const report = { status: 'FAIL', checks, package: import.meta.resolve(name) }
@@ -223,4 +227,26 @@ test('published GIS context resolves only current authorized Session references'
     status:'PASS', nativeEntries:entries.map(entry=>entry.name), realInputs:input.map(({source,...row})=>row),
     full, tight, degraded, cross, after,
   })
+})
+
+test('native context service enforces the configured reference and byte ceilings', async t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'gis-context-budget-'))
+  const ctx = new Context()
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    rmSync(workspace, { recursive: true, force: true })
+  })
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(LocalFileSystem, { cwd: workspace })
+  await ctx.plugin(GisAgentContext, { maxReferences: 1, maxBytes: 512 })
+  const service = ctx.gisAgentContext
+  assert.deepEqual(service.limits, { maxReferences: 1, snapshotBytes: 512 })
+  assert.throws(() => GisAgentContext.Config({ maxReferences: GIS_CONTEXT_LIMITS.maxReferences + 1 }))
+  assert.throws(() => GisAgentContext.Config({ maxBytes: GIS_CONTEXT_LIMITS.snapshotBytes + 1 }))
+  const session = ctx.sessions.create('gis-context-budget', { meta: { cwd: workspace } })
+  const input = { candidates: [], taskFacets: [], requiredFields: [], maxItems: 1, maxBytes: 512 }
+  const select = overrides => service.select(session, { ...input, ...overrides }, () => true, AbortSignal.timeout(1000))
+  assert.ok(size(await select({})) <= 512)
+  await assert.rejects(select({ maxBytes: 513 }), { code: 'GIS_CONTEXT_INPUT' })
+  await assert.rejects(select({ maxItems: 2 }), { code: 'GIS_CONTEXT_INPUT' })
 })

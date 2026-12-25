@@ -23,7 +23,7 @@ async function setup(t, { pause, doctorTtlMs, relativePath } = {}) {
   await writeFile(doctorSnapshot, JSON.stringify({ schemaVersion: 1, profiles: [{ name: profile, ready: true }] }))
   const agent = { id: 'agent', session: { header: { cwd } } }
   const cancelled = Promise.withResolvers()
-  ctx.provide('agents', { get: id => id === agent.id ? agent : undefined })
+  ctx.provide('agents', { get: id => id === agent.id ? agent : undefined, list: () => [] })
   ctx.provide('skills', { async snapshot({ signal }) {
     signal.addEventListener('abort', () => cancelled.resolve(signal.reason), { once: true })
     if (pause === 'read') throw await cancelled.promise
@@ -31,9 +31,10 @@ async function setup(t, { pause, doctorTtlMs, relativePath } = {}) {
   } })
   ctx.provide('systemPrompt', { tools() {}, section: () => () => {} })
   ctx.provide('sessionProjections', { async register() {} })
-  for (const name of ['sessions', 'sandboxPolicy', 'workspaceFiles', 'gisAgentContext', 'gisPluginActivation', 'loader']) {
+  for (const name of ['sessions', 'sandboxPolicy', 'workspaceFiles', 'gisPluginActivation', 'loader']) {
     ctx.provide(name, {})
   }
+  ctx.provide('gisAgentContext', { limits: { maxReferences: 32, snapshotBytes: 32768 } })
   await ctx.plugin(Catalog)
   const aggregate = t.mock.method(ctx.gisPluginCatalog, 'runtimeAggregate')
   await ctx.plugin(Tools)

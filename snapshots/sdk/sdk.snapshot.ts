@@ -1601,7 +1601,12 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         expect(continuationRequest.provider).toBe(initialRequest.provider)
         expect(continuationRequest.model).toBe(initialRequest.model)
         expect(continuationMessages[0]).toEqual(initialMessages[0])
-        expect(summaryMessages.slice(0, -1)).toEqual(initialMessages)
+        const live = (message: JsonObject) => ['runtime-context', 'request-state', 'gis-agent-context']
+          .includes(String((message.source as JsonObject | undefined)?.kind))
+        expect(initialMessages.some(live)).toBe(true)
+        expect(summaryMessages.some(live)).toBe(false)
+        expect(summaryMessages.slice(0, -1)).toEqual(initialMessages.filter(message => !live(message)))
+        expect(continuationMessages.some(live)).toBe(true)
         expect(summaryMessages.at(-1)).toMatchObject({ role: 'user', content: [{
           type: 'text', text: expect.stringContaining('You are now acting as a compaction engine'),
         }] })

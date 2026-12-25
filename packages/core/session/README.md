@@ -160,7 +160,7 @@ The package-level contract is enough for most consumers; read these when you nee
 
 #### What the model sees
 
-The model receives the complete messages from `system/message`, `developer/message`, `user/message`, `assistant/message`, and `tool/result` surface entries with logged projections applied, the system prompt first. Identities, roles, sources, and unmodified blocks retain their original values; projections never mint identities. Direct prompts and injected context remain separate `user/message` events whose sources preserve their attribution. Embedded streams, `assistant/attempt`, boundaries, and other log-only facts add no message.
+The model receives projected messages from `system/message`, `developer/message`, `user/message`, `assistant/message`, and `tool/result` surface entries with logged projections applied, the system prompt first. `projectModelMessages()` preserves message identities and tool pairing, removes RPC selection evidence from source metadata and replaces eligible large fragments with handles. A failed `readBackHistoricalPayload()` or explicit `invalidateHistoricalPayload()` retires the reference for the live Session and changes the eviction fingerprint. Detached replay requires the same live refusals in `invalidations`. Logged revocations replay automatically. Direct prompts and injected context remain separate `user/message` events whose sources preserve their attribution. Embedded streams, `assistant/attempt`, boundaries, and other log-only facts add no message.
 
 #### Token effect
 

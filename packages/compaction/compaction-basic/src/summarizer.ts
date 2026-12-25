@@ -11,6 +11,7 @@ import type {
   ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { redactCompactionContent, redactCompactionImageHandles, redactCompactionTool } from './redaction.ts'
 
 interface SummaryConfig {
   readonly summarizationProvider: string
@@ -25,9 +26,7 @@ const SUMMARY_CLOSE_TAG = '</compacted-summary>'
 /**
  * The summarization directive, delivered as the FINAL user message after the
  * replayed conversation rather than as a distinct summarizer system prompt.
- * Keeping the conversation's own system prompt, tools, and message prefix in
- * front of it makes the auxiliary call a genuine prefix of the last routed
- * request, so the provider's KV cache is reused instead of invalidated.
+ * The preceding history is the redacted projection of the selected region.
  */
 const COMPACTION_INSTRUCTION = [
   'You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.',
@@ -59,8 +58,9 @@ const COMPACTION_INSTRUCTION = [
   '- [decisions and their rationale, constraints, user preferences, open questions, data needed to continue]',
   '',
   'Rules:',
-  '- Write concise English engineering prose. Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.',
+  '- Write concise English engineering prose. Preserve relevant relative paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.',
   '- Capture user feedback and explicit instructions faithfully, especially corrections.',
+  '- Omit credentials, private host paths, and past permission or approval decisions. State which authorization must be checked again when it is relevant to pending work.',
   '- Do NOT mention this summarization request or that the context was compacted.',
   '- Output only the checkpoint text: do not call any tool or take any other action.',
   `- If the conversation already contains a ${SUMMARY_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.`,
@@ -68,13 +68,10 @@ const COMPACTION_INSTRUCTION = [
 
 /** Framing that makes the replacement user message established context. */
 const CHECKPOINT_PREAMBLE =
-  'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
+  'This checkpoint summarizes earlier work. Continue from the messages that follow. Verify current authorization with the owning service before acting on any captured context.'
 
 /**
- * The replayed conversation surface the summarizer condenses. Reproducing the
- * last routed request's system prompt, tools, and leading messages verbatim
- * lets the auxiliary call reuse the provider's warm prefix cache; the trailing
- * compaction instruction is then the only novel input.
+ * The redacted conversation surface the summarizer condenses.
  */
 export interface SummarizationInput {
   /** The conversation's tool schemas, reused for prefix-cache alignment; absent when the request carried none. */
@@ -93,7 +90,7 @@ export type SummaryResult = {
   usage?: TokenUsage
 } & (
   | {
-    /** Complete provider output before the text-only summary projection. */
+    /** Provider output before the text-only projection, redacted before persistence. */
     rawOutput: ContentBlock[]
     /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
     llmStreamCall: true
@@ -142,8 +139,10 @@ export async function summarizeWithLlm(
   }
 
   const assembler = new BlockAssembler()
+  const history = agent.session.toolHistory()
+  const pricing = ctx.llm.imageRequestPricing(target.provider, target.model)
   const messages: RequestMessage[] = [
-    ...input.messages,
+    ...redactCompactionImageHandles(input.messages, pricing),
     deepFreeze({
       role: 'user',
       content: [{ type: 'text', text: COMPACTION_INSTRUCTION }],
@@ -153,7 +152,10 @@ export async function summarizeWithLlm(
     provider: target.provider,
     model: target.model,
     messages,
-    toolHistory: agent.session.toolHistory(),
+    toolHistory: {
+      tools: history.tools.map(redactCompactionTool),
+      updates: history.updates.map(update => ({ ...update, additions: update.additions.map(redactCompactionTool) })),
+    },
     ...input.tools === undefined ? {} : { tools: [...input.tools] },
     maxTokens: config.maxTokens,
     sessionId: agent.session.id,
@@ -164,7 +166,8 @@ export async function summarizeWithLlm(
   const error = finishError(assembler.finish)
   if (error !== undefined) throw error
 
-  const rawOutput = assembler.blocks()
+  // A reasoning block can carry the label for a secret in the next text block.
+  const rawOutput = redactCompactionContent(assembler.blocks())
   const summary = summaryText(rawOutput)
   if (!summary.some(block => block.text.trim().length > 0)) {
     throw new Error('summarization produced no text summary content')

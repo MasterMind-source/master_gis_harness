@@ -24,6 +24,8 @@ kind: package-bundle
 
 受信任的 Host 调用方需要为当前 Session 筛选 GIS 元数据时，可启用可选的 `gis-agent-context` bundle 条目。服务使用原生 Session 和文件系统 provider。默认每次调用最多检查 32 个引用，返回 32,768 个 UTF-8 字节，时限 5 秒。通过条目的 `maxReferences`、`maxBytes` 和 `timeoutMs` 修改上限。
 
+`gisAgentContext.limits` 提供当前部署的引用数和快照字节上限。`GIS_CONTEXT_LIMITS` 提供服务允许的最大值，即 128 个引用和 1 MiB。
+
 <a id="select-context"></a>
 ## 筛选上下文
 

@@ -20,11 +20,19 @@ import { SurfaceManager, validateSessionEventData, validateSurfaceMetadata } fro
 import type { SessionSurface, SessionMessageProjection } from './surface.ts'
 import { foldRequestHeader } from './request-header.ts'
 import { ToolHistoryProjection } from './tool-history.ts'
+import { projectModelMessages, type ModelMessageProjection, type ModelMessageProjectionOptions } from './model-messages.ts'
+import type { HistoricalInvalidation, HistoricalReadBackRef } from './historical-payload.ts'
 import type { ToolHistory } from '@deepseek-ai/dsh-llm'
 
 import { buildForkSeed } from './fork.ts'
 
 export { buildForkSeed } from './fork.ts'
+export { projectModelMessages, type ModelMessageProjection, type ModelMessageProjectionOptions } from './model-messages.ts'
+export {
+  DEFAULT_HISTORICAL_CODE_POLICY, resolveHistoricalCodePolicy, readBackHistoricalPayload,
+  type HistoricalCodePolicy, type HistoricalInvalidation, type HistoricalPayloadHandle,
+  type HistoricalReadBack, type HistoricalReadBackRef, type ModelMessageEviction,
+} from './historical-payload.ts'
 export * from './types.ts'
 export { SessionPreparation } from './preparation.ts'
 export type { SessionPreparationOptions } from './preparation.ts'
@@ -1019,6 +1027,27 @@ export class Session {
     }
     this.derivedNodes = nodes.length
     return [...this.derived]
+  }
+
+  private readonly historicalRefusals = new Map<HistoricalReadBackRef, HistoricalInvalidation>()
+
+  /**
+   * Retire a reference for this live Session, including descriptors issued before the refusal.
+   * @param ref - reference from this Session's model projection.
+   * @param reason - current authorization or integrity decision.
+   */
+  invalidateHistoricalPayload(ref: HistoricalReadBackRef, reason?: HistoricalInvalidation): void {
+    this.historicalRefusals.set(ref, reason ?? 'invalidated')
+  }
+
+  /**
+   * Derive model input from the current surface and completed turns without altering transcript readers.
+   * @param options - request policy and known access restrictions.
+   * @returns immutable request messages, source positions and the eviction fingerprint.
+   * @throws if policy validation fails or a required message interpreter is missing.
+   */
+  projectModelMessages(options?: ModelMessageProjectionOptions): ModelMessageProjection {
+    return projectModelMessages(this.log, options, this.surfaceManager, this.historicalRefusals)
   }
 
   /**

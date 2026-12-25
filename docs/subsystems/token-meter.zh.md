@@ -43,7 +43,7 @@ interface TokenSurfaceNode {
    */
   readonly tokens: number
   /**
-   * Fixed-heuristic tokens for the same message, independent of any route.
+   * Fixed-heuristic tokens for the original surface event, before request projection.
    * The shadow-price protocol prices replacements with this value so the O(1)
    * projection fold stays in agreement with its own appends.
    */
@@ -114,6 +114,13 @@ Replay owner for one service-wide estimator and isolated per-session folds.
 contextPressure(session: Session): Pick<ContextPressureProjection, 'pressureTokens' | 'contextWindow'>
 
 /**
+ * Resolve the same live history settings as the conversation request.
+ * @param session - owner of the current surface.
+ * @returns Session projection options, empty in the absence of providers.
+ */
+historyOptions(session: Session): ModelMessageProjectionOptions
+
+/**
  * Measure current request pressure and surface through the durable tail.
  *
  * The effective envelope's routed provider/model selects the request-image
@@ -121,14 +128,14 @@ contextPressure(session: Session): Pick<ContextPressureProjection, 'pressureToke
  * pricing charges each retained image its visual tokens plus its
  * model-visible text, while other routes keep the fixed heuristic. Provider
  * usage is reused only when the latest successful call's canonical request
- * envelope matches `requestHeader` and its total is no lower than that
+ * envelope and historical eviction fingerprint match, and its total is no lower than that
  * call's full route-priced anchor; otherwise the complete envelope and
  * surface are repriced. The anchor includes all surface nodes immediately
  * before the assistant message, including inputs admitted after step/start.
  *
  * `requestHeader` replaces the latest logged envelope for pressure and node
- * pricing; the node set always describes the current session surface. Every
- * call clones those positional nodes, so measurement is O(surface).
+ * pricing; the node set always describes the current session surface. The
+ * historical projection reads the committed log and the surviving surface.
  *
  * @param session - session to replay through its current durable tail.
  * @param requestHeader - optional effective request envelope replacing the latest logged header.
@@ -145,7 +152,7 @@ measure(session: Session, requestHeader?: EpochHeader): TokenMeasurement
 estimateMessage(message: Message): number
 ```
 
-Types: [EpochHeader](session.zh.md) · [Message](llm-streaming.zh.md) · [Session](session.zh.md)
+Types: [EpochHeader](session.zh.md) · [Message](llm-streaming.zh.md) · [ModelMessageProjectionOptions](session.zh.md) · [Session](session.zh.md)
 
 Source: [`packages/llm/token-meter/src/index.ts`](../../packages/llm/token-meter/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -1,11 +1,12 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AssistantStreamAccumulator, createAssistantMessage, createUserMessage, createSystemMessage, ToolCallId, createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, Message, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId, SessionSeq, canonicalHeader } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq, canonicalHeader, readBackHistoricalPayload } from '@deepseek-ai/dsh-session'
 import type { EpochHeader, SessionEvent, SessionSeq as SessionSeqType } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionCheckpoint } from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import type { TokenMeasurement, TokenMeterConfig } from '@deepseek-ai/dsh-token-meter'
 
@@ -298,6 +299,55 @@ describe('replay anchors and surface folds', () => {
     outputTokens: 7,
     reasoningTokens: 6,
   }
+
+  it('reprices evicted history, invalidates stale usage, and recovers the same measurement from a checkpoint', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(TokenMeter)
+    const session = ctx.sessions.create(SessionId('history-eviction-meter'))
+    const route = header('test')
+    const code = ['~~~python', 'print("synthetic payload")\n'.repeat(160), '~~~'].join('\n')
+    const usage = { inputTokens: 8_000, outputTokens: 2_000 }
+    session.append('turn/start', { turn: 1 })
+    appendSuccessfulCall(session, route, { providerText: code, usage })
+    const before = ctx.tokenMeter.measure(session)
+    expect(before.baseline.kind).toBe('usage')
+    const cut = session.seq
+    const checkpoint = JSON.parse(JSON.stringify(ctx.sessionProjections.checkpoint(session))) as ProjectionCheckpoint
+    const assistant = session.snapshotEvents().find(event => event.type === 'assistant/message')!
+
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const evicted = ctx.tokenMeter.measure(session)
+    const projected = session.projectModelMessages()
+    expect(projected.evictions).toHaveLength(1)
+    expect(evicted.baseline.kind).toBe('estimated')
+    expect(evicted.surfaceDeltaTokens).toBe(0)
+    expect(evicted.surfaceTokens).toBe(ctx.tokenMeter.estimateMessage(projected.messages[0]!))
+    expect(evicted.surfaceTokens).toBeLessThan(before.surfaceTokens)
+    expect(evicted.nodes[0]?.heuristicTokens).toBe(before.nodes[0]?.heuristicTokens)
+
+    const events = session.snapshotEvents()
+    const restored = Session.fromRestore(session.id, events, session.header, SessionLogOffset(0), 'detached')
+    ctx.sessionProjections.hydrate(restored, checkpoint, events.slice(cut), cut)
+    expect(ctx.tokenMeter.measure(restored)).toEqual({ ...evicted, logRevision: restored.seq })
+    expect(meter().measure(restored)).toEqual({ ...evicted, logRevision: restored.seq })
+    expect(assistant.data).toMatchObject({ message: { content: [{ type: 'text', text: code }] } })
+
+    session.append('turn/start', { turn: 2 })
+    appendSuccessfulCall(session, route, { turn: 2, usage })
+    expect(ctx.tokenMeter.measure(session).baseline.kind).toBe('usage')
+    expect(readBackHistoricalPayload(projected.evictions[0]!, () => 'revoked').ok).toBe(false)
+    expect(ctx.tokenMeter.measure(session).baseline.kind).toBe('estimated')
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Show the exact source verbatim' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    expect(session.projectModelMessages().evictions).toHaveLength(0)
+    expect(ctx.tokenMeter.measure(session).baseline.kind).toBe('estimated')
+    expect(ctx.tokenMeter.measure(session).surfaceTokens).toBeGreaterThan(evicted.surfaceTokens)
+  })
 
   it('uses disjoint provider usage and signed durable-output rewrites', () => {
     const service = meter()

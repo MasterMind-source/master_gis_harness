@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GisAgentMount } from '@deepseek-ai/dsh-gis-plugin-activation'
 import { getGisCatalogEntry, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 
 /** Trusted deployment inputs for thematic modules and live grants. */
 export interface ThematicActivationConfig {
@@ -61,9 +61,11 @@ export function routeAllowed(ctx: Context, agent: Agent, name: string): boolean 
  * @param ctx - Profile host.
  * @param names - Thematic tools declared by enabled packs.
  * @param config - Trusted deployment settings and live authorization checks.
+ * @returns Reader for the step's currently authorized thematic tools.
  */
-export function installActivation(ctx: Context, names: readonly string[], config: ThematicActivationConfig = {}): void {
-  if (!names.length) return
+export function installActivation(ctx: Context, names: readonly string[], config: ThematicActivationConfig = {}):
+(agent: Agent, toolSet: ResolvedToolSet) => string[] {
+  if (!names.length) return () => []
   const deferred = [...new Set(names)].sort()
   const selectable = new Set(deferred)
   const mounts = new Map<Agent, GisAgentMount>()
@@ -147,4 +149,9 @@ export function installActivation(ctx: Context, names: readonly string[], config
     }
     ctx.agents.list().forEach(open)
   }, 'GIS thematic tool selection')
+  return (agent, toolSet) => {
+    const mount = mounts.get(agent)
+    if (closing || !mount) return []
+    return deferred.filter(name => routeAllowed(ctx, agent, name) && mount.admits(name, toolSet))
+  }
 }

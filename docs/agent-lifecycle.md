@@ -40,7 +40,11 @@ sequenceDiagram
   Driver->>Session: <code>system/message</code> ordered per-node reconciliation
   Driver->>Session: <code>user/message</code> per entered message
   Driver->>Session: <code>request/header</code> and <code>request/context</code> as needed
-  Driver->>Driver: derive and freeze request from the log
+  Driver->>Hooks: <code>agent/request-projection</code> waterfall
+  Driver->>Session: commit or clear request state
+  Driver->>Hooks: <code>session/model-message-options</code> waterfall
+  Driver->>Session: projectModelMessages() and freeze request history
+  Driver->>Hooks: <code>agent-loop/model-history</code> for token metering
   Driver->>LLM: bound prepared call through <code>llm/stream</code> waterfall
   LLM-->>Driver: StreamChunk*
   Driver-->>SDK: <code>agent/assistant-stream</code> chunk*

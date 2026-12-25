@@ -23,6 +23,8 @@ Read-only GIS context selection over a live Session's authorized file references
 
 Enable the optional `gis-agent-context` bundle entry when a trusted Host consumer needs to select GIS metadata for one live Session. The service uses the native Session and filesystem providers. Its defaults allow 32 references, 32,768 UTF-8 output bytes and 5 seconds per call. Set `maxReferences`, `maxBytes` and `timeoutMs` in the bundle entry to change those ceilings.
 
+`gisAgentContext.limits` gives consumers the deployed reference and snapshot byte ceilings. `GIS_CONTEXT_LIMITS` gives the package maxima of 128 references and 1 MiB.
+
 ## Select context
 
 Call `ctx.gisAgentContext.select(session, request, authorize, signal)` with the attached Session, its explicitly associated relative file references, the task facets and fields, and the item and JSON byte budgets. The trusted owner supplies the file revision and attributable observations, and checks the Session, each candidate and its observations in `authorize`. The service checks that grant before looking up the file and again before publishing its observations. The owner must honor the signal and use the live grant on each call.

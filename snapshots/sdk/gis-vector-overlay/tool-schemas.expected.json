@@ -40,7 +40,7 @@
         "properties": {
           "input": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both inputs must declare the same 2D EPSG CRS, projected in metres or geographic in degrees."
           },
           "layer": {
             "type": "string",
@@ -48,7 +48,7 @@
           },
           "overlay": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both layers support Chinese field identifiers starting with a letter. Names including any overlay_ prefix must fit in 63 UTF-8 bytes."
           },
           "overlayLayer": {
             "type": "string",
@@ -56,7 +56,7 @@
           },
           "output": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Choose a new file in an existing directory. For delivery, choose ASCII filenames for the output and the separate ZIP archive."
           }
         },
         "required": [
@@ -76,7 +76,7 @@
         "properties": {
           "input": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both inputs must declare the same 2D EPSG CRS, projected in metres or geographic in degrees."
           },
           "layer": {
             "type": "string",
@@ -84,7 +84,7 @@
           },
           "overlay": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both layers support Chinese field identifiers starting with a letter. Names including any overlay_ prefix must fit in 63 UTF-8 bytes."
           },
           "overlayLayer": {
             "type": "string",
@@ -92,7 +92,7 @@
           },
           "output": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Choose a new file in an existing directory. For delivery, choose ASCII filenames for the output and the separate ZIP archive."
           }
         },
         "required": [
@@ -112,7 +112,7 @@
         "properties": {
           "input": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both inputs must declare the same 2D EPSG CRS, projected in metres or geographic in degrees."
           },
           "layer": {
             "type": "string",
@@ -120,7 +120,7 @@
           },
           "overlay": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both layers support Chinese field identifiers starting with a letter. Names including any overlay_ prefix must fit in 63 UTF-8 bytes."
           },
           "overlayLayer": {
             "type": "string",
@@ -128,7 +128,7 @@
           },
           "output": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Choose a new file in an existing directory. For delivery, choose ASCII filenames for the output and the separate ZIP archive."
           }
         },
         "required": [
@@ -148,7 +148,7 @@
         "properties": {
           "input": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both inputs must declare the same 2D EPSG CRS, projected in metres or geographic in degrees."
           },
           "layer": {
             "type": "string",
@@ -156,7 +156,7 @@
           },
           "overlay": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Both layers support Chinese field identifiers starting with a letter. Names including any overlay_ prefix must fit in 63 UTF-8 bytes."
           },
           "overlayLayer": {
             "type": "string",
@@ -164,7 +164,7 @@
           },
           "output": {
             "type": "string",
-            "description": "Session-relative .gpkg path; no symlinks or traversal. Output must be new with an existing parent."
+            "description": "Session-relative .gpkg path without symlinks or traversal. Choose a new file in an existing directory. For delivery, choose ASCII filenames for the output and the separate ZIP archive."
           }
         },
         "required": [

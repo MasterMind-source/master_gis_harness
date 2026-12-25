@@ -5,14 +5,63 @@
  * @module @deepseek-ai/dsh-agent-loop/runtime-context
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed, ContextSnapshotSection, Message } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent, SessionSeq, SurfaceIntent, SystemMessage, UserMessage } from '@deepseek-ai/dsh-session'
+import type { ContextFormed, ContextSnapshotSection, LlmAttemptId, LlmCallConfig, Message } from '@deepseek-ai/dsh-llm'
+import type {
+  ModelMessageProjection, ModelMessageProjectionOptions, Session, SessionEvent, SessionSeq, SurfaceIntent, SystemMessage, UserMessage,
+} from '@deepseek-ai/dsh-session'
 import { isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Scoped } from '@deepseek-ai/dsh-scope'
+
+/** Inputs to the last, synchronous state projection before each request. */
+export interface RequestProjectionContext {
+  readonly agent: Agent
+  readonly turn: number
+  readonly step: number
+  readonly config: Readonly<LlmCallConfig>
+  readonly signal: AbortSignal
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Resolve synchronous history settings for requests, pricing and summarization.
+     * @mode waterfall
+     * @param session - owner of the committed prefix being projected.
+     * @param next - other providers' settings, empty when Session defaults apply.
+     */
+    'session/model-message-options'(
+      session: Session, next: () => ModelMessageProjectionOptions,
+    ): ModelMessageProjectionOptions
+    /**
+     * Publish the projected input for usage accounting before the provider runs.
+     * @mode emit
+     * @param session - owner of this attempt.
+     * @param requestId - matches the subsequent assistant settlement.
+     * @param projection - request history after applying current protections and refusals.
+     */
+    'agent-loop/model-history'(session: Session, requestId: LlmAttemptId, projection: ModelMessageProjection): void
+    /**
+     * Collect authorized, log-safe model context for this attempt.
+     * @mode waterfall
+     * @param context - agent and resolved route for the imminent request.
+     * @param next - collect the other providers' sections before adding local state.
+     */
+    'agent/request-projection'(
+      this: Scoped<Agent>,
+      context: RequestProjectionContext,
+      next: () => readonly ContextSnapshotSection[],
+    ): readonly ContextSnapshotSection[]
+  }
+}
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'runtime-context': { kind: 'runtime-context' } & ContextFormed
+    'request-state': { kind: 'request-state' } & ContextFormed
   }
 }
 
@@ -26,6 +75,38 @@ function isOwned(message: UserMessage): boolean {
 function textOf(message: Message): string | undefined {
   const [block] = message.content
   return message.content.length === 1 && block?.type === 'text' ? block.text : undefined
+}
+
+/**
+ * Admit the current authorized state as a single replaceable user message.
+ * @param session - owner of the current surface and the previous admission.
+ * @param sections - complete state for this request, empty when nothing is authorized.
+ */
+export function commitRequestState(session: Session, sections: readonly ContextSnapshotSection[]): void {
+  let previous: SessionEvent<'user/message'> | undefined
+  for (const seq of session.surface.nodes) {
+    // Existing resident surface read; the seq identifies one committed message.
+    // oxlint-disable-next-line typescript/no-deprecated
+    const event = session.eventAt(seq)
+    if (event?.type === 'user/message' && event.data.source.kind === 'request-state') previous = event
+  }
+  const body = sections.map(section => section.text).filter(Boolean).join('\n\n')
+  if (previous === undefined && body.length === 0) return
+  const snapshot = body.length === 0
+    ? 'Current request state is unavailable. Earlier request state does not apply.'
+    : `Current request state. Verify authorization with the owning service before acting.\n\n${body}`
+  const source: UserMessage['source'] = body.length === 0
+    ? { kind: 'request-state' }
+    : { kind: 'request-state', form: 'snapshot', sections }
+  if (previous !== undefined && textOf(previous.data) === snapshot
+    && isDeepStrictEqual(previous.data.source, source)) return
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: snapshot }],
+    source,
+  }), previous === undefined ? { surfaceOp: 'append' } : {
+    surfaceOp: { op: 'replace', startSeq: previous.seq, endSeq: previous.seq },
+    sourceEventSeqs: [previous.seq],
+  })
 }
 
 /** One uncommitted system-prompt surface operation for request admission or reconciliation. */

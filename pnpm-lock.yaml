@@ -16571,6 +16571,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop':
+        specifier: workspace:*
+        version: link:../../core/agent-loop
       '@deepseek-ai/dsh-compaction':
         specifier: workspace:*
         version: link:../../compaction/compaction
@@ -16910,6 +16913,9 @@ importers:
 
   packages/preset/gis-context-bridge:
     dependencies:
+      '@deepseek-ai/dsh-gis-agent-context':
+        specifier: workspace:*
+        version: link:../../gis/agent-context
       '@deepseek-ai/dsh-gis-agent-tool-discovery':
         specifier: workspace:*
         version: link:../../gis/agent-tool-discovery
@@ -16919,6 +16925,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
       '@deepseek-ai/dsh-skill':
         specifier: workspace:*
         version: link:../../skill/skill
@@ -16938,12 +16947,15 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:*
         version: link:../../core/agent
+      '@deepseek-ai/dsh-agent-loop':
+        specifier: workspace:*
+        version: link:../../core/agent-loop
+      '@deepseek-ai/dsh-agent-preset-registry':
+        specifier: workspace:*
+        version: link:../agent-preset-registry
       '@deepseek-ai/dsh-api-workspace-files':
         specifier: workspace:*
         version: link:../../api/workspace-files
-      '@deepseek-ai/dsh-gis-agent-context':
-        specifier: workspace:*
-        version: link:../../gis/agent-context
       '@deepseek-ai/dsh-gis-data-preview':
         specifier: workspace:*
         version: link:../../gis/data-preview
@@ -16956,9 +16968,6 @@ importers:
       '@deepseek-ai/dsh-scope':
         specifier: workspace:*
         version: link:../../core/scope
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:*
-        version: link:../../core/session
       '@deepseek-ai/dsh-session-projection':
         specifier: workspace:*
         version: link:../../session/session-projection

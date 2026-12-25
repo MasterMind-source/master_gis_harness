@@ -454,3 +454,184 @@ test('flagship mounts the workbench without granting code execution or developer
   assert.equal(ctx.get('gisAgentPluginCreation'), undefined)
   assert.doesNotMatch(JSON.stringify(bridges(request)), /geoai-dev|geoai-lab|agent-plugin-creation/u)
 })
+
+test('live request projection refreshes owner state on retry and clears when access is withdrawn', async t => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const { default: Sessions } = await load('packages/core/session/src/index.ts')
+  const { default: SessionProjections } = await load('packages/session/session-projection/src/index.ts')
+  const { commitRequestState } = await load('packages/core/agent-loop/src/runtime-context.ts')
+  const { installContext } = await import('../src/context.ts')
+  const { gisContextBudgetSchema } = await import('../src/index.ts')
+  const workspace = await mkdtemp(join(tmpdir(), 'gis-request-state-'))
+  const ctx = new Context()
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    await rm(workspace, { recursive: true, force: true })
+  })
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(Sessions)
+  const session = ctx.sessions.create('request-state', { meta: { cwd: workspace } })
+  const agent = { id: session.id, session }
+  const signal = new AbortController().signal
+  let allowed = true
+  let fileAllowed = true
+  let selectionVersion = 'a'.repeat(64)
+  let tool = 'vector.buffer'
+  const digests = {
+    graphDigest: 'b'.repeat(64), paramsDigest: 'c'.repeat(64), assetSnapshotDigest: 'd'.repeat(64), budgetDigest: 'e'.repeat(64),
+  }
+  let runId = 'workflow-1'
+  const assembly = {}
+  const toolSet = {}
+  ctx.provide('agents', { list: () => [agent], get: id => id === agent.id ? agent : undefined })
+  ctx.provide('systemPrompt', { section: () => () => {} })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: workspace }) })
+  ctx.provide('tools', { schemas: () => [] })
+  ctx.provide('gisAgentContext', {
+    limits: { maxReferences: 1, snapshotBytes: 800 },
+    async select(_owner, request) {
+      assert.equal(request.maxItems, 1)
+      assert.equal(request.maxBytes, 800)
+      assert.equal(request.candidates.length, 1)
+      return { items: [{ ...request.candidates[0], file: { version: '1' }, fields: [] }],
+        omitted: { byteBudget: 0, unauthorized: 0 } }
+    },
+  })
+  const mounted = ctx.plugin({
+    inject: ['agents', 'sessions', 'tools', 'systemPrompt', 'sessionProjections', 'sandboxPolicy', 'gisAgentContext'],
+    async apply(child) {
+      await installContext(child, {
+        profile: 'gis-core', workspaceRoot: workspace, bundleVersion: '1.0.0', packRevision: 'v1',
+        maxReferences: 2, snapshotBytes: 900, maxBytes: 1000, selectionTurnBytes: 512,
+        historicalCodePolicy: { toolOutputBytes: 640, sourceBytes: false },
+        enabledPacks: ['gis-pack-foundation'], authorizeRequestState: () => allowed,
+        authorize: (_session, candidate) => allowed && (!candidate || fileAllowed),
+        candidates: async () => [{ id: 'first', relativePath: 'private-survey.csv', kind: 'metadata' }, { id: 'second' }],
+        readSelectionState: () => selectionVersion ? { version: selectionVersion } : undefined,
+        readWorkflowState: () => runId ? {
+          runId, state: 'running', ...digests, receiptIds: ['f'.repeat(64), '/private/receipt'],
+          artifactIds: ['artifact-1', '/private/file'],
+          privatePayload: 'secret',
+        } : undefined,
+      }, async () => [], () => () => tool ? [tool] : [])
+    },
+  })
+  await mounted
+  const history = owner => ctx.waterfall('session/model-message-options', owner, () => ({ protectedTurns: new Set([2]) }))
+  assert.deepEqual(history(session), {
+    protectedTurns: new Set([2]),
+    historicalCodePolicy: { enabled: true, assistantCodeBytes: 2048, sourceBytes: false, workflowBytes: 4096, toolOutputBytes: 640 },
+  })
+  assert.equal(history({ id: session.id }).historicalCodePolicy, undefined)
+  let preset = 'other'
+  ctx.provide('agentPresets', { presetForSession: () => preset })
+  assert.equal(history(session).historicalCodePolicy, undefined)
+  preset = 'gis-core'
+  assert.equal(history(session).historicalCodePolicy.toolOutputBytes, 640)
+  for (const options of [
+    { maxBytes: 4097 }, { maxItems: 0 }, { maxReferences: 129 }, { snapshotBytes: 1048577 },
+    { selectionTurnBytes: 32769 }, { historicalCodePolicy: { sourceBytes: 0 } },
+  ]) assert.throws(() => gisContextBudgetSchema.parse(options))
+  assert.equal(gisContextBudgetSchema.parse({ historicalCodePolicy: { sourceBytes: false } }).historicalCodePolicy.sourceBytes, false)
+  ctx.waterfall('system-prompt/assemble', assembly, { agent, toolSet }, () => assembly)
+  let step = 1
+  const prepare = async (verifiedSelections = ['x'.repeat(512)]) => {
+    const messages = [createUserMessage({ content: [{ type: 'text', text: 'Proceed' }],
+      source: { kind: 'user', rpcId: uid(), verifiedSelections } })]
+    const decision = await ctx.waterfall('agent/pre-step', { agent, messages, turn: 1, step, signal },
+      async () => ({ kind: 'enter', messages }))
+    for (const message of decision.messages) session.append('user/message', message, { surfaceOp: 'append' })
+    return decision
+  }
+  const decision = await prepare()
+  assert.ok(decision.messages.some(message => message.content[0].text.startsWith('GIS workspace context')))
+  assert.ok(decision.messages.every(message => !message.content[0].text.startsWith('GIS preview selections')))
+  const project = (model = 'initial') => {
+    const sections = ctx.waterfall('agent/request-projection',
+      { agent, turn: 1, step, signal, config: { provider: 'fixture', model } },
+      () => [{ name: 'other', text: 'Other current state.' }])
+    commitRequestState(session, sections)
+    return sections.find(section => section.name === 'gis-state')
+  }
+  const initial = project()
+  assert.ok(initial)
+  assert.doesNotMatch(initial.text, /private|secret/u)
+  assert.ok(!initial.text.includes(workspace))
+  const first = JSON.parse(initial.text.split('\n')[1])
+  assert.deepEqual(first.workflow, { runId, state: 'running', ...digests, receiptIds: ['f'.repeat(64)], artifactIds: ['artifact-1'] })
+  assert.equal(first.selectionVersion, selectionVersion)
+  assert.equal(first.truncated, 2)
+  assert.equal(first.toolGroup, 'changed')
+  assert.equal(first.bundleVersion, '1.0.0')
+  selectionVersion = '0'.repeat(64)
+  runId = 'workflow-2'
+  tool = ''
+  const retry = JSON.parse(project('switched').text.split('\n')[1])
+  assert.equal(retry.workflow.runId, runId)
+  assert.equal(retry.selectionVersion, selectionVersion)
+  assert.deepEqual(retry.activatedTools, [])
+  assert.equal(retry.toolGroup, 'changed')
+  const previousRun = runId
+  runId = ''
+  selectionVersion = ''
+  const withdrawn = JSON.parse(project().text.split('\n')[1])
+  assert.equal(withdrawn.workflow, undefined)
+  assert.equal(withdrawn.selectionVersion, undefined)
+  assert.doesNotMatch(JSON.stringify(session.deriveMessages()), new RegExp(previousRun, 'u'))
+  allowed = false
+  assert.equal(project(), undefined)
+  assert.doesNotMatch(JSON.stringify(session.deriveMessages()), /workflow-1|workflow-2/u)
+  allowed = true
+  const visible = () => JSON.stringify(session.projectModelMessages().messages)
+  const selection = ['{"feature":"private-selection"}']
+  await t.test('the next prepared step drops withdrawn selections even with identical workspace metadata', async () => {
+    selectionVersion = 'a'.repeat(64)
+    await prepare(selection)
+    assert.ok(project())
+    assert.match(visible(), /private-selection/u)
+    step++
+    await prepare([])
+    project()
+    assert.match(visible(), /private-selection/u)
+    step++
+    selectionVersion = ''
+    await prepare([])
+    assert.ok(project())
+    assert.doesNotMatch(visible(), /private-selection|verifiedSelections/u)
+    assert.match(JSON.stringify(session.snapshotEvents()), /private-selection/u)
+  })
+  await t.test('a version change between preparation and dispatch clears details before the request', async () => {
+    selectionVersion = 'a'.repeat(64)
+    await prepare(selection)
+    selectionVersion = 'b'.repeat(64)
+    assert.ok(project())
+    assert.doesNotMatch(visible(), /private-selection/u)
+  })
+  await t.test('a retry immediately drops the visible selection when its owner withdraws the version', async () => {
+    await prepare(selection)
+    assert.ok(project())
+    assert.match(visible(), /private-selection/u)
+    selectionVersion = ''
+    assert.ok(project('retry'))
+    assert.doesNotMatch(visible(), /private-selection|verifiedSelections/u)
+    selectionVersion = 'c'.repeat(64)
+  })
+  await t.test('a file-only denial removes the workspace and selection on the very first retry', async () => {
+    await prepare(selection)
+    assert.ok(project())
+    assert.match(visible(), /private-selection/u)
+    assert.match(visible(), /private-survey/u)
+    fileAllowed = false
+    assert.equal(project('retry'), undefined)
+    assert.doesNotMatch(visible(), /private-selection|private-survey/u)
+    fileAllowed = true
+    assert.equal(project('retry'), undefined)
+    assert.doesNotMatch(visible(), /private-selection|private-survey/u)
+  })
+  await prepare([])
+  assert.ok(project())
+  await mounted.dispose()
+  assert.equal(history(session).historicalCodePolicy, undefined)
+  assert.equal(project(), undefined)
+  assert.ok(!session.deriveMessages().some(message => message.source?.kind === source && !message.source.superseded))
+})

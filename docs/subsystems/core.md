@@ -1091,6 +1091,26 @@ Types: [LlmAttemptId](llm-streaming.md) · [LlmFailure](llm-streaming.md) · [Re
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentrequest-projection--waterfall"></a>
+
+#### `agent/request-projection` — waterfall
+
+Collect authorized, log-safe model context for this attempt.
+
+```ts cordis-catalog
+/**
+ * Collect authorized, log-safe model context for this attempt.
+ * @mode waterfall
+ * @param context - agent and resolved route for the imminent request.
+ * @param next - collect the other providers' sections before adding local state.
+ */
+'agent/request-projection'( this: Scoped<Agent>, context: RequestProjectionContext, next: () => readonly ContextSnapshotSection[], ): readonly ContextSnapshotSection[]
+```
+
+Types: [ContextSnapshotSection](llm-streaming.md) · [Scoped](scope.md)
+
+Source: [`packages/core/agent-loop/src/runtime-context.ts`](../../packages/core/agent-loop/src/runtime-context.ts)
+
 <a id="agentstatus--emit"></a>
 
 #### `agent/status` — emit
@@ -1169,6 +1189,27 @@ A declarative agent entry failed before it could publish a live agent. Consumers
 ```
 
 Source: [`packages/core/agent-loop/src/index.ts`](../../packages/core/agent-loop/src/index.ts)
+
+<a id="agent-loopmodel-history--emit"></a>
+
+#### `agent-loop/model-history` — emit
+
+Publish the projected input for usage accounting before the provider runs.
+
+```ts cordis-catalog
+/**
+ * Publish the projected input for usage accounting before the provider runs.
+ * @mode emit
+ * @param session - owner of this attempt.
+ * @param requestId - matches the subsequent assistant settlement.
+ * @param projection - request history after applying current protections and refusals.
+ */
+'agent-loop/model-history'(session: Session, requestId: LlmAttemptId, projection: ModelMessageProjection): void
+```
+
+Types: [LlmAttemptId](llm-streaming.md) · [ModelMessageProjection](session.md) · [Session](session.md)
+
+Source: [`packages/core/agent-loop/src/runtime-context.ts`](../../packages/core/agent-loop/src/runtime-context.ts)
 
 <a id="agent-preset-events"></a>
 

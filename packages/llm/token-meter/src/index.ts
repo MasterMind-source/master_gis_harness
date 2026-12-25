@@ -5,12 +5,15 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import type {} from '@deepseek-ai/dsh-agent-loop'
+import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import z from '@deepseek-ai/schemastery'
-import type { LlmImageRequestPricing, LlmRuntime, Message, TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { LlmAttemptId, LlmImageRequestPricing, LlmRuntime, Message, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
   EpochHeader,
+  ModelMessageProjection,
+  ModelMessageProjectionOptions,
   Session,
   SessionEvent,
   SessionSeq as SessionSeqType,
@@ -20,6 +23,7 @@ import {
   canonicalHeader,
   headerEquals,
   isSurfaceEvent,
+  projectModelMessages,
   SessionLogOffset,
   SessionSeq,
 } from '@deepseek-ai/dsh-session'
@@ -36,11 +40,23 @@ import type { ContextPressureState } from './usage-projection.ts'
 import { estimateMessage, estimateToolsTokens } from './estimate.ts'
 import { advanceMeasurement, measurementProjectionDefinition } from './measurement-projection.ts'
 import type { MeasurementState } from './measurement-projection.ts'
-import { commitSurfaceTokens, planSurfaceTokens } from './surface-fold.ts'
+import { analyzeNode, commitSurfaceTokens, planSurfaceTokens } from './surface-fold.ts'
 import type { MeterSurfaceNode } from './surface-fold.ts'
 import { priceSurface } from './route-pricing.ts'
 
 export type * from './types.ts'
+
+interface ProjectedAnchor {
+  fingerprint: string
+  nodes: readonly MeterSurfaceNode[]
+}
+
+function priceAnchor(projection: ModelMessageProjection): ProjectedAnchor {
+  return {
+    fingerprint: projection.evictionFingerprint,
+    nodes: [...projection.bySeq].map(([seq, message]) => analyzeNode(seq, message)),
+  }
+}
 
 /** Rebuildable positional prices, excluded from projection checkpoints. */
 interface ReplayState {
@@ -48,7 +64,9 @@ interface ReplayState {
   surface: MeterSurfaceNode[]
   header: { seq: SessionSeqType | null; value: EpochHeader } | undefined
   anchorHeader: { seq: SessionSeqType | null; value: EpochHeader } | undefined
-  anchorNodes: readonly MeterSurfaceNode[]
+  anchorSeq: SessionSeqType | undefined
+  projectedAnchor: ProjectedAnchor | undefined
+  pendingAnchor?: { requestId: LlmAttemptId; prices: ProjectedAnchor }
   /** Preserve synchronous construction-time reads before registration completes. */
   pendingMeasurement: MeasurementState
 }
@@ -107,8 +125,11 @@ export class TokenMeter extends Service {
     this.contextPressureProjectionHandle = await ctx.sessionProjections.register(contextPressureProjectionDefinition)
     await ctx.sessionProjections.register(contextBreakdownProjectionDefinition)
 
-    // Readers catch up independently, while eager observation bounds ordinary
-    // read latency without creating state for sessions no consumer has read.
+    ctx.on('agent-loop/model-history', (session, requestId, projection) => {
+      const { prices } = this._sync(session)
+      prices.pendingAnchor = { requestId, prices: priceAnchor(projection) }
+    })
+    // Advance only sessions with a measurement or a prepared request.
     ctx.on('session/event', (session) => {
       if (this.states.has(session)) this._sync(session)
     })
@@ -128,6 +149,15 @@ export class TokenMeter extends Service {
   }
 
   /**
+   * Resolve the same live history settings as the conversation request.
+   * @param session - owner of the current surface.
+   * @returns Session projection options, empty in the absence of providers.
+   */
+  historyOptions(session: Session): ModelMessageProjectionOptions {
+    return this.ctx.waterfall('session/model-message-options', session, () => ({}))
+  }
+
+  /**
    * Measure current request pressure and surface through the durable tail.
    *
    * The effective envelope's routed provider/model selects the request-image
@@ -135,14 +165,14 @@ export class TokenMeter extends Service {
    * pricing charges each retained image its visual tokens plus its
    * model-visible text, while other routes keep the fixed heuristic. Provider
    * usage is reused only when the latest successful call's canonical request
-   * envelope matches `requestHeader` and its total is no lower than that
+   * envelope and historical eviction fingerprint match, and its total is no lower than that
    * call's full route-priced anchor; otherwise the complete envelope and
    * surface are repriced. The anchor includes all surface nodes immediately
    * before the assistant message, including inputs admitted after step/start.
    *
    * `requestHeader` replaces the latest logged envelope for pressure and node
-   * pricing; the node set always describes the current session surface. Every
-   * call clones those positional nodes, so measurement is O(surface).
+   * pricing; the node set always describes the current session surface. The
+   * historical projection reads the committed log and the surviving surface.
    *
    * @param session - session to replay through its current durable tail.
    * @param requestHeader - optional effective request envelope replacing the latest logged header.
@@ -155,16 +185,22 @@ export class TokenMeter extends Service {
       : canonicalHeader(requestHeader)
     const pricing = this._routeImagePricing(header)
     const fileText = this._fileRequestText()
-    const surface = priceSurface(state.surface, pricing, fileText)
+    const options = this.historyOptions(session)
+    const projected = session.projectModelMessages(options)
+    const surface = priceSurface(state.surface.map(({ seq }) => analyzeNode(seq, projected.bySeq.get(seq) ?? null)), pricing, fileText)
     const anchor = measurement.anchor
+    const projectedAnchor = anchor !== null && optionalHeaderEquals(this._cachedHeader(state, anchor.headerSeq), header)
+      ? this._projectAnchor(session, state, options)
+      : undefined
 
     let baseline: TokenMeasurementBaseline
     let surfaceDeltaTokens: number
-    if (anchor !== null && optionalHeaderEquals(this._cachedHeader(state, anchor.headerSeq), header)) {
+    if (anchor !== null && projectedAnchor !== undefined
+      && projectedAnchor.fingerprint === projected.evictionFingerprint) {
       // Matching headers share one route, so the anchored snapshot reprices
       // under the same pricing as the current surface and the signed delta
       // compares like with like.
-      const anchorSurfaceTokens = priceSurface(state.anchorNodes, pricing, fileText).surfaceTokens
+      const anchorSurfaceTokens = priceSurface(projectedAnchor.nodes, pricing, fileText).surfaceTokens
         + anchor.assistantTokens
       const estimatedAnchorTokens = estimateToolsTokens(header) + anchorSurfaceTokens
       const usage = anchor.usage
@@ -191,8 +227,42 @@ export class TokenMeter extends Service {
       surfaceDeltaTokens,
       totalTokens: Math.max(0, baseline.tokens + surfaceDeltaTokens),
       surfaceTokens: surface.surfaceTokens,
-      nodes: surface.nodes,
+      nodes: surface.nodes.map((node, index) => ({
+        ...node,
+        // The scalar shadow-price fold still consumes original event prices.
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- surface pricing preserves all positions
+        heuristicTokens: state.surface[index]!.heuristicTokens,
+      })),
     }))
+  }
+
+  /** Rebuild the last attempt's projected input from the prefix it could see. */
+  private _projectAnchor(
+    session: Session, state: ReplayState, options: ModelMessageProjectionOptions,
+  ): ProjectedAnchor | undefined {
+    if (state.anchorSeq === undefined) return
+    if (state.projectedAnchor !== undefined) return state.projectedAnchor
+    // Existing host measurement replay. The anchor does not include the assistant's own output.
+    // oxlint-disable-next-line typescript/no-deprecated
+    const log = session.snapshotEvents()
+    const assistant = log[state.anchorSeq]
+    const events = log.slice(0, state.anchorSeq)
+    const registered = this.ctx.get('sessions')?.messageProjections ?? []
+    const definitions = registered.some(definition => definition.type === 'image/offload')
+      ? registered
+      : [...registered, imageOffloadProjection]
+    // A restored attempt has no live fingerprint. Reuse usage only if no legal
+    // threshold could have changed its input, even under a previous deployment.
+    const unobserved = assistant?.type === 'assistant/message' && assistant.data.requestId !== undefined
+    const projected = projectModelMessages(events, unobserved ? {
+      historicalCodePolicy: { assistantCodeBytes: 1, sourceBytes: 1, workflowBytes: 1, toolOutputBytes: 1 },
+    } : options, definitions)
+    if (unobserved && projected.evictions.length) {
+      state.anchorSeq = undefined
+      return
+    }
+    state.projectedAnchor = priceAnchor(projected)
+    return state.projectedAnchor
   }
 
   /** Resolve the routed model's image pricing, when the llm service and route declare one. */
@@ -236,7 +306,8 @@ export class TokenMeter extends Service {
         surface: [],
         header: undefined,
         anchorHeader: undefined,
-        anchorNodes: [],
+        anchorSeq: undefined,
+        projectedAnchor: undefined,
         pendingMeasurement: measurementProjectionDefinition.init(),
       }
       this.states.set(session, state)
@@ -273,21 +344,15 @@ export class TokenMeter extends Service {
   /** Update only discardable positional prices and the pre-assistant view. */
   private _foldEvent(state: ReplayState, event: SessionEvent): void {
     if (event.type === 'request/header') state.header = { seq: event.seq, value: canonicalHeader(event.data.header) }
-    if (event.type === 'image/offload') {
-      const offloaded = new Map(event.data.targets.map(target => [target.seq, new Set(target.imageIndexes)]))
-      state.surface = state.surface.map((node) => {
-        const indexes = offloaded.get(node.seq)
-        if (indexes === undefined) return node
-        return {
-          ...node,
-          images: node.images.map((image, index) => (indexes.has(index) ? { ...image, offloaded: true as const } : image)),
-        }
-      })
-    }
     const plan = isSurfaceEvent(event) ? planSurfaceTokens(state.surface, event) : undefined
     if (event.type === 'assistant/message') {
-      state.anchorNodes = [...state.surface]
+      state.anchorSeq = event.seq
+      state.projectedAnchor = state.pendingAnchor && state.pendingAnchor.requestId === event.data.requestId
+        ? state.pendingAnchor.prices : undefined
       state.anchorHeader = state.header
+    }
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'turn/end') {
+      delete state.pendingAnchor
     }
     if (plan !== undefined) commitSurfaceTokens(state.surface, plan)
   }

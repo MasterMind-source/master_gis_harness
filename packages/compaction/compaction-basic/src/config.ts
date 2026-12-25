@@ -73,21 +73,18 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   }
 
   const headroomTokens = config.headroomTokens ?? 65_536
-  const maxTokens = config.maxTokens ?? headroomTokens
-  assertPositiveInteger('BasicCompactionConfig.maxTokens (explicit or from headroomTokens)', maxTokens)
+  const maxTokens = resolveSummaryCap('BasicCompactionConfig.maxTokens', headroomTokens, config.maxTokens)
   const thresholdRatio = config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO
   const retention = resolveRetention(config, { retainRatio: DEFAULT_RETAIN_RATIO })
   validateRatioRetention(thresholdRatio, retention, 'BasicCompactionConfig')
   const modelPolicies = resolveModelPolicies(config.modelPolicies)
   for (const [index, policy] of modelPolicies.entries()) {
-    if (policy.maxTokens === undefined && config.maxTokens === undefined
-      && policy.headroomTokens !== undefined) {
-      policy.maxTokens = policy.headroomTokens
-    }
-    assertPositiveInteger(
-      `BasicCompactionConfig: modelPolicies[${index}].maxTokens (explicit or from headroomTokens)`,
-      policy.maxTokens ?? maxTokens,
+    const summaryCap = resolveSummaryCap(
+      `BasicCompactionConfig: modelPolicies[${index}].maxTokens`,
+      policy.headroomTokens ?? headroomTokens,
+      policy.maxTokens ?? config.maxTokens,
     )
+    if (summaryCap !== maxTokens) policy.maxTokens = summaryCap
     validateRatioRetention(
       policy.thresholdRatio ?? thresholdRatio,
       resolveRetention(policy, retention),
@@ -287,7 +284,7 @@ function validatePolicy(
   const maxOverflowRetries = config.maxOverflowRetries
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
   if (headroomTokens !== undefined) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens)
-  if (retainRatio !== undefined) assertRatio(`${name}.retainRatio`, retainRatio)
+  if (retainRatio !== undefined && retainRatio !== 0) assertRatio(`${name}.retainRatio`, retainRatio)
   if (retainTokens !== undefined) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens)
   if (retainRatio !== undefined && retainTokens !== undefined) {
     throw new Error(`${name}: retainRatio and retainTokens are mutually exclusive`)
@@ -301,6 +298,14 @@ function validatePolicy(
   }
 
   validateSummarizationPair(config, name)
+}
+
+/** A zero headroom policy must inherit or declare an explicit positive output cap. */
+function resolveSummaryCap(name: string, headroom: number, explicitCap: number | undefined): number {
+  if (headroom === 0 && explicitCap === undefined) {
+    throw new Error(`${name} must be an explicit positive integer when headroomTokens is zero`)
+  }
+  return explicitCap ?? headroom
 }
 
 /** Require one scope to omit, clear, or replace the summarization target as a pair. */

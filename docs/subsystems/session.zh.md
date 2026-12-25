@@ -671,6 +671,19 @@ declare class Session {
    */
   deriveMessages(): Message[];
   /**
+   * Retire a reference for this live Session, including descriptors issued before the refusal.
+   * @param ref - reference from this Session's model projection.
+   * @param reason - current authorization or integrity decision.
+   */
+  invalidateHistoricalPayload(ref: HistoricalReadBackRef, reason?: HistoricalInvalidation): void;
+  /**
+   * Derive model input from the current surface and completed turns without altering transcript readers.
+   * @param options - request policy and known access restrictions.
+   * @returns immutable request messages, source positions and the eviction fingerprint.
+   * @throws if policy validation fails or a required message interpreter is missing.
+   */
+  projectModelMessages(options?: ModelMessageProjectionOptions): ModelMessageProjection;
+  /**
    * Project one event with all committed message projections applied.
    * The original durable event remains unchanged.
    * @param event - the event to project.
@@ -1443,4 +1456,22 @@ Awaited parallel durability checkpoint: every listener runs and the caller await
 Types: [Scoped](scope.zh.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="sessionmodel-message-options--waterfall"></a>
+
+#### `session/model-message-options` — waterfall
+
+Resolve synchronous history settings for requests, pricing and summarization.
+
+```ts cordis-catalog
+/**
+ * Resolve synchronous history settings for requests, pricing and summarization.
+ * @mode waterfall
+ * @param session - owner of the committed prefix being projected.
+ * @param next - other providers' settings, empty when Session defaults apply.
+ */
+'session/model-message-options'( session: Session, next: () => ModelMessageProjectionOptions, ): ModelMessageProjectionOptions
+```
+
+Source: [`packages/core/agent-loop/src/runtime-context.ts`](../../packages/core/agent-loop/src/runtime-context.ts)
 <!-- END GENERATED cordis-surface -->

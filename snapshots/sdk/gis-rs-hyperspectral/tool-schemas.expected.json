@@ -49,6 +49,18 @@
           "output": {
             "type": "string",
             "description": "An unused runs/name.json receipt in the Session workspace"
+          },
+          "profileId": {
+            "type": "string",
+            "description": "Root JSON asset ID, or builtin for the packaged profile."
+          },
+          "profilePack": {
+            "type": "string",
+            "description": "Installed dataset-profile pack ID. Requires a profile ID and digest."
+          },
+          "assetSnapshotDigest": {
+            "type": "string",
+            "description": "Exact immutable snapshot SHA-256. Builtin uses 69f886f67d9768439b15a378845e6721437e9d3aaf258a278b00866e24dd7417"
           }
         },
         "required": [

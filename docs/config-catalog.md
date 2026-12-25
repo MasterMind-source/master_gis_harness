@@ -110,12 +110,14 @@ export interface Config {
 ## `@deepseek-ai/dsh-agent-loop`
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
-- `refs`: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md) · `Volatile` (`@deepseek-ai/cosmokit`)
+- `refs`: [`AgentOptions`](subsystems/core.md) · [`HistoricalCodePolicy`](../packages/core/session/src/index.ts) · [`SessionId`](subsystems/core.md) · `Volatile` (`@deepseek-ai/cosmokit`)
 - `source`: [`packages/core/agent-loop/src/index.ts:253`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
 export interface Config {
+  /** Default request and measurement thresholds, overridable by Session providers. */
+  historicalCodePolicy?: Partial<HistoricalCodePolicy>
   /**
    * Maximum parallel-safe calls in flight per agent step. `1` is serial;
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
@@ -1698,7 +1700,7 @@ export type Config = Pick<z.infer<typeof configSpec>, 'workspaceRoot' | 'inputs'
 ## `@deepseek-ai/dsh-gis-agent-context`
 
 - `inject`: `sessions` · `fs`
-- `source`: [`packages/gis/agent-context/src/index.ts:24`](../packages/gis/agent-context/src/index.ts)
+- `source`: [`packages/gis/agent-context/src/index.ts:26`](../packages/gis/agent-context/src/index.ts)
 
 ```ts config-catalog
 /** Deployment ceilings for the scoped filesystem projection. */
@@ -1816,8 +1818,8 @@ export interface ToolLabel {
 ## `@deepseek-ai/dsh-gis-context-bridge`
 
 - `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery` · `gisPluginActivation` · `loader`
-- `refs`: [`Agent`](subsystems/core.md) · [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · `GisCatalogEntry` (`@deepseek-ai/dsh-gis-plugin-catalog/contracts`) · `Plugin` (`@deepseek-ai/cordis`) · [`Session`](subsystems/session.md)
-- `source`: [`packages/preset/gis-context-bridge/src/index.ts:19`](../packages/preset/gis-context-bridge/src/index.ts)
+- `refs`: [`Agent`](subsystems/core.md) · [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · `GisCatalogEntry` (`@deepseek-ai/dsh-gis-plugin-catalog/contracts`) · [`HistoricalCodePolicy`](../packages/core/session/src/index.ts) · `Plugin` (`@deepseek-ai/cordis`) · [`Session`](subsystems/session.md) · `z` (`zod`)
+- `source`: [`packages/preset/gis-context-bridge/src/index.ts:22`](../packages/preset/gis-context-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -1837,11 +1839,19 @@ export interface Config extends ContextConfig {
 }
 
 /** Session authorization and candidate sources for GIS context. */
-export interface ContextConfig {
+export interface ContextConfig extends GisContextBudgetConfig {
   /** Explicit pack IDs selected by the launcher. */
   enabledPacks?: readonly string[]
   /** Compiled pack revision used to invalidate previously admitted context. */
   packRevision?: string
+  /** Version of the active profile bundle. */
+  bundleVersion?: string
+  /** Synchronous workspace grant used on every model attempt when authorize performs asynchronous work. */
+  authorizeRequestState?: (session: Session, signal: AbortSignal) => boolean
+  /** Live selection-owner lookup. An absent result clears the selection version. */
+  readSelectionState?: (session: Session) => GisSelectionState | undefined
+  /** Live workflow-owner lookup. An absent result clears the workflow anchor. */
+  readWorkflowState?: (session: Session) => GisWorkflowState | undefined
   /** Tool names for the second tier, including registrations that may arrive later. */
   deferredTools?: readonly string[]
   /** Authorized root for Session files. */
@@ -1877,6 +1887,33 @@ export interface ThematicActivationConfig {
    * @returns Whether the entry has a live grant. Omission denies the entry.
    */
   hasSeparateAuthorization?: (agent: Agent, entry: GisCatalogEntry) => boolean
+}
+
+/** Optional settings accepted on the GIS bridge row. Sizes count UTF-8 bytes. */
+export interface GisContextBudgetConfig {
+  /** Serialized model context budget, from 128 to 4096 bytes. */
+  maxBytes?: number
+  /** Maximum displayed workspace items. */
+  maxItems?: number
+  /** Maximum file references sent for inspection, capped by the service. */
+  maxReferences?: number
+  /** Snapshot byte ceiling, capped by the service. */
+  snapshotBytes?: number
+  /** Complete serialized selection details budget per turn, up to 32768 bytes. */
+  selectionTurnBytes?: number
+  /** Session history thresholds for model requests, token measurement and compaction. */
+  historicalCodePolicy?: Partial<HistoricalCodePolicy>
+}
+
+/** The selection owner's current verified version, without selection contents or credentials. */
+export type GisSelectionState = z.infer<typeof selection>
+
+/** IDs and current approval digests supplied by an authorized workflow owner. */
+export interface GisWorkflowState extends z.infer<typeof workflow> {
+  /** Current verified receipt identities. */
+  readonly receiptIds?: readonly string[]
+  /** Current published artifact identities. */
+  readonly artifactIds?: readonly string[]
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-context-bridge -->

@@ -4549,8 +4549,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'context pressure; fields remain absent until their source events are recorded.',
       },
       {
+        signature: 'historyOptions(session: Session): ModelMessageProjectionOptions',
+        description: 'Resolve the same live history settings as the conversation request.',
+        parameters: [{ name: 'session', description: 'owner of the current surface.' }],
+        returns: 'Session projection options, empty in the absence of providers.',
+      },
+      {
         signature: 'measure(session: Session, requestHeader?: EpochHeader): TokenMeasurement',
-        description: 'Measure current request pressure and surface through the durable tail.\n\nThe effective envelope\'s routed provider/model selects the request-image pricing every node is priced under: a route whose adapter declares image pricing charges each retained image its visual tokens plus its model-visible text, while other routes keep the fixed heuristic. Provider usage is reused only when the latest successful call\'s canonical request envelope matches `requestHeader` and its total is no lower than that call\'s full route-priced anchor; otherwise the complete envelope and surface are repriced. The anchor includes all surface nodes immediately before the assistant message, including inputs admitted after step/start.\n\n`requestHeader` replaces the latest logged envelope for pressure and node pricing; the node set always describes the current session surface. Every call clones those positional nodes, so measurement is O(surface).',
+        description: 'Measure current request pressure and surface through the durable tail.\n\nThe effective envelope\'s routed provider/model selects the request-image pricing every node is priced under: a route whose adapter declares image pricing charges each retained image its visual tokens plus its model-visible text, while other routes keep the fixed heuristic. Provider usage is reused only when the latest successful call\'s canonical request envelope and historical eviction fingerprint match, and its total is no lower than that call\'s full route-priced anchor; otherwise the complete envelope and surface are repriced. The anchor includes all surface nodes immediately before the assistant message, including inputs admitted after step/start.\n\n`requestHeader` replaces the latest logged envelope for pressure and node pricing; the node set always describes the current session surface. The historical projection reads the committed log and the surviving surface.',
         parameters: [{ name: 'session', description: 'session to replay through its current durable tail.' }, { name: 'requestHeader', description: 'optional effective request envelope replacing the latest logged header.' }],
         returns: 'a detached deeply immutable pressure and surface measurement.',
       },
@@ -5241,6 +5247,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.error - persistence, setup, or publication failure.' }],
   },
   {
+    name: 'agent-loop/model-history',
+    mode: 'emit',
+    signature: '\'agent-loop/model-history\'(session: Session, requestId: LlmAttemptId, projection: ModelMessageProjection): void',
+    summary: 'Publish the projected input for usage accounting before the provider runs.',
+    description: 'Publish the projected input for usage accounting before the provider runs.',
+    parameters: [{ name: 'session', description: 'owner of this attempt.' }, { name: 'requestId', description: 'matches the subsequent assistant settlement.' }, { name: 'projection', description: 'request history after applying current protections and refusals.' }],
+  },
+  {
     name: 'agent-preset/selected',
     mode: 'emit',
     signature: '\'agent-preset/selected\'(sessionId: SessionId, agentPreset: string): void',
@@ -5319,6 +5333,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Handle one failed model-request attempt before the loop retries or closes its step.',
     description: 'Handle one failed model-request attempt before the loop retries or closes its step. A listener returns `{ kind: \'retry\' }` without calling `next()` when it owns recovery, or calls `next()` to delegate. The default loop retries invalid tool JSON and inactive tool names at most twice per step.',
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
+    name: 'agent/request-projection',
+    mode: 'waterfall',
+    signature: '\'agent/request-projection\'( this: Scoped<Agent>, context: RequestProjectionContext, next: () => readonly ContextSnapshotSection[], ): readonly ContextSnapshotSection[]',
+    summary: 'Collect authorized, log-safe model context for this attempt.',
+    description: 'Collect authorized, log-safe model context for this attempt.',
+    parameters: [{ name: 'context', description: 'agent and resolved route for the imminent request.' }, { name: 'next', description: 'collect the other providers\' sections before adding local state.' }],
   },
   {
     name: 'agent/status',
@@ -5759,6 +5781,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Awaited parallel durability checkpoint: every listener runs and the caller awaits all of them, with no waterfall veto.',
     description: 'Awaited parallel durability checkpoint: every listener runs and the caller awaits all of them, with no waterfall veto. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`) reuses the session\'s owner scope.',
     parameters: [{ name: 'session', description: 'the session whose buffered events must reach durable storage.' }],
+  },
+  {
+    name: 'session/model-message-options',
+    mode: 'waterfall',
+    signature: '\'session/model-message-options\'( session: Session, next: () => ModelMessageProjectionOptions, ): ModelMessageProjectionOptions',
+    summary: 'Resolve synchronous history settings for requests, pricing and summarization.',
+    description: 'Resolve synchronous history settings for requests, pricing and summarization.',
+    parameters: [{ name: 'session', description: 'owner of the committed prefix being projected.' }, { name: 'next', description: 'other providers\' settings, empty when Session defaults apply.' }],
   },
   {
     name: 'settings/document-updated',
@@ -6757,6 +6787,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ContextSnapshot {\n    readonly schemaVersion: 1;\n    readonly snapshotId: string;\n    readonly scope: {\n        readonly sessionId: SessionId;\n        readonly workspaceRef: string;\n    };\n    readonly status: \'READY\' | \'PARTIAL\' | \'NEEDS_INPUT\' | \'STALE\' | \'BLOCKED\';\n    readonly freshness: \'CURRENT\' | \'STALE\' | \'UNKNOWN\';\n    readonly hardwareGuidance?: HardwareGuidance;\n    readonly items: readonly ContextItem[];\n    readonly gaps: readonly ContextGap[];\n    readonly omitted: {\n        readonly unauthorized: number;\n        readonly itemLimit: number;\n        readonly byteBudget: number;\n    };\n}',
   },
   {
+    name: 'ContextSnapshotSection',
+    declaration: 'export interface ContextSnapshotSection {\n    readonly name: string;\n    readonly text: string;\n}',
+  },
+  {
     name: 'ContinuableCreateRequest',
     declaration: 'export interface ContinuableCreateRequest {\n    readonly cwd: string;\n    readonly sessionId: SessionId;\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n}',
   },
@@ -7485,6 +7519,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GrantRecord {\n    readonly kind: \'grant\';\n    readonly payload: unknown;\n}',
   },
   {
+    name: 'HistoricalCodePolicy',
+    declaration: 'export interface HistoricalCodePolicy {\n    readonly enabled: boolean;\n    readonly assistantCodeBytes: number | false;\n    readonly sourceBytes: number | false;\n    readonly workflowBytes: number | false;\n    readonly toolOutputBytes: number | false;\n}',
+  },
+  {
+    name: 'HistoricalInvalidation',
+    declaration: 'export type HistoricalInvalidation = \'revoked\' | \'invalidated\' | \'unreadable\' | \'digest-mismatch\';',
+  },
+  {
+    name: 'HistoricalPayloadHandle',
+    declaration: 'export interface HistoricalPayloadHandle {\n    readonly kind: \'assistant-code\' | \'extension-source\' | \'geoai-script\' | \'workflow-arguments\' | \'tool-output\';\n    readonly relativePath: string;\n    readonly sha256: string;\n    readonly language: string;\n    readonly symbolsOrIntent: string;\n    readonly outputSummary: string;\n    readonly readBackRef: HistoricalReadBackRef;\n    readonly valid: boolean;\n    readonly invalidReason?: HistoricalInvalidation;\n    readonly requiresReadBack: true;\n    readonly executionAuthorized: false;\n}',
+  },
+  {
+    name: 'HistoricalReadBackRef',
+    declaration: 'export type HistoricalReadBackRef = Branded<\'HistoricalReadBackRef\'>;',
+  },
+  {
     name: 'HookBudget',
     declaration: 'export interface HookBudget {\n    readonly ms: number;\n    readonly remainingMs: number;\n}',
   },
@@ -8127,6 +8177,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelCatalogModel',
     declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+  },
+  {
+    name: 'ModelMessageEviction',
+    declaration: 'export interface ModelMessageEviction {\n    readonly seq: SessionSeq;\n    readonly turn: number;\n    readonly completedSeq: SessionSeq;\n    readonly blockIndex: number;\n    readonly start: number;\n    readonly end: number;\n    readonly handle: HistoricalPayloadHandle;\n    readonly [owner]?: Decisions;\n}',
+  },
+  {
+    name: 'ModelMessageProjection',
+    declaration: 'export interface ModelMessageProjection {\n    readonly messages: readonly Message[];\n    readonly bySeq: ReadonlyMap<SessionSeq, Message>;\n    readonly evictions: readonly ModelMessageEviction[];\n    readonly evictionFingerprint: string;\n}',
+  },
+  {
+    name: 'ModelMessageProjectionOptions',
+    declaration: 'export interface ModelMessageProjectionOptions {\n    readonly historicalCodePolicy?: Partial<HistoricalCodePolicy>;\n    readonly protectedTurns?: ReadonlySet<number>;\n    readonly verbatim?: boolean;\n    readonly invalidations?: ReadonlyMap<HistoricalReadBackRef, HistoricalInvalidation>;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -8973,6 +9035,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type RequestMessage = Message | RequestUserInput;',
   },
   {
+    name: 'RequestProjectionContext',
+    declaration: 'export interface RequestProjectionContext {\n    readonly agent: Agent;\n    readonly turn: number;\n    readonly step: number;\n    readonly config: Readonly<LlmCallConfig>;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
     name: 'RequestRunOutcome',
     declaration: 'export type RequestRunOutcome = \'approved\' | \'completed\' | \'rejected\' | \'cancelled\' | \'failed\';',
   },
@@ -9302,7 +9368,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Session',
-    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    readonly firstLifecycleSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset, projections?: readonly SessionMessageProjection[]): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset, eventState: SessionSeedEventState, projections?: readonly SessionMessageProjection[]): Session;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent<T>\n    ] : [\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    toolHistory(): ToolHistory;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionEvent): Message | null;\n}',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    readonly firstLifecycleSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset, projections?: readonly SessionMessageProjection[]): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset, eventState: SessionSeedEventState, projections?: readonly SessionMessageProjection[]): Session;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent<T>\n    ] : [\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    toolHistory(): ToolHistory;\n    deriveMessages(): Message[];\n    invalidateHistoricalPayload(ref: HistoricalReadBackRef, reason?: HistoricalInvalidation): void;\n    projectModelMessages(options?: ModelMessageProjectionOptions): /* …truncated — full shape in source */',
   },
   {
     name: 'SessionAccess',
@@ -11373,6 +11439,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowRunRequest extends WorkflowFence {\n    runId: string;\n}',
   },
   {
+    name: 'WorkflowRunRow',
+    declaration: 'export type WorkflowRunRow = z.output<typeof rows.run>;',
+  },
+  {
     name: 'WorkflowSandboxContext',
     declaration: 'export interface WorkflowSandboxContext {\n    readonly budget: {\n        maxCpuThreads: number;\n        maxRamMiB: number;\n        maxWallClockSec: number;\n        allowGpu: boolean;\n    };\n    readonly runId: string;\n    readonly signal: AbortSignal;\n    readonly expectedInputs?: Readonly<Record<string, WorkflowSandboxInput>>;\n    readonly beforeCommit?: (files: readonly SandboxPublication[]) => () => void;\n    readonly onInputSnapshot?: (root: string, path: string, sha256: string, sizeBytes: number) => void;\n    readonly onImageDigest?: (digest: string) => void;\n}',
   },
@@ -11382,7 +11452,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowSnapshot',
-    declaration: 'export interface WorkflowSnapshot {\n    run: Omit<Run, \'runId\' | \'workflow\'> & {\n        runId: WorkflowRunId;\n        workflow: GisWorkflowV2;\n    };\n    nodes: (z.output<typeof snapshotNode> & {\n        toolName: string | null;\n        dirty: boolean;\n    })[];\n    samples: z.output<typeof snapshotSample>[];\n    artifacts: z.output<typeof rows.artifact>[];\n    revisionAudit: z.output<typeof rows.revision>[];\n    verifiedFacts: z.output<typeof snapshotNode>[\'verifiedFacts\'];\n    activeLease: {\n        ownerId: string;\n        revision: number;\n        leaseGeneration: number;\n    } | null;\n    fence: WorkflowFence;\n}',
+    declaration: 'export interface WorkflowSnapshot {\n    run: Omit<WorkflowRunRow, \'runId\' | \'workflow\'> & {\n        runId: WorkflowRunId;\n        workflow: GisWorkflowV2;\n    };\n    nodes: (z.output<typeof snapshotNode> & {\n        toolName: string | null;\n        dirty: boolean;\n    })[];\n    samples: z.output<typeof snapshotSample>[];\n    artifacts: z.output<typeof rows.artifact>[];\n    revisionAudit: z.output<typeof rows.revision>[];\n    verifiedFacts: z.output<typeof snapshotNode>[\'verifiedFacts\'];\n    activeLease: {\n        ownerId: string;\n        revision: number;\n        leaseGeneration: number;\n    } | null;\n    fence: WorkflowFence;\n}',
   },
   {
     name: 'WorkflowStartRequest',

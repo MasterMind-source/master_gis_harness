@@ -41,9 +41,8 @@ import { ToolActivationError, ToolBatchExecutionError } from '@deepseek-ai/dsh-t
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox } from './inbox.ts'
-import { RuntimeContextProjection } from './runtime-context.ts'
+import { commitRequestState, RuntimeContextProjection, SystemPromptProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
-import { SystemPromptProjection } from './runtime-context.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -749,7 +748,6 @@ export class ReactLoopAgent implements Agent {
       }
     }
     this.offered = exposure ? offered : undefined
-    this.requestSurfaceGeneration = surfaceGeneration
 
     const contextWindow = preparedCall?.context?.contextWindow
     const systemPromptUpdate = preparedCall?.systemPromptUpdate
@@ -770,13 +768,23 @@ export class ReactLoopAgent implements Agent {
 
     // canonicalHeader is shallow; append logs a detached snapshot, not these local values.
     deepFreeze(header)
-    const boundaryMessages = session.deriveMessages()
+    const sections = this.dispatch.waterfall(
+      'agent/request-projection', { ...position, config: header.config, signal }, () => [],
+    )
+    signal.throwIfAborted()
+    commitRequestState(session, sections)
+    this.requestSurfaceGeneration = session.surface.contentGeneration
+    signal.throwIfAborted()
+    const options = this.loopCtx.waterfall('session/model-message-options', session, () => ({}))
+    const projection = session.projectModelMessages(options)
+    const boundaryMessages = [...projection.messages]
     for (const message of boundaryMessages) {
       if (this.frozenMessages.has(message)) continue
       deepFreeze(message)
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
+    this.loopCtx.emit('agent-loop/model-history', session, requestId, projection)
     // A native reference carries only a name. Preserve all parameter constraints
     // and the complete durable header even when shortening wire descriptions.
     const compact = (items: Readonly<typeof tools>) => items.map(tool => tool.deferLoading && tool.description.length > 160

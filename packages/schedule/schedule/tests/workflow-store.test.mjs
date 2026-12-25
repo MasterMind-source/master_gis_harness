@@ -6,11 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { compileGisWorkflowV2, WorkflowExecutionError } from '@deepseek-ai/dsh-gis-agent-planning'
 import { verifyDagReceiptBundle } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { externalIdentity } from '../../../gis/delivery-export/src/research-source.ts'
+import { workflowFanOutProgress } from '../src/workflow-batch-summary.ts'
 import { GisWorkflowRunner } from '../src/workflow-runner.ts'
 import { GisWorkflowStore } from '../src/workflow-store.ts'
-import { verifyStepReceipt } from '../src/workflow-receipts.ts'
+import { claimReceipt, persistReceipt, verifyStepReceipt } from '../src/workflow-receipts.ts'
 
 const sha = data => createHash('sha256').update(data).digest('hex')
 const workflow = {
@@ -31,7 +33,7 @@ const workflow = {
   })),
 }
 
-function setup(t, onCall) {
+function setup(t, onCall, batchPolicy = {}) {
   const root = mkdtempSync(join(tmpdir(), 'workflow-store-'))
   const workspaceRoot = join(root, 'workspace')
   const path = join(root, 'ledger.sqlite')
@@ -53,14 +55,14 @@ function setup(t, onCall) {
     else request.onInputSnapshot(file.path, file.sha256, file.sizeBytes)
     return { nodeFingerprint: request.compiled.nodePlans.at(-1).nodeFingerprint, callId: 'inspect',
       verified: true, verifiedFacts: [], artifacts: [], value: { result: file.sha256 } }
-  }, undefined, { content: { authorize } })
+  }, undefined, { ...batchPolicy, content: { authorize } })
   t.after(() => {
     if (runner.db.isOpen) runner.close()
     peer.close()
     rmSync(root, { recursive: true, force: true })
   })
   const prepare = (input = workflow) => runner.prepareWorkflow(input, { workspaceRoot, authorize })
-  return { workspaceRoot, path, runner, calls, prepare }
+  return { workspaceRoot, path, runner, peer, calls, prepare }
 }
 
 function approve(runner, id) {
@@ -73,7 +75,7 @@ test('review and reuse stream outside the writer lock, and same-size replacement
   const { runner, workspaceRoot, prepare, calls } = setup(t)
   assert.throws(() => runner.createRun(workflow), { code: 'APPROVAL_DIGEST_MISMATCH' })
   const first = await prepare()
-  const id = runner.createRun(first.workflow)
+  const id = runner.createRun(first.workflow, 'owner')
   const fence = approve(runner, id)
   await runner.startRun(id, fence)
   assert.equal(calls[0].sha256, sha('first'))
@@ -88,6 +90,14 @@ test('review and reuse stream outside the writer lock, and same-size replacement
   assert.equal(calls[2].sha256, sha('other'))
   assert.deepEqual(runner.exportBatchSummary(id).rows.map(row => row.status), ['completed', 'reused'])
   assert.ok(runner.verifyRunReceiptChain(id))
+  const summary = runner.getRunSummary('owner', id)
+  assert.deepEqual(summary.nodes.find(node => node.nodeId === 'inspect').fanOutProgress,
+    workflowFanOutProgress(runner.getRunSnapshot(id)).get('inspect'))
+  assert.equal(summary.nodes.find(node => node.nodeId === 'inspect').fanOutProgress.reused, 1)
+  const page = runner.listNodeEvidence('owner', id, 'inspect')
+  assert.deepEqual(page.items.map(item => item.revision), [2, 1])
+  assert.deepEqual(page.items.map(item => item.receiptDigest),
+    page.items.map(item => runner.getStepReceipt(id, 'inspect', item.itemKey).receiptDigest))
 })
 
 test('member drift after approval blocks reuse even on single-node dispatch', async t => {
@@ -149,4 +159,176 @@ test('a cancelled or forged manifest cannot enter the ledger', async t => {
     workspaceRoot, signal: controller.signal, authorize: async () => { controller.abort(); return true },
   }), { name: 'AbortError' })
   assert.equal(runner.db.prepare('SELECT count(*) AS total FROM workflow_runs').get().total, 0)
+})
+
+const positional = {
+  ...workflow,
+  nodes: [
+    { nodeId: 'source', kind: 'input', params: { dataType: 'string[]', items: ['a', 'b'] } },
+    { nodeId: 'each', kind: 'fan_out', params: { dataType: 'string' } },
+  ],
+  edges: workflow.edges.slice(0, 1),
+}
+
+test('read projections require the owning Session and leave an existing version 4 schema intact', async t => {
+  const { runner, peer, path } = setup(t)
+  const schema = () => peer.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY type,name').all()
+  const original = schema()
+  assert.equal(peer.prepare('PRAGMA user_version').get().user_version, 4)
+  const id = runner.createRun(positional, 'owner')
+  const unowned = runner.createRun(positional)
+  const { run, fence } = runner.getRunSnapshot(id)
+  assert.deepEqual(runner.getRunSummary('owner', id).fence, fence)
+  assert.equal(runner.getRunSummary('owner', id).state, run.state)
+  for (const [sessionId, runId] of [['other', id], ['owner', 'missing'], ['owner', unowned]]) {
+    assert.throws(() => runner.getRunSummary(sessionId, runId), { code: 'RUN_NOT_FOUND' })
+    assert.throws(() => runner.listNodeEvidence(sessionId, runId, 'missing', { limit: 0 }), { code: 'RUN_NOT_FOUND' })
+    assert.equal(runner.db.isTransaction, false)
+  }
+  assert.throws(() => runner.listNodeEvidence('owner', id, 'missing'), { code: 'NODE_NOT_READY' })
+  for (const page of [{ limit: 0 }, { limit: 101 }, { offset: -1 }, { offset: 0.5 }]) {
+    assert.throws(() => runner.listNodeEvidence('owner', id, 'each', page), { name: 'ZodError' })
+  }
+  assert.deepEqual(runner.listNodeEvidence('owner', id, 'each').items, [])
+  runner.close()
+  const reopened = new GisWorkflowStore(path)
+  t.after(() => reopened.close())
+  assert.equal(peer.prepare('PRAGMA user_version').get().user_version, 4)
+  assert.deepEqual(schema(), original)
+  assert.equal(reopened.getRunSummary('owner', id).state, 'awaiting_approval')
+})
+
+test('summary counts unclaimed positional work as pending before cancellation and aborted after it', async t => {
+  const { runner } = setup(t)
+  const id = runner.createRun(positional, 'owner')
+  const progress = () => {
+    const summary = runner.getRunSummary('owner', id)
+    const counts = summary.nodes.find(node => node.nodeId === 'each').fanOutProgress
+    assert.deepEqual(counts, workflowFanOutProgress(runner.getRunSnapshot(id)).get('each'))
+    return counts
+  }
+  assert.deepEqual(progress(), { total: 2, completed: 0, succeeded: 0, reused: 0, skipped: 0, failed: 0, aborted: 0, running: 0, pending: 2 })
+  const fence = approve(runner, id)
+  await runner.runSingleNode(id, 'source', fence)
+  assert.equal(progress().pending, 2)
+  runner.cancelRun(id, fence)
+  assert.equal(progress().aborted, 2)
+  assert.equal(progress().pending, 0)
+})
+
+test('summary preserves keyed business skips and distinguishes them from successful checkpoints', async t => {
+  const { runner, prepare } = setup(t, number => {
+    if (number === 1) throw new WorkflowExecutionError('TOOL_FAILED', {
+      cause: { message: 'private diagnostic', info: { code: 'BUSINESS_NO_VALID_PIXELS', name: 'HarnessError' } },
+    })
+  }, { skipBusinessErrors: ['BUSINESS_NO_VALID_PIXELS'] })
+  const id = runner.createRun((await prepare()).workflow, 'owner')
+  await runner.startRun(id, approve(runner, id))
+  const node = runner.getRunSummary('owner', id).nodes.find(node => node.nodeId === 'inspect')
+  assert.deepEqual(node.fanOutProgress, { total: 2, completed: 1, succeeded: 1, reused: 0, skipped: 1, failed: 0, aborted: 0, running: 0, pending: 0 })
+  assert.equal(runner.listNodeEvidence('owner', id, 'inspect').items.length, 1)
+})
+
+test('summary version changes when the same sequence is republished and then completed', t => {
+  const { runner } = setup(t)
+  const id = runner.createRun(positional, 'owner')
+  const fence = approve(runner, id)
+  const run = runner.getRunSnapshot(id).run
+  const plan = compileGisWorkflowV2(positional).nodePlans[0]
+  const summary = () => runner.getRunSummary('owner', id)
+  const versions = [summary().version]
+  const claim = runner.write(id, fence, () => {
+    const receipt = claimReceipt(runner.db, plan, { ...run, bindings: {}, itemKey: '', attempt: 1 }, [])
+    persistReceipt(runner.db, receipt, [])
+    return receipt
+  })
+  const ledger = () => runner.db.prepare('SELECT execution_seq,step_status,receipt_digest FROM workflow_step_receipts').get()
+  const published = ledger()
+  versions.push(summary().version)
+  const files = [{ path: 'published.txt', sha256: sha('data'), sizeBytes: 4, publicationState: 'published' }]
+  runner.write(id, fence, () => persistReceipt(runner.db, claim, files))
+  const republished = ledger()
+  assert.equal(republished.step_status, published.step_status)
+  assert.notEqual(republished.receipt_digest, published.receipt_digest)
+  versions.push(summary().version)
+
+  runner.write(id, fence, () => persistReceipt(runner.db, claim, files, { ports: { output: ['a', 'b'] } }))
+  const completed = ledger()
+  assert.equal(completed.execution_seq, republished.execution_seq)
+  assert.equal(completed.execution_seq, published.execution_seq)
+  assert.equal(published.step_status, 'published')
+  assert.equal(completed.step_status, 'completed')
+  assert.equal(summary().state, run.state)
+  versions.push(summary().version)
+  assert.equal(new Set(versions).size, versions.length)
+  assert.equal(summary().version, versions.at(-1))
+  assert.deepEqual(runner.listNodeEvidence('owner', id, 'source').items, [])
+})
+
+test('evidence pages share a snapshot version and authorization, version and rows use one read transaction', async t => {
+  const { runner, peer } = setup(t)
+  const id = runner.createRun(positional, 'owner')
+  await runner.startRun(id, approve(runner, id))
+  const first = runner.listNodeEvidence('owner', id, 'each', { limit: 1 })
+  const second = runner.listNodeEvidence('owner', id, 'each', { offset: first.nextOffset, limit: 1 })
+  assert.equal(first.nextOffset, 1)
+  assert.equal(second.nextOffset, null)
+  assert.equal(second.version, first.version)
+  assert.deepEqual([first.items[0].itemKey, second.items[0].itemKey], ['0', '1'])
+  const source = runner.listNodeEvidence('owner', id, 'source').items[0]
+  assert.deepEqual(source.outputPorts, ['output'])
+  assert.equal(source.outputsDigest, runner.getStepReceipt(id, 'source').metadata.outputsDigest)
+  assert.deepEqual(runner.listNodeEvidence('owner', id, 'each', { offset: 2 }).items, [])
+
+  const prepare = runner.db.prepare
+  const exec = runner.db.exec
+  const transactions = []
+  let committed = false
+  runner.db.exec = function (sql) {
+    transactions.push(sql)
+    return exec.call(this, sql)
+  }
+  runner.db.prepare = function (sql) {
+    if (sql.includes('WHERE run_id=? AND session_id=?')) assert.equal(this.isTransaction, true)
+    if (sql.includes('FROM page c')) {
+      assert.equal(this.isTransaction, true)
+      peer.prepare("UPDATE workflow_samples SET state='pending_reuse' WHERE run_id=? AND node_id='each' AND item_key='1'").run(id)
+      committed = true
+    }
+    return prepare.call(this, sql)
+  }
+  try {
+    assert.deepEqual(runner.listNodeEvidence('owner', id, 'each', { offset: 1, limit: 1 }), second)
+  } finally {
+    runner.db.prepare = prepare
+    runner.db.exec = exec
+  }
+  assert.ok(committed)
+  assert.deepEqual(transactions, ['BEGIN', 'COMMIT'])
+  assert.equal(runner.db.isTransaction, false)
+  const changed = runner.listNodeEvidence('owner', id, 'each', { limit: 1 })
+  assert.notEqual(changed.version, first.version)
+  assert.deepEqual(changed.items, first.items)
+  assert.equal(changed.nextOffset, null)
+})
+
+test('paged evidence refuses a replaced receipt link or tampered ports or facts', async t => {
+  const { runner, peer } = setup(t)
+  const id = runner.createRun(positional, 'owner')
+  await runner.startRun(id, approve(runner, id))
+  const page = runner.listNodeEvidence('owner', id, 'each')
+  const query = field => peer.prepare(`UPDATE workflow_samples SET ${field}=? WHERE run_id=? AND node_id='each' AND item_key='1'`)
+  const row = peer.prepare("SELECT * FROM workflow_samples WHERE run_id=? AND node_id='each' AND item_key='1'").get(id)
+  for (const [field, value] of [
+    ['receipt_digest', page.items[0].receiptDigest],
+    ['receipt_digest', sha('missing')],
+    ['outputs_json', '{"output":"tampered"}'],
+    ['verified_facts_json', '[{}]'],
+  ]) {
+    query(field).run(value, id)
+    assert.throws(() => runner.listNodeEvidence('owner', id, 'each', { offset: 1, limit: 1 }), { code: 'INVALID_STEP_RECEIPT' })
+    assert.equal(runner.db.isTransaction, false)
+    query(field).run(row[field], id)
+  }
+  assert.deepEqual(runner.listNodeEvidence('owner', id, 'each'), page)
 })

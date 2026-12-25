@@ -74,8 +74,9 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
     hasSeparateAuthorization: (owner, entry) => grants.has(`${owner.id}:${entry.id}`),
     ...profileLoader ? {} : { resolvePlugin: async (specifier, entry) => resolvePlugin(specifier, entry) },
   }
+  let readActivated
   const bridge = ctx.plugin({ inject: ['tools', 'agents', 'gisPluginActivation', 'loader'],
-    apply: child => installActivation(child, catalog.flatMap(entry => entry.tools), config),
+    apply(child) { readActivated = installActivation(child, catalog.flatMap(entry => entry.tools), config) },
   })
   await bridge
   const later = await addAgent('later')
@@ -86,7 +87,7 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
     return results[0].result
   }
   const select = async (names, toolSet, owner) => (await run(control, toolSet, { names }, owner)).value
-  return { ctx, existing, later, agent, bridge, imports, children, routeDenied, revoked, grants, step, run, select }
+  return { ctx, existing, later, agent, bridge, imports, children, routeDenied, revoked, grants, step, run, select, readActivated }
 }
 
 test('the full selection mounts catalog tools for the next step of the selecting Agent', async t => {
@@ -111,20 +112,23 @@ test('the full selection mounts catalog tools for the next step of the selecting
 test('route and entry revocation deny stale calls while Host revocation drains in-flight work', async t => {
   const entered = Promise.withResolvers()
   const finish = Promise.withResolvers()
-  const { ctx, agent, children, routeDenied, revoked, step, run, select } = await fixture(t, { async execute() {
+  const { ctx, agent, children, routeDenied, revoked, step, run, select, readActivated } = await fixture(t, { async execute() {
     entered.resolve()
     return finish.promise
   } })
   t.after(() => finish.resolve('done'))
   await select([name], await step())
   const active = await step()
+  assert.deepEqual(readActivated(agent, active), [name])
   const running = run(name, active)
   await entered.promise
   try {
     routeDenied.add(`${agent.id}:${name}`)
     assert.match((await run(name, active)).content[0].text, /GIS route no longer authorized/u)
+    assert.deepEqual(readActivated(agent, active), [])
     routeDenied.clear()
     revoked.add(analysis.id)
+    assert.deepEqual(readActivated(agent, active), [])
     assert.match((await run(name, active)).content[0].text, /GIS thematic tool unavailable/u)
     const cleanup = ctx.serial('gis/revoke-thematic-tools', { agent })
     assert.equal(active.exposure(name), 'deferred')

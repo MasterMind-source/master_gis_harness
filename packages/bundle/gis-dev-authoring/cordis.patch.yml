@@ -77,6 +77,7 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-dev-authoring
         modelSkillAllowlist: *ref_1
+        bundleVersion: 1.0.0
         enabledPacks:
           - gis-pack-foundation
           - gis-pack-geoai-dev
@@ -187,3 +188,9 @@
             requires: []
             optional: []
             readiness: unknown
+- id: compaction-basic
+  disabled: false
+- id: command-compact
+  disabled: false
+- id: tool-result-pruner
+  disabled: true

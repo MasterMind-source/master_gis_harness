@@ -36,6 +36,12 @@
       "path": "../../skill/skill"
     },
     {
+      "path": "../agent-preset-registry"
+    },
+    {
+      "path": "../../core/agent-loop"
+    },
+    {
       "path": "../../core/agent"
     },
     {

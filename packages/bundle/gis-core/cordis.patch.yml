@@ -318,6 +318,10 @@
         doctorSnapshot: !!js process.env.GIS_DOCTOR_SNAPSHOT
         profile: gis-core
         modelSkillAllowlist: *ref_1
+        bundleVersion: 1.0.0
+        enabledPacks:
+          - gis-pack-foundation
+        packRevision: 43994a40864592792dd9ff36c7b2808596bea248a5b536b81cc307c7d20ddf06
     - id: gis-bundle-manifest
       name: '@deepseek-ai/dsh-gis-bundle-manifest'
     - id: gis-job-management
@@ -487,3 +491,9 @@
           name: '@deepseek-ai/dsh-gis-qgis-studio'
         - id: gis-qgis-layout-bridge
           name: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
+- id: compaction-basic
+  disabled: false
+- id: command-compact
+  disabled: false
+- id: tool-result-pruner
+  disabled: true

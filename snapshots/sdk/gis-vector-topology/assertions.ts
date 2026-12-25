@@ -61,7 +61,7 @@ export async function assertTopologySession(logs: { content: string }[], entries
       plugin: 'gis-vector-topology', pluginVersion: '0.2.2-rc.1', variant: 'qgis', callId: calls[index]?.data?.callId,
       sessionId: rows[0]?.id, origins: { taskId: 'snapshot-task', runId: 'snapshot-run' }, inputUnchanged: true,
       engine: { qgis: '3.44.12-Solothurn', gdal: '3.11.5', geos: '3.14.1', helperSha256: sha(helper) },
-      execution: { featureScanComplete: true, scanComplete: true },
+      execution: { featureScanComplete: true, scanComplete: index !== 3 },
       policy: { dimension: 'XY only', tolerance: 0, snapping: false, reprojection: false },
       qc: { fullReadCountMatches: true, science: 'known-answer fixture evidence only; dataset applicability unverified' },
       limitations: ['No repair or output layer', 'No scientific certification', 'No independent runtime engine comparison; OGR QC shares GEOS', 'Null/empty locations unavailable; missing XY is never invented'],

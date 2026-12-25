@@ -64,9 +64,11 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 运行 `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-data gis-pack-remote-sensing` 查看排序后的分层清单和修订号。将 `--compose` 改为 `--patch`，生成供 `dsh --profile gis-core --patch <file>` 使用的本机补丁。补丁引用本工作树的构建文件，应私有保存。将 `GIS_PACK_CONFIG` 指向受信任的 JSON 文件，以已选插件 ID 为键提供完整部署配置。制图启动器补丁为已选套件提供经审查的 PyQGIS 设置。Processing 需要批准的可执行文件、版本和摘要。MCP 连接器需要另行配置端点和执行策略。选包本身不授予文件访问权。Windows 启动器补丁为仅以字节数配置内存的内置工作进程设置 2 GiB 的最低额度，并将内置的 30 秒工具时限延长至 60 秒。显式部署配置优先。
 
+所有生成的 GIS 预设（含 Web 默认预设）和启动器覆盖层都在 Web 层之后启用自动压缩和 `/compact`，并保持旧版工具结果裁剪器禁用，以保留收据。在 `GIS_PACK_CONFIG` 中设置 `compaction-basic` 可传入压缩后端的 `modelPolicies` 等配置。
+
 栅格检查和启动器配置的栅格代数使用 1 GiB 内存，流式栅格统计使用 2 GiB，地形表面建模使用 4 GiB。[沙箱运行器](../sandbox-runner/README.zh.md)默认分别分配 2、4 或 8 GiB 的私有磁盘暂存空间。输入和输出文件大小及各操作的工作量遵循对应适配器支持的上限。
 
-基础包包含 `gis-workflow-dag`。每个 GIS Web 配置按所选包提供激活清单。启动器 overlay 以组合后的选择替换该清单。
+基础包包含 `gis-workflow-dag`。每个 GIS Web 配置按所选包提供激活清单。五个预设均向 GIS 上下文桥提供 `bundleVersion` 和 `packRevision`。启动器 overlay 以组合后的选择替换该清单。
 
 Web 运行时要求三维转换配置数据集、坐标框架和表面，光谱分析配置已批准资产，三维 Web 配置输入，格式转换配置运行时清单。资产注册表要求资产目录或导入目录。通过受审配置档环境设置这些值，也可在受信任的插件配置中提供相应字段。
 

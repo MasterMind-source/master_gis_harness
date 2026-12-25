@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { load } from 'js-yaml'
 import { fileURLToPath } from 'node:url'
 import { compileLibraryIndex, compileProfiles, launcherPatch } from '../compile.mjs'
 import { compilePacks, compose } from '../packs.mjs'
@@ -22,16 +23,53 @@ const profiles = compileProfiles()
 const entries = new Map(catalog.entries.map(entry => [entry.id, entry]))
 const bridgeFor = (patch) => patch.flatMap(row => row.insert ?? [row]).find(row => row.id === 'gis-context-bridge').config
 
+test('every shipped GIS preset anchors the bundle version and the active pack revision', () => {
+  assert.equal(Object.keys(profiles).length, 5)
+  for (const [id, { patch, bundle }] of Object.entries(profiles)) {
+    const bridge = bridgeFor(patch)
+    const activation = patch.flatMap(row => row.insert ?? []).find(row => row.id === 'gis-plugin-activation')
+    assert.equal(bridge.bundleVersion, source.version, id)
+    assert.equal(bridge.bundleVersion, bundle.version, id)
+    assert.match(bridge.packRevision, /^[a-f0-9]{64}$/u, id)
+    assert.equal(bridge.packRevision, activation.config.revision, id)
+  }
+})
+
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
   assert.equal(rows.length, 20)
   assert.equal(owned.length, 118)
   assert.equal(catalog.entries.length, 120)
+  assert.deepEqual(['core', 'lib', 'cloud'].map(source => catalog.entries.filter(entry => entry.source === source).length),
+    [30, 88, 2])
   assert.equal(catalog.entries.reduce((count, row) => count + row.tools.length, 0), 158)
   assert.equal(Object.keys(extensionModules).length, 11)
   assert.equal(extensions.extensions.filter(row => row.status === 'reserved').length, 0)
   assert.deepEqual([...owned, ...source.deferredRemote].sort(), catalog.entries.map(row => row.id).sort())
   assert.throws(() => compilePacks([]), /remote/u)
+})
+
+test('the offline lock links GIS history dependencies to their declared workspaces', () => {
+  const root = new URL('../../../../', import.meta.url)
+  const { importers } = load(readFileSync(new URL('pnpm-lock.yaml', root), 'utf8'))
+  for (const owner of ['packages/preset/gis-context-bridge', 'packages/llm/token-meter']) {
+    const base = new URL(owner + '/', root)
+    const declared = JSON.parse(readFileSync(new URL('package.json', base), 'utf8'))
+    for (const section of ['dependencies', 'devDependencies']) {
+      const locked = importers[owner][section]
+      const deps = Object.entries(declared[section]).filter(([name]) => !Object.hasOwn(declared.dependencies, name)
+        || section === 'dependencies')
+      assert.deepEqual(Object.keys(locked).sort(), deps.map(([name]) => name).sort())
+      for (const [name, range] of deps) {
+        if (!range.startsWith('workspace:')) continue
+        const { specifier, version } = locked[name]
+        if (range === 'workspace:*') assert.equal(specifier, range)
+        assert.match(version, /^link:/u)
+        const target = new URL(version.slice(5) + '/package.json', base)
+        assert.equal(JSON.parse(readFileSync(target, 'utf8')).name, name)
+      }
+    }
+  }
 })
 
 test('the default composition declares all core entries and its runtime closure contains no library or developer packages', () => {

@@ -25,8 +25,8 @@ import type {
 } from '@deepseek-ai/dsh-agent'
 import { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import { errorChain, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
-import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, resolveHistoricalCodePolicy, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
+import type { HistoricalCodePolicy, Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -35,7 +35,7 @@ import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session
 import { ReactLoopAgent } from './agent.ts'
 import { inboxProjectionDefinition } from './inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
-import type {} from './runtime-context.ts'
+export type { RequestProjectionContext } from './runtime-context.ts'
 
 /** Fiber states that cannot own or serve a new lifecycle. */
 const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
@@ -251,6 +251,8 @@ function applyLauncherIdentities(
 
 /** Agent-loop plugin configuration. */
 export interface Config {
+  /** Default request and measurement thresholds, overridable by Session providers. */
+  historicalCodePolicy?: Partial<HistoricalCodePolicy>
   /**
    * Maximum parallel-safe calls in flight per agent step. `1` is serial;
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
@@ -287,12 +289,19 @@ function validateConfiguredAgents(agents: Config['agents']): void {
   }
 }
 
+interface ConfigInput {
+  agents?: Config['agents']
+  maxParallelToolCalls?: number
+  historicalCodePolicy?: Partial<HistoricalCodePolicy>
+}
+
 /** Concrete agent factory and driver service. */
 export class AgentLoop extends Service implements AgentFactory {
   static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections']
 
   /** Runtime schema for declarative agents. */
-  static Config: z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config> = z.object({
+  static Config: z<ConfigInput, Config> = z.object({
+    historicalCodePolicy: z.transform(z.any<Partial<HistoricalCodePolicy>>(), resolveHistoricalCodePolicy, true),
     maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
     agents: z.array(z.object({
       id: z.string().required(),
@@ -304,7 +313,7 @@ export class AgentLoop extends Service implements AgentFactory {
       cwd: z.string(),
       resumeSessionId: z.string(),
     })).default([]),
-  }) as z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config>
+  }) as z<ConfigInput, Config>
 
   /** Validated configuration owned by the agent-loop service. */
   readonly config: Config
@@ -318,6 +327,9 @@ export class AgentLoop extends Service implements AgentFactory {
     super(ctx, 'agentLoop')
 
     this.config = {
+      ...config.historicalCodePolicy === undefined ? {} : {
+        historicalCodePolicy: resolveHistoricalCodePolicy(config.historicalCodePolicy),
+      },
       agents: applyLauncherIdentities(config.agents, ctx.get(CONFIGURED_AGENT_IDENTITIES_KEY)),
       maxParallelToolCalls: config.maxParallelToolCalls,
     }
@@ -329,6 +341,10 @@ export class AgentLoop extends Service implements AgentFactory {
   protected async [Service.init](): Promise<void> {
     const ctx = this.runtime.ctx
     const ownership = this.ownership
+    const policy = this.config.historicalCodePolicy
+    if (policy) {
+      ctx.on('session/model-message-options', (_session, next) => ({ historicalCodePolicy: policy, ...next() }))
+    }
     // Agent projections remain readable until teardown finishes.
     ctx.effect(() => () => ownership.dispose(), 'agentLoop.transactions()')
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)

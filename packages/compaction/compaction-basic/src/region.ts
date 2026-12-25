@@ -23,6 +23,10 @@ import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-se
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
+import { redactCompactionContent, redactCompactionMessage, redactCompactionTool } from './redaction.ts'
+
+const LIVE_CONTEXT_SOURCES: ReadonlySet<string> = new Set(['request-state', 'runtime-context', 'gis-agent-context'])
+
 interface RegionDependencies {
   readonly meter: TokenMeter
   summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
@@ -379,7 +383,7 @@ function prepareCompaction(
     // route-priced `tokens` instead.
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.heuristicTokens, 0),
     shadowedRouteTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
-    input: buildSummarizationInput(session, selection.shadowedSeqs),
+    input: buildSummarizationInput(session, selection.shadowedSeqs, dependencies.meter),
   }
 }
 
@@ -407,8 +411,16 @@ async function summarizeCompaction(
         validateSurfaceRegion(agent.session, prepared.start, prepared.end))
     }
   }
+  const rawOutput = summaryResult.rawOutput && redactCompactionContent(summaryResult.rawOutput)
+  // A custom summarizer can drop the reasoning block that labels a secret in its text projection.
+  const projected = rawOutput && isDeepStrictEqual(summaryResult.summary, summaryResult.rawOutput?.filter(block => block.type === 'text'))
+    ? rawOutput.filter(block => block.type === 'text') : summaryResult.summary
+  const summary = redactCompactionContent(projected)
+  const sanitized: SummaryResult = rawOutput === undefined
+    ? { ...summaryResult, summary }
+    : { ...summaryResult, summary, rawOutput }
   const checkpointMessage = createUserMessage({
-    content: frameSummary(summaryResult.summary),
+    content: frameSummary(summary),
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
   // The checkpoint is text-only, so its fixed-heuristic price IS its route
@@ -422,7 +434,7 @@ async function summarizeCompaction(
   }
   return {
     ...prepared,
-    ...summaryResult,
+    ...sanitized,
     checkpointMessage,
   }
 }
@@ -530,35 +542,31 @@ function completeCompaction(
 }
 
 /**
- * Reconstruct the last routed request's cacheable prefix for the shadowed
- * region: the system prompt held by the `system/message` at surface node 0,
- * the header's tool schemas, then the region's own derived messages in surface
- * order. The summarizer appends only the compaction instruction after this, so
- * the call is a genuine prefix of the conversation and reuses the provider's
- * KV cache. A surface without a system head, or whose head projects to no
- * message, contributes no leading system message.
+ * Replay the selected model-visible history for summarization. Live context
+ * snapshots are omitted and sensitive values are redacted on detached copies.
  * @param session - session supplying the surface head, request header, and per-node projection.
  * @param shadowedSeqs - the surface-node seqs, in order, being compacted.
+ * @param meter - supplies the current request history settings.
  * @returns the replayed conversation prefix to condense.
  */
 function buildSummarizationInput(
   session: Session,
   shadowedSeqs: readonly SessionSeq[],
+  meter: TokenMeter,
 ): SummarizationInput {
   const header = session.requestHeader()
   // shadowedSeqs are current surface seqs, so the surface has a node 0.
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const head = systemHead(session, session.surface.nodes[0]!)
-  const system = head === undefined ? null : session.deriveEventMessage(head)
-  const regionMessages = shadowedSeqs
-    // shadowedSeqs are current surface seqs, so each is a valid log index.
-    // Existing Session history read; migration deferred.
-    // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
-    .map(seq => session.deriveEventMessage(session.eventAt(seq)!))
-    .filter((message): message is Message => message !== null)
+  const { bySeq } = session.projectModelMessages(meter.historyOptions(session))
+  const selected = head === undefined ? shadowedSeqs : [head.seq, ...shadowedSeqs]
+  const messages = selected
+    .map(seq => bySeq.get(seq))
+    .filter((message): message is Message => message !== undefined && !LIVE_CONTEXT_SOURCES.has(message.source.kind))
+    .map(redactCompactionMessage)
   return {
-    ...header?.tools === undefined ? {} : { tools: header.tools },
-    messages: system === null ? regionMessages : [system, ...regionMessages],
+    ...header?.tools === undefined ? {} : { tools: header.tools.map(redactCompactionTool) },
+    messages,
   }
 }
 

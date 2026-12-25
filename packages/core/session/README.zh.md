@@ -160,7 +160,7 @@ session.deriveMessages()         // the derived model history
 
 #### 模型看到什么
 
-模型会接收 `system/message`、`developer/message`、`user/message`、`assistant/message` 与 `tool/result` surface 条目中的消息，并应用日志中的投影，系统提示词在先。消息标识、角色、来源及未修改的内容块保持不变，投影不生成标识。直接提示词与注入上下文仍是独立的 `user/message` 事件，各事件的来源保留其出处。嵌入式 stream、`assistant/attempt`、边界与其他仅日志事实不添加消息。
+模型会接收 `system/message`、`developer/message`、`user/message`、`assistant/message` 与 `tool/result` surface 条目中的消息，并应用日志中的投影，系统提示词在先。`projectModelMessages()` 保留消息标识和工具配对，从来源元数据移除 RPC 选区证据，并用句柄替换符合条件的大段内容。`readBackHistoricalPayload()` 失败或显式调用 `invalidateHistoricalPayload()` 会使当前 Session 的引用失效并改变淘汰指纹。独立回放时须通过 `invalidations` 传入相同的实时拒绝记录。已记入日志的撤销会自动回放。直接提示词与注入上下文仍是独立的 `user/message` 事件，各事件的来源保留其出处。嵌入式 stream、`assistant/attempt`、边界与其他仅日志事实不添加消息。
 
 #### Token 影响
 

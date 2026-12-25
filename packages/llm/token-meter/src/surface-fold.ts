@@ -69,8 +69,13 @@ function collectProjectedAttachments(
   return { imageTokens, fileTokens }
 }
 
-/** Build one priced node from a surface event's derived message. */
-function analyzeNode(seq: SessionSeq, message: Message | null): MeterSurfaceNode {
+/**
+ * Build one priced node from a surface event's model-visible message.
+ * @param seq - position of the original event.
+ * @param message - projected content, or null for a dormant node.
+ * @returns fixed price and attachment occurrences for route pricing.
+ */
+export function analyzeNode(seq: SessionSeq, message: Message | null): MeterSurfaceNode {
   if (message === null) {
     return {
       seq,

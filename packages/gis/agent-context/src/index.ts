@@ -7,11 +7,13 @@ import type { HardwareAdvisor, HardwareGuidance } from '@deepseek-ai/dsh-gis-san
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
+import { GIS_CONTEXT_LIMITS } from './limits.ts'
 import type {
   ContextAuthorize, ContextCandidate, ContextFieldResult, ContextGap, ContextItem, ContextRequest, ContextSnapshot,
 } from './types.ts'
 
 export type * from './types.ts'
+export { GIS_CONTEXT_LIMITS } from './limits.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -127,8 +129,8 @@ export default class GisAgentContext extends Service {
   private readonly ended = new AbortController()
 
   static Config: z<Config> = z.object({
-    maxReferences: z.number().step(1).min(1).max(128).default(32),
-    maxBytes: z.number().step(1).min(1).max(1_048_576).default(32_768),
+    maxReferences: z.number().step(1).min(1).max(GIS_CONTEXT_LIMITS.maxReferences).default(32),
+    maxBytes: z.number().step(1).min(1).max(GIS_CONTEXT_LIMITS.snapshotBytes).default(32_768),
     timeoutMs: z.number().step(1).min(1).max(60_000).default(5_000),
   })
 
@@ -148,6 +150,11 @@ export default class GisAgentContext extends Service {
         name: 'gis-hardware-guidance', text: JSON.stringify({ hardwareGuidance: guidance }), interpolate: false,
       }] }
     })
+  }
+
+  /** Deployment ceilings for consumers resolving a smaller per-request budget. */
+  get limits(): { readonly maxReferences: number; readonly snapshotBytes: number } {
+    return { maxReferences: this.config.maxReferences, snapshotBytes: this.config.maxBytes }
   }
 
   /**
