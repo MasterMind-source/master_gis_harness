@@ -6,23 +6,41 @@
   en: 6a14616380cb6c53
   zh: 3dc155525ca8740f
 /terrain-hydrology-thematic-cartography-and-qgis-studio:
-  en: 55b37c959918c6f1
-  zh: efca06b5b66c3dfc
-/terrain-hydrology-thematic-cartography-and-qgis-studio/what-this-guide-helps-you-do:
-  en: ac2bfe20ef6406ce
-  zh: 84769a3a03ced6ec
-/terrain-hydrology-thematic-cartography-and-qgis-studio/which-packs-to-install-and-what-data-to-prepare:
-  en: 56d4c5a4d9367a83
-  zh: bcd865c9b279a6b3
-/terrain-hydrology-thematic-cartography-and-qgis-studio/what-to-tell-the-assistant-directly:
-  en: aa728586d5266a5f
-  zh: 3420ea42e019a045
-/terrain-hydrology-thematic-cartography-and-qgis-studio/how-to-read-cards-review-approvals-and-verify-outputs:
-  en: 9fe83c0aa0807303
-  zh: e252d1bad6dc6b45
-/terrain-hydrology-thematic-cartography-and-qgis-studio/how-to-recover-in-plain-language:
-  en: beb2876cd92c3105
-  zh: 583582fce5d898f3
-/terrain-hydrology-thematic-cartography-and-qgis-studio/boundaries-and-advanced-tips:
-  en: 2581fa576ece79b0
-  zh: f0ba724c82d26b6b
+  en: 1c8fcbe86de0fd00
+  zh: 8213bbc85a707e3d
+/terrain-hydrology-thematic-cartography-and-qgis-studio/prerequisites-and-packs:
+  en: 431009ba900f8e32
+  zh: 17d757e1a173529e
+/terrain-hydrology-thematic-cartography-and-qgis-studio/terrain-derivatives-and-watershed-analysis:
+  en: d9b69656246956d3
+  zh: ade2258b6004f65d
+/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export:
+  en: a132189fb61e8f0d
+  zh: 4a871a4a9736e435
+/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export/preview-the-project-and-render-a-draft:
+  en: 0b911b9f3540c0ca
+  zh: 33e143840fbfddc4
+/terrain-hydrology-thematic-cartography-and-qgis-studio/map-layouts-and-atlas-export/review-the-png-and-export-the-atlas:
+  en: 31e2625a6cfbd0ad
+  zh: dbfad807b31a7174
+/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts:
+  en: eed46f9d4b0be076
+  zh: 3baab2e0eb73ed21
+/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts/run-a-catalog-recipe:
+  en: 3f5664b9741f2f74
+  zh: 765b13bc8916bc66
+/terrain-hydrology-thematic-cartography-and-qgis-studio/background-processing-and-custom-scripts/run-a-reviewed-script-and-model:
+  en: 7ac1d31f01fa25d7
+  zh: cd262a1e1663778e
+/terrain-hydrology-thematic-cartography-and-qgis-studio/output-verification:
+  en: 70b3c9d1bc963aa6
+  zh: 004f33b9ea99ff2a
+/terrain-hydrology-thematic-cartography-and-qgis-studio/troubleshooting:
+  en: 2ba86bd895d84b1d
+  zh: 5ce72fcbf7f5fd75
+/terrain-hydrology-thematic-cartography-and-qgis-studio/known-limitations:
+  en: df0eb036da81a9b9
+  zh: b59d7a63b4e8dbae
+/terrain-hydrology-thematic-cartography-and-qgis-studio/known-limitations/optional-mode-a-desktop-streaming:
+  en: bde3246de9646d74
+  zh: cd1caff90b8188d1

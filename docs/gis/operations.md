@@ -8,118 +8,153 @@ English | [中文](operations.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-## ① What this guide helps you do
-
-Open a workbench, check whether your files line up, and ask the assistant to save usable copies. This guide shows how to send a selected map feature or a rendered image into chat, decide whether to allow a run, and recover when a file will not open.
+Use the GIS workbench to inspect inputs, reproject vector data, review maps, and approve workflows before producing deliverables.
 
 **Contents**
 
-- [What this guide helps you do](#what-problems-it-solves)
-- [Which packs to install and what data to prepare](#choose-and-verify-packs)
-- [What to tell the assistant directly](#ask-the-ai-directly)
-- [How to read cards, review approvals, and verify outputs](#use-the-workbench-and-review-approvals)
-- [How to recover in plain language](#recover-from-common-errors)
-- [Boundaries and advanced tips](#boundaries-and-advanced-tips)
+- [Prerequisites and packs](#choose-and-verify-packs)
+- [Installation and initial setup](#set-up-the-workbench)
+- [Data inspection and reprojection](#ask-the-ai-directly)
+- [Map selections and image review](#review-map-inputs)
+- [Workflow approval and output verification](#use-the-workbench-and-review-approvals)
+- [Extensions and data assets](#manage-extensions-and-assets)
+- [Troubleshooting](#recover-from-common-errors)
+- [Known limitations](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
 
-## ② Which packs to install and what data to prepare
+## Prerequisites and packs
 
-Install the signed release with the separately obtained trusted launcher. Use Node.js 24.9 or later and Python 3.13 or later with SQLite. On Linux, choose Native with Bubblewrap and the required GIS libraries, or OCI with a ready container engine and the required Linux images. On Windows and macOS, choose OCI. [Release installation](../../scripts/gis-pack/README.md) · [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
-
-### Complete the four-step wizard
-
-1. In **Policy and budget** (策略与预算), enter the installed version directory, model ID `deepseek-flash`, model rates and optional shared usage cap.
-2. In **Model credential** (模型凭据), use the system credential store. Save and run the offline check. The separate connection probe sends a billable request.
-3. In **Workspace** (工作区), create an instance and select its runtime. Use the instance workspace or a visible subdirectory for your session and keep inputs and outputs under that workspace.
-4. In **Scenario preset** (场景预设), choose the packs for your task. Under **Environment check** (环境体检), fix required failures and recheck. Choose **Save and verify signature** (保存并验签), then **Start workbench** (启动工作台). [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
+Use Node.js 24.9 or later and Python 3.13 or later with SQLite. On Linux, use Native with Bubblewrap and the required GIS libraries, or OCI with a working container engine and the required Linux images. On Windows and macOS, use OCI. [Release installation](../../scripts/gis-pack/README.md) · [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
 
 <a id="activate-domain-tools"></a>
 
-### Choose a pack for the job
+### Select a signed pack
 
-| Task | Signed pack archive | Data to prepare |
+| Task | Signed pack archive | Data and environment |
 | --- | --- | --- |
-| Check inputs, convert coordinates, or review an attached selection | `gis-pack-foundation.dspack` | For the public-data recovery example, use New York City Open Data parcels and the staged Hudson-area elevation data in NAD83 / UTM zone 18N (`EPSG:26918`). Keep a verified original parcel file and a complete terrain backup. |
-| Try the first parcel map | `gis-pack-scenario-parcel-map.dspack`, which includes the vector-data and cartography compositions by reference | The synthetic parcel-map starter supplies entrance points, flood polygons and a DEM in `EPSG:32654`. Use a working PyQGIS/GDAL rendering environment with Chinese font coverage and have a rendered preview ready for the visual review. |
-| Attach a real feature from a map or table | `gis-pack-foundation.dspack` with the vector preview enabled | Use OpenStreetMap settlements along the Sichuan Minjiang corridor around Dujiangyan, Yingxiu and Wenchuan, staged as a GeoPackage in `EPSG:32648`. |
+| Inspect inputs, reproject data, or review a selection | `gis-pack-foundation.dspack` | For the New York recovery example, stage NYC Open Data parcels and Hudson-area elevation data in NAD83 / UTM zone 18N (`EPSG:26918`). Keep a verified parcel original and a complete terrain backup. |
+| Produce a starter parcel map | `gis-pack-scenario-parcel-map.dspack`, which references the vector-data and cartography packs | The synthetic starter supplies entrance points, flood polygons, and a digital elevation model (DEM) in `EPSG:32654`. Use a working PyQGIS/GDAL renderer with Chinese font coverage and prepare a rendered image for review. |
+| Attach a map or table feature | `gis-pack-foundation.dspack` with vector preview enabled | Stage OpenStreetMap settlements from Dujiangyan through Yingxiu to Wenchuan as a GeoPackage in `EPSG:32648`. |
 
-[Starter data and map inputs](../../packages/gis/map-production/README.md) · [Sichuan and New York vector tasks](vector-analytics.md)
+[Starter data and map inputs](../../packages/gis/map-production/README.md) · [Sichuan and New York vector analysis](vector-analytics.md)
+
+<a id="set-up-the-workbench"></a>
+
+## Installation and initial setup
+
+Install the signed release with the trusted launcher obtained separately. Complete the four-step setup wizard.
+
+1. In **Policy and budget** (策略与预算), enter the installed version directory, model ID `deepseek-flash`, model rates, and optional shared usage cap.
+2. In **Model credential** (模型凭据), use the system credential store. Save and run the offline check. The separate connection probe sends a billable request.
+3. In **Workspace** (工作区), create an instance and select its runtime. Open the session in the instance workspace or a visible subdirectory and keep inputs and outputs within that workspace.
+4. In **Scenario preset** (场景预设), select the packs. Resolve required failures in **Environment check** (环境体检) and rerun it. Select **Save and verify signature** (保存并验签), then **Start workbench** (启动工作台). [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
+
+**Expected result.** The Web workbench opens in the configured workspace with Flash selected.
+
+![Configured Web workspace with Flash selected](../assets/showcase/workspace.png)
 
 <a id="ask-the-ai-directly"></a>
 
-## ③ What to tell the assistant directly
+## Data inspection and reprojection
 
-These examples are English translations of requests sent in real V12 conversations with `deepseek-flash`. The Chinese guide gives the original wording. Start with a data check, then attach the actual preview image when you ask about the layout.
+1. Place the entrance points, flood polygons, and DEM in the workspace. Keep the source files and outputs in separate locations.
+2. Inspect each file's coordinate reference system (CRS). For read-only diagnosis, ask the assistant to inspect first and defer writes. Confirm ambiguous CRS declarations with the data provider before converting. If one input fails, report the failure and continue with independent checks.
+3. Send a request like the following. Review any required approval before the conversion runs. [Workflow approval](#use-the-workbench-and-review-approvals)
+4. Reopen the output files in an independent reader. Check CRS, feature counts, geometry validity, and populated key fields, including Chinese attribute values.
 
-![Configured Web workspace with Flash selected before the first request](../assets/showcase/workspace.png)
+> Check the CRS of the entrances, flood polygons, and DEM. Save separate `EPSG:4326` copies of the two vector layers and report their paths.
 
-**Check the starter files and keep the originals**
+**Expected result.** With the starter data, the two `EPSG:4326` copies contain three valid entrance points and one valid flood polygon. Their Chinese attributes are preserved.
 
-> Please look at the entrance points, flood extent, and terrain map in the data folder and tell me which coordinates each uses. Convert the first two datasets to longitude and latitude and save a separate copy of each. Keep the originals and the Chinese fields. Just confirm that the new files open, their geometries are valid, and the main fields have values. If a check fails, briefly explain it and keep going with the other work. Tell me the results and where you saved them in a few sentences.
+<a id="review-map-inputs"></a>
 
-**Ask about the image you attached**
+## Map selections and image review
 
-> I've attached a preview made from the data we just used. Please look at the image and tell me whether the shapes and entrance names are easy to make out. Does the title, legend, or color scheme need any adjustments? Mention two or three details you could only tell from seeing the image.
+1. Select a feature in the map preview or its row in the attribute table. Click **Attach selection** (添加选择到对话) and confirm the attachment name in the draft before sending.
+2. Ask the assistant to identify the selected record. For the Yingxiu example, expect the reply to identify Yingxiu as a town.
+3. Open the rendered map, attach the image to a message, and request a visual review. Check the response against what is visible in the image.
 
-![Live Flash reply commenting on the starter map attached by the operator](../assets/manual/map-vision-review.png)
+> Review this preview for legible entrance names, missing glyphs, and overlaps. Check the title, legend, and colors at the intended display size.
 
-The operator supplied the rendered map. Flash spotted missing glyphs around the scale and footer and saw an entrance label crossing the orange flood boundary. Use the same attachment approach with a selection from a map or table.
+**Expected result.** The response refers to the attached image. In the starter preview, check for missing glyphs near the scale bar and footer and an entrance label crossing the orange flood boundary.
 
-![A selected feature in the map preview beside the live reply](../assets/manual/map-feature-selection.png)
+![Review of the attached starter map](../assets/manual/map-vision-review.png)
 
-The replay below shows the real New York recovery exchange. The two requests and the readback are in [step ⑤](#recover-from-common-errors).
-
-![Replay of the real terrain and parcel recovery conversation beside the corrected map](../assets/manual/recovery.png)
+![Selected map feature and the response about the attached record](../assets/manual/map-feature-selection.png)
 
 <a id="use-the-workbench-and-review-approvals"></a>
 
-## ④ How to read cards, review approvals, and verify outputs
+## Workflow approval and output verification
 
-**Read the result card.** Start with its status, input and output paths, coordinate reference system (CRS), and any skipped checks or errors. In Simplified Chinese, expand **原始参数与输出** if the summary leaves a question about the inputs or result. In the starter run, independent readback found three entrance points and one flood polygon in the separate `EPSG:4326` copies. Their geometries were valid and their Chinese values were preserved.
+### Review the approval card
 
-**Send the intended selection.** Pick a feature on the map or in its attribute table, then click **Attach selection** (添加选择到对话). Check the attached name before sending the draft. The verified follow-up used the newly attached Yingxiu record and identified it as a town.
+1. Check the four digests for workflow steps, inputs and parameters, pinned assets, and resource budget. Check the run revision and execution lease generation.
+2. Choose **Allow** for the reviewed run or **Reject** to stop it. After a rejection, request a new confirmation when ready and review the card again before allowing it. [Workflow approvals](workflows.md)
+3. Read the result card for status, input and output paths, CRS, skipped checks, and errors. In the Simplified Chinese interface, expand **原始参数与输出** to inspect the raw parameters and output.
 
-**Decide on the approval card.** Review four fingerprints: the workflow steps, the inputs and parameters, the pinned assets, and the resource budget. Check the displayed revision and execution lease generation too. Choose **Allow** only for the run you reviewed, or **Reject** to stop it. In the verified entrance conversion, rejection left the run awaiting approval with no output. A fresh approval let it run, and the resulting GeoPackage opened on readback. [Workflow approvals](workflows.md)
+**Expected result.** A rejected entrance conversion stays awaiting approval and writes no output. A fresh approval lets the conversion run and produce a GeoPackage you can reopen.
 
 <a id="execute-and-deliver"></a>
 
-**Open the deliverables separately.** Open the new GeoPackages in a GIS reader and compare feature counts, CRS, geometry and key attributes with the source. Open any map at its intended print or display size and check the title, legend, font and clipping. For a delivery ZIP, open the included files and check their hashes against the included manifest. [Delivery formats and receipts](../../packages/gis/delivery-export/README.md)
+### Verify the deliverables
 
-<a id="recover-from-common-errors"></a>
+1. Reopen the GeoPackages in a GIS reader. Compare feature counts, CRS, geometry, and key attributes with the sources.
+2. Inspect the map at its intended print or display size. Check the title, legend, fonts, and clipping.
+3. For a delivery ZIP, open the included files and compare their hashes with the included manifest. [Delivery formats and receipts](../../packages/gis/delivery-export/README.md)
 
-## ⑤ How to recover in plain language
+**Expected result.** The delivered files open independently and match the reviewed data and manifest.
 
-**A GeoTIFF will not open and the parcels appear in the wrong place.** Start with read-only diagnosis. In the test, the terrain file was truncated, and the parcel file declared longitude and latitude while holding metre coordinates. The operator obtained the complete backup and the parcel original from the data provider.
+<a id="manage-extensions-and-assets"></a>
 
-> The New York terrain map terrain.tif won't open. The parcels in parcels.gpkg also appear in the wrong place. In the layer properties I see an X coordinate around 580,000 and a Y coordinate around 4,510,000. Please try opening the terrain file and check which coordinate system the parcels declare. Given those numbers, tell me in three sentences what may be wrong and which originals I should look for. Check them read-only, don't create files, and don't guess the correct coordinate system.
-
-> I got the complete terrain backup backup.tif and the original parcel file original.gpkg. The survey provider says both use North American zone 18 North, code 26918. Please verify that, use those two files, and convert the original parcels to ordinary longitude and latitude in a separate GeoPackage. Tell me briefly how many rows and columns the terrain has, how many parcels there are, how you corrected them, and where you saved the result.
-
-An independent GDAL/OGR readback confirmed a 241-column by 244-row backup and 799 reprojected parcels in `runs/parcels_wgs84.gpkg`, with every attribute preserved. Retain the verified originals so you can trace the correction.
-
-**You rejected the run and are ready to review it again.** Ask for a new confirmation and review it before allowing the run.
-
-> I clicked Reject just now. Please show me the confirmation card again for that entrance point conversion and I'll click it myself. Once I click Allow, please queue it right away. Tell me when it's scheduled and I'll wait for the result.
-
-If the input changed, refresh the run and check the new fingerprints before approving it. In a separate host test, changing one DEM pixel invalidated the old approval. After fresh approval, the run recomputed the affected work and reused the unchanged result.
-
-**The selection expired.** Remove the old attachment, select the feature again in the map or table, and attach it to a new message. The actual recovery request is in the [vector guide](vector-analytics.md#recover-from-common-errors).
-
-<a id="boundaries-and-advanced-tips"></a>
-
-## ⑥ Boundaries and advanced tips
-
-**Skill availability.** Across all 20 packs, the union of model-visible skills contains **13 of the 27 catalogued skills**. The rest include operator-only skills such as `gis-environment-diagnosis` and skills that are deferred or restricted by policy. Run **Environment check** yourself when readiness is stale or unknown.
-
-**Large rasters.** A heavy raster run requires 6 GiB for the worker plus 1 GiB free headroom and runs exclusively. In the host test, admission refused to start the large worker below that threshold and blocked concurrent work while an exclusive lease was held.
+## Extensions and data assets
 
 <a id="approve-and-activate-extensions"></a>
 
-**Development and extensions.** `gis-pack-geoai-dev.dspack` requires a separate trusted developer release and explicit authorization at both verification and start. It cannot be combined with `gis-pack-workbench-all.dspack`. For a signed extension, review the host's offline trial, approve the exact snapshot and review the resulting workflow again if it is inserted into a draft. [Extension review and activation](../../packages/gis/agent-plugin-creation/README.md)
+### Approve and activate a signed extension
+
+1. Use a separate trusted developer release for `gis-pack-geoai-dev.dspack`. Authorize the pack at verification and again at startup. See the compatibility restriction under [Known limitations](#boundaries-and-advanced-tips).
+2. Read the host's offline trial result and approve the exact signed snapshot. If the extension is inserted into a draft, review the resulting workflow before approval. [Extension review and activation](../../packages/gis/agent-plugin-creation/README.md)
+
+**Expected result.** The workflow uses the approved extension snapshot.
 
 <a id="pin-hot-plug-assets"></a>
 
-**Keep data assets repeatable.** Pin approved styles or rule data with an asset snapshot. Review executable extensions separately. [Pin an asset snapshot](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+### Pin approved data assets
 
-**Remote sensing and cloud access.** The V12 remote-sensing record lists 15 deferred domains with zero executions or independent readbacks. The two catalogued cloud connectors, Google Earth Engine and OGC Processes/WPS, require separate authorization and a configured service. Neither executed in the flagship test. Microsoft Planetary Computer has no catalog entry. Work with local imagery when only local processing is authorized. [Imagery and change analysis](geoai.md)
+Pin approved styles and rule data to an asset snapshot so a later run can use the same versions. Review executable extensions separately. [Pin an asset snapshot](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+
+<a id="recover-from-common-errors"></a>
+
+## Troubleshooting
+
+| Symptom / Code | Cause | Resolution |
+| --- | --- | --- |
+| GeoTIFF fails to open | The file may be truncated. | Try opening it read-only. Obtain the complete backup from the data provider and reopen it. |
+| Parcels appear in the wrong place | The declared CRS may disagree with the stored coordinates. In the New York example, the file declares longitude and latitude but stores metre coordinates near X 580,000 and Y 4,510,000. | Inspect the declared CRS in read-only mode. Obtain the original files and confirm their CRS with the provider before reprojecting. |
+| Run stays awaiting approval after rejection | The operator rejected the run. | Request a fresh confirmation, review it, then select **Allow** to queue the run. Check that it was queued and wait for the result. |
+| Approval no longer matches the run | An input changed. Even a one-pixel DEM edit can invalidate an approval. | Refresh the run and review the new digests before approving. The next run recomputes affected work and reuses unchanged results. |
+| Attached selection has expired | The draft contains an expired map or table selection. | Remove it, reselect the feature, and attach it to a new message. [Selection recovery](vector-analytics.md#recover-from-common-errors) |
+| Readiness is stale or unknown | The environment has no up-to-date readiness result. | Run **Environment check** in the launcher. |
+| Heavy raster waits or fails admission | Available memory is below the requirement, or an exclusive lease is held. | Check the [memory and concurrency requirements](#boundaries-and-advanced-tips) and wait for the active lease to clear. |
+
+### Recover the New York terrain and parcels
+
+1. Diagnose `terrain.tif` and `parcels.gpkg` without writing files. Check whether the TIFF opens and whether the parcel coordinates agree with the declared CRS.
+2. Obtain `backup.tif` and `original.gpkg`. Confirm both are `EPSG:26918` with the data provider.
+3. Reproject the verified parcel original, then open both the terrain backup and the new parcel output in GDAL/OGR. Retain the verified source files.
+
+> Check the CRS of `backup.tif` and `original.gpkg`, then save the parcels in `EPSG:4326` as `runs/parcels_wgs84.gpkg`. Report the raster dimensions and parcel count.
+
+**Expected result.** The terrain backup has 241 columns and 244 rows. The output GeoPackage has 799 reprojected parcels with all attributes preserved.
+
+![Terrain and parcel recovery beside the corrected map](../assets/manual/recovery.png)
+
+<a id="boundaries-and-advanced-tips"></a>
+
+## Known limitations
+
+- **Skill availability.** Across all 20 packs, the union of model-visible skills includes 13 of the 27 catalogued skills. The remainder includes operator-only skills such as `gis-environment-diagnosis`, deferred skills, and skills restricted by policy.
+- **Heavy rasters.** Reserve 6 GiB for the worker and another 1 GiB of free RAM. Admission refuses to start the heavy worker below that threshold. The exclusive lease blocks concurrent work.
+- **Developer pack.** `gis-pack-geoai-dev.dspack` is incompatible with `gis-pack-workbench-all.dspack`, even with developer authorization.
+- **Remote sensing and cloud access.** Fifteen deferred remote-sensing domains have no execution or independent readback evidence. Google Earth Engine and OGC Processes/WPS are the two catalogued cloud connectors. Both are outside the local bundle, require separate authorization and a configured service, and have no verified execution in the flagship configuration. Microsoft Planetary Computer has no catalog entry. Use local imagery when the authorization covers local processing only. [Imagery and change analysis](geoai.md)

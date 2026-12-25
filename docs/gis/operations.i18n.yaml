@@ -6,29 +6,47 @@
   en: bd6e4ff1802fea30
   zh: c564f2657b2c66cb
 /gis-quick-start-onboarding-and-creation-mode:
-  en: 66cf2cc194a97b48
-  zh: 2562b3251784e4d4
-/gis-quick-start-onboarding-and-creation-mode/what-this-guide-helps-you-do:
-  en: 9ba1ee39d588a915
-  zh: cb8579d3e31038a5
-/gis-quick-start-onboarding-and-creation-mode/which-packs-to-install-and-what-data-to-prepare:
-  en: f8e4aec381f1e76d
-  zh: a70811d08087e05f
-/gis-quick-start-onboarding-and-creation-mode/which-packs-to-install-and-what-data-to-prepare/complete-the-four-step-wizard:
-  en: 5d0e158d69661f11
-  zh: bfeb6624e8a9a2b2
-/gis-quick-start-onboarding-and-creation-mode/which-packs-to-install-and-what-data-to-prepare/choose-a-pack-for-the-job:
-  en: 87e1d1045b45eccf
-  zh: 5c7d0c938e6aea24
-/gis-quick-start-onboarding-and-creation-mode/what-to-tell-the-assistant-directly:
-  en: 69b629bd9bc47b42
-  zh: 38fa1bc1b644b98d
-/gis-quick-start-onboarding-and-creation-mode/how-to-read-cards-review-approvals-and-verify-outputs:
-  en: ae95c76024e4ac44
-  zh: ca8fd8dc57b8d2d2
-/gis-quick-start-onboarding-and-creation-mode/how-to-recover-in-plain-language:
-  en: 71e759dca403c4c4
-  zh: d12d0adf1d092705
-/gis-quick-start-onboarding-and-creation-mode/boundaries-and-advanced-tips:
-  en: cf6b6f0747d329f8
-  zh: 3a734e7548594e9f
+  en: e76cda2075918e18
+  zh: 26db274590223d95
+/gis-quick-start-onboarding-and-creation-mode/prerequisites-and-packs:
+  en: 6ed15ec0aa72a15b
+  zh: af7ebaee58adfa0b
+/gis-quick-start-onboarding-and-creation-mode/prerequisites-and-packs/select-a-signed-pack:
+  en: 57eff1410bcbcf32
+  zh: acd73c23b349c17d
+/gis-quick-start-onboarding-and-creation-mode/installation-and-initial-setup:
+  en: bc1d2608ab50391a
+  zh: e69376aa53d929cc
+/gis-quick-start-onboarding-and-creation-mode/data-inspection-and-reprojection:
+  en: 49e2eda234164a11
+  zh: 91569a771020c105
+/gis-quick-start-onboarding-and-creation-mode/map-selections-and-image-review:
+  en: 395399162dfc6a5d
+  zh: bd19753a06a5fb0a
+/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification:
+  en: 5f71c4e4d7dc8385
+  zh: 83d16d991d64408f
+/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification/review-the-approval-card:
+  en: a8cd21ea289e93f7
+  zh: 779a8a9e3118745c
+/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification/verify-the-deliverables:
+  en: f4350813c12e7add
+  zh: 44807a84a6e31057
+/gis-quick-start-onboarding-and-creation-mode/extensions-and-data-assets:
+  en: ad89b0ed27fc4c90
+  zh: beac686bb15fd169
+/gis-quick-start-onboarding-and-creation-mode/extensions-and-data-assets/approve-and-activate-a-signed-extension:
+  en: df9c6985011baff7
+  zh: 5c2c3240dcc84b19
+/gis-quick-start-onboarding-and-creation-mode/extensions-and-data-assets/pin-approved-data-assets:
+  en: bb562ea0fa37a849
+  zh: aa57cb3d438dad7b
+/gis-quick-start-onboarding-and-creation-mode/troubleshooting:
+  en: 72f44bca56d08d27
+  zh: b761e39d720c1dc6
+/gis-quick-start-onboarding-and-creation-mode/troubleshooting/recover-the-new-york-terrain-and-parcels:
+  en: f3c3513b6630bd41
+  zh: 813242c80b4f21ef
+/gis-quick-start-onboarding-and-creation-mode/known-limitations:
+  en: 46e97cc242345c74
+  zh: 37967546bb02f72c

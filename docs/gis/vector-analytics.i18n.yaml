@@ -6,23 +6,41 @@
   en: 0022e74fe1c0dca9
   zh: edcf384f2c9adcf2
 /urban-vector-analysis-spatial-statistics-and-cross-run-comparison:
-  en: 244490582514db0b
-  zh: fb3320b9dfcee246
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/what-this-guide-helps-you-do:
-  en: cedf43d180be950a
-  zh: 622a360d9f27d483
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/which-packs-to-install-and-what-data-to-prepare:
-  en: a57ebdffafbf810a
-  zh: ca3979a64706858e
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/what-to-tell-the-assistant-directly:
-  en: ca2604919f7184a3
-  zh: 2e3a95c5c16097fd
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/how-to-read-cards-review-approvals-and-verify-outputs:
-  en: c8497eefd84f0562
-  zh: 47396a39a1fa9ebe
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/how-to-recover-in-plain-language:
-  en: 350fdf6b6b5a0422
-  zh: 8255a935496be55b
-/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/boundaries-and-advanced-tips:
-  en: 9eff130162cab505
-  zh: 18869868d652d205
+  en: 86c856becc50088e
+  zh: 3cd0efb4d70defc5
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/prerequisites-and-packs:
+  en: 031f4e71c541aaa0
+  zh: 7b9a082228b9eeed
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins:
+  en: 2348ce1046320e1b
+  zh: 5cb61237a1f81f84
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins/identify-settlements-and-stations-near-the-minjiang:
+  en: 6ef14a62b52cfd73
+  zh: 08d60718bb25259b
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/vector-validation-overlay-and-spatial-joins/count-building-intersections-and-calculate-parcel-coverage:
+  en: 608314922161b4fa
+  zh: 165cc08d57d6a690
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/map-selections-and-local-statistics:
+  en: 9bfcd91a7055e606
+  zh: bcf8cc7617d90232
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation:
+  en: f094b9efe74008df
+  zh: 5420090a87b395b1
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/calculate-road-network-accessibility:
+  en: 14c1510e1e3b7a18
+  zh: 79bae73574321ccd
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/measure-spatial-association-with-moran-s-i:
+  en: 02945bea8ad460de
+  zh: f1139903fabfe5b0
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/network-accessibility-and-spatial-interpolation/interpolate-precipitation-and-assess-error:
+  en: 6b8164724336b22f
+  zh: 4c4e2da28d443065
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/output-verification:
+  en: 64a4427d7491e705
+  zh: bc98477dab3d6c54
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/troubleshooting:
+  en: d92032ae12ad4293
+  zh: e8488efd3ca9401e
+/urban-vector-analysis-spatial-statistics-and-cross-run-comparison/known-limitations:
+  en: 55c071131105c216
+  zh: 1fff5ad5661f9227

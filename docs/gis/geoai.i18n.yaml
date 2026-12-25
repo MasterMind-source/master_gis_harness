@@ -6,35 +6,26 @@
   en: 9e460afb18771677
   zh: 37c4a5b22fad86b0
 /multi-source-remote-sensing-and-geoai-modeling-and-evaluation:
-  en: 8a83d8848b0229a5
-  zh: 05e095e6f5067e87
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-this-guide-helps-you-do:
-  en: 1f62648dce27b1f7
-  zh: c1e1b16d500d7af0
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/which-pack-to-install-and-what-real-data-to-prepare:
-  en: e21d0fe59d9f08e0
-  zh: 77bffd2967b60bbf
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly:
-  en: b9ae86b61e4c45ce
-  zh: 3d5f3118dc17d55c
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/ask-what-the-machine-can-handle:
-  en: 05bf184263b2d502
-  zh: e16023b32f28f296
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/plan-a-bridge-detector-or-a-water-change-experiment:
-  en: c7ae5a52ed18da68
-  zh: 5b5e594806b7467e
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/plan-land-cover-segmentation-and-elevation-regression:
-  en: 4e46471b602c962f
-  zh: 8c2b91d45015b52d
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/what-to-tell-the-assistant-directly/ask-for-a-plain-language-readback-of-tabular-results:
-  en: 6ae57283ec2a9ebd
-  zh: af7638274f145634
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/how-to-read-cards-approve-runs-and-verify-outputs:
-  en: 123451843a2c06ae
-  zh: efe48487dafb900b
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/how-to-recover-in-plain-language:
-  en: bf9fc1ca78757e33
-  zh: 6d368305ede3b8ce
-/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/honest-boundaries-and-advanced-tips:
-  en: a52e36c206f35c08
-  zh: e6468c08279285e1
+  en: fb5db2d149547870
+  zh: a6669d6e8e13a4b8
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/prerequisites-and-packs:
+  en: 3ec3e1eb2278df1e
+  zh: b8fd6a12fa049dd6
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/plan-hardware-and-prevent-spatial-leakage:
+  en: 6197a9c9c2b7469e
+  zh: fc977a536a2f3346
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/fit-and-assess-spatial-tabular-models:
+  en: 11088adb7c9c5961
+  zh: cce58c5b777e1a2d
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/plan-and-monitor-vision-training:
+  en: 2c0eaf56640a98a8
+  zh: b9b5805b63821eff
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/score-the-holdout-offline-on-cpu:
+  en: a3ee651a3847dbe2
+  zh: 0a2b9a5726aa458e
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/troubleshooting:
+  en: a75121e474b4067b
+  zh: 87886b01d790a286
+/multi-source-remote-sensing-and-geoai-modeling-and-evaluation/known-limitations:
+  en: bfd54e3ba22845c0
+  zh: 63c4fae8087593b8

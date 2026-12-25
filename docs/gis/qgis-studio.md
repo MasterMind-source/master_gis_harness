@@ -12,117 +12,142 @@ English | [中文](qgis-studio.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-## ① What this guide helps you do
-
-Open a QGIS project to see whether terrain, rivers and settlements line up. Make a hillshade or trace where water collects, then turn the layers into a readable Chinese map for a report. You can inspect the rendered map, ask for a clearer layout, and export separate map pages that retain their geographic positions.
+Open a QGIS project to check alignment, derive terrain and drainage layers, and export a Chinese-language atlas with independently readable, georeferenced pages.
 
 **Contents**
 
-- [What this guide helps you do](#what-problems-it-solves)
-- [Which packs to install and what data to prepare](#prepare-data-and-activate-capabilities)
-- [What to tell the assistant directly](#ask-the-ai-directly)
-- [How to read cards, review approvals, and verify outputs](#use-the-workbench-and-check-results)
-- [How to recover in plain language](#recover-from-common-errors)
-- [Boundaries and advanced tips](#verify-deliverables-and-scientific-limits)
+- [Prerequisites and packs](#prepare-data-and-activate-capabilities)
+- [Terrain derivatives and watershed analysis](#ask-the-ai-directly)
+- [Map layouts and atlas export](#produce-and-check-maps)
+- [Background Processing and custom scripts](#run-qgis-processing-recipes)
+- [Output verification](#use-the-workbench-and-check-results)
+- [Troubleshooting](#recover-from-common-errors)
+- [Known limitations](#verify-deliverables-and-scientific-limits)
 
 <a id="prepare-data-and-activate-capabilities"></a>
 
-<a id="run-qgis-processing-recipes"></a>
+## Prerequisites and packs
 
-<a id="运行-qgis-processing-配方"></a>
-
-## ② Which packs to install and what data to prepare
-
-Use a writable workspace and a trusted `.qgs` or `.qgz` project with readable local layers. Install a Chinese font such as Noto Sans CJK SC in the rendering runtime before rendering Chinese titles, legends or page names. [Workbench setup and pack selection](operations.md#choose-and-verify-packs)
+Use a writable workspace and a trusted `.qgs` or `.qgz` project whose local layers are readable. Install a font with the required Chinese glyphs, such as Noto Sans CJK SC, in the rendering runtime. [Workbench setup and pack selection](operations.md#choose-and-verify-packs)
 
 | Task | Signed pack archive | Data and environment |
 | --- | --- | --- |
-| Minjiang terrain and watershed maps | `gis-pack-scenario-watershed-map.dspack`, which references `gis-pack-terrain-hydro.dspack` and `gis-pack-cartography-pro.dspack`. Add `gis-pack-qgis.dspack` for the QGIS backend. | Prepare clipped Copernicus GLO-30 elevation data for the Sichuan Minjiang corridor from Dujiangyan through Yingxiu to Wenchuan in `EPSG:32648`. Use a north-up, metre-based grid with square pixels, a declared NoData value, and documented EGM2008 elevations. Prepare the aligned OpenStreetMap main river and towns, sub-basin boundaries, a lighter terrain raster for layout, and two named atlas coverage features. |
-| Lower Manhattan parcel processing | `gis-pack-qgis.dspack` for Processing. Use `gis-pack-scenario-parcel-map.dspack` when you also want to make the parcel map. | Prepare the NYC Open Data parcel GeoPackage in `EPSG:26918`. The parcel-count map also uses building footprints from the same study area. |
-| Reviewed custom QGIS work | `gis-pack-qgis.dspack` and the separately authorized `gis-pack-geoai-dev.dspack` | Use the prepared Minjiang sub-basin layer and the exact reviewed and signed QGIS Processing script and model. The extension trial needs the configured isolated worker. |
-
-For background Processing, have the administrator configure a working PyQGIS/GDAL runtime and verify the approved `qgis_process` executable and recipe catalog. Use the recipe from the configured catalog so its digest matches the approved recipe. [Processing setup](../../packages/gis/ext-qgis-processing/README.md#interaction-details) · [Atlas inputs](../../packages/gis/map-atlas/README.md#usage)
+| Minjiang terrain, hydrology, and watershed maps | `gis-pack-scenario-watershed-map.dspack`, which references `gis-pack-terrain-hydro.dspack` and `gis-pack-cartography-pro.dspack`. Add `gis-pack-qgis.dspack` for the QGIS backend. | Clip Copernicus GLO-30 elevation data to the Sichuan Minjiang corridor from Dujiangyan through Yingxiu to Wenchuan in `EPSG:32648`. Use a north-up grid with square pixels in metres, a declared NoData value, and documented EGM2008 elevations. Prepare the aligned OpenStreetMap main stem and towns, sub-basin boundaries, a lightweight terrain raster for the layout, and two named atlas coverage features. |
+| Lower Manhattan parcel processing | `gis-pack-qgis.dspack` for Processing. Add `gis-pack-scenario-parcel-map.dspack` to produce the parcel map. | Prepare the NYC Open Data parcel GeoPackage in `EPSG:26918`. The parcel-count map also uses building footprints from the same study area. |
+| Reviewed custom QGIS work | `gis-pack-qgis.dspack` and the separately authorized `gis-pack-geoai-dev.dspack` | Use the prepared Minjiang sub-basin layer and the exact reviewed and signed QGIS Processing script and model. Configure an isolated worker for extension trials. |
 
 <a id="ask-the-ai-directly"></a>
 
-## ③ What to tell the assistant directly
+## Terrain derivatives and watershed analysis
 
-The requests below are English translations of real V12 `deepseek-flash` turns. The Chinese guide gives the original wording. Open the prepared data before you send them.
+1. Open the Minjiang project and check that the clipped digital elevation model (DEM), main river, and settlements align. Check the DEM units, vertical datum, NoData mask, outlet location, and grid extent before interpreting drainage.
+2. Derive slope, aspect, and hillshade from the clipped DEM. Save each as a separate raster and retain the original.
+3. For watershed analysis, route flow on the projected DEM and identify the basins. Check the basin and outlet positions against the river and terrain before using them in a map. [Hydrology recipes and input limits](../../packages/gis/ext-qgis-processing/README.md#interaction-details)
 
-**Make basic terrain layers and draft the atlas layout**
+> Use the clipped Minjiang DEM to calculate slope, aspect, and hillshade. Save each result separately.
 
-> Please use the clipped elevation map already in the workspace to make slope, aspect, and hillshade maps of the Minjiang valley. Save each as a file I can open. Just make those three maps in this step, with no installation, workflow setup or packaging. Keep the original map.
-
-> Open the Minjiang project in the background preview and read the current layers. Then find and enable the multi-layer print layout and atlas features, and use the layout to draw a first landscape draft of the Minjiang corridor in Chinese. Use the full extent of the lightweight elevation map as the base, with the sub-basins, the Minjiang main stem and three towns over it. The vector layer names match the filenames. Title it 岷江走廊 and add a legend and a scale bar. Save an actual preview image. There's no need to read the instructions file or try other styles.
-
-![Four views from the live watershed session show the preview, terrain layers, and georeferenced outputs](../assets/showcase/watershed-map-review.webp)
-
-![Third visual review beside the revised Minjiang map and links to the two GeoPDF pages](../assets/manual/watershed-map-review.png)
-
-**Run background processing on New York parcels**
-
-> I want to see how the New York parcels are distributed. Please enable just the desktop mapping software's background processing, calculate a centroid for each parcel in the dataset, and save them as a separate point layer. Please actually run it and tell me where the result is.
-
-The following map is from the separate parcel-count analysis. Its colors show how many buildings intersect each parcel. The centroid exercise produces a point layer. [Parcel map inputs and readback](vector-analytics.md#use-the-workbench-and-check-results)
-
-![The verified Lower Manhattan parcel-count map and the Flash reply interpreting it](../assets/showcase/parcel-map.png)
-
-**Run a reviewed script and model on the Minjiang sub-basins**
-
-> Please use the two custom extensions we just approved to produce two outputs for the Minjiang sub-basins. First use the script to create risk buffers based on 100 metres, then use the model to find the center point of each sub-basin. Use the original sub-basin layer for both. Save them separately and tell me briefly how many features each contains and what kinds of geometries they are.
-
-![The reviewed QGIS script and model produced 64 sub-basin buffer polygons and 64 center points](../assets/manual/qgis-custom-processing.png)
-
-<a id="use-the-workbench-and-check-results"></a>
-
-<a id="edit-a-project-in-mode-b"></a>
-
-<a id="在-mode-b-编辑项目"></a>
-
-## ④ How to read cards, review approvals, and verify outputs
-
-**Check the preview and Processing cards.** Confirm the project, layer name, geometry type, CRS, units and output path. Select a feature on the map or its matching row in the table and attach the selection before asking about it. Open the saved layers in an independent GIS reader. The New York background run returned 799 centroids and, on a separate request, 799 convex hulls. The reviewed script and model returned 64 valid polygon features and 64 point features in separate GeoPackages.
-
-**Review approvals before executing a workflow.** Check the four digests for the workflow steps, inputs and parameters, pinned assets, and resource budget. Allow the reviewed run or reject it if the snapshot or scope differs from what you intend. Keep the reviewed script and model versions pinned. [Approval controls](operations.md#use-the-workbench-and-review-approvals)
+**Expected result.** The three derivative rasters open independently and align with the source DEM. In the separate 735 m water-level example, the screening result contains 14,390 wet cells and reaches the DEM edge. [Interpretation limits](#verify-deliverables-and-scientific-limits)
 
 <a id="produce-and-check-maps"></a>
 
 <a id="生产与检查地图"></a>
 
-**Review the rendered image, then read back the files.** Open the saved PNG and attach it for the next visual quality check. Check whether the legend covers the river, whether the town names are legible, and whether the title uses the intended Chinese glyphs. After export, open each PDF page independently and check the Chinese page name, main and index maps, coordinate reference and map extent.
+## Map layouts and atlas export
 
-The Minjiang run included three image-backed review turns and two separately verified georeferenced pages, Wenchuan and Dujiangyan. Flash exported the two pages. The host assembled and verified the combined two-page GeoPDF. Use the individual files when you need the model-exported, independently verified output.
+<a id="edit-a-project-in-mode-b"></a>
+
+<a id="在-mode-b-编辑项目"></a>
+
+### Preview the project and render a draft
+
+1. Open the Minjiang project in Mode B and list its layers. Enable the multi-layer print layout and atlas features. Use the full extent of the lightweight elevation raster as the landscape map extent. Use the filenames to identify the vector layers.
+2. Put the sub-basins, Minjiang main stem, and three towns over the elevation raster. Set the Chinese title to 岷江走廊 and add a legend and scale bar.
+3. Save a rendered PNG and open it before requesting changes.
+
+> Render a landscape map titled 岷江走廊 using the prepared terrain, sub-basins, river, and towns. Save a PNG with a legend and scale bar.
+
+**Expected result.** The saved draft shows the full terrain extent and the requested layers and map elements.
+
+![Minjiang project preview, terrain layers, and georeferenced map outputs](../assets/showcase/watershed-map-review.webp)
+
+### Review the PNG and export the atlas
+
+1. Attach the first PNG and inspect the map and legend. If the sub-basin fill obscures the terrain, hide the fill and order the visible layers from top to bottom as towns, main stem, and elevation. Keep the layout and resolution, and save a revised PNG.
+2. Attach the revision and compare terrain, river, and town visibility with the first draft. Change the title to 四川岷江走廊地形与水系图, put the legend in a separate area on the right, and place 汶川、映秀、都江堰 on one line below it, clear of the main map. Keep the layout, layer order, and resolution. Save a new PNG.
+3. Attach the final PNG. Check the positions of the title, legend, and town names for overlaps and missing glyphs. Enlarge the page names. Use the two prepared coverage features and their Chinese labels for the 汶川 and 都江堰 pages. Retain the main and index maps and the towns, river, and elevation layers. Set the index extent to eastings 325,000–425,000 m and northings 3,370,000–3,530,000 m so it contains both main-map extents.
+4. Export as GeoPDF and retain both page files. Open each page independently and verify the Chinese page name, main and index maps, CRS, and extent. [Atlas inputs and export](../../packages/gis/map-atlas/README.md#usage)
+
+> Check the attached revision for overlapping labels or missing Chinese characters. Export one GeoPDF per atlas area using the configured index extent.
+
+**Expected result.** The three image reviews cover the draft, revision, and final map. The export produces separate georeferenced atlas pages for Wenchuan and Dujiangyan.
+
+![Revised Minjiang map and links to the two GeoPDF pages](../assets/manual/watershed-map-review.png)
+
+<a id="run-qgis-processing-recipes"></a>
+
+<a id="运行-qgis-processing-配方"></a>
+
+## Background Processing and custom scripts
+
+### Run a catalog recipe
+
+1. Have the administrator configure PyQGIS/GDAL and verify the approved `qgis_process` executable and recipe catalog. Select the recipe from that catalog so its digest matches the approval. [Processing setup](../../packages/gis/ext-qgis-processing/README.md#interaction-details)
+2. Enable QGIS background Processing. Select the prepared parcel layer and a new output path. Run the centroid recipe. For parcel hulls, run the convex hull recipe separately with its own output path.
+
+> Run QGIS centroids on the New York parcel layer and save the points to a separate GeoPackage. Report the output path.
+
+**Expected result.** With the prepared parcels, the centroid output contains 799 points and the separate convex hull output contains 799 features.
+
+The map below shows the building-intersection count for each parcel. Use the Processing output to check the centroid point layer. [Parcel map verification](vector-analytics.md#use-the-workbench-and-check-results)
+
+![Lower Manhattan map shaded by parcel building count](../assets/showcase/parcel-map.png)
+
+### Run a reviewed script and model
+
+1. Pin the approved, active versions of the signed script and model in the configured offline OCI environment. Before allowing a workflow, review the four digests for steps, inputs and parameters, pinned assets, and resource budget. Reject the run if the snapshot or scope differs from what you intend. [Workflow approval](operations.md#use-the-workbench-and-review-approvals)
+2. Run the buffer script with a distance of 100 m and the center-point model as separate operations. Use the original sub-basin layer for both and assign a separate new GeoPackage to each.
+3. Reopen the two GeoPackages and check geometry type, validity, and feature count.
+
+> Run the approved 100 m buffer script and center-point model on the original Minjiang sub-basins. Save the two outputs separately and report their feature counts.
+
+**Expected result.** The script returns 64 valid buffer polygons. The model returns 64 points.
+
+![Approved QGIS script and model outputs for the Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
+
+<a id="use-the-workbench-and-check-results"></a>
+
+## Output verification
+
+1. Check the preview and Processing cards for the project, layer name, geometry type, CRS, units, and output path. Select a feature on the map or its row in the table and attach the selection before asking about it.
+2. Open the saved rasters, vectors, and GeoPDF pages in an independent GIS reader. Compare their metadata and extents with the source data and reviewed settings. Use the individual atlas pages when you require the assistant-exported, independently verified files.
+3. If a combined two-page GeoPDF is required, have the host operator assemble it from the individual pages and verify both pages in the resulting file.
+
+**Expected result.** The GIS reader opens the saved outputs with the expected geometry, CRS, and extent, and both GeoPDF pages retain their georeferencing.
 
 <a id="recover-from-common-errors"></a>
 
-## ⑤ How to recover in plain language
+## Troubleshooting
 
-The first Minjiang draft had opaque sub-basin fills over the terrain. The operator kept each rendered version, attached it to the next message, and asked for a specific layout change.
-
-> Please look at this actual first draft. In two sentences, tell me specifically what you can see in the map and the legend, and what's wrong. Then keep the print layout and resolution that worked and redraw it with the towns, Minjiang main stem and elevation from top to bottom. Hide the sub-basin fill for now so it doesn't cover the terrain. Save a separate revised image for me. No need to try other approaches.
-
-> Please look at this new version and compare it with the first draft. Are the terrain, river and towns clearer? Then change the title to 四川岷江走廊地形与水系图, put the legend on its own at the right, and put 汶川、映秀、都江堰 in one line below the legend, clear of the main map. Keep the layout, layer order and resolution. Change only the text and placement and save a new image. Please answer briefly.
-
-> Please look at this final version and check exactly where the new title, legend and place names sit. Look for any overlap or missing characters. Then enlarge the page names and use the two existing atlas areas to export a georeferenced Chinese atlas, one page for Wenchuan and one for Dujiangyan. Use the Chinese names from the atlas areas and keep the main map and index map. Set the index extent to 325,000–425,000 metres east and 3,370,000–3,530,000 metres north, with plenty of room around the main map. Keep the towns, main river and elevation layers. Export only georeferenced PDFs, keep the individual pages and, if possible, combine them in one two-page georeferenced document. Please actually export the pages and reply briefly.
-
-If a reviewed extension's permission changes, check its status. The test verified that deactivation blocked execution and that retries after revocation produced no new files. Use an active, reviewed snapshot for new work. [Extension review](operations.md#approve-and-activate-extensions)
-
-> The permissions for those two extensions just changed. Please try the original script and model again on the same sub-basins and save new results separately. If the system refuses, tell me in Chinese what status it reports for each extension and why. There's no need to use another method to fill in the results.
+| Symptom / Code | Cause | Resolution |
+| --- | --- | --- |
+| Terrain is hidden in the draft | The sub-basin fill is opaque. | Hide the fill, keep the towns and river above the DEM, and render a new PNG for review. |
+| Chinese labels are missing glyphs or obscure the main map | The rendering font lacks the required glyphs, or labels and map items overlap. | Install a font with the required glyphs in the rendering runtime, adjust the layout, and inspect a new PNG. |
+| Extent clip fails / `BACKEND_ERROR` | A GDAL-backed clip requires `qgis_process`, the host `gdal_translate` executable, and any other GDAL commands the recipe invokes. A missing utility leaves no verified output. | Check the approved runtime and install the missing host command before retrying. |
+| `EXTENSION_NOT_ACTIVE` | The selected extension is disabled and execution is blocked. | Check the selected snapshot's status and reason. Run an active, reviewed snapshot. [Extension review](operations.md#approve-and-activate-extensions) |
+| `EXTENSION_REVOKED` | The signed snapshot has been revoked. Retries produce no new files. | Confirm the revocation, stop using that snapshot, and review an eligible replacement before running again. |
+| Desktop fails to launch / `MODE_A_FAILED` | A host helper such as `xpra` may be missing, or layer paths may be incompatible with desktop streaming. | Abort the failed handover. Check [desktop prerequisites](#stream-the-optional-mode-a-desktop) and layer paths before retrying. Continue previewing in Mode B while the desktop is unavailable. |
 
 <a id="verify-deliverables-and-scientific-limits"></a>
 
-## ⑥ Boundaries and advanced tips
+## Known limitations
+
+- **Flood screening.** The 735 m example is a terrain-based screening result within the input grid. An extent that reaches the DEM edge leaves conditions outside the grid unresolved.
+- **Atlas assembly.** The atlas export produces the independently georeferenced page files. The combined two-page GeoPDF in the example is assembled and verified on the host.
 
 <a id="stream-the-optional-mode-a-desktop"></a>
 
 <a id="使用可选的-mode-a-桌面串流"></a>
 
-**Background preview and interactive desktop.** Mode B offers headless QGIS preview. Mode A streaming needs host QGIS, Xvfb, Xpra with HTML5 assets and a compatible viewer. The test host lacked `xpra`, so the desktop did not launch. Save or discard pending edits before an authorized desktop handover, and commit the reviewed project before relying on it in Mode B. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)
+### Optional Mode A desktop streaming
 
-**GDAL raster processing.** GDAL-backed recipes such as clipping a raster by extent require `qgis_process` plus `gdal_translate` and any companion GDAL command-line tools the recipe invokes on the host. If a required utility is missing, QGIS Processing reports a backend failure and the recipe produces no verified output. On the test host, the extent clip failed because `gdal_translate` was missing.
-
-The live request that checked the desktop was:
-
-> I'd also like to open this desktop mapping software in my browser to edit the map. Please check whether this machine can actually provide an interactive desktop window. If a component is missing, tell me what I can still use.
-
-**Terrain and flooding.** Check the elevation units, vertical datum, outlet and raster edge before interpreting a watershed. In the Minjiang example, independent readback verified 14,390 wet cells under a 735 m water-level assumption and showed that the wet extent reached the DEM edge. Treat it as a terrain-based screening result within the grid. [Terrain and hydrology data preparation](#prepare-data-and-activate-capabilities)
+Mode B provides a headless QGIS preview. Mode A requires host QGIS, Xvfb, Xpra with HTML5 assets, and a compatible viewer. Check that the host can provide an interactive desktop before requesting an authorized handover. Save or discard pending edits before handover, and commit the reviewed desktop project before using those edits in Mode B. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)

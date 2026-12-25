@@ -6,32 +6,29 @@
   en: 00dcb2e86013c01c
   zh: 1a13eeeb2fc66e2d
 /scientific-data-batch-aggregation-and-research-reproducibility:
-  en: c9c4f62b9cc33f13
-  zh: 326838bbf56334ba
-/scientific-data-batch-aggregation-and-research-reproducibility/what-this-guide-helps-you-do:
-  en: eb9f385789cc2b31
-  zh: f255ae0250f34ab2
-/scientific-data-batch-aggregation-and-research-reproducibility/which-pack-to-install-and-what-real-data-to-prepare:
-  en: 84ad4baee69657a5
-  zh: 01780300c5207976
-/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly:
-  en: 909ff550b1fc430f
-  zh: b72094f951d8ba1f
-/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/read-and-save-the-rainfall-and-borough-data:
-  en: f2ca308dc2ff0fa8
-  zh: d2b9aa7b67fac098
-/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/try-a-two-step-workflow:
-  en: 57e7e36f8d9b40fd
-  zh: 5977d20dac3ffcd2
-/scientific-data-batch-aggregation-and-research-reproducibility/what-to-tell-the-assistant-directly/compare-two-runs-and-find-the-archives:
-  en: a87adb77da1ae3a8
-  zh: db5fea6baa4e357d
-/scientific-data-batch-aggregation-and-research-reproducibility/how-to-read-cards-approve-runs-and-verify-outputs:
-  en: f8ac7f45386f3961
-  zh: a20c92fb9580248a
-/scientific-data-batch-aggregation-and-research-reproducibility/how-to-recover-in-plain-language:
-  en: 163c76ae9539b5e7
-  zh: dc9f873e63f92aa3
-/scientific-data-batch-aggregation-and-research-reproducibility/honest-boundaries-and-advanced-tips:
-  en: abec188f0485a2cd
-  zh: 80efd762616a1d70
+  en: bc30ff89b860745b
+  zh: 3970c33fd786eae4
+/scientific-data-batch-aggregation-and-research-reproducibility/prerequisites-and-packs:
+  en: a5cd9c7c321d06ce
+  zh: a11a93d6f31fdf2f
+/scientific-data-batch-aggregation-and-research-reproducibility/import-scientific-formats-and-refresh-the-catalog:
+  en: c0339f3a47a34ff5
+  zh: df228e253c3c51dc
+/scientific-data-batch-aggregation-and-research-reproducibility/build-and-approve-a-multi-step-workflow:
+  en: 040a220b8624d839
+  zh: f036ebf8046de838
+/scientific-data-batch-aggregation-and-research-reproducibility/build-and-approve-a-multi-step-workflow/review-and-enable-a-signed-extension:
+  en: 5c0934fdd71e1773
+  zh: a73374b7891ac198
+/scientific-data-batch-aggregation-and-research-reproducibility/aggregate-and-compare-batch-runs:
+  en: 5b750f7dd2fb5f58
+  zh: e3648f7ee142567f
+/scientific-data-batch-aggregation-and-research-reproducibility/export-an-engineering-archive-and-ro-crate:
+  en: 3d262937cd35b624
+  zh: 0800a42b72f544b5
+/scientific-data-batch-aggregation-and-research-reproducibility/troubleshooting:
+  en: 4868581c5025637a
+  zh: ed281594de75db6b
+/scientific-data-batch-aggregation-and-research-reproducibility/known-limitations:
+  en: 00c7dcd930c99c14
+  zh: 62c1861402269ea0
