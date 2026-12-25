@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/geoai.md
 /:
-  en: da6731347549407b
-  zh: e689794b4fa8da04
-/remote-sensing-and-geoai-modeling-evaluation:
-  en: 6fee6ca854e03b64
-  zh: f6afcba0fc7f5e86
-/remote-sensing-and-geoai-modeling-evaluation/prerequisites-and-integrated-packs:
-  en: 3b60b01e54296055
-  zh: 9502c93c1aab7bbd
-/remote-sensing-and-geoai-modeling-evaluation/hardware-inventory-and-spatial-splits:
-  en: 866d734534bccb79
-  zh: 43f47e8e98af59a7
-/remote-sensing-and-geoai-modeling-evaluation/spatial-tabular-modeling:
-  en: f42bdf5714a608fb
-  zh: 138f9f2c90a34983
-/remote-sensing-and-geoai-modeling-evaluation/vision-training-and-monitoring:
-  en: 8e6af2ae28afbf10
-  zh: 8d3c13f6a7a18243
-/remote-sensing-and-geoai-modeling-evaluation/offline-zero-pickle-cpu-evaluation:
-  en: 1598cecc4a4e10d8
-  zh: 77649c510181a194
-/remote-sensing-and-geoai-modeling-evaluation/troubleshooting:
-  en: ac15c396160a5107
-  zh: 96f11d0a4715aaad
-/remote-sensing-and-geoai-modeling-evaluation/runtime-boundaries:
-  en: 32096f7476feeb55
-  zh: 35d438239cf0c56a
+  en: db87e4162522ef2e
+  zh: e05a95c1bb33e2f7
+/geoai-spatial-modeling-and-offline-evaluation:
+  en: 7246737fc25df133
+  zh: 31459ea4edb68897
+/geoai-spatial-modeling-and-offline-evaluation/prerequisites-and-integrated-packs:
+  en: 648f015eaf1d9a93
+  zh: 510062017d48faf4
+/geoai-spatial-modeling-and-offline-evaluation/hardware-inventory-and-leak-free-spatial-splits:
+  en: 231fb9ae4c3fb12c
+  zh: 3e6333124849e8cc
+/geoai-spatial-modeling-and-offline-evaluation/spatial-tabular-modeling:
+  en: 07dac32a3bd2b230
+  zh: 1f1f4b9e6eda8648
+/geoai-spatial-modeling-and-offline-evaluation/leased-gpu-vision-training-and-monitoring:
+  en: e5007c3645b5dcca
+  zh: 5438b3a1aaca30cc
+/geoai-spatial-modeling-and-offline-evaluation/zero-pickle-offline-cpu-evaluation:
+  en: 41197c6216b232a4
+  zh: 6b6e0e0346596913
+/geoai-spatial-modeling-and-offline-evaluation/troubleshooting:
+  en: 669dd9dadeed4fce
+  zh: fc0453c98d518580
+/geoai-spatial-modeling-and-offline-evaluation/runtime-boundaries-and-next-steps:
+  en: 39ed24e6a168673d
+  zh: ea35d89187445270

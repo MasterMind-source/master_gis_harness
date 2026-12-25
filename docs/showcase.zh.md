@@ -12,11 +12,11 @@
 
 | 能力模块 | 实测示例 | 对应手册 |
 | --- | --- | --- |
-| 1. 空间 Agent 闭环与创造模式 | [本地 GIS 扩展：创作、跨会话执行与撤销](#creation-mode-extension-loop) | [快速入门、开箱配置与创造模式](gis/operations.zh.md) |
-| 2. 空间格式、算子与出图 | [下曼哈顿地块建筑计数](#domain-01)、[都江堰视域分析与空间 SQL](#sichuan-viewshed-and-sql)、[纽约三维地形网格预览](#domain-06) | [矢量分析](gis/vector-analytics.zh.md) · [地形与 QGIS](gis/qgis-studio.zh.md) · [三维与测量](gis/3d-survey.zh.md) |
-| 3. 节点工作流、批处理与交付 | [川西四流域双阈值批处理对比](#batch-comparison-showcase) | [科学数据、批处理汇总与科研复现](gis/workflows.zh.md) |
-| 4. GeoAI 空间建模与离线评测 | [岷江桥梁检测与双时相水面变化](#domain-05) | [多源遥感与 GeoAI 建模评测](gis/geoai.zh.md) |
-| 5. QGIS 工作室与开源生态 | [岷江流域图册看图修订与导出](#domain-02) | [地形水文、专题制图与 QGIS Studio](gis/qgis-studio.zh.md) |
+| 1. 空间 Agent 闭环与创造模式 | [川西站点汇总扩展的生命周期](#creation-mode-extension-loop) | [快速开始与环境配置](gis/operations.zh.md) · [创造模式与扩展管理](gis/creation-mode.zh.md) |
+| 2. 空间格式、算子与出图 | [下曼哈顿地块建筑计数](#domain-01)、[都江堰视域分析与空间 SQL](#sichuan-viewshed-and-sql)、[纽约三维地形网格预览](#domain-06) | [专业领域计算速查](gis/domain-recipes.zh.md) · [数据展示、交互与专业制图](gis/visualization-studio.zh.md) |
+| 3. 节点工作流、批处理与交付 | [川西四流域双阈值批处理对比](#batch-comparison-showcase) | [计算流程编排、批处理与交付](gis/workflows.zh.md) |
+| 4. GeoAI 空间建模与离线评测 | [岷江桥梁检测与双时相水面变化](#domain-05) | [GeoAI 空间建模与离线评测](gis/geoai.zh.md) |
+| 5. QGIS 工作室与开源生态 | [岷江流域图册看图修订与导出](#domain-02) | [QGIS Mode B 制图](gis/visualization-studio.zh.md#qgis-mode-b-cartography) |
 
 <a id="workbench-examples"></a>
 

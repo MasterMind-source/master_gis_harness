@@ -1,55 +1,83 @@
 ---
-description: "Set up the GIS workbench, select integrated packs, run spatial preflight and approvals, and manage local extensions in Creation Mode."
+description: "Install the signed GIS release, select integrated packs, configure the workbench, and verify spatial conversions and deliverables."
 ---
 
-# GIS Quick Start, Onboarding and Creation Mode
+# GIS Quick Start and Environment Setup
 
 English | [中文](operations.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-This manual covers **Pillar 1 (Spatial Agent Loop & Task Planning)**: installing signed integrated packs, running spatial preflight and approvals, attaching map selections, and authoring or revoking local extensions in Creation Mode.
+Install the signed GIS release, configure an isolated workspace, inspect source data before writing, and verify approvals and results. Use the reading map to continue with a specific task.
+
+**Reading map**
+
+- [Quick start and environment setup](#choose-and-verify-packs) for installation, pack selection, and recovery.
+- [Data visualization, interaction and cartography](visualization-studio.md) for map attachments, terrain picking, and QGIS layouts.
+- [Creation Mode and extension management](creation-mode.md) for local authoring, signing, and revocation.
+- [Workflows, batches and delivery](workflows.md) for DAG approvals, CSV batches, and reproducible delivery.
+- [GeoAI modeling and evaluation](geoai.md) for hardware planning, training, and offline evaluation.
+- [Domain recipes](domain-recipes.md) for spatial operators and engine requirements.
 
 **Contents**
 
 - [Prerequisites and integrated packs](#choose-and-verify-packs)
+- [Integrated pack selection](#activate-domain-tools)
 - [Installation and four-step setup](#set-up-the-workbench)
-- [Data preflight and reprojection](#ask-the-ai-directly)
-- [Map selections and image review](#review-map-inputs)
-- [Workflow approval and output verification](#use-the-workbench-and-review-approvals)
-- [Creation Mode and asset pinning](#manage-extensions-and-assets)
-- [Troubleshooting and recovery](#recover-from-common-errors)
-- [Runtime boundaries](#boundaries-and-advanced-tips)
+- [Spatial data preflight and reprojection](#data-preflight-and-reprojection)
+- [Approval basics and deliverable checks](#use-the-workbench-and-review-approvals)
+- [Troubleshooting and data recovery](#recover-from-common-errors)
+- [Runtime boundaries and next steps](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
 
 ## Prerequisites and integrated packs
 
-Use Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, run Native with Bubblewrap and local GIS libraries, or OCI with a container engine and required Linux images. On Windows and macOS, use OCI. [Release installation](../../scripts/gis-pack/README.md) · [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
+Use Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, choose Native with Bubblewrap and local GIS libraries or OCI with a container engine and the required Linux images. Use OCI on Windows and macOS. [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
+
+Obtain the trusted GIS Launcher separately from the signed release. Verification checks the pinned publisher, manifest signature, runtime files, and pack digests. Prepare a rate table and optional shared spending cap, a provider credential for the system credential store, and a writable instance workspace. Run the Launcher's **Environment check** or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. Resolve required failures before starting, and check optional findings for the features you plan to use. [Release installation](../../scripts/gis-pack/README.md) · [Host policy and doctor](../../packages/gis/launcher-core/README.md)
 
 <a id="activate-domain-tools"></a>
 
-### Pack selection
+### Integrated pack selection
 
-| Task | Signed integrated pack | Data and environment |
+Select signed `.dspack` files by task. GIS tools start unloaded and are discovered and mounted on demand from the authorized composition. The foundation accompanies every GIS selection. Scenario, flagship, and alias packs reference physical packs. Selection grants eligibility for discovery. The host separately grants file access and configures the required engines. [Pack declarations](../../packages/gis/bundle-manifest/packs/)
+
+| Kind | Integrated pack | Use or composition |
 | --- | --- | --- |
-| Preflight, reprojection, or selection review | `gis-pack-foundation.dspack` | For the New York recovery example, stage NYC Open Data parcels and Hudson elevation data in NAD83 / UTM zone 18N (`EPSG:26918`), keeping verified originals and backups separate. |
-| Starter parcel map | `gis-pack-scenario-parcel-map.dspack` (references vector-data and cartography packs) | Starter sample supplies entrance points, flood polygons, and a DEM in `EPSG:32654`; requires a PyQGIS/GDAL renderer with Chinese font coverage. |
-| Map or table selection attachment | `gis-pack-foundation.dspack` with vector preview enabled | Stage OpenStreetMap settlements from Dujiangyan through Yingxiu to Wenchuan as a GeoPackage in `EPSG:32648`. |
-| Local extension authoring (Creation Mode) | `gis-pack-geoai-dev.dspack` (separate authorized instance) | Provisioned with instance-isolated Ed25519 signing keys; cannot be combined with `gis-pack-workbench-all.dspack`. |
+| Physical | `gis-pack-foundation.dspack` | Workspace, preview, metadata, preflight, coordinate conversion, GDAL/OGR, workflows, and delivery. |
+| Physical | `gis-pack-vector-data.dspack` | Vector geometry, overlays, joins, topology, spatial SQL, and separately authorized PostGIS. |
+| Physical | `gis-pack-cartography-pro.dspack` | Styling, layouts, labels, atlases, and map production. |
+| Physical | `gis-pack-terrain-hydro.dspack` | Raster operations, terrain derivatives, visibility, flow, watersheds, and flood screening. |
+| Physical | `gis-pack-spatial-analytics.dspack` | Road networks, accessibility, spatial statistics, interpolation, and time-series analysis. |
+| Physical | `gis-pack-remote-sensing.dspack` | Change, imagery, spectral, and other reviewed remote-sensing tools with deferred application domains. |
+| Physical | `gis-pack-3d-pointcloud.dspack` | PDAL, point-cloud processing, surface and scene tools, 3D tiles, and WebGL2 preview. |
+| Physical | `gis-pack-geodesy-survey.dspack` | Geodetic reference, adjustment, traverse checks, GNSS, and RTKLIB. |
+| Physical | `gis-pack-ext-engines.dspack` | GRASS GIS, SAGA GIS, WhiteboxTools, and OTB adapters. |
+| Physical | `gis-pack-qgis.dspack` | QGIS Studio, layout bridge, Processing, and the QGIS Desktop MCP distribution. |
+| Physical | `gis-pack-photogrammetry.dspack` | Camera inspection, COLMAP, and OpenDroneMap reconstruction. |
+| Physical | `gis-pack-geoai-dev.dspack` | GeoAI and Creation Mode. Direct opt-in in a separately authorized developer instance. |
+| Scenario | `gis-pack-scenario-accessibility.dspack` | `gis-pack-vector-data` + `gis-pack-spatial-analytics`. |
+| Scenario | `gis-pack-scenario-aerial-reconstruction.dspack` | `gis-pack-photogrammetry` + `gis-pack-3d-pointcloud`. |
+| Scenario | `gis-pack-scenario-change-detection.dspack` | `gis-pack-remote-sensing` + `gis-pack-terrain-hydro`. |
+| Scenario | `gis-pack-scenario-parcel-map.dspack` | `gis-pack-vector-data` + `gis-pack-cartography-pro`. |
+| Scenario | `gis-pack-scenario-survey-model.dspack` | `gis-pack-geodesy-survey` + `gis-pack-3d-pointcloud`. |
+| Scenario | `gis-pack-scenario-watershed-map.dspack` | `gis-pack-terrain-hydro` + `gis-pack-cartography-pro`. |
+| Flagship | `gis-pack-workbench-all.dspack` | All 10 ordinary domain packs above, plus the foundation that accompanies every selection. Excludes developer authoring and free-code execution. |
+| Alias | `gis-pack-cartography.dspack` | Compatibility alias for `gis-pack-cartography-pro`. |
 
-[Starter data and map inputs](../../packages/gis/map-production/README.md) · [Vector analysis manual](vector-analytics.md)
+The 20 entries comprise 12 physical packs, 6 scenarios, 1 flagship, and 1 alias. For the starter parcel map, select the parcel scenario and use the `EPSG:32654` entrance points, flood polygons, and DEM with a PyQGIS/GDAL renderer that supports Chinese glyphs. For New York recovery, select the foundation and stage NYC Open Data parcels and Hudson elevation in NAD83 / UTM zone 18N (`EPSG:26918`). Keep verified originals and backups separate. [Starter map inputs](../../packages/gis/map-production/README.md)
 
 <a id="set-up-the-workbench"></a>
 
 ## Installation and four-step setup
 
-Install the signed release through the separately obtained GIS Launcher and complete the four-step wizard:
+Install the signed release through the separately obtained Launcher and complete the four-step wizard.
 
 1. **Policy and budget (策略与预算).** Set the installed release directory, model ID `deepseek-flash`, rate table, and optional shared spending cap.
-2. **Model credential (模型凭据).** Save credentials in the system credential store and run the offline check (the separate connection probe sends a billable request).
-3. **Workspace (工作区).** Create an instance workspace and select Native or OCI runtime; keep inputs and outputs inside that workspace.
-4. **Scenario preset (场景预设).** Select integrated packs, clear required failures in **Environment check (环境体检)**, click **Save and verify signature (保存并验签)**, then **Start workbench (启动工作台)**. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
+2. **Model credential (模型凭据).** Save credentials in the system credential store and run the offline check. The separate connection probe sends a billable request.
+3. **Workspace (工作区).** Create an instance workspace and select Native or OCI. Keep inputs and outputs inside that workspace.
+4. **Scenario preset (场景预设).** Select integrated packs and clear required failures in **Environment check (环境体检)**. Click **Save and verify signature (保存并验签)**, then **Start workbench (启动工作台)**. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
 
 **Expected result.** The Web workbench opens on the instance workspace with Flash selected.
 
@@ -57,113 +85,90 @@ Install the signed release through the separately obtained GIS Launcher and comp
 
 <a id="ask-the-ai-directly"></a>
 
-## Data preflight and reprojection
+<a id="data-preflight-and-reprojection"></a>
+
+## Spatial data preflight and reprojection
 
 1. Place source layers in the workspace and keep source files separate from output folders.
-2. Run read-only CRS and geometry preflight first; confirm ambiguous CRS declarations with the data provider before writing.
-3. Send the conversion request and review any approval card before execution. [Workflow approval](#use-the-workbench-and-review-approvals)
-4. Reopen outputs in an independent reader to confirm CRS, feature counts, geometry validity, and UTF-8 attributes.
+2. Run read-only CRS and geometry preflight first. Confirm ambiguous CRS declarations with the data provider before writing.
+3. Send the conversion request and review any approval card before execution. [Approval basics](#use-the-workbench-and-review-approvals)
+4. Reopen outputs in an independent reader to confirm CRS, feature counts, geometry validity, and UTF-8 attributes. Close GeoPackages after edits and use a projected metre CRS for buffers and areas.
 
 > Check the CRS of the entrances, flood polygons, and DEM. Save separate `EPSG:4326` copies of the two vector layers and report their paths.
 
-**Expected result.** Both `EPSG:4326` outputs open independently with three valid entrance points, one valid flood polygon, and preserved Chinese attributes.
+**Expected result.** Both `EPSG:4326` outputs open independently with 3 valid entrance points, 1 valid flood polygon, and preserved Chinese attributes.
 
 <a id="review-map-inputs"></a>
 
-## Map selections and image review
-
-1. Pick a feature on the map preview or attribute table, click **Attach selection (添加选择到对话)**, and verify the attachment label before sending.
-2. Ask the assistant to inspect the selected record (for Yingxiu, verify the reply identifies Yingxiu as a town).
-3. Attach a rendered map PNG to request visual legibility and layout review, then cross-check the reply against the rendered image.
-
-> Review this preview for legible entrance names, missing glyphs, and overlaps. Check the title, legend, and colors at the intended display size.
-
-**Expected result.** Visual review flags missing glyphs near the scale bar/footer and any label crossing the flood polygon boundary.
-
-![Review of the attached starter map](../assets/manual/map-vision-review.png)
-
-![Selected map feature and the response about the attached record](../assets/manual/map-feature-selection.png)
+For selection attachments and inline PNG review, see [2D map selections and visual review](visualization-studio.md#map-selection-and-visual-review).
 
 <a id="use-the-workbench-and-review-approvals"></a>
 
-## Workflow approval and output verification
+## Approval basics and deliverable checks
 
 ### Approval card review
 
-1. Verify the four digests (workflow graph, inputs/parameters, pinned assets, resource budget) plus the run revision and execution lease generation.
-2. Select **Allow** to proceed or **Reject** to halt; after rejection, request a fresh card before allowing. [Workflow manual](workflows.md)
-3. Inspect the result card for status, paths, CRS, skipped checks, and errors (expand **原始参数与输出** in Simplified Chinese UI for raw payloads).
+1. Verify the four digests (workflow graph and dependencies, inputs and parameters, pinned assets, and resource budget) plus the run revision and execution lease generation.
+2. Select **Allow** to proceed or **Reject** to halt. Request a fresh card after rejection and review the new digests before allowing. Reapprove if a bound value changes.
+3. Inspect the result card for status, paths, CRS, skipped checks, and errors. In Simplified Chinese, expand **原始参数与输出** to see the raw payloads.
 
-**Expected result.** Rejected runs write no output; freshly approved runs produce reopenable outputs matching the reviewed scope.
+**Expected result.** Rejected runs write no output. Freshly approved runs produce reopenable outputs within the reviewed scope.
+
+See [DAG approvals](workflows.md#use-the-workbench-and-confirm-the-run), [batch approvals](workflows.md#run-a-table-driven-batch), and [extension signing approvals](creation-mode.md#approve-and-activate-extensions).
 
 <a id="execute-and-deliver"></a>
 
 ### Deliverable checks
 
 1. Reopen GeoPackages independently to verify feature counts, CRS, geometry validity, and key attributes.
-2. Check rendered maps at target display/print scale for title, legend, font coverage, and clipping.
-3. For delivery ZIPs, match file digests against the included manifest. [Delivery formats](../../packages/gis/delivery-export/README.md)
+2. Check rendered maps at target display or print scale for title, legend, font coverage, and clipping.
+3. For delivery ZIPs, match file digests against the included `manifest.json`. [Delivery formats](../../packages/gis/delivery-export/README.md)
 
-**Expected result.** Deliverables open cleanly in third-party GIS readers and match the manifest digests.
+**Expected result.** Deliverables open in third-party GIS readers and match the manifest digests.
 
 <a id="manage-extensions-and-assets"></a>
 
-## Creation Mode and asset pinning
-
 <a id="approve-and-activate-extensions"></a>
-
-### Local extension lifecycle
-
-1. **Isolated developer instance.** Stage a trusted developer release with `gis-pack-geoai-dev.dspack` and authorize verification and startup separately. The host provisions an instance-isolated `0700` key directory containing one `0600` Ed25519 private key, separate public key, snapshot store, and revocation log, and shares that configuration across plugin activation, custom codecs, and optional QGIS Processing.
-2. **Authoring and offline trial.** Request a Python operator, custom codec, or QGIS script/model (`gis_extension_author`). The host runs static audit and an isolated offline trial, permits at most one same-turn self-repair for recoverable errors, and stops immediately on cleanup, trust, revocation, security, or truncated audit findings.
-3. **Single-use approval and signing.** Confirm the bound approval card (`Allow once`), tying host OS reviewer identity, session, turn, call, and candidate digest. The host rechecks authorization and digests, signs locally, and mounts the active snapshot.
-4. **Cross-session discovery and revocation.** In a fresh session on the same instance—without injecting snapshot hints—discover and run the extension (`gis_discover_capabilities` and `gis_extension_run_operator`) and verify the output independently. Use `gis_extension_manage` (`status`, `setEnabled`, `rollback`, `revoke` with `expectedSnapshotId`) under the active-selection lock. [Extension architecture](../../packages/gis/agent-plugin-creation/README.md)
-
-> Find the local GIS extension that was just installed in the workbench and run it on `data/sichuan-stations.csv`. Save the summary JSON to a new output directory and report the counts by station kind.
-
-**Expected result.** The mounted snapshot is auto-discovered in the new session and matches independent OGR counts (843 Sichuan stations across five kinds). Post-revoke calls return `EXTENSION_REVOKED` and write no files.
-
-![Local Python GIS extension trial pass, publication status, and snapshot hashes](../assets/manual/extension-creation-publish.png)
 
 <a id="pin-hot-plug-assets"></a>
 
-### Data asset pinning
-
-Pin approved styles and rule data to an immutable asset snapshot so later runs reuse identical versions; review executable extensions separately. [Pin an asset snapshot](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+For developer operations, see [extension signing and activation](creation-mode.md#approve-and-activate-extensions) and [data asset pinning](creation-mode.md#pin-hot-plug-assets).
 
 <a id="recover-from-common-errors"></a>
 
-## Troubleshooting and recovery
+## Troubleshooting and data recovery
 
-| Symptom / Code | Cause | Resolution |
+| Symptom or code | Cause | Recovery |
 | --- | --- | --- |
-| GeoTIFF fails to open | Truncated or damaged raster file. | Inspect read-only, obtain a verified backup from the data provider, and reopen. |
-| Parcels misaligned with basemap | Declared CRS disagrees with stored coordinates (e.g., degrees declared for metre coordinates near X 580,000 / Y 4,510,000). | Inspect read-only, confirm the true CRS with the provider, and reproject from the verified original. |
-| Run remains awaiting approval | Previous confirmation was rejected. | Request a fresh card, review digests, and select **Allow**. |
-| Stale approval digest | Input file changed (even a single DEM pixel invalidates approval). | Refresh the run and approve the updated digests; unchanged steps reuse cached outputs. |
-| Expired map/table selection | Draft references a timed-out selection. | Clear the attachment, reselect the feature, and attach again. [Selection recovery](vector-analytics.md#recover-from-common-errors) |
-| Stale or unknown readiness | Missing current environment check. | Rerun **Environment check** in the Launcher. |
-| `EXTENSION_REVOKED` or missing store root | Snapshot revoked under lock, or extension store directory unavailable (`unknown`). | Confirm revocation or restore the store root (a missing root never triggers Creation Mode); approve a replacement snapshot before rerunning. |
-| Pack runtime mismatch before signing | Staged `.dspack` files diverge from built `lib/` files. | Run the signing script with `--check-runtime` (pure-data check, executes no unsigned code) and restage flagged files before signing. |
-| Heavy raster refused admission | Available RAM below threshold or exclusive lease held. | Check [Runtime boundaries](#boundaries-and-advanced-tips) and wait for the active lease to clear. |
+| GeoTIFF fails to open | Truncated or damaged raster. | Inspect read-only, obtain a verified backup from the data provider, and reopen. |
+| Parcels misaligned with basemap | Declared CRS disagrees with stored coordinates, such as degrees declared for metre coordinates near X 580,000 / Y 4,510,000. | Inspect read-only, confirm the true CRS with the provider, and reproject from the verified original. |
+| Run remains awaiting approval | Previous confirmation was rejected. | Request a fresh card, review the digests, and select **Allow**. |
+| Stale approval digest | The input changed. Even one DEM pixel invalidates approval. | Refresh the run and approve the updated digests. Unchanged steps reuse cached outputs. |
+| Expired map or table selection | The draft refers to a timed-out selection. | Clear the attachment, reselect the feature, and attach it again. [Selection recovery](visualization-studio.md#recover-from-common-errors) |
+| Stale or unknown readiness | Current environment check is missing. | Rerun **Environment check** or `gis-doctor` and follow the reported remediation. |
+| `EXTENSION_REVOKED` or missing store root | The snapshot was revoked under lock or the extension store could not be resolved (`unknown`). | Confirm revocation or restore the trusted store root. Approve a replacement for a revoked snapshot. [Extension recovery](creation-mode.md#recover-from-common-errors) |
+| Pack runtime mismatch before signing | Staged `.dspack` files diverge from built `lib/` files. | Run the signing command with `--check-runtime` to compare bytes without executing unsigned code. Restage flagged files before signing. |
+| Heavy raster refused admission | Available RAM falls below the threshold or another job holds the exclusive lease. | Check available RAM and wait for the active lease to clear. [Runtime limits](#boundaries-and-advanced-tips) |
 
 ### New York terrain and parcel recovery
 
 1. Inspect `terrain.tif` and `parcels.gpkg` read-only to identify truncation and CRS mismatch.
 2. Restore `backup.tif` and `original.gpkg` and confirm both are `EPSG:26918`.
-3. Reproject the verified parcel original to `EPSG:4326` and inspect both files independently in GDAL/OGR.
+3. Reproject the verified parcel original to `EPSG:4326` and inspect the restored raster and reprojected parcels independently in GDAL/OGR.
 
 > Check the CRS of `backup.tif` and `original.gpkg`, then save the parcels in `EPSG:4326` as `runs/parcels_wgs84.gpkg`. Report the raster dimensions and parcel count.
 
-**Expected result.** `backup.tif` reads 241 × 244; `runs/parcels_wgs84.gpkg` contains 799 reprojected parcels with all attributes intact.
+**Expected result.** `backup.tif` reads 241 × 244. `runs/parcels_wgs84.gpkg` contains 799 reprojected parcels with all attributes intact.
 
 ![Terrain and parcel recovery beside the corrected map](../assets/manual/recovery.png)
 
 <a id="boundaries-and-advanced-tips"></a>
 
-## Runtime boundaries
+## Runtime boundaries and next steps
 
-- **Model-visible skills.** Across all 20 integrated packs, 13 of 27 cataloged skills are model-visible; the rest are operator-only (such as `gis-environment-diagnosis`), deferred, or policy-restricted.
-- **Heavy raster guard.** Heavy raster workers reserve 6 GiB plus 1 GiB free host RAM under an exclusive lease.
-- **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` is mutually exclusive with `gis-pack-workbench-all.dspack`, even with developer authorization.
-- **Deferred remote sensing and cloud connectors.** Fifteen deferred remote-sensing domains lack live readback evidence. Two cloud connectors (Google Earth Engine, OGC Processes/WPS) sit outside the 20 local integrated packs and require separate authorization and service setup. [GeoAI manual](geoai.md) · [Back to overview](../../README.md)
+- **Model-visible skills.** Across the 20 integrated packs, 13 of the 27 cataloged skills are model-visible. Other skills are operator-only (such as `gis-environment-diagnosis`), deferred, or policy-restricted.
+- **Heavy raster admission.** A heavy raster worker reserves 6 GiB under an exclusive lease and requires 1 GiB of additional free host RAM.
+- **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` and `gis-pack-workbench-all.dspack` are mutually exclusive even with developer authorization.
+- **Deferred remote sensing and cloud connectors.** Fifteen deferred remote-sensing domains lack live readback evidence. Google Earth Engine and OGC Processes/WPS are 2 separate cloud connectors outside the 20 local integrated packs. Each requires separate authorization and service setup.
+
+Continue with [visualization and cartography](visualization-studio.md), [Creation Mode](creation-mode.md), [workflows and delivery](workflows.md), [GeoAI](geoai.md), or [domain recipes](domain-recipes.md).

@@ -3,32 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/workflows.md
 /:
-  en: 3f2a1e2bbca8814d
-  zh: 516abd50f4ea42ff
-/scientific-data-batch-workflows-and-reproducible-delivery:
-  en: 16d4011251ce5110
-  zh: d4b81e47145496e5
-/scientific-data-batch-workflows-and-reproducible-delivery/prerequisites-and-integrated-packs:
-  en: 9c7c57eee0b51934
-  zh: 525ab3afa35efd9c
-/scientific-data-batch-workflows-and-reproducible-delivery/scientific-format-import-and-catalog-refresh:
-  en: 998c9da2877512fe
-  zh: 4ad846f02a3c7211
-/scientific-data-batch-workflows-and-reproducible-delivery/visual-node-workflows-and-approval:
-  en: 4129f411d42a0907
-  zh: 61b68998af3b468e
-/scientific-data-batch-workflows-and-reproducible-delivery/visual-node-workflows-and-approval/local-extension-trial-and-mounting:
-  en: f0e226517e3cdd68
-  zh: bfdaabd3e96a3689
-/scientific-data-batch-workflows-and-reproducible-delivery/table-driven-batch-aggregation-and-comparison:
-  en: d0f69c092664d6f4
-  zh: 7e7d4ceed2d2ac1a
-/scientific-data-batch-workflows-and-reproducible-delivery/engineering-zip-and-ro-crate-delivery:
-  en: bb7018347847aa96
-  zh: 7c08637f5981f946
-/scientific-data-batch-workflows-and-reproducible-delivery/troubleshooting:
-  en: 1cb54f6b7d778ea8
-  zh: 7d0f24f77dc2c79a
-/scientific-data-batch-workflows-and-reproducible-delivery/runtime-boundaries:
-  en: 17fec28da3bc7162
-  zh: 6c0184b5e6a27d8d
+  en: 4a53e320b68bb2f3
+  zh: 1707da08532e6645
+/computation-workflows-batching-and-reproducible-delivery:
+  en: a7da6e9fb9d37b95
+  zh: f69ebfb87fed83a0
+/computation-workflows-batching-and-reproducible-delivery/prerequisites-and-integrated-packs:
+  en: 4a451842979a54f7
+  zh: 566b9d0e8a11415e
+/computation-workflows-batching-and-reproducible-delivery/node-canvas-four-digest-approval-and-incremental-recompute:
+  en: 6cb438bb69f78ca4
+  zh: 430b38738d86e530
+/computation-workflows-batching-and-reproducible-delivery/csv-batch-execution-and-cross-run-comparison:
+  en: 359f76539849a76a
+  zh: 32583c9bc7510e51
+/computation-workflows-batching-and-reproducible-delivery/engineering-zip-and-ro-crate-delivery:
+  en: be8eecd9a078977b
+  zh: 6cee8226409cc52d
+/computation-workflows-batching-and-reproducible-delivery/troubleshooting:
+  en: 5b1328edb4c29036
+  zh: 18acab00e6a1b464
+/computation-workflows-batching-and-reproducible-delivery/runtime-boundaries-and-next-steps:
+  en: ff1cc2925c58c151
+  zh: b2e407ed372d11f8

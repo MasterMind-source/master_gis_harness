@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for visualization-studio.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/visualization-studio.md
+/:
+  en: 7ae9870b02d37698
+  zh: ba6cdc3abcaaa31f
+/data-visualization-interaction-and-cartography:
+  en: 0f7a75e9ff966639
+  zh: 072235944b12ed90
+/data-visualization-interaction-and-cartography/prerequisites-and-integrated-packs:
+  en: 677d760875b24b98
+  zh: 6d89bcceb6796c1e
+/data-visualization-interaction-and-cartography/2d-map-selections-and-visual-review:
+  en: 979cb405823dda7e
+  zh: d06f7dbe9c85f752
+/data-visualization-interaction-and-cartography/3d-terrain-picking-with-webgl2:
+  en: 2b2aab54a5dcffa5
+  zh: 819905ee823c5095
+/data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases:
+  en: e305ec48720424a4
+  zh: 9bd8e74c16ee6fe6
+/data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/embedded-preview-and-draft-rendering:
+  en: 6f24e63a335d218a
+  zh: 5872c6add45b379a
+/data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/visual-review-and-atlas-export:
+  en: 36058312b2b5733d
+  zh: 94391fedf9b05063
+/data-visualization-interaction-and-cartography/optional-mode-a-desktop-streaming:
+  en: 168b0473d644304c
+  zh: 85012bedc48e20f7
+/data-visualization-interaction-and-cartography/troubleshooting:
+  en: 13b73275e0526456
+  zh: 7a67bde7ff641e19
+/data-visualization-interaction-and-cartography/runtime-boundaries-and-next-steps:
+  en: 92b51d09e155764c
+  zh: 5aad0a80b6f3c991

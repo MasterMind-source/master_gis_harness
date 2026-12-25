@@ -1,92 +1,66 @@
 ---
-description: "Import scientific grids and tables, orchestrate node workflows and table-driven batches, and export engineering and RO-Crate archives."
+description: "Compose and approve node workflows, compare CSV batches, and export engineering ZIP and RO-Crate archives."
 ---
 
-# Scientific Data, Batch Workflows and Reproducible Delivery
+# Computation Workflows, Batching and Reproducible Delivery
 
 English | [中文](workflows.zh.md)
 
-<a id="gis-node-workflows"></a>
-
-<a id="gis-节点工作流"></a>
-
 <a id="what-problems-it-solves"></a>
 
-This manual covers **Pillar 2 (Scientific Formats)** and **Pillar 3 (Node Workflows, Batch Processing & Reproducible Delivery)**: NetCDF/HDF5/Zarr/GeoParquet import, visual DAG orchestration, table-driven multi-dimensional batch comparison, and dual engineering / RO-Crate delivery.
+Use the node canvas to connect geospatial computations, rerun affected nodes after a change, and compare completed CSV batches. Deliver the verified outputs as an engineering ZIP and the run evidence as a RO-Crate.
+
+**Manual map**
+
+- [Operations](operations.md#set-up-the-workbench)
+- [Visualization Studio](visualization-studio.md#map-selection-and-visual-review)
+- [Creation Mode](creation-mode.md#author-and-trial-extensions)
+- **Computation Workflows** (this page)
+- [GeoAI](geoai.md#plan-for-available-hardware)
+- [Domain Computation Recipes](domain-recipes.md#vector-and-spatial-sql)
 
 **Contents**
 
-- [Prerequisites and integrated packs](#prepare-data-and-activate-capabilities)
-- [Scientific format import and catalog refresh](#ask-the-ai-directly)
-- [Visual node workflows and approval](#use-the-workbench-and-confirm-the-run)
-- [Table-driven batch aggregation and comparison](#run-a-table-driven-batch)
-- [Engineering ZIP and RO-Crate delivery](#verify-deliverables-and-scientific-limits)
+- [Prerequisites and integrated packs](#prerequisites-and-packs)
+- [Node canvas, four-digest approval, and incremental recompute](#use-the-workbench-and-confirm-the-run)
+- [CSV batch execution and cross-run comparison](#run-a-table-driven-batch)
+- [Engineering ZIP and RO-Crate delivery](#deliver-engineering-and-ro-crate)
 - [Troubleshooting](#recover-from-common-errors)
-- [Runtime boundaries](#honest-boundaries-and-advanced-tips)
+- [Runtime boundaries and next steps](#honest-boundaries-and-advanced-tips)
 
-<a id="prepare-data-and-activate-capabilities"></a>
+<a id="prerequisites-and-packs"></a>
 
 ## Prerequisites and integrated packs
 
-Install `gis-pack-foundation.dspack` for scientific import, node workflows, and delivery. For local Python operators or custom codecs, use a separately authorized instance with `gis-pack-geoai-dev.dspack`; add `gis-pack-qgis.dspack` for signed QGIS Processing scripts/models. Have the operator register inputs, approve output paths, and provision the offline scientific runtime. [Pack selection](operations.md#activate-domain-tools)
+Install `gis-pack-foundation.dspack` for node workflows and delivery. Have the operator register inputs, approve output paths, and provision the offline scientific runtime. Run local Python operators and custom codecs in a separately authorized instance with `gis-pack-geoai-dev.dspack`. Add `gis-pack-qgis.dspack` for signed QGIS Processing scripts or models. [Pack activation](operations.md#activate-domain-tools)
 
-| Task | Signed integrated pack & example inputs |
-| --- | --- |
-| Annual precipitation export | `gis-pack-foundation.dspack` — NOAA GPCP 2024 monthly/daily NetCDF subsets for northeastern North America, plus local HDF5, unsharded Zarr v3, and unfiltered Zarr v2 copies preserving dates, coordinates, and units. |
-| Geographic table copy | `gis-pack-foundation.dspack` — NYC borough GeoParquet with GPCP statistics and NOAA GHCN-Daily station CSVs (keeping station and grid units separate). |
-| Four-basin batch comparison | `gis-pack-foundation.dspack` — Minjiang sub-basin GeoPackage, Copernicus DEM, and one quality-flagged HDF5 subset per basin. |
-
-<a id="ask-the-ai-directly"></a>
-
-## Scientific format import and catalog refresh
-
-1. **Catalog refresh.** Have the host operator refresh metadata for registered NetCDF, HDF5, Zarr (full directory with chunks), or GeoParquet sources. Check variables, dimensions, CRS, time/coordinate ranges, geometry columns, and field schemas. [Scientific metadata refresh](../../packages/gis/metadata-index/README.md)
-2. **Export request.** Specify variable, time range, and separate output files (all periods for annual precipitation, original format for GeoParquet).
-3. **Independent readback.** Verify GeoTIFF band ordering, grid size, CRS, units, and NoData masks alongside GeoParquet geometries and bounds.
-
-> Export the registered monthly and daily precipitation grids as separate GeoTIFF time series, and copy the borough GeoParquet with all fields and geometries. List each output with its time-period or feature count.
-
-**Expected result.** Separate GeoTIFFs contain 12 monthly bands and 366 daily bands; the GeoParquet copy retains all five boroughs and fields.
-
-![Precipitation time-series exports and the borough GeoParquet copy](../assets/manual/scientific-data-import.png)
+Prepare the borough GeoParquet for the two-step example. For the four-basin batch, register the Minjiang sub-basin GeoPackage, the Copernicus DEM, and one quality-flagged HDF5 subset per basin. [Scientific format imports](domain-recipes.md#scientific-formats) · [Local extension authoring, trial, and mounting](creation-mode.md#author-and-trial-extensions)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
 
-<a id="run-a-reviewed-graph"></a>
+## Node canvas, four-digest approval, and incremental recompute
 
-<a id="运行已审批的图"></a>
-
-## Visual node workflows and approval
-
-1. **DAG composition.** Chain steps on the node canvas (e.g., feed the first GeoParquet copy into a second copy step for readback verification) and pin registered inputs.
-2. **Four-digest approval.** Match the approval card's four digests (graph/dependencies, inputs/parameters, pinned assets, resource budget), select **Allow once**, and reapprove whenever any bound value changes.
-3. **Execution and readback.** Monitor the run in **Workflow** and compare both outputs against the source.
+1. **DAG composition.** Connect node outputs to downstream inputs on the ComfyUI-style canvas. Register and pin source inputs. In the two-step DAG, the first node copies the borough GeoParquet and the second depends on that copy for readback. To use a local extension, mount its approved revision and pin it in the workflow. [Extension approval and activation](creation-mode.md#approve-and-activate-extensions)
+2. **Four-digest approval.** Review the graph and dependencies, inputs and parameters, pinned assets, and resource budget. Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes.
+3. **Execution and readback.** Track the run in **Workflow**, inspect individual node receipts and outputs for debugging, and compare both copies with the source.
 
 > Draft a two-step workflow that copies the borough GeoParquet and then reopens and copies the first output. Show me the saved workflow for approval before submitting it.
 
 **Expected result.** Both completed nodes record receipts, and both copies preserve all fields and borough geometries.
 
-### Local extension trial and mounting
-
-1. **Offline trial.** Trial the exact Python operator, custom codec, or QGIS script/model on a small approved input.
-2. **Receipt check.** Verify declared value ranges, feature retention, or buffer/centroid outputs in the trial receipt.
-3. **Bound approval and mounting.** In a separately authorized developer instance, confirm the single-use approval card so the host rechecks digests, signs with the instance-isolated Ed25519 key, and mounts the revision across activation, custom readers, and optional QGIS Processing. [Creation Mode lifecycle](operations.md#approve-and-activate-extensions) · [QGIS scripts](qgis-studio.md)
-
-**Expected result.** The mounted snapshot matches the locally signed revision and reviewed trial receipt.
+After changing an input, even a single DEM pixel, refresh the draft and approve the updated digests. During incremental recompute, the run reruns affected nodes and their downstream dependents. Unaffected nodes can reuse outputs backed by valid receipts. Verify the reused and recomputed node receipts in the new run. [Workbench approval cards](operations.md#use-the-workbench-and-review-approvals)
 
 <a id="run-a-table-driven-batch"></a>
 
-<a id="运行表驱动批处理"></a>
+## CSV batch execution and cross-run comparison
 
-## Table-driven batch aggregation and comparison
-
-1. **Batch CSV table.** Declare one sample per row with a unique key (`string`), a file column typed as `path` or `resource`, and output locations. Keep basins and quality filters identical when comparing thresholds (e.g., 900 m vs. 1,500 m).
-2. **Approval and fan-out/reduce.** Approve each revision; fan-out runs each row independently with checkpoint resume and skip-on-failure, and reduce summarizes verified row outputs.
-3. **Cross-run comparison.** Inspect completed, reused, skipped, and failed counts before comparing matched keys under identical units and metric definitions.
+1. **Batch CSV table.** Declare one sample per row with a unique `string` key, a file column typed as `path` or `resource`, and output locations. For multiple dimensions, compose the key from the fields that identify a sample, such as product, year, and region or station. For the four-basin comparison, keep the basins, grids, and quality filters fixed and run thresholds of 900 m and 1,500 m.
+2. **Approval and fan-out/reduce.** Approve each revision. Fan-out executes each row independently with pause, checkpoint resume, and skip-on-failure. Reduce aggregates verified row outputs. Verify receipts for reused rows before accepting them.
+3. **Baseline and export.** Cross-run comparisons require identical inputs, splits, units, and metric definitions. In a threshold experiment, vary only the threshold value under study. In **Workflow → Compare runs**, select completed runs from the same session and a baseline. Inspect completed, reused, skipped, and failed counts, then compare matched keys. Before exporting the CSV, confirm the report matches the selected runs and baseline. Check the exported CSV against the report.
 
 > Compare the four-basin runs at 900 m and 1,500 m. Report retained cells by basin and highlight any differences in row status.
 
-**Expected result.** The comparison matches runs by basin key and reports threshold-dependent retained-cell counts and row states.
+**Expected result.** The comparison matches runs by basin key and reports threshold-dependent retained-cell counts and row states. In the four-basin example, mean retained cells fell from 115,109.25 at 900 m to 91,062.50 at 1,500 m under the same quality filter.
 
 | Metric | Meaning | Interpretation |
 | --- | --- | --- |
@@ -96,7 +70,7 @@ Install `gis-pack-foundation.dspack` for scientific import, node workflows, and 
 
 ![Completed batch runs, the comparison table, and both archives](../assets/showcase/batch-run-comparison.webp)
 
-<a id="verify-deliverables-and-scientific-limits"></a>
+<a id="deliver-engineering-and-ro-crate"></a>
 
 ## Engineering ZIP and RO-Crate delivery
 
@@ -106,30 +80,26 @@ Install `gis-pack-foundation.dspack` for scientific import, node workflows, and 
 
 > Locate the engineering ZIP and RO-Crate for these runs. List their paths and the results or run records each contains.
 
-**Expected result.** The engineering ZIP delivers verified outputs; the RO-Crate traces those outputs back to inputs, parameters, and receipts.
+**Expected result.** The engineering ZIP delivers verified outputs. The RO-Crate traces those outputs back to inputs, parameters, and receipts.
 
 ![Batch comparison summary and delivery archive locations](../assets/manual/batch-research-delivery.png)
 
 <a id="recover-from-common-errors"></a>
 
-<a id="approval-revisions-and-recovery"></a>
-
-<a id="审批修订与恢复"></a>
-
 ## Troubleshooting
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| Stale catalog entry or missing range | Source changed or bounded header read could not resolve bounds. | Refresh the registered source and verify bounds from source metadata. |
 | `DUPLICATE_BATCH_KEY` | Duplicate row keys in the batch CSV. | Fix duplicate keys, save a new revision, and request fresh approval. |
 | Invalid approval after edit | Revision or one of the four bound digests changed. | Review the saved revision, reapprove, and start the run in **Workflow**. |
 | Paused batch run | Operator paused the run. | Click **Resume** and verify newly completed vs. reused row receipts. |
 | Partial row completion with run failure | A downstream step (such as an optional chart) failed or was refused. | Inspect completed row receipts and resolve the failing downstream node. |
+| Stale approval or comparison | Input or run revision changed. | Review updated inputs, reapprove, and regenerate the comparison before exporting CSV. [Approval recovery](operations.md#recover-from-common-errors) |
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 
-## Runtime boundaries
+## Runtime boundaries and next steps
 
-- **Format limits.** Built-in readers support numeric rectilinear/affine grids, self-contained HDF5 (no external links, virtual datasets, or external filter plugins), and local unsharded Zarr v2/v3 with bounded chunk count, decompressed bytes, and expansion ratio. [Codec limits](../../packages/gis/io-convert/README.md)
-- **Verification scope.** Catalog refresh reads bounded headers/footers; approval verifies full file or canonical Zarr digests. Archive checks verify integrity and receipts; scientific suitability requires independent judgment.
-- **Trust domains.** Publisher releases, developer-test integrated packs, and local extensions use separate Ed25519 keys; free-form GPU scripts are prohibited. [Local extension trust](../../packages/gis/agent-plugin-creation/README.md) · [Back to overview](../../README.md)
+- **Archive integrity.** Engineering and RO-Crate checks verify file digests, receipts, and input references. Assess fitness for the intended scientific use independently. See the [scientific format limits](domain-recipes.md#honest-boundaries-and-advanced-tips).
+- **Execution trust.** Publisher releases, developer-test integrated packs, and local extensions use separate Ed25519 keys. GPU training uses approved fixed trainers. See [local extension keys](creation-mode.md#isolated-dev-keys) and [GeoAI training](geoai.md#prepare-data-and-train).
+- **Output review.** Check spatial outputs against the [data preflight and reprojection](operations.md#data-preflight-and-reprojection) rules, then inspect selections and rendered maps in [Visualization Studio](visualization-studio.md#map-selection-and-visual-review).

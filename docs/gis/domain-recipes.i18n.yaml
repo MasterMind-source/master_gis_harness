@@ -1,0 +1,67 @@
+# Bilingual-pair consistency record for domain-recipes.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/domain-recipes.md
+/:
+  en: 36a8be0232bb70ff
+  zh: afd8c3ae48ba1242
+/domain-computation-recipes:
+  en: 23d5eec6b591ab9e
+  zh: 73bce629adb53699
+/domain-computation-recipes/vector-analysis-and-spatial-sql:
+  en: a097f4c781b2d919
+  zh: 615dba31c924c4c5
+/domain-computation-recipes/vector-analysis-and-spatial-sql/minjiang-buffer-and-sub-basin-join:
+  en: 2f799b6deaa35fb2
+  zh: 20fac7f3af4b3dc9
+/domain-computation-recipes/vector-analysis-and-spatial-sql/lower-manhattan-parcel-counts-and-coverage:
+  en: aad882829c821f10
+  zh: 547729927a10034b
+/domain-computation-recipes/vector-analysis-and-spatial-sql/local-spatial-database-sql:
+  en: 63d0caeb5668eb6f
+  zh: 9b2a9e3a9d09699f
+/domain-computation-recipes/terrain-derivatives-viewshed-and-hydrology:
+  en: 9fc51ccbd3051e32
+  zh: 6f9b9cd525d5f561
+/domain-computation-recipes/terrain-derivatives-viewshed-and-hydrology/slope-aspect-hillshade-and-watersheds:
+  en: 39abd277cb94069e
+  zh: 046c9aa4e3948349
+/domain-computation-recipes/terrain-derivatives-viewshed-and-hydrology/terrain-viewshed:
+  en: 3615383de880dbc7
+  zh: a862db9d681223b9
+/domain-computation-recipes/scientific-rasters-and-columnar-formats:
+  en: 793cd7f4950f0130
+  zh: a0550ba92d32c2bf
+/domain-computation-recipes/road-networks-and-spatial-statistics:
+  en: 86c5c5e1a4710f88
+  zh: 6a12d0786c968c2a
+/domain-computation-recipes/road-networks-and-spatial-statistics/road-network-accessibility:
+  en: 1f2765a097da0fdf
+  zh: 97457e09b4c3f470
+/domain-computation-recipes/road-networks-and-spatial-statistics/global-moran-s-i:
+  en: 4eb3a963305e726e
+  zh: ea52083c09e5685d
+/domain-computation-recipes/road-networks-and-spatial-statistics/precipitation-interpolation-and-cross-validation:
+  en: a08348a09a7c593c
+  zh: 90501504d50197cd
+/domain-computation-recipes/point-clouds-and-photogrammetry:
+  en: 7b6d422fd4e514dc
+  zh: 0a61454d1250ebef
+/domain-computation-recipes/point-clouds-and-photogrammetry/laz-and-las-inspection-and-dsm-gridding:
+  en: 951a4b3a89d9ff61
+  zh: 989e5d6dc2194c40
+/domain-computation-recipes/point-clouds-and-photogrammetry/aerial-imagery-inspection-and-reconstruction:
+  en: d8f36cd8ee8cc3af
+  zh: a0465c1cf1480315
+/domain-computation-recipes/control-networks-and-gnss-positioning:
+  en: f909dc1b14ccbb2e
+  zh: 3f3ae7c00cc04727
+/domain-computation-recipes/qgis-processing-catalog-recipes:
+  en: 0f2eeaad78d7bee2
+  zh: e1593cec9810ac1c
+/domain-computation-recipes/output-verification-and-troubleshooting:
+  en: f00667adbc10ed91
+  zh: e3d8ef65aea9f89f
+/domain-computation-recipes/scientific-and-runtime-boundaries:
+  en: d8bb370bd100f658
+  zh: 6dba9e6f1cd8ae0d

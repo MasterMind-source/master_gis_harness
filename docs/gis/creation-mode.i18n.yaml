@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for creation-mode.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/gis/creation-mode.md
+/:
+  en: 3e5eb7e1d8cae1ba
+  zh: a53e8dd6e620a831
+/creation-mode-and-extension-management:
+  en: efe476fb2ee7740a
+  zh: 08c63a48fe3edb9a
+/creation-mode-and-extension-management/isolated-development-instance-and-signing-keys:
+  en: be3e88286672af87
+  zh: ff66be02fc7e0509
+/creation-mode-and-extension-management/authoring-and-testing-three-extension-types:
+  en: 87b5c8ad29a24ddf
+  zh: 548f15fb6c67f58c
+/creation-mode-and-extension-management/authoring-and-testing-three-extension-types/signed-qgis-scripts-and-models:
+  en: 744cf69e42c1a319
+  zh: c431ddf72c242fe6
+/creation-mode-and-extension-management/single-use-approval-signing-and-discovery:
+  en: 854ae3de3890ed58
+  zh: 092e76e7068eb976
+/creation-mode-and-extension-management/extension-lifecycle-and-lock-scoped-revocation:
+  en: b42d9694410cd7ab
+  zh: e8a2da6990d65155
+/creation-mode-and-extension-management/immutable-data-asset-pinning:
+  en: 3094b3e888412c84
+  zh: d30f6262c3134682
+/creation-mode-and-extension-management/troubleshooting:
+  en: 37068ae1959063d2
+  zh: 490482f2e4ecb03e
+/creation-mode-and-extension-management/security-and-runtime-boundaries:
+  en: d7da1432aad13847
+  zh: 141c3df8a74da2b4

@@ -1,92 +1,66 @@
 ---
-description: "导入科学格网与地理表，编排节点工作流与多维批处理，并导出工程归档与 RO-Crate 科研包。"
+description: "编排并审批节点工作流，通过 CSV 批处理比较运行结果，并导出工程 ZIP 与 RO-Crate。"
 ---
 
-# 科学数据、批处理汇总与科研复现
+# 计算流程编排、批处理与交付
 
 [English](workflows.md) | 中文
 
-<a id="gis-node-workflows"></a>
-
-<a id="gis-节点工作流"></a>
-
 <a id="what-problems-it-solves"></a>
 
-本手册对应**能力体系 2（科学数据格式）**与**能力体系 3（长流程节点编排、多维批处理与可复现交付）**：覆盖 NetCDF/HDF5/Zarr/GeoParquet 导入、可视化 DAG 编排、表驱动批处理对比及双出口交付。
+在节点画布上串联空间计算，输入变更后增量重算受影响的节点，再比较已完成的 CSV 批次。交付时用工程 ZIP 打包核验后的成果，用 RO-Crate 保存运行依据。
+
+**手册导读**
+
+- [操作入门](operations.zh.md#set-up-the-workbench)
+- [可视化工作室](visualization-studio.zh.md#map-selection-and-visual-review)
+- [创造模式](creation-mode.zh.md#author-and-trial-extensions)
+- **计算流程** (本页)
+- [GeoAI](geoai.zh.md#plan-for-available-hardware)
+- [领域计算速查](domain-recipes.zh.md#vector-and-spatial-sql)
 
 **目录**
 
-- [前提与整合包](#prepare-data-and-activate-capabilities)
-- [科学格式导入与目录刷新](#ask-the-ai-directly)
-- [节点工作流编排与审批](#use-the-workbench-and-confirm-the-run)
-- [表驱动批处理与跨运行对比](#run-a-table-driven-batch)
-- [工程归档与 RO-Crate 交付](#verify-deliverables-and-scientific-limits)
+- [前提与整合包](#prerequisites-and-packs)
+- [节点画布、四摘要审批与增量重算](#use-the-workbench-and-confirm-the-run)
+- [CSV 多维批处理与跨运行对比](#run-a-table-driven-batch)
+- [工程归档与 RO-Crate 交付](#deliver-engineering-and-ro-crate)
 - [故障排查](#recover-from-common-errors)
-- [运行边界](#honest-boundaries-and-advanced-tips)
+- [运行边界与进阶导读](#honest-boundaries-and-advanced-tips)
 
-<a id="prepare-data-and-activate-capabilities"></a>
+<a id="prerequisites-and-packs"></a>
 
 ## 前提与整合包
 
-安装 `gis-pack-foundation.dspack` 支持科学格式导入、工作流画布与交付。使用本地 Python 算子或自定义读取器时，在单独授权实例选用 `gis-pack-geoai-dev.dspack`；使用签名 QGIS 脚本或模型时加装 `gis-pack-qgis.dspack`。由操作员登记输入、批准输出目录并准备离线科学计算运行时。[整合包选择](operations.zh.md#activate-domain-tools)
+安装 `gis-pack-foundation.dspack` 以使用节点工作流与交付功能。由操作员登记输入、批准输出路径并准备离线科学计算运行时。运行本地 Python 算子或自定义编解码器须在单独授权的实例启用 `gis-pack-geoai-dev.dspack`。使用签名 QGIS Processing 脚本或模型时再启用 `gis-pack-qgis.dspack`。[整合包启用](operations.zh.md#activate-domain-tools)
 
-| 任务 | 签名整合包与示例输入 |
-| --- | --- |
-| 全年降水时间序列导出 | `gis-pack-foundation.dspack` — NOAA GPCP 2024 年北美东北部月度/日度 NetCDF 子集，以及同月度格网的本地 HDF5、无分片 Zarr v3、无过滤器 Zarr v2 副本（保留日期、坐标与单位）。 |
-| 地理数据表复制 | `gis-pack-foundation.dspack` — 纽约行政区与 GPCP 统计生成的 GeoParquet，以及 NOAA GHCN-Daily 站点 CSV（站点与格网单位分开记录）。 |
-| 川西四流域批处理对比 | `gis-pack-foundation.dspack` — 岷江子流域 GeoPackage、哥白尼高程栅格及每流域一份带质量标记的 HDF5 子集。 |
-
-<a id="ask-the-ai-directly"></a>
-
-## 科学格式导入与目录刷新
-
-1. **目录刷新。** 由主机操作员刷新已登记的 NetCDF、HDF5、Zarr（完整目录及分块）或 GeoParquet 元数据，核对变量、维度、CRS、时空范围、几何列与字段结构。[科学数据元数据刷新](../../packages/gis/metadata-index/README.zh.md)
-2. **导出请求。** 指定变量、时间范围与独立输出文件（全年降水导出全部期次，GeoParquet 按原格式复制）。
-3. **独立读回。** 核对 GeoTIFF 波段时序、格网尺寸、CRS、单位及缺值掩膜，以及 GeoParquet 几何与边界框。
-
-> 将已登记的月度和日度降水分别导出为 GeoTIFF 时间序列，按原格式复制行政区 GeoParquet 并保留全部字段和几何。列出每份成果的期数或要素数。
-
-**预期结果。** 独立 GeoTIFF 分别含 12 个月度波段与 366 个日度波段；GeoParquet 副本保留全部 5 个行政区与源字段。
-
-![降水时间序列导出成果及行政区 GeoParquet 副本](../assets/manual/scientific-data-import.png)
+两步工作流示例使用行政区 GeoParquet。四流域批处理须登记岷江子流域 GeoPackage、哥白尼 DEM 和每个流域一份带质量标记的 HDF5 子集。[科学格式导入](domain-recipes.zh.md#scientific-formats) · [本地扩展编写、试跑与挂载](creation-mode.zh.md#author-and-trial-extensions)
 
 <a id="use-the-workbench-and-confirm-the-run"></a>
 
-<a id="run-a-reviewed-graph"></a>
+## 节点画布、四摘要审批与增量重算
 
-<a id="运行已审批的图"></a>
-
-## 节点工作流编排与审批
-
-1. **DAG 连接。** 在节点画布串联步骤（如将第一步 GeoParquet 副本接入第二步复读复制），并在审批中锁定已登记输入。
-2. **四摘要审批。** 核对审批卡上的流程图与依赖、输入与参数、锁定资产及资源预算四组摘要，选择**允许一次**；任意绑定项变更均须重新审批。
-3. **执行与核验。** 在**工作流**面板跟踪运行，并对照源数据重开核验两份副本。
+1. **DAG 连接。** 在 ComfyUI 风格的节点画布上，将输出接到下游节点的输入，登记并固定源输入。两步 DAG 先复制行政区 GeoParquet，再由依赖第一份副本的节点复读复制。使用本地扩展时，挂载已批准的修订并在工作流中固定该版本。[扩展审批与启用](creation-mode.zh.md#approve-and-activate-extensions)
+2. **四摘要审批。** 核对流程图与依赖、输入与参数、锁定资产和资源预算四项摘要，以及运行修订号和执行租约代次，再选择**允许一次**。任何绑定项变化后均须重新审批。
+3. **执行与读回。** 在**工作流**跟踪运行，通过单节点回执和输出定位故障，并将两份副本与源文件对比。
 
 > 为行政区 GeoParquet 建一个两步工作流，先完整复制，再从第一份副本读入并另存。提交前请展示已保存的工作流供我审批。
 
 **预期结果。** 两个节点均记录完整回执，两份副本保留全部字段与行政区几何。
 
-### 本地扩展试跑与挂载
-
-1. **离线试跑。** 使用小份获准输入试跑确切版本的 Python 算子、自定义读取器或 QGIS 脚本/模型。
-2. **回执核验。** 在试跑回执中核对取值范围、要素保留或缓冲/中心点成果。
-3. **绑定审批与挂载。** 在单独授权开发实例确认单次绑定审批卡，由宿主复核摘要并使用实例隔离 Ed25519 密钥本地签名挂载，同时接入激活、自定义读取器与可选 QGIS 后台处理。[创造模式全流程](operations.zh.md#approve-and-activate-extensions) · [QGIS 自定义脚本](qgis-studio.zh.md)
-
-**预期结果。** 挂载快照与本地签名修订版及试跑回执完全一致。
+修改输入后，即使只改动一个 DEM 像元，也要刷新草稿并重新审批更新后的摘要。增量重算会重新运行受影响节点及其下游依赖节点。未受影响的节点可复用有有效回执的成果。在新运行中核对复用与重算的节点回执。[工作台审批卡](operations.zh.md#use-the-workbench-and-review-approvals)
 
 <a id="run-a-table-driven-batch"></a>
 
-<a id="运行表驱动批处理"></a>
+## CSV 多维批处理与跨运行对比
 
-## 表驱动批处理与跨运行对比
-
-1. **批处理 CSV 表。** 每样本一行，声明唯一标识（`string`）、类型为 `path` 或 `resource` 的输入文件列及输出位置。阈值对比时固定流域与质量规则，仅改变阈值（如 900 米 vs 1,500 米）。
-2. **审批与扇出汇总。** 为每次修订申请审批；扇出逐行执行（支持断点续跑与失败跳过），汇总节点读取经核验的行级产物。
-3. **跨运行对比。** 先核对完成、复用、跳过与失败行数，再在单位与指标定义一致的前提下按唯一标识对比。
+1. **批处理 CSV 表。** 每个样本占一行，声明唯一的 `string` 键、类型为 `path` 或 `resource` 的文件列及输出位置。多维批处理可用产品、年份及区域或站点等样本标识字段组成唯一键。四流域对比固定流域、格网与质量规则，分别运行 900 米与 1,500 米阈值。
+2. **审批与扇出汇总。** 为每次修订申请审批。扇出逐行独立执行，支持暂停、断点续跑与失败跳过。汇总节点聚合已核验的行级成果。接纳复用行之前先核对回执。
+3. **基线与导出。** 跨运行对比要求输入、划分、单位和指标定义一致。阈值实验仅改变待检验的阈值。在**工作流 → 跨运行对比**中，选择同会话的已完成运行及基线。检查完成、复用、跳过、失败行数，再按匹配键对比。导出 CSV 前确认报告与所选运行及基线相符，导出后将 CSV 与报告核对。
 
 > 比较四个流域在 900 米和 1,500 米阈值下的运行结果，按流域列出保留像元数并标出状态差异。
 
-**预期结果。** 对比表按流域标识对齐，清晰呈现各阈值下的保留像元数与行状态。
+**预期结果。** 对比表按流域标识对齐，呈现各阈值下的保留像元数与行状态。四流域示例使用相同质量规则，平均保留像元数从 900 米阈值的 115,109.25 降至 1,500 米阈值的 91,062.50。
 
 | 指标 | 含义 | 判读方法 |
 | --- | --- | --- |
@@ -96,7 +70,7 @@ description: "导入科学格网与地理表，编排节点工作流与多维批
 
 ![批处理运行、对比表和两个交付归档](../assets/showcase/batch-run-comparison.webp)
 
-<a id="verify-deliverables-and-scientific-limits"></a>
+<a id="deliver-engineering-and-ro-crate"></a>
 
 ## 工程归档与 RO-Crate 交付
 
@@ -112,24 +86,20 @@ description: "导入科学格网与地理表，编排节点工作流与多维批
 
 <a id="recover-from-common-errors"></a>
 
-<a id="approval-revisions-and-recovery"></a>
-
-<a id="审批修订与恢复"></a>
-
 ## 故障排查
 
 | 现象 / 错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
-| 目录陈旧或缺少坐标范围 | 源数据变更或限量读取未解析出范围。 | 刷新源数据并从源元数据核实范围。 |
 | `DUPLICATE_BATCH_KEY` | 批处理 CSV 存在重复键。 | 修正重复行，保存新修订并重新审批。 |
 | 编辑后审批失效 | 修订号或四项绑定摘要之一变化。 | 核对保存的修订、重新审批后在**工作流**启动。 |
 | 批处理已暂停 | 操作员手动暂停运行。 | 点击**继续**，核对新完成与复用行回执。 |
 | 部分行完成但整次运行失败 | 图表等下游步骤失败或被拒。 | 检查已完成行回执并修复失败下游节点。 |
+| 审批或对比已过期 | 输入或运行修订发生变化。 | 核对变更输入、重新审批并重新生成对比后再导出 CSV。[审批恢复](operations.zh.md#recover-from-common-errors) |
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 
-## 运行边界
+## 运行边界与进阶导读
 
-- **格式限制。** 内置读取器支持直角/仿射数值格网、自包含 HDF5（不含外部链接、虚拟数据集或外部过滤器插件）与本地无分片 Zarr v2/v3，并对分块数、解压字节与压缩比设限。[格式与限额](../../packages/gis/io-convert/README.zh.md)
-- **核验范围。** 目录刷新限量读取头尾元数据，审批核验完整文件或规范 Zarr 摘要；归档校验确认完整性与回执，科学适用性需独立评估。
-- **信任域隔离。** 发布者发行版、开发测试整合包与本地扩展使用独立 Ed25519 密钥；禁止任意 GPU 脚本。[本地扩展信任](../../packages/gis/agent-plugin-creation/README.zh.md) · [返回总览](../../README.zh.md)
+- **归档完整性。** 工程 ZIP 与 RO-Crate 用于核对文件摘要、回执和输入引用。成果是否适用于预定科研用途须独立评估。参见[科学格式限制](domain-recipes.zh.md#honest-boundaries-and-advanced-tips)。
+- **执行信任。** 发布者发行版、开发测试整合包和本地扩展使用独立 Ed25519 密钥。GPU 训练使用获准的固定训练器。参见[本地扩展密钥](creation-mode.zh.md#isolated-dev-keys)和 [GeoAI 训练](geoai.zh.md#prepare-data-and-train)。
+- **成果审阅。** 按[数据预检与坐标转换](operations.zh.md#data-preflight-and-reprojection)的要求核查空间成果，再到[可视化工作室](visualization-studio.zh.md#map-selection-and-visual-review)检查选区和渲染地图。

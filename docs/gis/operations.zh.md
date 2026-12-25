@@ -1,169 +1,174 @@
 ---
-description: "配置 GIS 工作台与签名整合包，执行空间预检与审批，并在创造模式下管理本地扩展。"
+description: "安装 GIS 签名发行版，选择整合包，配置工作台，并核验空间转换结果与交付成果。"
 ---
 
-# GIS 快速入门、开箱配置与创造模式
+# 快速开始与环境配置
 
 [English](operations.md) | 中文
 
 <a id="what-problems-it-solves"></a>
 
-本手册对应**能力体系 1（空间 Agent 闭环与任务规划）**：覆盖签名整合包安装、四步配置、空间预检与审批、选区附图，以及创造模式下的本地扩展闭环。
+安装 GIS 签名发行版并配置隔离工作区，写入前检查源数据，执行前核对审批，完成后核验成果。按下列导读查找具体任务。
+
+**阅读导引**
+
+- [快速开始与环境配置](#choose-and-verify-packs)涵盖安装、整合包选择与恢复。
+- [数据展示、交互与专业制图](visualization-studio.zh.md)涵盖地图选区附件、地形拾取与 QGIS 版式。
+- [创造模式与扩展管理](creation-mode.zh.md)涵盖本地编写、签名与撤销。
+- [工作流编排、批处理与交付](workflows.zh.md)涵盖 DAG 审批、CSV 批处理与可复现交付。
+- [GeoAI 空间建模与评测](geoai.zh.md)涵盖硬件规划、训练与离线评测。
+- [专业领域计算速查](domain-recipes.zh.md)涵盖空间算子与引擎要求。
 
 **目录**
 
 - [前提与整合包](#choose-and-verify-packs)
+- [整合包选择](#activate-domain-tools)
 - [安装与四步配置](#set-up-the-workbench)
-- [数据预检与坐标转换](#ask-the-ai-directly)
-- [地图选区与附图审阅](#review-map-inputs)
-- [工作流审批与成果核验](#use-the-workbench-and-review-approvals)
-- [创造模式与资产固定](#manage-extensions-and-assets)
+- [数据预检与坐标转换](#data-preflight-and-reprojection)
+- [审批基础与成果核验](#use-the-workbench-and-review-approvals)
 - [故障排查与数据恢复](#recover-from-common-errors)
-- [运行边界](#boundaries-and-advanced-tips)
+- [运行边界与进阶导读](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
 
 ## 前提与整合包
 
-准备 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap + 本地 GIS 库）或 OCI（容器引擎 + 所需镜像）；Windows 与 macOS 使用 OCI。[发行版安装](../../scripts/gis-pack/README.zh.md) · [启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
+准备 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 使用 OCI。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
+
+从独立渠道获取可信 GIS 启动器与签名发行版。验签会核对固定发布者、清单签名、运行时文件与整合包摘要。准备模型费率表和可选共享用量上限、存入系统凭据库的模型凭据，以及可写的实例工作区。按所选运行模式执行启动器的**环境体检**，或以 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。启动前处理全部必需项失败，并核对所需功能的可选检查结果。[发行版安装](../../scripts/gis-pack/README.zh.md) · [宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
 
 <a id="activate-domain-tools"></a>
 
 ### 整合包选择
 
-| 任务 | 签名整合包 | 数据与环境 |
-| --- | --- | --- |
-| 空间预检、坐标转换与选区审阅 | `gis-pack-foundation.dspack` | 纽约恢复示例使用 `EPSG:26918` 的 NYC Open Data 地块与哈德逊高程，原件与备份分开存放。 |
-| 入门地块制图 | `gis-pack-scenario-parcel-map.dspack`（引用矢量数据与专业制图整合包） | 入门样例提供 `EPSG:32654` 入口点、洪水面与 DEM，需支持中文字形的 PyQGIS/GDAL 渲染环境。 |
-| 地图或属性表要素附加 | `gis-pack-foundation.dspack`（启用矢量预览） | 准备 `EPSG:32648` 的都江堰—映秀—汶川居民点 GeoPackage。 |
-| 本地扩展创作（创造模式） | `gis-pack-geoai-dev.dspack`（单独授权实例） | 配置实例隔离 Ed25519 密钥；不可与 `gis-pack-workbench-all.dspack` 同时启用。 |
+按任务选用签名 `.dspack` 文件。GIS 工具默认未加载，由工作台从已授权组合中按需发现并挂载。每个 GIS 组合均包含基础整合包。场景、旗舰与别名整合包引用实体整合包。选用后工具可被发现，宿主还需单独授予文件访问权限并配置所需引擎。[整合包声明](../../packages/gis/bundle-manifest/packs/)
 
-[入门样例与制图输入](../../packages/gis/map-production/README.zh.md) · [矢量分析手册](vector-analytics.zh.md)
+| 类型 | 整合包 | 用途或组成 |
+| --- | --- | --- |
+| 实体 | `gis-pack-foundation.dspack` | 工作区、预览、元数据、预检、坐标转换、GDAL/OGR、工作流与交付。 |
+| 实体 | `gis-pack-vector-data.dspack` | 矢量几何、叠加、连接、拓扑与空间 SQL。PostGIS 需单独授权。 |
+| 实体 | `gis-pack-cartography-pro.dspack` | 样式、版式、标注、图册与地图生产。 |
+| 实体 | `gis-pack-terrain-hydro.dspack` | 栅格操作、地形派生、视域、汇流、流域与淹没初筛。 |
+| 实体 | `gis-pack-spatial-analytics.dspack` | 路网、可达性、空间统计、插值与时间序列分析。 |
+| 实体 | `gis-pack-remote-sensing.dspack` | 变化检测、影像、光谱等已审核遥感工具，部分应用领域暂缓开放。 |
+| 实体 | `gis-pack-3d-pointcloud.dspack` | PDAL、点云处理、表面与场景工具、三维瓦片与 WebGL2 预览。 |
+| 实体 | `gis-pack-geodesy-survey.dspack` | 大地参考、平差、导线检验、GNSS 与 RTKLIB。 |
+| 实体 | `gis-pack-ext-engines.dspack` | GRASS GIS、SAGA GIS、WhiteboxTools 与 OTB 适配器。 |
+| 实体 | `gis-pack-qgis.dspack` | QGIS Studio、版式桥接、Processing 与 QGIS Desktop MCP 发行文件。 |
+| 实体 | `gis-pack-photogrammetry.dspack` | 相机检查、COLMAP 与 OpenDroneMap 重建。 |
+| 实体 | `gis-pack-geoai-dev.dspack` | GeoAI 与创造模式。须在单独授权的开发实例中明确选用。 |
+| 场景 | `gis-pack-scenario-accessibility.dspack` | `gis-pack-vector-data` + `gis-pack-spatial-analytics`。 |
+| 场景 | `gis-pack-scenario-aerial-reconstruction.dspack` | `gis-pack-photogrammetry` + `gis-pack-3d-pointcloud`。 |
+| 场景 | `gis-pack-scenario-change-detection.dspack` | `gis-pack-remote-sensing` + `gis-pack-terrain-hydro`。 |
+| 场景 | `gis-pack-scenario-parcel-map.dspack` | `gis-pack-vector-data` + `gis-pack-cartography-pro`。 |
+| 场景 | `gis-pack-scenario-survey-model.dspack` | `gis-pack-geodesy-survey` + `gis-pack-3d-pointcloud`。 |
+| 场景 | `gis-pack-scenario-watershed-map.dspack` | `gis-pack-terrain-hydro` + `gis-pack-cartography-pro`。 |
+| 旗舰 | `gis-pack-workbench-all.dspack` | 包含上列 10 个常规领域整合包和随组合加载的基础整合包。排除开发创作与任意代码执行。 |
+| 别名 | `gis-pack-cartography.dspack` | `gis-pack-cartography-pro` 的兼容别名。 |
+
+20 个条目包含 12 个实体整合包、6 个场景整合包、1 个旗舰整合包、1 个兼容别名。入门地块制图选用地块场景整合包，使用 `EPSG:32654` 的入口点、洪水面和 DEM，并准备支持中文字形的 PyQGIS/GDAL 渲染环境。纽约恢复示例选用基础整合包，准备 NAD83 / UTM 18N（`EPSG:26918`）的 NYC Open Data 地块与哈德逊高程，分开保存核验过的原件与备份。[入门制图输入](../../packages/gis/map-production/README.zh.md)
 
 <a id="set-up-the-workbench"></a>
 
 ## 安装与四步配置
 
-通过单独取得的可信启动器安装签名发行版，按向导完成四步配置：
+使用单独取得的可信启动器安装签名发行版，按向导完成四步配置。
 
 1. **策略与预算。** 填写已安装的版本目录、模型 ID `deepseek-flash`、费率表与可选共享用量上限。
-2. **模型凭据。** 使用系统凭据库保存并执行离线检查（单独的连接探测会发送计费请求）。
-3. **工作区。** 新建实例工作区并选择 Native 或 OCI 运行时，输入与输出均留在该工作区内。
-4. **场景预设。** 勾选所需整合包，清零**环境体检**中的必需项报错，点击**保存并验签**后**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
+2. **模型凭据。** 将凭据存入系统凭据库并执行离线检查。单独的连接探测会发送计费请求。
+3. **工作区。** 新建实例工作区并选择 Native 或 OCI，输入与输出均留在该工作区内。
+4. **场景预设。** 选用所需整合包并处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
-**预期结果。** Web 工作台在实例工作区打开并默认选中 Flash。
+**预期结果。** Web 工作台在实例工作区打开并选中 Flash。
 
 ![已配置且选中 Flash 的 Web 工作区](../assets/showcase/workspace.png)
 
 <a id="ask-the-ai-directly"></a>
 
+<a id="data-preflight-and-reprojection"></a>
+
 ## 数据预检与坐标转换
 
 1. 将源文件放入工作区，与输出目录分开存放。
-2. 先执行只读 CRS 与几何预检；坐标系标注有疑问时，先向数据提供方核实再写入。
-3. 发送转换指令，执行前核对审批卡。[工作流审批](#use-the-workbench-and-review-approvals)
-4. 用独立读取工具重新打开成果，核对 CRS、要素数、几何有效性与 UTF-8 中文属性。
+2. 先执行只读 CRS 与几何预检。坐标系标注有疑问时，先向数据提供方核实再写入。
+3. 发送转换指令，执行前核对审批卡。[审批基础](#use-the-workbench-and-review-approvals)
+4. 使用独立读取工具重开成果，核对 CRS、要素数、几何有效性与 UTF-8 属性。编辑后关闭 GeoPackage，缓冲与面积计算使用米制投影 CRS。
 
 > 检查入口点、洪水面和 DEM 的坐标参考系。将两个矢量图层分别另存为 `EPSG:4326`，并报告输出路径。
 
-**预期结果。** 两份 `EPSG:4326` 副本可独立打开，包含 3 个有效入口点和 1 个有效洪水面，中文属性完整保留。
+**预期结果。** 两份 `EPSG:4326` 副本均可独立打开，包含 3 个有效入口点和 1 个有效洪水面，中文属性完整保留。
 
 <a id="review-map-inputs"></a>
 
-## 地图选区与附图审阅
-
-1. 在地图预览或属性表中选中目标要素，点击**添加选择到对话**，发送前确认草稿中的附件名称。
-2. 请助手核查选中记录（映秀示例应准确识别为镇）。
-3. 附上渲染后的地图 PNG 请求目视审阅，并对照实际图像核对回复。
-
-> 检查预览图中入口名称是否清晰，有无缺字或遮挡。按预定显示尺寸检查标题、图例和配色。
-
-**预期结果。** 审阅指出比例尺/页脚处的缺字以及压在橙色洪水边界上的入口标注。
-
-![入门地图附图的审阅结果](../assets/manual/map-vision-review.png)
-
-![选中的地图要素及针对附件记录的回复](../assets/manual/map-feature-selection.png)
+附加选区与 PNG 附图审阅见 [2D 选区联动与附图审阅](visualization-studio.zh.md#map-selection-and-visual-review)。
 
 <a id="use-the-workbench-and-review-approvals"></a>
 
-## 工作流审批与成果核验
+## 审批基础与成果核验
 
 ### 审批卡核对
 
-1. 核对工作流图、输入与参数、锁定资产与资源预算四项摘要，以及运行修订号和执行租约代次。
-2. 确认后点击**允许**，否则点击**拒绝**；拒绝后如需继续须重新发起确认卡。[工作流手册](workflows.zh.md)
-3. 在结果卡查看状态、路径、CRS、跳过的检查与错误（简体中文界面可展开**原始参数与输出**查看原始载荷）。
+1. 核对工作流图及依赖、输入与参数、锁定资产及资源预算四项摘要，以及运行修订号和执行租约代次。
+2. 点击**允许**执行，或点击**拒绝**停止。拒绝后如需继续，须重新发起审批卡并核对新摘要再批准。任一绑定项变更后均须重新审批。
+3. 在结果卡查看状态、路径、CRS、跳过的检查与错误。简体中文界面可展开**原始参数与输出**查看原始载荷。
 
-**预期结果。** 被拒绝的任务不写入任何成果；重新批准的任务产出可独立打开且与审批范围一致的成果。
+**预期结果。** 被拒绝的运行不写入成果。重新获批的成果可独立打开且符合审批范围。
+
+参见 [DAG 审批](workflows.zh.md#use-the-workbench-and-confirm-the-run)、[批处理审批](workflows.zh.md#run-a-table-driven-batch)和[扩展签名审批](creation-mode.zh.md#approve-and-activate-extensions)。
 
 <a id="execute-and-deliver"></a>
 
 ### 成果核验
 
-1. 用独立 GIS 读取工具打开 GeoPackage，核对要素数、CRS、几何与关键属性。
-2. 按目标显示/打印尺寸检查成图标题、图例、中文字体与裁切。
-3. 交付 ZIP 时逐项比对文件与随附清单的校验值。[交付格式与记录](../../packages/gis/delivery-export/README.zh.md)
+1. 用独立 GIS 工具打开 GeoPackage，核对要素数、CRS、几何有效性与关键属性。
+2. 按目标显示或印刷尺寸检查成图标题、图例、字体覆盖与裁切。
+3. 交付 ZIP 时，逐项比对文件与随附 `manifest.json` 的摘要。[交付格式](../../packages/gis/delivery-export/README.zh.md)
 
-**预期结果。** 交付文件可在第三方 GIS 工具中正常打开，且与清单摘要一致。
+**预期结果。** 交付文件可在第三方 GIS 工具中打开，且与清单摘要一致。
 
 <a id="manage-extensions-and-assets"></a>
 
-## 创造模式与资产固定
-
 <a id="approve-and-activate-extensions"></a>
-
-### 本地扩展全生命周期
-
-1. **隔离开发实例。** 为 `gis-pack-geoai-dev.dspack` 使用单独的可信开发发行版，并在验签与启动时分别授权。宿主自动初始化实例隔离的 `0700` 密钥目录（仅含单个 `0600` Ed25519 私钥）、独立公钥、快照存储和撤销日志，并将同一配置接入插件激活、自定义编解码器与可选 QGIS 后台处理。
-2. **编写与离线试跑。** 让助手编写 Python 算子、自定义编解码器或 QGIS 脚本/模型（`gis_extension_author`）。宿主在隔离进程执行静态审计与离线试跑，对可恢复错误同轮最多自修复一次，遇到清理、信任、撤销、安全发现或审计截断立即停止。
-3. **单次绑定审批与签名。** 确认审批卡（**允许一次**），绑定宿主 OS 审核主体、会话、轮次、调用与候选摘要。宿主复核授权与摘要后本地签名并挂载活动快照。
-4. **跨会话发现与锁内撤销。** 在同一实例开启新会话，不注入快照线索，通过 `gis_discover_capabilities` 与 `gis_extension_run_operator` 自动发现并运行，再独立读回成果；日常通过 `gis_extension_manage`（`status`、`setEnabled`、`rollback` 及带 `expectedSnapshotId` 的锁内 `revoke`）管理。[扩展架构说明](../../packages/gis/agent-plugin-creation/README.zh.md)
-
-> 请在工作台里找出刚安装的本地 GIS 扩展，用它处理工作区里的 `data/sichuan-stations.csv`。把统计 JSON 保存到新的输出目录，并报告各类站点数。
-
-**预期结果。** 新会话自动发现该快照并产出与独立 OGR 一致的统计（实测覆盖全部 843 条四川站点、共五类）；锁内撤销后再次执行返回 `EXTENSION_REVOKED` 且零写入。
-
-![本地 Python GIS 扩展试跑通过、发布状态与快照摘要](../assets/manual/extension-creation-publish.png)
 
 <a id="pin-hot-plug-assets"></a>
 
-### 数据资产固定
-
-将已审核的样式和规则数据固定为不可变资产快照供后续复用；可执行扩展需单独审核。[固定资产快照](../../packages/gis/asset-registry/README.zh.md#read-a-pinned-snapshot)
+开发操作见[扩展签名与挂载](creation-mode.zh.md#approve-and-activate-extensions)和[数据资产固定](creation-mode.zh.md#pin-hot-plug-assets)。
 
 <a id="recover-from-common-errors"></a>
 
 ## 故障排查与数据恢复
 
-| 现象 / 错误码 | 原因 | 处理方法 |
+| 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
-| GeoTIFF 无法打开 | 栅格文件被截断或损坏。 | 只读排查，向提供方取得完整备份后重开。 |
-| 地块位置偏移 | CRS 标注与实际坐标冲突（如米制坐标约 X 580,000 / Y 4,510,000 却标为经纬度）。 | 只读检查，与提供方核实真实 CRS 后基于原件重投影。 |
-| 拒绝后停在待审批 | 上一次确认被操作员拒绝。 | 发起新的确认卡，核对摘要后选择**允许**。 |
-| 审批摘要失效 | 输入已改动（即使修改单个 DEM 像元也会令审批失效）。 | 刷新运行并重新审批，未受影响节点复用已有成果。 |
-| 附加选区已过期 | 草稿中的地图或表格选区超时。 | 移除旧附件，重新选点并附加发送。[选区恢复](vector-analytics.zh.md#recover-from-common-errors) |
-| 就绪状态过期或未知 | 缺少最新体检结果。 | 在启动器重新运行**环境体检**。 |
-| `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储目录不可用（归为 `unknown`）。 | 确认撤销状态或恢复存储目录（缺失根目录绝不会误触发创造模式）；审核替代快照后再运行。 |
-| 签名前归档与构建不一致 | 暂存 `.dspack` 与当前构建 `lib/` 文件不符。 | 使用带 `--check-runtime` 的签名脚本做纯数据比对（不执行未签名代码），按报错重打后再签。 |
-| 重型栅格拒绝准入 | 可用内存低于阈值或存在独占租约。 | 核对[运行边界](#boundaries-and-advanced-tips)并等待租约释放。 |
+| GeoTIFF 无法打开 | 栅格截断或损坏。 | 只读检查，向数据提供方取得已核实备份并重新打开。 |
+| 地块与底图错位 | 声明的 CRS 与存储坐标不符，例如 X 580,000 / Y 4,510,000 附近的米制坐标被标成度。 | 只读检查，与数据提供方确认真实 CRS，基于核实后的原件重投影。 |
+| 运行仍在等待审批 | 上一次确认被拒绝。 | 请求新审批卡，核对摘要并点击**允许**。 |
+| 审批摘要已过期 | 输入发生变化。变更 1 个 DEM 像元也会使审批失效。 | 刷新运行并审批更新后的摘要。未变化的步骤复用缓存成果。 |
+| 地图或属性表选区过期 | 草稿引用了超时选区。 | 移除旧附件，重新选取要素并附加。[选区恢复](visualization-studio.zh.md#recover-from-common-errors) |
+| 环境就绪状态过期或未知 | 缺少当前环境检查。 | 重新运行**环境体检**或 `gis-doctor`，按报告提示处理。 |
+| `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
+| 签名前整合包运行时不一致 | 暂存的 `.dspack` 文件与构建后的 `lib/` 文件不一致。 | 在签名命令中加 `--check-runtime`，按字节核对且不运行未签名代码。修正所报文件并重新暂存后再签名。 |
+| 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
 
-### 纽约地形与地块数据恢复
+### 纽约地形与地块恢复
 
-1. 只读排查 `terrain.tif` 与 `parcels.gpkg`，确认截断与 CRS 错配。
-2. 取得 `backup.tif` 与 `original.gpkg`，确认两者均为 `EPSG:26918`。
-3. 基于核实原件重投影为 `EPSG:4326`，并用 GDAL/OGR 独立读回两份文件。
+1. 只读检查 `terrain.tif` 与 `parcels.gpkg`，定位截断与 CRS 不匹配。
+2. 恢复 `backup.tif` 和 `original.gpkg`，确认两者均为 `EPSG:26918`。
+3. 将已核实的地块原件重投影至 `EPSG:4326`，使用 GDAL/OGR 独立打开恢复后的栅格与重投影地块。
 
-> 核对 `backup.tif` 和 `original.gpkg` 的坐标参考系，将地块转换为 `EPSG:4326` 并保存为 `runs/parcels_wgs84.gpkg`。报告栅格行列数和地块数量。
+> 检查 `backup.tif` 与 `original.gpkg` 的 CRS，将地块重投影至 `EPSG:4326`，保存为 `runs/parcels_wgs84.gpkg`。报告栅格尺寸和地块数。
 
-**预期结果。** `backup.tif` 为 241 × 244；`runs/parcels_wgs84.gpkg` 含 799 个地块且属性完整。
+**预期结果。** `backup.tif` 尺寸为 241 × 244。`runs/parcels_wgs84.gpkg` 包含 799 个重投影地块，属性完整。
 
-![地形与地块数据恢复及纠正后的地图](../assets/manual/recovery.png)
+![地形与地块恢复及纠偏后的地图](../assets/manual/recovery.png)
 
 <a id="boundaries-and-advanced-tips"></a>
 
-## 运行边界
+## 运行边界与进阶导读
 
-- **技能可见范围。** 目录共 27 项技能；20 个整合包中模型可见技能去重后为 13 项，其余为操作员专用（如 `gis-environment-diagnosis`）、延后项或策略限制项。
-- **重型栅格护栏。** 重型栅格进程需 6 GiB 内存并另留 1 GiB 宿主可用内存，且受独占租约约束。
-- **开发整合包互斥。** 即使具备开发授权，`gis-pack-geoai-dev.dspack` 也不能与 `gis-pack-workbench-all.dspack` 同时启用。
-- **延后遥感与云连接器。** 15 个延后遥感领域暂无在线读回实证；2 个云连接器（GEE、OGC Processes/WPS）不在 20 个本地整合包内，需单独授权与服务配置。[GeoAI 手册](geoai.zh.md) · [返回总览](../../README.zh.md)
+- **模型可见技能。** 20 个整合包共收录 27 项技能，其中 13 项对模型可见。其余仅供操作员使用（如 `gis-environment-diagnosis`）、暂缓开放或受策略限制。
+- **重型栅格准入。** 重型栅格计算进程在独占租约下预留 6 GiB，另需 1 GiB 可用宿主内存。
+- **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。
+- **暂缓开放的遥感领域与云连接器。** 15 个暂缓开放的遥感应用领域缺少实际回读证据。Google Earth Engine 与 OGC Processes/WPS 是 20 个本地整合包之外的 2 个云连接器，均需单独授权并配置服务。
+
+继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。

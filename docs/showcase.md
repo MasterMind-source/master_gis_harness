@@ -12,11 +12,11 @@ Back to [Master GIS Harness](../README.md).
 
 | Pillar | Live example | Manual |
 | --- | --- | --- |
-| 1. Spatial Agent loop & Creation Mode | [Sichuan station-summary extension lifecycle](#creation-mode-extension-loop) | [Quick start, onboarding and Creation Mode](gis/operations.md) |
-| 2. Spatial formats, operators & cartography | [Lower Manhattan parcel building counts](#domain-01), [Dujiangyan viewshed and spatial SQL](#sichuan-viewshed-and-sql), [New York 3D terrain preview](#domain-06) | [Vector analysis](gis/vector-analytics.md) · [Terrain & QGIS](gis/qgis-studio.md) · [3D & surveying](gis/3d-survey.md) |
-| 3. Node workflows, batching & delivery | [Four-basin dual-threshold batch comparison](#batch-comparison-showcase) | [Scientific data, batch workflows and delivery](gis/workflows.md) |
-| 4. GeoAI modeling & offline evaluation | [Minjiang bridge detection and water-change evaluation](#domain-05) | [Remote sensing and GeoAI modeling](gis/geoai.md) |
-| 5. QGIS Studio & open-source ecosystem | [Minjiang atlas visual review and GeoPDF export](#domain-02) | [Terrain, hydrology, cartography and QGIS Studio](gis/qgis-studio.md) |
+| 1. Spatial Agent loop & Creation Mode | [Sichuan station-summary extension lifecycle](#creation-mode-extension-loop) | [GIS Quick Start and Environment Setup](gis/operations.md) · [Creation Mode and Extension Management](gis/creation-mode.md) |
+| 2. Spatial formats, operators & cartography | [Lower Manhattan parcel building counts](#domain-01), [Dujiangyan viewshed and spatial SQL](#sichuan-viewshed-and-sql), [New York 3D terrain preview](#domain-06) | [Domain Computation Recipes](gis/domain-recipes.md) · [Data Visualization, Interaction and Cartography](gis/visualization-studio.md) |
+| 3. Node workflows, batching & delivery | [Four-basin dual-threshold batch comparison](#batch-comparison-showcase) | [Computation Workflows, Batching and Reproducible Delivery](gis/workflows.md) |
+| 4. GeoAI modeling & offline evaluation | [Minjiang bridge detection and water-change evaluation](#domain-05) | [GeoAI Spatial Modeling and Offline Evaluation](gis/geoai.md) |
+| 5. QGIS Studio & open-source ecosystem | [Minjiang atlas visual review and GeoPDF export](#domain-02) | [QGIS Mode B cartography](gis/visualization-studio.md#qgis-mode-b-cartography) |
 
 <a id="workbench-examples"></a>
 

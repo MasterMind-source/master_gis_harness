@@ -1,0 +1,247 @@
+---
+description: "Look up integrated packs, repeatable geospatial computation recipes, expected results, and verification steps for seven domains."
+---
+
+# Domain Computation Recipes
+
+English | [中文](domain-recipes.zh.md)
+
+<a id="what-problems-it-solves"></a>
+
+Choose the recipe for your source data and computation. Each recipe lists the inputs and verification steps, with reference results for the example data. Work in an authorized writable workspace, preserve source copies, and have the operator verify packs, register inputs, and approve output paths. [Pack activation](operations.md#activate-domain-tools)
+
+| Domain | Signed integrated packs |
+| --- | --- |
+| [Vector analysis and spatial SQL](#vector-and-spatial-sql) | `gis-pack-vector-data.dspack` for overlays and SQL, or `gis-pack-scenario-parcel-map.dspack` for parcel maps with vector data and professional cartography. |
+| [Terrain derivatives, viewshed, and hydrology](#terrain-viewshed-and-hydrology) | `gis-pack-terrain-hydro.dspack` or `gis-pack-scenario-watershed-map.dspack` (terrain and professional cartography). Add `gis-pack-qgis.dspack` when using the QGIS backend. |
+| [Scientific rasters and columnar formats](#scientific-formats) | `gis-pack-foundation.dspack` for NetCDF, HDF5, Zarr, and GeoParquet. |
+| [Road networks and spatial statistics](#network-and-spatial-statistics) | `gis-pack-scenario-accessibility.dspack` for road networks (vector data and spatial analytics), `gis-pack-spatial-analytics.dspack` for statistics and interpolation. |
+| [Point clouds and photogrammetry](#pointclouds-and-photogrammetry) | `gis-pack-3d-pointcloud.dspack` for LAZ/LAS and DSM, `gis-pack-photogrammetry.dspack` for aerial imagery, or `gis-pack-scenario-aerial-reconstruction.dspack` for both. |
+| [Control networks and GNSS positioning](#surveying-and-gnss) | `gis-pack-geodesy-survey.dspack` for adjustment and positioning, or `gis-pack-scenario-survey-model.dspack` to combine surveying and point clouds. |
+| [QGIS Processing catalog recipes](#qgis-catalog-recipes) | `gis-pack-qgis.dspack` for catalog recipes. Add `gis-pack-scenario-parcel-map.dspack` for parcel cartography. |
+
+[Output verification and troubleshooting](#recover-from-common-errors) · [Scientific and runtime boundaries](#honest-boundaries-and-advanced-tips)
+
+<a id="vector-and-spatial-sql"></a>
+
+## Vector analysis and spatial SQL
+
+Use a projected metre CRS for buffers and areas, preserve UTF-8 attributes, and close GeoPackages after edits. Stage OpenStreetMap waterways, railway, stations, settlements, and sub-basins in `EPSG:32648`, with the Minjiang main stem in its own layer. For the parcel example, use NYC Open Data parcels and building footprints clipped to the same Lower Manhattan extent in `EPSG:26918` and a PyQGIS/GDAL renderer with Chinese font coverage.
+
+### Minjiang buffer and sub-basin join
+
+1. Inspect waterways, railway, stations, settlements, and sub-basins read-only for a shared metre CRS, valid geometry, and boundary topology.
+2. Buffer the separate main-stem layer by 1 km on each side and extract intersecting settlements or stations into a new layer.
+3. Spatially join settlements to sub-basins, count named settlements per sub-basin, and report unmatched points separately.
+
+> Select the settlements within 1 km of the Minjiang main stem. Save the selected features and report the count.
+
+**Expected result.** The buffer selects 13 settlements. The sub-basin join retains all 312 named settlements with zero unmatched points.
+
+![Sichuan vector outputs and feature counts](../assets/manual/sichuan-vector-processing.png)
+
+### Lower Manhattan parcel counts and coverage
+
+1. Count building footprints intersecting each parcel while keeping parcels with zero intersections (multi-parcel buildings count toward each intersected parcel).
+2. For coverage percentage, clip footprints to parcel boundaries, guard against overlapping polygons inflating totals, and divide clipped area by parcel area.
+3. Save the table and rendered map, then summarize the distribution from the legend.
+
+> Count buildings intersecting each parcel, including parcels with zero buildings. Save the counts and render a map by count.
+
+**Expected result.** Across 799 Lower Manhattan parcels, 16 have zero intersections and the maximum is 11 buildings.
+
+![Lower Manhattan parcels shaded by building-intersection count](../assets/showcase/parcel-map.png)
+
+### Local spatial database SQL
+
+1. With `gis-pack-vector-data.dspack`, bind the active session ID in the private spatial-database catalog allowlist with GeoPackage digests, revisions, primary keys, and typed columns.
+2. Query registered layers inside a projected bounding box (`EPSG:32648` for Sichuan) using `gis_spatial_db.query` and save query details.
+3. Verify row counts, station categories, and sub-basin areas independently in OGR or SQLite.
+
+> Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, query the registered `stations` and `subbasins` layers with spatial SQL, count intersecting features, save both detail files, and include the SQL used.
+
+**Expected result.** Session-scoped native SQL queries return 37 stations and 6 sub-basins (`QC: PASS`), matching independent OGR and SQLite readback.
+
+![Spatial SQL queries and CRS verification for Dujiangyan stations and sub-basins](../assets/manual/sichuan-spatial-sql.png)
+
+These recipes use local files. External PostGIS sources require separate administrator authorization and verification of CRS and feature IDs. For interactive selections and review of rendered maps, see [map selection and visual review](visualization-studio.md#map-selection-and-visual-review).
+
+<a id="terrain-viewshed-and-hydrology"></a>
+
+## Terrain derivatives, viewshed, and hydrology
+
+Use a trusted `.qgs` or `.qgz` project with readable local layers. For the Minjiang examples, stage a Copernicus GLO-30 DEM clipped to `EPSG:32648` with north-up, square metre-based pixels, declared NoData, and the EGM2008 vertical datum. Align the OSM main stem and towns with the sub-basins and DEM.
+
+### Slope, aspect, hillshade, and watersheds
+
+1. Open the Minjiang project and verify DEM, river, and settlement alignment alongside elevation units, vertical datum, NoData mask, outlet position, and extent.
+2. Derive slope, aspect, and hillshade as separate rasters while retaining the source DEM.
+3. Route flow on the projected DEM to delineate watersheds and check basin/outlet placement against rivers and terrain. [Hydrology recipes](../../packages/gis/ext-qgis-processing/README.md#interaction-details)
+
+> Use the clipped Minjiang DEM to calculate slope, aspect, and hillshade. Save each result separately.
+
+**Expected result.** All three derivative rasters open independently and align with the source DEM. The separate 735 m water-level screening identifies 14,390 wet cells, with inundation extending to the DEM edge. [Screening limits](#honest-boundaries-and-advanced-tips)
+
+### Terrain viewshed
+
+1. Prepare a projected metre DEM with declared CRS and NoData and install `gis-pack-terrain-hydro.dspack`.
+2. Specify observer coordinates in the DEM CRS, height above ground, and an explicit maximum distance (`max_distance_m`).
+3. Reopen the GeoTIFF in GDAL or QGIS to verify dimensions, CRS, and visible vs. non-visible cell counts.
+
+> Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan at easting 367,700 m, northing 3,430,040 m, observer height 2 m, maximum distance 5,000 m. Save as `sichuan-viewshed.tif` and report the pixel counts.
+
+**Expected result.** The 5,000 m Dujiangyan viewshed produces a 335 × 335 `EPSG:32648` raster (6,779 visible, 105,446 non-visible, 0 NoData), matching independent GDAL readback pixel for pixel under a straight-line model without curvature or refraction correction.
+
+![Dujiangyan 5,000 m viewshed pixel counts and model notes](../assets/manual/sichuan-viewshed.png)
+
+<a id="scientific-formats"></a>
+
+## Scientific rasters and columnar formats
+
+For the annual precipitation example, use NOAA GPCP 2024 monthly and daily NetCDF subsets for northeastern North America, with local HDF5, unsharded Zarr v3, and unfiltered Zarr v2 copies of the monthly grid that preserve dates, coordinates, and units. The geographic table example uses NYC borough GeoParquet with GPCP statistics and NOAA GHCN-Daily station CSVs. Record station and grid units separately.
+
+1. **Catalog refresh.** Have the host operator refresh metadata for registered NetCDF, HDF5, Zarr (full directory with chunks), or GeoParquet sources. Check variables, dimensions, CRS, time/coordinate ranges, geometry columns, and field schemas. [Scientific metadata refresh](../../packages/gis/metadata-index/README.md)
+2. **Export request.** Specify variable, time range, and separate output files (all periods for annual precipitation, original format for GeoParquet).
+3. **Independent readback.** Verify GeoTIFF band ordering, grid size, CRS, units, and NoData masks alongside GeoParquet geometries and bounds.
+
+> Export the registered monthly and daily precipitation grids as separate GeoTIFF time series, and copy the borough GeoParquet with all fields and geometries. List each output with its time-period or feature count.
+
+**Expected result.** Separate GeoTIFFs contain 12 monthly bands and 366 daily bands. The GeoParquet copy retains all five boroughs and fields.
+
+![Precipitation time-series exports and the borough GeoParquet copy](../assets/manual/scientific-data-import.png)
+
+Catalog refresh reads bounded headers or footers and can leave coordinate ranges unknown. For a full summary of the exported dataset, reopen the output and check the actual bands, attributes, and geometry. Approval verifies a full-file digest or the canonical Zarr digest.
+
+<a id="network-and-spatial-statistics"></a>
+
+## Road networks and spatial statistics
+
+Use an approved directed road graph in a projected metre CRS with static distance or time costs and a resolved facility node. The precipitation example uses 42 NOAA GHCN-Daily stations from 24 January 2024 in `EPSG:26918` and station polygons with `station_id` and `precipitation_mm`.
+
+### Road network accessibility
+
+1. Supply the pinned road graph manifest, facility node, and positive cost thresholds in the graph's unit (metres or seconds).
+2. Choose outbound (from facility) or inbound (toward facility) traversal and verify counts at each threshold against saved minimum costs. [Network accessibility contract](../../packages/gis/network-access/README.md#deployment-and-contract)
+
+> List the road nodes reachable from this facility within 600 seconds. Use the approved directed graph and save the result.
+
+**Expected result.** The saved table lists reachable nodes, minimum costs, and inclusive threshold counts.
+
+### Global Moran's I
+
+1. Enable global Moran's I on registered asset `ghcn-voronoi` (layer `ghcn_moran_voronoi`, ID `station_id`, value `precipitation_mm`).
+2. Use rook/shared-edge neighbors, row-standardized weights, and 999 permutations.
+
+> Calculate global Moran's I for `precipitation_mm` using shared-edge neighbors in `ghcn_moran_voronoi`. Save the permutation result.
+
+**Expected result.** Global Moran's I is approximately `0.318` with permutation `p = 0.001`.
+
+### Precipitation interpolation and cross-validation
+
+1. Run inverse distance weighting (power `2`) on `ghcn_interpolation_sites` (`precipitation_mm`) over an `EPSG:26918` 2 km grid (530,000–640,000 m E, 4,470,000–4,560,000 m N).
+2. Evaluate with three spatial CV folds (10 km blocks, seed `20240124`), including unpredicted stations in the coverage denominator.
+
+> Interpolate `precipitation_mm` by inverse distance weighting on the configured grid. Save the raster and the spatial cross-validation report.
+
+**Expected result.** Predictions cover 31 of the 42 holdout stations at an RMSE of approximately `0.557 mm` for the 31 scored stations. The 11 unpredicted stations remain in the coverage denominator.
+
+<a id="pointclouds-and-photogrammetry"></a>
+
+## Point clouds and photogrammetry
+
+Record horizontal CRS, height units, and vertical datum before processing. For the New York example, use compatible PDAL, USGS 3DEP NYC LAZ, an uncompressed LAS 1.2 subset (point format 1), and a projected metre DSM grid.
+
+### LAZ and LAS inspection and DSM gridding
+
+1. **LAZ/LAS inspection.** Inspect compressed LAZ with the LAZ reader and uncompressed LAS 1.2 with the dedicated LAS inspector. Compare point counts, bounds, and CRS against source metadata.
+2. **DSM generation.** Generate a projected metre DSM (e.g., `EPSG:26918`, 583,720–584,200 m E, 4,507,520–4,507,920 m N, 4 m grid, 6 m radius) and retain its checksum.
+
+> Inspect the registered LAZ and LAS subset, then generate a DSM from the LAZ using the supplied extent and grid settings.
+
+**Expected result.** Two inspection reports and a checksummed DSM. For the GLB conversion, receipt checks, and browser preview, see [WebGL2 3D terrain picking](visualization-studio.md#webgl2-3d-terrain-picking).
+
+### Aerial imagery inspection and reconstruction
+
+Use the three original Aukerman JPEGs from the OpenDroneMap example with EXIF intact. Check host engine readiness before submitting a reconstruction stage.
+
+1. **Camera inspection.** Inspect EXIF and camera metadata. The 16 MiB ceiling applies to the combined JPEG request, so it also bounds each single image.
+2. **Overlap matching.** Run an approved feature matcher to verify adjacent-image correspondences as overlap evidence.
+3. **Engine-checked reconstruction.** Confirm host engine readiness per stage: COLMAP for matching/sparse reconstruction, or an approved OpenDroneMap recipe for dense clouds/orthophotos.
+4. **Product review.** Check input lists, engine receipts, and output coverage before delivery.
+
+> Inspect these aerial photos and check adjacent-image overlap. List the reconstruction stages this host can run and the engine each requires.
+
+**Expected result.** Camera metadata report, verified match pairs where available, and explicit stage/engine readiness.
+
+<a id="surveying-and-gnss"></a>
+
+## Control networks and GNSS positioning
+
+Use pinned GNU Gama for the Stroner 1D leveling example with a fixed benchmark, weights, and tolerance. Use the four-leg Jezerka example for 2D traverse closure. Stage York RINEX 2.11 for pinned GeoRinex and the GSI 0759 RINEX 2.10 observation and navigation pair for RTKLIB `rnx2rtkp`.
+
+1. **1D leveling adjustment.** Run GNU Gama with one fixed benchmark, verified weights, and declared tolerance. Save unknown heights, residuals, and global test results.
+2. **2D traverse closure.** Run closure verification against project tolerances (e.g., 0.1 m linear, 60″ angular, 0 m height).
+3. **GNSS quality inspection.** Inspect RINEX 2.11 observations via pinned GeoRinex for scanned epochs, coverage, and missing fields.
+4. **Single-point GPS solution.** Run offline RTKLIB on the registered RINEX 2.10 observation/navigation pair and save raw and per-epoch position reports.
+
+> Adjust the registered leveling network and check the closed traverse against the supplied tolerances. Save both reports and flag any failed checks.
+
+> Inspect the York observation file and run single-point positioning for the registered GSI observation and navigation pair. Save the quality report and the solved and unsolved epoch counts.
+
+**Expected result.** Separate leveling, traverse, GNSS quality, and RTKLIB epoch-solution reports.
+
+![Traverse closure and offline GPS positioning reports](../assets/manual/survey-positioning.png)
+
+| Metric | Meaning | Reading guide |
+| --- | --- | --- |
+| Signed / max absolute residual | Adjusted minus observed height difference and largest magnitude. | Inspect sign, unit, weights, and declared tolerance. |
+| 95% global test (χ²) | Weighted residual consistency vs. unit-weight variance and DOF. | If failed, audit observations and weights before accepting. |
+| Linear / angular / height closure | Closed traverse offsets in metres or arcseconds. | Compare each absolute value against its own tolerance. |
+| Scanned epochs & missing fields | Inspected epochs and blank/zero satellite/code fields. | Interpret completeness strictly within the scanned scope. |
+| Solved / unsolved epochs | Observed epochs with and without RTKLIB positions. | Compare against total epochs to gauge availability. |
+
+<a id="qgis-catalog-recipes"></a>
+
+## QGIS Processing catalog recipes
+
+Use the `EPSG:26918` NYC Open Data parcel layer. The installed recipe catalog runs through the approved `qgis_process` binary. Signed custom scripts and `.model3` snapshots require `gis-pack-qgis.dspack` plus `gis-pack-geoai-dev.dspack` in a separately authorized developer instance and follow the [Creation Mode trial and signing workflow](creation-mode.md#author-and-trial-extensions).
+
+1. Verify PyQGIS/GDAL, the approved `qgis_process` binary, and the recipe catalog so recipe digests match approvals. [Processing setup](../../packages/gis/ext-qgis-processing/README.md#interaction-details)
+2. Run parcel centroids and convex hulls into separate GeoPackages.
+
+> Run QGIS centroids on the New York parcel layer and save the points to a separate GeoPackage. Report the output path.
+
+**Expected result.** Centroids produce 799 points and convex hulls produce 799 polygons.
+
+The [parcel count map above](#vector-and-spatial-sql) shows the source parcels styled by building intersections. Reopen the Processing outputs separately to check their geometry types and counts.
+
+<a id="recover-from-common-errors"></a>
+
+## Output verification and troubleshooting
+
+Check result cards for project, layer name, geometry type, feature count, CRS, units, and output path. Reopen output files in an independent GIS reader and compare them with the source and reviewed settings.
+
+| Domain | Output check | Symptom and recovery |
+| --- | --- | --- |
+| Vector and SQL | Verify GeoPackage geometry, counts, UTF-8 attributes, CRS, and SQL row counts in OGR or SQLite. | For displaced layers or implausible distances, pause the overlay, confirm CRS and units with the provider, and reproject verified originals. If the overlay exceeds the resource budget, clip to a smaller valid subset and check resources before retrying. Clear expired selections and reattach. [CRS recovery](operations.md#recover-from-common-errors) |
+| Terrain and hydrology | Reopen rasters and check alignment, extent, NoData, and outlet placement. | For `BACKEND_ERROR` in `gdal:cliprasterbyextent`, run `gis-doctor` or Launcher **Environment check**. Ensure `qgis_process` and, when needed, `gdal_translate` are visible on the native worker's `/usr/bin:/bin` PATH as well as checking the host shell. |
+| Scientific formats | Verify GeoTIFF time order, dimensions, and masks, plus GeoParquet bounds, fields, and geometry. | If a source changed or a bounded read left the catalog stale or a range unresolved, refresh the registered input and verify bounds from source metadata. |
+| Networks and statistics | Check traversal direction and minimum costs at each inclusive threshold. Match statistic settings and compare covered and uncovered holdout counts. | If inputs or the run revision changed, reapprove and regenerate the comparison before CSV export. [Run recovery](workflows.md#recover-from-common-errors) |
+| Point clouds and photogrammetry | Match point counts, bounds, and CRS to source metadata and the DSM checksum to the receipt. For GLB, check triangle count, frame, origin, and units. Verify aerial input lists, engine receipts, and coverage. | If the LAS inspector rejects compressed input, use the approved LAZ reader and generate a DSM. If a JPEG request exceeds 16 MiB total, split it into smaller groups preserving EXIF. If the engine check stops the run, retain camera and match reports and provision the required COLMAP or OpenDroneMap engine. Resolve WebGL2 or GLB approval errors and expired picks in [3D preview troubleshooting](visualization-studio.md#recover-from-common-errors). |
+| Surveying and GNSS | Verify benchmark, unknown and observation counts, weights, signed residuals, and each closure tolerance. Check station ID, GPS time, scan scope, and solved/unsolved epoch ratios. | If positioning cannot start, provision pinned GeoRinex or RTKLIB and check station ID, RINEX version, and observation/navigation pairing. |
+| QGIS Processing | Verify the approved binary and recipe digest, and reopen each output GeoPackage to check CRS, geometry, and count. | For `EXTENSION_NOT_ACTIVE` or `EXTENSION_REVOKED` on custom runs, check snapshot status. Select an active approved snapshot or stop using the revoked snapshot and approve a replacement. [Extension lifecycle and revocation](creation-mode.md#lifecycle-and-revocation) |
+
+<a id="honest-boundaries-and-advanced-tips"></a>
+
+## Scientific and runtime boundaries
+
+- **Metric semantics.** Buffers measure distance proximity. Parcel intersection counts measure contacts, and clipped-area ratios measure coverage. Global Moran's I summarizes overall association under the chosen neighbor rule.
+- **Road accessibility.** Node-based analysis uses a pre-resolved facility node and static graph weights. Check actual traffic rules and coverage independently. [Network limits](../../packages/gis/network-access/README.md#known-limitations-and-deferred-work)
+- **Interpolation comparisons.** Ordinary kriging is available via a pinned extension with separate host verification. Matched cross-validation comparisons against IDW require identical stations, dates, folds, and coverage denominators.
+- **Flood screening and viewshed.** The 735 m screening result reaches the DEM edge. Conditions beyond the grid remain unresolved. The fixed GDAL viewshed backend uses straight-line visibility with curvature disabled and zero refraction.
+- **Scientific format limits.** Built-in readers support numeric rectilinear or affine grids, self-contained HDF5 without external links, virtual datasets, or external filter plugins, and local unsharded Zarr v2/v3. Decoding limits cover chunk count, decompressed bytes, and expansion ratio. [Format and codec limits](../../packages/gis/io-convert/README.md)
+- **3D and photogrammetry scope.** WebGL2 returns intersections with gridded mesh triangles. Validate raw LAZ points separately and mark unresolved CRS, height units, and vertical datum as unknown. A DSM mesh verifies surface gridding. Verify dense models and orthophotos using the configured reconstruction engine's receipts. [Camera inspection limits](../../packages/gis/photo-camera/README.md)
+- **Surveying & GNSS scope.** GNU Gama runs 1D fixed-datum leveling. RTKLIB runs standalone GPS without differential corrections. Verify field accuracy and benchmark stability independently.
+- **QGIS rendering and desktop.** Mode B provides headless PyQGIS preview and Processing. GeoPDF atlases export independently georeferenced single pages. Assemble and check multi-page files on the host. Mode A needs host QGIS, Xvfb, HTML5-capable Xpra, and a compatible viewer. For `MODE_A_FAILED` from a missing `xpra` helper or incompatible paths, abort handover and continue in Mode B. Check [Mode A requirements](visualization-studio.md#stream-the-optional-mode-a-desktop) and [Mode B cartography](visualization-studio.md#qgis-mode-b-cartography).
+
+Use [Operations](operations.md#data-preflight-and-reprojection) for data preflight, [Visualization Studio](visualization-studio.md#map-selection-and-visual-review) for map review, [Creation Mode](creation-mode.md#author-and-trial-extensions) for custom operators, [Computation Workflows](workflows.md#deliver-engineering-and-ro-crate) for batch delivery, and [GeoAI](geoai.md#interpret-offline-evaluation) for independent spatial holdout evaluation.

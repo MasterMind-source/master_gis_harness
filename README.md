@@ -52,23 +52,23 @@ Master GIS Harness pairs an AI planning loop with sandboxed geospatial engines, 
 
 <a id="packs"></a>
 
-The **20 signed integrated `.dspack` packs** organize all 118 local modules into foundation, domain, extension, scenario, and full-workbench bundles. Start with the pack matching your task; the workbench discovers and mounts authorized tools on demand. [Pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
+The **20 signed integrated packs (`.dspack`)** organize all 118 local modules into foundation, domain, extension, scenario, and full-workbench bundles. Choose integrated packs for your task. The workbench discovers and mounts authorized tools from the selected packs on demand. [Integrated pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
 
 | Pillar | Primary integrated packs | Manual |
 | --- | --- | --- |
-| 1. Agent loop, onboarding & Creation Mode | `gis-pack-foundation`, `gis-pack-geoai-dev` | [Quick start, onboarding and Creation Mode](docs/gis/operations.md) |
-| 2. Vector, spatial SQL, statistics & cartography | `gis-pack-vector-data`, `gis-pack-spatial-analytics`, `gis-pack-scenario-parcel-map` | [Vector analysis, spatial statistics and comparison](docs/gis/vector-analytics.md) |
-| 2 & 5. Terrain, hydrology, cartography & QGIS Studio | `gis-pack-terrain-hydro`, `gis-pack-cartography-pro`, `gis-pack-qgis`, `gis-pack-scenario-watershed-map` | [Terrain, hydrology, cartography and QGIS Studio](docs/gis/qgis-studio.md) |
-| 2 & 3. Scientific formats, node workflows & delivery | `gis-pack-foundation`, `gis-pack-geoai-dev` | [Scientific data, batch workflows and delivery](docs/gis/workflows.md) |
-| 4. Remote sensing & GeoAI modeling | `gis-pack-remote-sensing`, `gis-pack-scenario-change-detection`, `gis-pack-geoai-dev` | [Remote sensing and GeoAI modeling](docs/gis/geoai.md) |
-| 2 & 5. 3D point clouds, photogrammetry & surveying | `gis-pack-3d-pointcloud`, `gis-pack-photogrammetry`, `gis-pack-geodesy-survey` | [3D point clouds and geodetic surveying](docs/gis/3d-survey.md) |
+| 1. Workbench setup and Agent loop | `gis-pack-foundation` | [GIS Quick Start and Environment Setup](docs/gis/operations.md) |
+| 2 & 5. Map interaction and cartography | `gis-pack-cartography-pro`, `gis-pack-qgis`, `gis-pack-3d-pointcloud` | [Data Visualization, Interaction and Cartography](docs/gis/visualization-studio.md) |
+| 1. Creation Mode and local extensions | `gis-pack-geoai-dev` | [Creation Mode and Extension Management](docs/gis/creation-mode.md) |
+| 3. Node workflows, batching and delivery | `gis-pack-foundation`, `gis-pack-geoai-dev` | [Computation Workflows, Batching and Reproducible Delivery](docs/gis/workflows.md) |
+| 4. Spatial modeling and offline evaluation | `gis-pack-remote-sensing`, `gis-pack-scenario-change-detection`, `gis-pack-geoai-dev` | [GeoAI Spatial Modeling and Offline Evaluation](docs/gis/geoai.md) |
+| 2 & 5. Spatial and scientific operators | `gis-pack-vector-data`, `gis-pack-terrain-hydro`, `gis-pack-spatial-analytics`, `gis-pack-scenario-aerial-reconstruction`, `gis-pack-geodesy-survey` | [Domain Computation Recipes](docs/gis/domain-recipes.md) |
 
 <a id="run"></a>
 
 ## Quick start
 
 1. **Install a signed release.** Obtain the trusted GIS Launcher separately and install a signed release. Use Native with Bubblewrap or OCI on Linux, and OCI on Windows and macOS. [Release installation](scripts/gis-pack/README.md) · [Launcher setup](apps/gis-launcher-desktop/README.md#host-setup)
-2. **Configure packs and environment.** Set the model and budget policy, store the provider credential in the system credential store, create an instance workspace, select integrated packs, run the environment check, verify signatures, and start the workbench. [Four-step setup](docs/gis/operations.md#choose-and-verify-packs)
+2. **Select integrated packs and check the environment.** Set the model and budget policy, store the provider credential in the system credential store, create an instance workspace, select integrated packs, run the environment check, verify signatures, and start the workbench. [Setup and pack verification](docs/gis/operations.md#choose-and-verify-packs)
 3. **Run, approve, and verify.** Work on copies of your data. Inspect CRS and geometry first, review approval digests before execution, and reopen output files independently. [Approvals and verification](docs/gis/operations.md#use-the-workbench-and-review-approvals)
 
 ![GIS Web workspace with DeepSeek Flash selected](docs/assets/showcase/workspace.png)
@@ -123,9 +123,9 @@ All examples below come from real `deepseek-flash` sessions where Flash plans, r
 
 - **Sandboxed execution.** Supported jobs execute in disposable, network-isolated Bubblewrap or OCI sandboxes. Provider credentials stay on the host proxy; live model calls send prompts and attached context to the configured provider and can incur charges. [Safety guide](docs/project/SAFETY.md)
 - **Four-digest approval.** Workflow runs bind digests for the graph, parameters, pinned assets, and resource budget alongside revision and lease generation. Any scope change requires fresh approval. [Workflow approvals](docs/gis/workflows.md#use-the-workbench-and-confirm-the-run)
-- **Three Ed25519 trust domains.** Publisher releases, developer-test packs, and local extensions use separate pinned keys. Developer instances require a separate grant from the flagship pack, provision instance-isolated `0700`/`0600` extension keys, and support pre-signing `--check-runtime` archive checks. GPU training uses approved drivers under a host lease. [GeoAI and extension boundaries](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
+- **Three Ed25519 trust domains.** Publisher releases, developer-test integrated packs, and local extensions use separate pinned keys. The GeoAI developer integrated pack requires its own grant and a separate instance from the flagship pack. Developer instances use isolated `0700`/`0600` extension keys and support pre-signing `--check-runtime` archive checks. GPU training uses approved drivers under a host lease. [Creation Mode](docs/gis/creation-mode.md) · [GeoAI runtime limits](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
 - **Zero-pickle GeoAI evaluation.** Offline CPU scoring evaluates published JSON tabular models or ONNX vision models on frozen holdouts. A completed Sichuan water-change run missed all eight labeled changes (0 F1/IoU); judge operational suitability from independent scores and sample counts. [Offline evaluation](docs/gis/geoai.md#interpret-offline-evaluation)
-- **Environment-dependent capabilities.** QGIS Mode B runs headless preview and Processing on a configured host; Mode A desktop streaming additionally requires QGIS, Xvfb, and HTML5-capable Xpra. Dense photogrammetry requires configured engines (COLMAP / OpenDroneMap). Two cloud connectors (GEE, OGC Processes/WPS) are cataloged separately from the 20 local integrated packs. [QGIS requirements](docs/gis/qgis-studio.md#stream-the-optional-mode-a-desktop) · [3D requirements](docs/gis/3d-survey.md#honest-boundaries-and-advanced-tips)
+- **Environment-dependent capabilities.** QGIS Mode B runs headless preview and Processing on a configured host; Mode A desktop streaming additionally requires QGIS, Xvfb, and HTML5-capable Xpra. Dense photogrammetry requires configured engines (COLMAP / OpenDroneMap). Two cloud connectors (GEE, OGC Processes/WPS) are cataloged separately from the 20 local integrated packs. [QGIS Mode A requirements](docs/gis/visualization-studio.md#stream-the-optional-mode-a-desktop) · [3D and domain limits](docs/gis/domain-recipes.md#honest-boundaries-and-advanced-tips)
 
 <a id="repository-layout"></a>
 

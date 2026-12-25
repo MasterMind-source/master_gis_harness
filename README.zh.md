@@ -56,19 +56,19 @@ Master GIS Harness 将 AI 任务规划闭环与断网沙箱 GIS 引擎、可视�
 
 | 能力模块 | 核心整合包 | 对应操作手册 |
 | --- | --- | --- |
-| 1. 空间 Agent 闭环、开箱配置与创造模式 | `gis-pack-foundation`、`gis-pack-geoai-dev` | [GIS 快速入门、开箱配置与创造模式](docs/gis/operations.zh.md) |
-| 2. 矢量分析、空间 SQL、空间统计与对比 | `gis-pack-vector-data`、`gis-pack-spatial-analytics`、`gis-pack-scenario-parcel-map` | [城市矢量分析、空间统计与跨运行对比](docs/gis/vector-analytics.zh.md) |
-| 2 与 5. 地形水文、专题制图与 QGIS 工作室 | `gis-pack-terrain-hydro`、`gis-pack-cartography-pro`、`gis-pack-qgis`、`gis-pack-scenario-watershed-map` | [地形水文、专题制图与 QGIS Studio](docs/gis/qgis-studio.zh.md) |
-| 2 与 3. 科学数据、节点工作流与科研交付 | `gis-pack-foundation`、`gis-pack-geoai-dev` | [科学数据、批处理汇总与科研复现](docs/gis/workflows.zh.md) |
-| 4. 多源遥感与 GeoAI 建模评测 | `gis-pack-remote-sensing`、`gis-pack-scenario-change-detection`、`gis-pack-geoai-dev` | [多源遥感与 GeoAI 建模评测](docs/gis/geoai.zh.md) |
-| 2 与 5. 三维点云、航测重建与大地测量 | `gis-pack-3d-pointcloud`、`gis-pack-photogrammetry`、`gis-pack-geodesy-survey` | [三维点云与大地测量](docs/gis/3d-survey.zh.md) |
+| 1. 工作台配置与 Agent 闭环 | `gis-pack-foundation` | [快速开始与环境配置](docs/gis/operations.zh.md) |
+| 2 与 5. 地图交互与专业制图 | `gis-pack-cartography-pro`、`gis-pack-qgis`、`gis-pack-3d-pointcloud` | [数据展示、交互与专业制图](docs/gis/visualization-studio.zh.md) |
+| 1. 创造模式与本地扩展 | `gis-pack-geoai-dev` | [创造模式与扩展管理](docs/gis/creation-mode.zh.md) |
+| 3. 节点工作流、批处理与交付 | `gis-pack-foundation`、`gis-pack-geoai-dev` | [计算流程编排、批处理与交付](docs/gis/workflows.zh.md) |
+| 4. 空间建模与离线评测 | `gis-pack-remote-sensing`、`gis-pack-scenario-change-detection`、`gis-pack-geoai-dev` | [GeoAI 空间建模与离线评测](docs/gis/geoai.zh.md) |
+| 2 与 5. 空间与科研算子 | `gis-pack-vector-data`、`gis-pack-terrain-hydro`、`gis-pack-spatial-analytics`、`gis-pack-scenario-aerial-reconstruction`、`gis-pack-geodesy-survey` | [专业领域计算速查](docs/gis/domain-recipes.zh.md) |
 
 <a id="run"></a>
 
 ## 快速开始
 
 1. **安装签名发行版。** 使用单独取得的可信 GIS 启动器安装签名发行版。Linux 可选用 Bubblewrap 的 Native 模式或 OCI 模式；Windows 和 macOS 使用 OCI。[发行版安装](scripts/gis-pack/README.zh.md) · [启动器配置](apps/gis-launcher-desktop/README.zh.md#host-setup)
-2. **选装整合包并体检。** 在启动器设置模型和费用策略、将凭据存入系统凭据库、创建独立实例工作区、勾选整合包、通过环境体检并验签后启动工作台。[四步开箱配置](docs/gis/operations.zh.md#choose-and-verify-packs)
+2. **选装整合包并体检。** 在启动器设置模型和费用策略、将凭据存入系统凭据库、创建独立实例工作区、勾选整合包、通过环境体检并验签后启动工作台。[环境配置与整合包验证](docs/gis/operations.zh.md#choose-and-verify-packs)
 3. **核对、审批与回读。** 在数据副本上作业，先检查坐标系与几何，核对审批摘要再执行，完成后独立打开成果文件复核。[审批与成果核验](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
 
 ![已选中 DeepSeek Flash 的 GIS Web 工作台](docs/assets/showcase/workspace.png)
@@ -123,9 +123,9 @@ pnpm dsh --profile gis-core
 
 - **断网沙箱计算。** 支持的作业在一次性、网络隔离的 Bubblewrap 或 OCI 沙箱内运行。提供方凭据留在宿主代理；实时模型请求会向配置的提供方发送提示词与附加上下文并可能产生费用。[安全说明](docs/project/SAFETY.zh.md)
 - **四摘要审批。** 工作流执行绑定流程图、参数、锁定资产与资源预算四项摘要，并绑定修订号与执行租约代次。获准范围变动须重新审批。[工作流审批](docs/gis/workflows.zh.md#use-the-workbench-and-confirm-the-run)
-- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地创作扩展使用独立可信密钥。GeoAI 开发整合包须单独授权并与旗舰包分实例启动，使用实例隔离 `0700`/`0600` 本地扩展密钥，签名前可选用 `--check-runtime` 做纯数据归档一致性校验。GPU 训练在宿主租约下使用获准驱动。[扩展与运行要求](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
+- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地扩展使用各自固定的可信密钥。GeoAI 开发整合包须单独授权并与旗舰包分实例启动。开发实例使用隔离的 `0700`/`0600` 扩展密钥，签名前可用 `--check-runtime` 检查归档。GPU 训练在宿主租约下使用获准驱动。[创造模式](docs/gis/creation-mode.zh.md) · [GeoAI 运行边界](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
 - **零 pickle GeoAI 评测。** 离线 CPU 评估器在冻结地理留出集上评估 JSON 表格模型或 ONNX 视觉模型。一次完成的四川水面变化试验漏掉留出区全部 8 个变化标签（F1 与 IoU 均为 0），需结合独立分数与样本量判断适用范围。[离线评测说明](docs/gis/geoai.zh.md#interpret-offline-evaluation)
-- **环境依赖边界。** QGIS Mode B 在配置好的宿主提供后台预览与处理；Mode A 桌面串流另需 QGIS、Xvfb 与支持 HTML5 的 Xpra。密集重建需配置相应摄影测量引擎（COLMAP / OpenDroneMap）。2 个云连接器（GEE、OGC Processes/WPS）独立列入目录，不随 20 个本地整合包内置。[QGIS 运行要求](docs/gis/qgis-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维运行要求](docs/gis/3d-survey.zh.md#honest-boundaries-and-advanced-tips)
+- **环境依赖边界。** QGIS Mode B 在配置好的宿主提供后台预览与处理；Mode A 桌面串流另需 QGIS、Xvfb 与支持 HTML5 的 Xpra。密集重建需配置相应摄影测量引擎（COLMAP / OpenDroneMap）。目录将两个云连接器（GEE、OGC Processes/WPS）与 20 个本地整合包分别列出。[QGIS Mode A 运行要求](docs/gis/visualization-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维与专业领域边界](docs/gis/domain-recipes.zh.md#honest-boundaries-and-advanced-tips)
 
 <a id="repository-layout"></a>
 

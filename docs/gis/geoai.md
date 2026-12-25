@@ -1,87 +1,86 @@
 ---
-description: "Plan hardware-aware remote-sensing experiments, prevent spatial leakage, monitor leased GPU training, and score frozen holdouts offline on CPU."
+description: "Fit spatial tabular models on CPU, train vision models under an exclusive GPU lease, and evaluate frozen holdouts offline."
 ---
 
-# Remote Sensing and GeoAI Modeling & Evaluation
+# GeoAI Spatial Modeling and Offline Evaluation
 
 English | [中文](geoai.zh.md)
 
-<a id="geoai-hardware-training-and-evaluation"></a>
-
-<a id="geoai-硬件训练与评估"></a>
-
 <a id="what-problems-it-solves"></a>
 
-This manual covers **Pillar 4 (GeoAI Modeling, Training & Evaluation)**: hardware and VRAM inventory, leak-free spatial splits, spatial tabular modeling, leased GPU vision training (detection, change detection, segmentation, pixel regression), and zero-pickle offline CPU evaluation.
+Plan a spatial experiment around live hardware limits and freeze the geographic split before preparing data. Fit a CPU tabular model or train a vision model on a leased GPU, then use independent, zero-pickle CPU evaluation to judge performance on the holdout.
+
+**Manual map**
+
+- [Operations](operations.md#set-up-the-workbench)
+- [Visualization Studio](visualization-studio.md#map-selection-and-visual-review)
+- [Creation Mode](creation-mode.md#author-and-trial-extensions)
+- [Computation Workflows](workflows.md#use-the-workbench-and-confirm-the-run)
+- **GeoAI** (this page)
+- [Domain Computation Recipes](domain-recipes.md#vector-and-spatial-sql)
 
 **Contents**
 
-- [Prerequisites and integrated packs](#prepare-data-and-activate-capabilities)
-- [Hardware inventory and spatial splits](#plan-for-available-hardware)
-- [Spatial tabular modeling](#spatial-tabular-modeling)
-- [Vision training and monitoring](#prepare-data-and-train)
-- [Offline zero-pickle CPU evaluation](#verify-deliverables-and-scientific-limits)
+- [Prerequisites and integrated packs](#prerequisites-and-packs)
+- [Hardware inventory and leak-free spatial splits](#plan-for-available-hardware)
+- [Spatial tabular modeling](#tabular-modeling)
+- [Leased GPU vision training and monitoring](#prepare-data-and-train)
+- [Zero-pickle offline CPU evaluation](#interpret-offline-evaluation)
 - [Troubleshooting](#recover-from-common-errors)
-- [Runtime boundaries](#honest-boundaries-and-advanced-tips)
+- [Runtime boundaries and next steps](#honest-boundaries-and-advanced-tips)
 
-<a id="prepare-data-and-activate-capabilities"></a>
+<a id="prerequisites-and-packs"></a>
 
 ## Prerequisites and integrated packs
+
+Verify the signed integrated packs and runtime before staging inputs. [Pack selection and verification](operations.md#choose-and-verify-packs)
 
 | Task | Signed integrated pack and inputs |
 | --- | --- |
 | Imagery and label preparation | `gis-pack-remote-sensing.dspack` (or `gis-pack-scenario-change-detection.dspack`, which also adds terrain). For the Minjiang corridor, register two aligned Sentinel-2 L2A dates with a shared validity mask and record acquisition dates and label sources. |
 | Model training and scoring | Stage a trusted developer release with `--include-dev`, select `gis-pack-geoai-dev.dspack` in a separate instance, and pass `--authorize-geoai-dev` at both verification and startup (or confirm both separately in the Launcher). |
-| Compute runtimes | NVIDIA CUDA GPU + approved local GPU runtime for vision training; approved offline CPU runtime for tabular fitting and independent scoring. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
+| Compute runtimes | Vision training uses an NVIDIA CUDA GPU and an approved local GPU runtime. Tabular fitting and independent scoring use an approved offline CPU runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
 
 <a id="plan-for-available-hardware"></a>
 
-<a id="按可用硬件规划"></a>
-
-<a id="ask-the-ai-directly"></a>
-
-## Hardware inventory and spatial splits
+## Hardware inventory and leak-free spatial splits
 
 1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately (`executionAuthorized: false` until approved and launched under `superviseGpu`). Size tiles and batches within both budgets.
 2. **Spatial grouping.** Define disjoint training, validation, and final test areas in projected metres with spatial buffers (e.g., west/center/east across the Minjiang corridor, or 800 m separation on 10 m bridge imagery).
-3. **Frozen split.** Freeze block size, buffer, seed, reference grid, and input digests before resampling or tiling; keep holdout files out of training/selection and exclude group IDs from predictors.
+3. **Frozen split.** Freeze block size, buffer, seed, reference grid, and input digests before resampling or tiling. Keep holdout files out of training/selection and exclude group IDs from predictors.
 
 > Check the GPU and available memory, then propose a tile size, batch size, and geographic holdout for this dataset.
 
 **Expected result.** The plan binds physical device and memory budgets to a frozen geographic split with recorded input digests.
 
-<a id="spatial-tabular-modeling"></a>
+<a id="tabular-modeling"></a>
 
 ## Spatial tabular modeling
 
-1. **Sample table.** Use elevation, watercourse distance, and two-date vegetation indices as numeric features; use ESA WorldCover water labels for classification and DEM slope (degrees) for regression, with 2 km blocks and 100 m buffers.
-2. **Approved CPU fit.** Review the preparation/fitting script, features, target, split, inputs, and output path; launch the approved CPU fit to save the JSON model and development metrics.
+1. **Sample table.** Use elevation, watercourse distance, and two-date vegetation indices as numeric features. Use ESA WorldCover water labels for classification and DEM slope (degrees) for regression, with 2 km blocks and 100 m buffers.
+2. **Approved CPU fit.** Review the preparation/fitting script, features, target, split, inputs, and output path. Launch the approved CPU fit to save the JSON model and development metrics.
 3. **Validation checks.** Inspect split counts, confusion matrices, and degree errors before sending the frozen test set to independent CPU scoring.
 
 > Fit a water classifier and a slope regressor on this sample table. Use spatial blocks and report the split counts and validation metrics.
 
-**Expected result.** Produces a frozen split, readable JSON model (with linear coefficients), and split-level validation metrics.
+**Expected result.** The CPU fit saves a frozen split and a readable JSON model, reports sample counts for each split, and produces validation metrics and cross-validation metrics if enabled. The default estimator is a constant baseline. Only linear estimators produce coefficients. Keep the test set isolated during model selection and score it separately in an independent CPU run.
 
 ![Tabular spatial holdout report with classification and regression results](../assets/manual/spatial-holdout-results.png)
 
 <a id="prepare-data-and-train"></a>
 
-<a id="准备数据与训练"></a>
+## Leased GPU vision training and monitoring
 
-<a id="use-the-workbench-and-confirm-the-run"></a>
-
-## Vision training and monitoring
-
-1. **On-demand planning.** Enable vision planning to generate task configuration and CPU data preparation scripts; verify image/label alignment, validity masks, geographic split, and fixed trainer selection.
-2. **Single-process GPU approval.** Check exact input digests, GPU UUID, driver, VRAM budget, tile/batch sizes, and mounts (training/validation only); launch under the host GPU lease.
+1. **On-demand planning.** Enable vision planning to generate task configuration and CPU data preparation scripts. Verify image/label alignment, validity masks, geographic split, and fixed trainer selection.
+2. **Exclusive GPU approval.** Check exact input digests, GPU UUID, the approved fixed training driver, VRAM budget, tile and batch sizes, and mounts restricted to training and validation data. Launch one process on one GPU under the exclusive host lease.
 3. **Live monitoring.** Open **Training monitor** in Web GIS preview via **Open experiment** (live refresh) or **Select files** (`metrics.jsonl` snapshot) and pick checkpoints/thresholds on validation data.
 
 | Task | Setup | Monitored metrics |
 | --- | --- | --- |
-| YOLO11 bridge detection | Single class from OSM bridge boxes; preserve geographic buffer during tiling. | Loss, mAP@0.50, mAP@0.50–0.95, recall. |
-| Two-date water-change detection | Two aligned dates + shared mask + Landsat change reference; 256 × 256 tiles. | Loss, change F1, IoU, recall, false-alarm rate. |
-| Land-cover segmentation | Aligned ESA WorldCover forest and permanent water labels; mask other/invalid pixels. | Loss, mIoU, Dice, foreground fraction. |
-| Continuous pixel regression | Aligned Copernicus DEM target (metres); start at 256 × 256 tiles, batch size 1 under tight VRAM. | Loss, validation RMSE, unbiased RMSE. |
+| YOLO11 bridge detection | Single class from OSM bridge boxes. Preserve geographic buffer during tiling. | Loss, mAP@0.50, mAP@0.50–0.95, recall. |
+| Two-date water-change detection | Two aligned dates, a shared mask, and a Landsat change reference. Use 256 × 256 tiles. | Loss, change F1, IoU, recall, false-alarm rate. |
+| Land-cover segmentation | Aligned ESA WorldCover forest and permanent water labels. Mask other/invalid pixels. | Loss, mIoU, Dice, foreground fraction. |
+| Continuous pixel regression | Aligned Copernicus DEM target (metres). Start at 256 × 256 tiles, batch size 1 under tight VRAM. | Loss, validation RMSE, unbiased RMSE. |
 
 > Draft a single-class YOLO11 experiment for the registered bridge boxes. Include spatial splits and a data preparation script.
 
@@ -95,19 +94,15 @@ This manual covers **Pillar 4 (GeoAI Modeling, Training & Evaluation)**: hardwar
 
 > Draft a pixel regression experiment to estimate elevation in metres from the registered imagery and DEM.
 
-**Expected result.** Approved trainers record training/validation history and publish a model with a receipt; evaluate transfer on the independent holdout.
-
-<a id="verify-deliverables-and-scientific-limits"></a>
+**Expected result.** Approved trainers record training/validation history and publish a model with a receipt. Evaluate transfer on the independent holdout.
 
 <a id="interpret-offline-evaluation"></a>
 
-<a id="解读离线评估"></a>
+## Zero-pickle offline CPU evaluation
 
-## Offline zero-pickle CPU evaluation
-
-1. **Published model selection.** Match ONNX graph and manifest digests (vision) or JSON feature order (tabular) to the training receipt.
-2. **Independent CPU scoring.** Match original split and test file digests and run the separately approved offline CPU evaluator.
-3. **Holdout interpretation.** Read scores alongside valid sample/pixel/object counts, confusion counts, and positive-class recall (especially for rare water/change labels).
+1. **Published model selection.** Match the published ONNX graph and manifest digests for vision or the JSON model and feature order for tabular prediction to the training receipt.
+2. **Independent CPU scoring.** Match the original split and test file digests. Run the separately approved offline CPU evaluator. It uses ONNX Runtime for vision and JSON for tabular models. It rejects pickle and NumPy object arrays.
+3. **Holdout interpretation.** Read the test summary alongside valid sample, pixel, or object counts, confusion counts, and positive-class recall. Check rare water or change labels separately.
 
 > Score the published model on its frozen holdout. Report the sample counts, task metrics, and the largest sources of error.
 
@@ -119,8 +114,10 @@ This manual covers **Pillar 4 (GeoAI Modeling, Training & Evaluation)**: hardwar
 | IoU / mIoU / Dice | Overlap ratios (intersection/union and `2×overlap/(pred+ref)`). | Inspect water/change classes separately from dominant classes. |
 | Recall / false-alarm / foreground fraction | Positive hit rate, negative false-flag rate, predicted positive share. | Compare predicted vs. reference foreground fraction to detect collapse to the majority class. |
 | mAP@0.50 / mAP@0.50–0.95 | Mean average precision at box IoU 0.50 and averaged over 0.50–0.95. | Check false positives and missed objects at the validation-chosen threshold. |
-| MAE / RMSE / unbiased RMSE / mean bias | Absolute, squared, bias-removed, and signed errors in target units (m or °). | Compare RMSE vs. unbiased RMSE to isolate systematic bias. |
-| R² | Variance explained relative to holdout mean baseline. | Negative values underperform the mean; undefined for constant targets or 1 valid pixel. |
+| MAE / RMSE / unbiased RMSE / mean bias | Mean absolute error, root mean square error, bias-removed RMSE, and mean signed error in target units (m or °). | Compare RMSE with unbiased RMSE to assess systematic bias. |
+| R² | Variance explained relative to holdout mean baseline. | Negative values underperform the mean. R² is undefined for constant targets or 1 valid pixel. |
+
+In the Sichuan water-change example, offline evaluation of the frozen eastern holdout after 40 training epochs found that the model predicted every valid pixel as stable. It missed all eight labeled changes, yielding change-class F1 and IoU of 0.
 
 <a id="recover-from-common-errors"></a>
 
@@ -129,17 +126,19 @@ This manual covers **Pillar 4 (GeoAI Modeling, Training & Evaluation)**: hardwar
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
 | `DEVELOPER_GRANT_REQUIRED` | Missing explicit developer grant at verification or startup. | Stage with `--include-dev` and pass `--authorize-geoai-dev` at both verification and startup (or confirm both in Launcher). |
-| `SPLIT_MISMATCH` | Missing or altered split digest; evaluator publishes no score. | Restore original split/test files, or freeze a new split and retrain before scoring. |
+| `SPLIT_MISMATCH` | The evaluator publishes no score if the split digest is missing or altered. | Restore original split/test files, or freeze a new split and retrain before scoring. |
 | GPU training refused under budget | Insufficient free VRAM/RAM or active lease conflict. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
+| Training exits before model publication | The approved trainer did not produce a verified model and receipt. | Inspect the run status and available training metrics, and resolve the reported failure before retrying. Request fresh approval if the input or resource budget changes. |
 | GPU quarantined after exit | Post-run cleanup telemetry failed or was unavailable. | Have the host operator inspect the device and reconcile the lease with a passing telemetry check. |
 | Training monitor cannot open directory | Browser lacks directory access API. | Use **Select files** to load `metrics.jsonl`. |
 | `VISION_GRAPH_REQUIRED` | Evaluation request supplies weights without a verified ONNX graph. | Point evaluation to the published ONNX graph and manifest bound to the training receipt. |
+| Conflicting integrated packs | `gis-pack-workbench-all.dspack` and `gis-pack-geoai-dev.dspack` are mutually exclusive even with developer authorization. | Select the developer pack in a separately authorized instance. |
+| Stage awaiting approval | CPU fitting, GPU training, and offline evaluation each require execution approval. | Review and approve the exact inputs and outputs for the pending stage. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 
-## Runtime boundaries
+## Runtime boundaries and next steps
 
-- **Pack exclusivity & approvals.** `gis-pack-workbench-all.dspack` rejects `gis-pack-geoai-dev.dspack` even with developer authorization. Pack grants unlock tools; CPU fitting, GPU training, and evaluation each require separate execution approval.
-- **Fixed trainers & GPU hygiene.** Vision training uses four fixed trainers and one leased GPU per process; free-form GPU scripts are prohibited. Verify zero compute PIDs and ≤ 16 MiB VRAM delta above baseline after exit.
-- **Zero-pickle scoring.** Offline CPU vision scoring uses ONNX Runtime; pickle and NumPy object arrays are prohibited.
-- **Scientific scope.** Completed runs establish execution only; base operational decisions on independent holdout error, missed positives, and sample counts. [Back to overview](../../README.md)
+- **Trainer and lease limits.** Vision training uses four fixed trainers. Free-form GPU scripts are prohibited. After exit, confirm zero compute PIDs and a VRAM delta of at most 16 MiB above baseline before releasing the lease.
+- **Scientific suitability.** Use the independent holdout error, missed positives, and sample counts to judge suitability for deployment. Training and validation metrics guide model selection. Keep target units, label sources, and the spatial split with the report.
+- **Reproducible review.** Use [workflow approvals and receipts](workflows.md#use-the-workbench-and-confirm-the-run) to review the execution record and [archive delivery](workflows.md#deliver-engineering-and-ro-crate) to trace published results to inputs. Use [scientific format recipes](domain-recipes.md#scientific-formats) to check alignment and source metadata before preparing tiles.

@@ -1,0 +1,108 @@
+---
+description: "Trial local GIS extensions offline, approve and sign exact candidates, manage active snapshots, and pin immutable data assets."
+---
+
+# Creation Mode and Extension Management
+
+English | [中文](creation-mode.zh.md)
+
+Use Creation Mode to trial a Python operator, custom codec, or QGIS Processing artifact in an isolated developer instance. Approve and sign the reviewed candidate, discover it in a fresh session, and manage or revoke its active snapshot. Pin styles and rule data separately for reproducible runs.
+
+![Extension authoring, trial, review, and publication in the GIS workbench](../assets/showcase/extension-creation-loop.webp)
+
+**Reading map**
+
+- [Isolated development instance and signing keys](#isolated-dev-keys)
+- [Authoring and testing three extension types](#author-and-trial-extensions)
+- [Single-use approval, signing, and discovery](#approve-and-activate-extensions)
+- [Extension lifecycle and lock-scoped revocation](#lifecycle-and-revocation)
+- [Immutable data asset pinning](#pin-hot-plug-assets)
+- [Troubleshooting](#recover-from-common-errors)
+- [Security and runtime boundaries](#honest-boundaries-and-advanced-tips)
+
+<a id="isolated-dev-keys"></a>
+
+## Isolated development instance and signing keys
+
+1. Use a trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev.dspack` directly and grant `--authorize-geoai-dev` separately for verification and startup. The developer pack and `gis-pack-workbench-all.dspack` are mutually exclusive even with this grant. Add `gis-pack-qgis.dspack` for QGIS scripts and models. [Integrated pack selection](operations.md#activate-domain-tools)
+2. Before release signing, pass `--check-runtime` to `sign` or `test-sign` to compare staged `.dspack` runtime files with the staged copies of the built `lib/` files under `runtime/packages`. The verifier reads bytes without executing unsigned code. Restage any reported differences before signing. [Release staging and signing](../../scripts/gis-pack/README.md)
+3. Start the authorized developer instance. The host creates or reopens the instance-isolated POSIX `0700` key directory with exactly one `0600` Ed25519 private key. The public key, snapshot store, and revocation log and checkpoint paths sit outside the key directory and the session workspaces. The same instance trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
+
+Publisher releases, developer-test integrated packs, and locally signed extensions are three trust domains with separate Ed25519 keys. Test keys are for test releases only. Executable extensions require their own trial and approval. Immutable styles and rule data have a separate asset pin. [Asset pinning](#pin-hot-plug-assets)
+
+<a id="author-and-trial-extensions"></a>
+
+## Authoring and testing three extension types
+
+1. Use `gis_extension_author` to stage one Python operator, custom codec, or QGIS Processing script/model. Supply a small approved sample and declare expected ranges, retained features, or output geometries. For a QGIS trial, configure the isolated OCI worker with `GIS_SANDBOX_MODE=L1_OCI` and the host-approved executable digest in `GIS_QGIS_PROCESSING_SHA256`. [Offline trial requirements](../../packages/gis/agent-plugin-creation/README.md#offline-extension-trials)
+2. The host runs a static audit and isolated offline trial on the exact candidate. Inspect the receipt for the declared ranges, retention, or buffer and centroid outputs. The original receipt binds the sample, candidate payload, audit, execution, and independent readback. Keep it with the candidate for approval. The host removes private trial staging on exit.
+3. For a recoverable error, the host permits at most 1 self-repair in the same turn for the same extension ID and kind when the diagnostics return `selfRepair: 'once'`. Stop immediately on cleanup, trust, revocation, or security failures, or if the audit was truncated. A terminal refusal exhausts the turn's repair budget.
+
+### Signed QGIS scripts and models
+
+Pin the active signed script and `.model3` snapshots in the configured offline environment. Review all four workflow approval digests before running. Run the 100 m buffer script and centroid model on the original Minjiang sub-basins. Write separate GeoPackages and independently reopen and count the geometries. [Workflow approval basics](operations.md#use-the-workbench-and-review-approvals)
+
+> Run the approved 100 m buffer script and center-point model on the original Minjiang sub-basins. Save the two outputs separately and report their feature counts.
+
+**Expected result.** The script produces 64 valid buffer polygons and the model produces 64 centroid points.
+
+![Approved QGIS script and model outputs for Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
+
+<a id="approve-and-activate-extensions"></a>
+
+## Single-use approval, signing, and discovery
+
+1. Check the bound card and select **Allow once**. The approval binds the host OS reviewer identity, session, open turn, call, action, exact candidate digest, selected snapshot, and signing key fingerprint. A rejected, cancelled, or consumed approval cannot authorize signing.
+2. The host consumes the approval once and rechecks authorization, the original trial receipt, descriptor, payload digests, and key pins. It signs locally and mounts the active snapshot only if the expected selection still matches. Verify that the mounted snapshot matches the locally signed revision and reviewed trial receipt.
+3. Open a fresh session on the same instance and give the assistant no snapshot hints. Use `gis_discover_capabilities` to discover the active installation and `gis_extension_run_operator` to run it. Reopen results independently. [Extension architecture](../../packages/gis/agent-plugin-creation/README.md)
+
+> Find the local GIS extension that was just installed in the workbench and run it on `data/sichuan-stations.csv`. Save the summary JSON to a new output directory and report the counts by station kind.
+
+**Expected result.** The fresh session auto-discovers the mounted snapshot. The summary matches independent OGR counts of 843 Sichuan stations across 5 classes.
+
+![Local Python extension trial, publication status, and snapshot hashes](../assets/manual/extension-creation-publish.png)
+
+<a id="lifecycle-and-revocation"></a>
+
+## Extension lifecycle and lock-scoped revocation
+
+Use `gis_extension_manage` with the extension ID. Each change requires its own single-use approval and the current `snapshot_id` as `expectedSnapshotId`.
+
+| Action | Effect |
+| --- | --- |
+| `status` | Inspect the selected signed snapshot, including whether it is disabled or revoked. |
+| `setEnabled` | Enable or disable the selected snapshot. Enabling requires a valid, unrevoked snapshot. |
+| `rollback` | Restore a verified predecessor from the selection history while preserving enablement. |
+| `revoke` | Under the active-selection writer lock, verify `expectedSnapshotId`, recheck authorization, and append an irreversible revocation for that exact snapshot. |
+
+For a zero-write check after revocation, record the selected ID and revocation receipt. Retry the same operator on the same input with a fresh output destination. Verify that it returns `EXTENSION_REVOKED` and that inspection of the destination confirms no files were written. Use a replacement snapshot only after reviewing and approving it.
+
+<a id="pin-hot-plug-assets"></a>
+
+## Immutable data asset pinning
+
+Pin approved styles and rule data to an immutable asset snapshot so later runs resolve the same versions. Check the asset digest on the workflow approval card. An asset pin authorizes reuse of the reviewed data version. Executable payloads require the separate authoring, trial, and signing approval. [Pinned asset readback](../../packages/gis/asset-registry/README.md#read-a-pinned-snapshot)
+
+<a id="recover-from-common-errors"></a>
+
+## Troubleshooting
+
+| Symptom or code | Cause | Recovery |
+| --- | --- | --- |
+| `DEVELOPER_GRANT_REQUIRED` | Verification or startup lacks a fresh developer grant. | Stage with `--include-dev` and grant `--authorize-geoai-dev` separately for verification and startup. |
+| `EXTENSION_NOT_ACTIVE` | The requested signed snapshot is disabled or is no longer selected. | Inspect `status` and select or enable an approved active snapshot. |
+| `EXTENSION_REVOKED` | The snapshot or signer was revoked. | Stop using that snapshot, confirm no output was written by the refused call, and approve a replacement. |
+| Missing store root or `unknown` discovery | The instance's configured extension store cannot be resolved. | Restore the trusted store root and verify configuration. A missing store never triggers authoring. |
+| `INVALID_ACTIVE` after a selection change | `expectedSnapshotId` differs from the current selection. | Recheck `status` and request a fresh approval for the current snapshot before retrying. |
+| `EXTENSION_SNAPSHOT_INVALID` | The pinned snapshot or signed payload fails verification. | Restore the complete approved snapshot and verify its files before executing. |
+| `UNSAFE_DEV_EXTENSION_STORAGE` | The private storage fails ownership, permission, or key checks. | Stop startup and verify the instance's `0700` key directory, `0600` private key, and key pairing. Restore trusted files from a private backup if needed. |
+| Offline trial failed | The candidate, sample, or configured runtime failed audit, execution, or readback. | Read the trial diagnostics and correct the specific failure. Use at most the allowed same-turn repair for a recoverable error. Stop on cleanup, trust, revocation, security, or audit truncation. |
+| `PUBLICATION_UNKNOWN` | The result of publication is uncertain. | Stop and reconcile the active selection and revocation checkpoint before requesting another change. |
+
+<a id="honest-boundaries-and-advanced-tips"></a>
+
+## Security and runtime boundaries
+
+Trials run offline on approved inputs with isolated output. Trial staging has no access to permanent signing keys and cannot change the active selection. Keep permanent keys, trust records, and raw approval proofs under host control. Free-form GPU scripts are prohibited. Verify production results independently beyond the small trial sample.
+
+See [workbench setup and runtime limits](operations.md#boundaries-and-advanced-tips), [DAG approvals](workflows.md#use-the-workbench-and-confirm-the-run), and [QGIS catalog recipes](domain-recipes.md#qgis-catalog-recipes) for built-in Processing steps.

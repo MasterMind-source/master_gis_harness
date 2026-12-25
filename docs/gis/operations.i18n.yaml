@@ -3,50 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/operations.md
 /:
-  en: 172ea3b8b8484625
-  zh: dcf10b64e72f072c
-/gis-quick-start-onboarding-and-creation-mode:
-  en: 0baa8e13496e7eb6
-  zh: 2ecdd88241d64753
-/gis-quick-start-onboarding-and-creation-mode/prerequisites-and-integrated-packs:
-  en: 13a6dc57eae317d3
-  zh: 46d86534e559efdc
-/gis-quick-start-onboarding-and-creation-mode/prerequisites-and-integrated-packs/pack-selection:
-  en: 482e8f3b83200e10
-  zh: 5669df79dc8d097b
-/gis-quick-start-onboarding-and-creation-mode/installation-and-four-step-setup:
-  en: 6a29999c5adc3d69
-  zh: aa07e7b5ffdef6aa
-/gis-quick-start-onboarding-and-creation-mode/data-preflight-and-reprojection:
-  en: 841b7454c8b306a5
-  zh: bd4c6a6b5d28da89
-/gis-quick-start-onboarding-and-creation-mode/map-selections-and-image-review:
-  en: d44114861b478161
-  zh: 2ab2687271d12b6d
-/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification:
-  en: 5f71c4e4d7dc8385
-  zh: 83d16d991d64408f
-/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification/approval-card-review:
-  en: 4896e9f17ba409b6
-  zh: ac21c0c90c7e1c5b
-/gis-quick-start-onboarding-and-creation-mode/workflow-approval-and-output-verification/deliverable-checks:
-  en: 3f203b37900f49c8
-  zh: a85a3a6623711284
-/gis-quick-start-onboarding-and-creation-mode/creation-mode-and-asset-pinning:
-  en: ed24ce03a6bf4ef4
-  zh: 005838dffd33c24c
-/gis-quick-start-onboarding-and-creation-mode/creation-mode-and-asset-pinning/local-extension-lifecycle:
-  en: 0d81f6ea3f78f548
-  zh: 56abe7212c298273
-/gis-quick-start-onboarding-and-creation-mode/creation-mode-and-asset-pinning/data-asset-pinning:
-  en: 3615770294874749
-  zh: 1c2e68a9a3485d3f
-/gis-quick-start-onboarding-and-creation-mode/troubleshooting-and-recovery:
-  en: 84394417e38ff73f
-  zh: 03e4137908ef95dd
-/gis-quick-start-onboarding-and-creation-mode/troubleshooting-and-recovery/new-york-terrain-and-parcel-recovery:
-  en: 3ab119ad5a9a64db
-  zh: e873ded39c6a61d2
-/gis-quick-start-onboarding-and-creation-mode/runtime-boundaries:
-  en: 4f6a8cce701402c0
-  zh: e0b6dd5b64313912
+  en: 7e7b3e44696375ba
+  zh: 002a820ed9186f2e
+/gis-quick-start-and-environment-setup:
+  en: ab9e1f8079dd1bb2
+  zh: 8ee09c99d5767610
+/gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
+  en: 2a8b8c9aa191d4aa
+  zh: 49f5676af2bc838f
+/gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs/integrated-pack-selection:
+  en: 70398906264e4632
+  zh: 54069d4614c9a13d
+/gis-quick-start-and-environment-setup/installation-and-four-step-setup:
+  en: 37261ec981851c36
+  zh: d2518dc735225a21
+/gis-quick-start-and-environment-setup/spatial-data-preflight-and-reprojection:
+  en: f6b7351e8e50293e
+  zh: f50e1f8789e61fea
+/gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks:
+  en: b25b86e8a218ab92
+  zh: 62715abd08d6e822
+/gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/approval-card-review:
+  en: b9843893fa11fa94
+  zh: d9a0878923aa34d7
+/gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/deliverable-checks:
+  en: 70fda400a0d6e30b
+  zh: 36c89752ddbc1233
+/gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery:
+  en: dea71f9fa4688195
+  zh: 085d6eed21471934
+/gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery/new-york-terrain-and-parcel-recovery:
+  en: 9d8e35d43bc5d21f
+  zh: a11eac47bb8de945
+/gis-quick-start-and-environment-setup/runtime-boundaries-and-next-steps:
+  en: 49f3d8bd64bbf8c8
+  zh: 3409ee30b2d89f40

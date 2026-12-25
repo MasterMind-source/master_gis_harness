@@ -469,12 +469,12 @@ const reference = [
 ]
 
 const gisManuals = pairedPages(([
-  [1, 'docs/gis/operations.md', 'GIS 快速入门、开箱配置与创造模式', 'GIS quick start, onboarding and creation mode'],
-  [2, 'docs/gis/vector-analytics.md', '城市矢量分析、空间统计与跨运行对比', 'Urban vector analysis, spatial statistics and cross-run comparison'],
-  [3, 'docs/gis/qgis-studio.md', '地形水文、专题制图与 QGIS Studio', 'Terrain, hydrology, thematic cartography and QGIS Studio'],
-  [4, 'docs/gis/workflows.md', '科学数据、批处理汇总与科研复现', 'Scientific data, batch aggregation and research reproducibility'],
-  [5, 'docs/gis/geoai.md', '多源遥感与 GeoAI 建模评测', 'Multi-source remote sensing and GeoAI modeling and evaluation'],
-  [6, 'docs/gis/3d-survey.md', '三维点云与大地测量', '3D point clouds and geodetic surveying'],
+  [1, 'docs/gis/operations.md', '快速开始与环境配置', 'GIS Quick Start and Environment Setup'],
+  [2, 'docs/gis/visualization-studio.md', '数据展示、交互与专业制图', 'Data Visualization, Interaction and Cartography'],
+  [3, 'docs/gis/creation-mode.md', '创造模式与扩展管理', 'Creation Mode and Extension Management'],
+  [4, 'docs/gis/workflows.md', '计算流程编排、批处理与交付', 'Computation Workflows, Batching and Reproducible Delivery'],
+  [5, 'docs/gis/geoai.md', 'GeoAI 空间建模与离线评测', 'GeoAI Spatial Modeling and Offline Evaluation'],
+  [6, 'docs/gis/domain-recipes.md', '专业领域计算速查', 'Domain Computation Recipes'],
 ] as const).map(([order, source, rootLabel, enLabel]) => ({
   source,
   route: source.replace(/^docs\//, 'guide/'),
