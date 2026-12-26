@@ -4,8 +4,8 @@ import { MAX_FOUR_DIGIT_YEAR_MS, MIN_FOUR_DIGIT_YEAR_MS } from '@deepseek-ai/dsh
 import { ScheduleId } from '../src/domain.ts'
 import type { RecurringOccurrence } from '../src/domain.ts'
 import {
-  createRRuleScheduleRecord, decodeRRuleScheduleRecord, formatScheduleLocalTime,
-  normalizeRRule, resolveRRuleOccurrence, updateRRuleScheduleRecord,
+  createRRuleScheduleRecord, decodeRRuleScheduleRecord, decodeScheduleRecord, formatScheduleLocalTime,
+  isRecurringScheduleRecord, normalizeRRule, resolveRRuleOccurrence, resolveRecurringOccurrence, updateRRuleScheduleRecord,
 } from '../src/domain.ts'
 
 /** Join a DTSTART line and an RRULE body. */
@@ -159,6 +159,16 @@ describe('RRULE task records', () => {
     expect(decoded).toEqual(created)
     expect(decoded).not.toBe(stored)
     expect(Object.isFrozen(decoded)).toBe(true)
+  })
+
+  it('decodes and advances a stored RRULE through the shared schedule entry points', () => {
+    const decoded = decodeScheduleRecord({ ...created })
+    expect(decoded).toEqual(created)
+    if (!isRecurringScheduleRecord(decoded)) throw new Error('Expected a recurring schedule record')
+    expect(resolveRecurringOccurrence(decoded, Date.parse('2026-09-17T12:00:00.000Z'))).toEqual({
+      occurrenceAt: '2026-09-17T01:00:00.000Z',
+      nextScheduledAt: '2026-09-18T01:00:00.000Z',
+    })
   })
 
   const EXACT_KEYS = 'rrule schedule must contain exactly id, kind, title, prompt, rrule, and scheduledAt'

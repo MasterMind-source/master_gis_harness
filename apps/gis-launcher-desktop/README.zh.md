@@ -36,11 +36,15 @@ description: "创建隔离的 GIS 实例，核验均衡整合包，查看宿主�
 
 编译 Cargo 项目前，必须将 `GIS_LAUNCHER_NODE_SHA256` 设为独立核验过的目标 Node.js 可执行文件的 SHA-256 小写十六进制摘要。运行时将 `GIS_LAUNCHER_NODE` 设为该文件的绝对路径，或将 `node`（Windows 上为 `node.exe`）放在桌面程序旁。缺少摘要或校验失败时，启动器返回 `CHECK_LAUNCHER_NODE`。
 
-Windows 和自选 Python 都要求在编译时设置 `GIS_LAUNCHER_PYTHON_SHA256`，并在运行时将 `GIS_LAUNCHER_PYTHON` 设为对应 Python 3.13+ 可执行文件的规范绝对路径。摘要格式与 Node.js 相同。Unix 默认只信任由 root 持有且受保护的 `/usr/bin/python3` 及其解析路径。校验失败时返回 `CHECK_LAUNCHER_PYTHON`，不会搜索 `PATH`。
+在用 Cargo 编译前，将 `GIS_LAUNCHER_PYTHON_MANIFEST_SHA256` 设为 `sign.mjs python-manifest` 为目标平台和架构输出的 `python-runtime.json` 的 SHA-256 小写十六进制摘要。将匹配的 Python 3.13 或更高版本随应用放在 `python/` 目录中，并将该目录及清单放在启动器可执行文件旁。使用 macOS 应用包时，将两者放在 `Contents/Resources` 中。
+
+启动时，启动器会核对清单与编译时固定的摘要，并校验随附运行时中的每个文件，再使用其中的解释器。缺少固定摘要或运行时、校验失败，或设置了 `GIS_LAUNCHER_PYTHON` 等环境变量来覆盖 Python 时，启动器会返回 `CHECK_LAUNCHER_PYTHON`。请重新安装匹配的运行时，清除覆盖 Python 的环境变量，再重新启动。
 
 ```sh
 node build.mjs
 node --test tests/model.test.mjs
+# Windows dev-test IPC requires GIS_LAUNCHER_PYTHON (canonical Python 3.13+ path)
+# and GIS_LAUNCHER_PYTHON_SHA256 (verified lowercase SHA-256).
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
 ```
 
@@ -51,7 +55,9 @@ cargo check --offline -j 2 --manifest-path src-tauri/Cargo.toml
 cargo test --offline -j 2 --manifest-path src-tauri/Cargo.toml
 cargo build --offline -j 2 --manifest-path src-tauri/Cargo.toml
 src-tauri/target/debug/gis-launcher-desktop
-cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml -- --include-ignored --test-threads=1
+env -u GIS_LAUNCHER_PYTHON -u GIS_LAUNCHER_PYTHON_SHA256 -u GIS_HOST_PYTHON \
+  cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml --test serve -- --ignored --exact signed_release_rejects_dev_install
+cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml --test serve -- --ignored --exact signed_launch_stop_and_exit_while_running
 ```
 
 Windows 构建需要 Edge WebView2、带 x64 MSVC 目标的 Rust 工具链、Visual Studio C++ 构建工具和 Windows SDK。构建前端后在开发者 PowerShell 中执行，并使用私有 NTFS 目录和采用 Linux 后端的 Docker Desktop 或 Podman。

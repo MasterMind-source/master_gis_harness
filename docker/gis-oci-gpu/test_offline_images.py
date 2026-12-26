@@ -176,6 +176,133 @@ def elf(machine):
 class BuildTest(unittest.TestCase):
     build = Path(__file__).resolve().parents[1] / "build.py"
 
+    def test_native_bootstrap_stages_an_isolated_cpu_image_without_locks(self):
+        main = runpy.run_path(str(self.build))["main"]
+        tag = "gis-oci-cpu:bootstrap-arm64"
+        image_id = "sha256:" + sha256(tag.encode()).hexdigest()
+        info = dict(Id=image_id, Os="linux", Architecture="arm64", RepoTags=[tag], Size=100)
+        calls = []
+
+        def monitor(cmd, env, peaks):
+            calls.append(cmd)
+            if cmd[0] == "systemd-run":
+                (Path(cmd[-3]) / "staging.json").write_text('{"targetArch":"arm64"}')
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "report"
+            lock = root / "build-locks/arm64.json"
+            argv = [str(self.build), "gis-oci-cpu", str(output)]
+            with (patch.dict(main.__globals__, HERE=root, monitor=monitor, sample=lambda: dict(availableKiB=8 * 1024**2)),
+                  patch("platform.machine", return_value="aarch64"), patch.object(sys, "platform", "linux"),
+                  patch.object(sys, "argv", argv),
+                  patch.object(subprocess, "check_output", side_effect=[json.dumps([info]), ""]) as docker):
+                with self.assertRaisesRegex(SystemExit, "LIMITED.*arm64.json"):
+                    main()
+                self.assertEqual(calls, [])
+                argv.append("--bootstrap-lock")
+                main()
+                self.assertFalse(lock.exists())
+                stage, build = calls
+                self.assertEqual(stage[-2:], ["--target-arch", "arm64"])
+                self.assertIn("--network=none", build)
+                self.assertIn("--platform=linux/arm64", build)
+                self.assertEqual(build.count("-t"), 1)
+                self.assertEqual(build[build.index("-t") + 1], tag)
+                self.assertEqual(docker.call_args_list[0].args[0][-1], tag)
+                report = json.loads((output / "gis-oci-cpu.json").read_text())
+                self.assertTrue(report["bootstrapLock"])
+                self.assertIsNone(report["architectureLock"])
+                self.assertEqual(report["id"], image_id)
+
+    def test_bootstrap_generator_requires_pinned_inputs_and_never_replaces_a_lock(self):
+        generator = runpy.run_path(str(self.build.with_name("generate-lock.py")))["main"]
+        tag = "gis-oci-cpu:bootstrap-arm64"
+        image_id = "sha256:" + sha256(tag.encode()).hexdigest()
+        with (TemporaryDirectory() as temp, patch("platform.machine", return_value="aarch64"),
+              patch.object(sys, "platform", "linux")):
+            root = Path(temp)
+            gpu = self.lock_fixture(root)
+            lock = root / "build-locks/arm64.json"
+            args = ["--target-arch", "arm64", "--bootstrap-lock"]
+            requirements = root / "gis-oci-sci/requirements.arm64.lock"
+            with patch.object(subprocess, "run") as inspect, patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit):
+                    generator(args, root=root)
+                self.assertIn(requirements.name, err.getvalue())
+                inspect.assert_not_called()
+                self.assertFalse(lock.exists())
+                requirements.write_text(f"example==1 --hash=sha256:{sha256(b'wheel').hexdigest()}\n")
+                inspect.return_value = subprocess.CompletedProcess([], 0, stdout=f"linux arm64 {image_id}")
+                generator(args, root=root)
+                self.assertEqual(inspect.call_args.args[0][-1], tag)
+                generator([*args, "--check"], root=root)
+                with self.assertRaises(SystemExit):
+                    generator(args, root=root)
+            entry = json.loads(lock.read_bytes())
+            self.assertEqual(entry["gpuBaseId"], image_id)
+            self.assertEqual(entry["gpuWheelsSha256"], sha256((gpu / "wheels.txt").read_bytes()).hexdigest())
+            self.assertEqual(entry["scientificRequirementsSha256"], sha256(requirements.read_bytes()).hexdigest())
+
+            main = runpy.run_path(str(self.build))["main"]
+            argv = [str(self.build), "gis-oci-cpu", str(root / "report"), *args]
+            with patch.dict(main.__globals__, HERE=root), patch.object(sys, "argv", argv):
+                with self.assertRaisesRegex(SystemExit, "cannot bypass"):
+                    main()
+
+    def test_bootstrap_denies_non_cpu_cross_arch_and_amd64_builds(self):
+        main = runpy.run_path(str(self.build))["main"]
+        generator = runpy.run_path(str(self.build.with_name("generate-lock.py")))["main"]
+        with (TemporaryDirectory() as temp, patch("platform.machine", return_value="x86_64"),
+              patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as refusal):
+            generator(["--target-arch", "arm64", "--bootstrap-lock"], root=Path(temp))
+        self.assertEqual(refusal.exception.code, 2)
+        for image, machine, target in (
+            ("gis-oci-cpu", "x86_64", "arm64"), ("gis-oci-cpu", "x86_64", "amd64"),
+            ("gis-oci-sci", "aarch64", "arm64"), ("gis-oci-saga", "aarch64", "arm64"),
+            ("gis-oci-gpu", "aarch64", "arm64"), ("gis-oci-eval", "aarch64", "arm64"),
+        ):
+            argv = [str(self.build), image, "unused", "--target-arch", target, "--bootstrap-lock"]
+            with (self.subTest(argv=argv), patch("platform.machine", return_value=machine),
+                  patch.object(sys, "argv", argv), patch("sys.stderr", new_callable=io.StringIO) as err,
+                  self.assertRaises(SystemExit) as refusal):
+                main()
+            self.assertEqual(refusal.exception.code, 2)
+            self.assertIn("--bootstrap-lock requires", err.getvalue())
+
+    def test_native_loader_and_multiarch_dependencies(self):
+        stage = runpy.run_path(str(self.build.with_name("stage.py")))
+        for arch, cpu, loader in (
+            ("amd64", "x86_64", "/lib64/ld-linux-x86-64.so.2"),
+            ("arm64", "aarch64", "/lib/ld-linux-aarch64.so.1"),
+        ):
+            layout = stage["Layout"](arch)
+            multiarch = f"/usr/lib/{cpu}-linux-gnu"
+            with self.subTest(arch=arch), TemporaryDirectory() as temp:
+                argv = ["stage.py", "gis-oci-cpu", temp, "--target-arch", arch]
+                with patch.object(sys, "argv", argv), patch("platform.machine", return_value=cpu):
+                    self.assertEqual(stage["parse_args"]().target_arch, arch)
+                self.assertEqual(layout.loader, "/usr" + loader)
+                self.assertEqual(layout.dependency(f"\t{loader} (0x1)"), layout.loader)
+                self.assertEqual(layout.dependency("libc => /lib64/libc.so.6 (0x1)"), "/usr/lib64/libc.so.6")
+                for prefix in ("", "/usr"):
+                    path = f"/lib/{cpu}-linux-gnu/libc.so.6"
+                    self.assertEqual(layout.dependency(f"libc => {prefix}{path} (0x1)"), "/usr" + path)
+                self.assertIsNone(layout.dependency("libc => /lib/other-linux-gnu/libc.so.6 (0x1)"))
+                with self.assertRaisesRegex(SystemExit, "Unexpected dynamic loader"):
+                    layout.dependency("/lib/ld-linux-other.so.1 (0x1)")
+                root = Path(temp)
+                source = root / Path(loader).name
+                source.write_bytes(b"interpreter")
+                (root / "usr/bin").mkdir(parents=True)
+                with (patch.dict(stage["copy"].__globals__, layout=layout, root=root),
+                      patch.object(layout, "loader_source", return_value=source)):
+                    copied = stage["copy"]("/usr/lib64/ld-linux-x86-64.so.2")
+                    self.assertEqual(copied, root / layout.loader.lstrip("/"))
+                    self.assertEqual(copied.read_bytes(), source.read_bytes())
+                    stage["launcher"]("python3", "/usr/bin/python3.14")
+                self.assertIn(f"/saga/lib:/usr/lib64:{multiarch}", (root / "usr/bin/python3").read_text())
+
     def test_arm64_never_uses_amd64_lock(self):
         with TemporaryDirectory() as temp:
             output = Path(temp) / "report"
@@ -189,6 +316,7 @@ class BuildTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=10,
             )
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LIMITED", result.stderr)
             self.assertIn("Missing or invalid arm64 build lock arm64.json", result.stderr)
             self.assertFalse(output.exists())
 
@@ -267,7 +395,7 @@ class BuildTest(unittest.TestCase):
                 inspect.assert_not_called()
             self.assertEqual(lock_file.read_text(), "{}\n")
 
-    def test_rejects_lock_with_wrong_arch_or_changed_requirements(self):
+    def test_rejects_lock_with_wrong_arch(self):
         build = runpy.run_path(str(self.build))
         load_lock = build["load_lock"]
         with TemporaryDirectory() as temp, patch.dict(load_lock.__globals__, HERE=Path(temp)):
@@ -277,18 +405,29 @@ class BuildTest(unittest.TestCase):
             lock.write_text('{"targetArch":"amd64"}')
             with self.assertRaisesRegex(SystemExit, "expected targetArch=arm64"):
                 load_lock("arm64", True, False)
-            arm_requirements = Path(temp) / "gis-oci-sci/requirements.arm64.lock"
-            amd_requirements = Path(temp) / "gis-oci-sci/requirements.lock"
-            amd_requirements.write_bytes(b"amd64 requirements")
-            arm_requirements.write_bytes(b"arm64 requirements")
-            lock.write_text(json.dumps(dict(
-                targetArch="arm64", scientificRequirementsSha256=sha256(arm_requirements.read_bytes()).hexdigest(),
-                gpuWheelsSha256="0"*64, gpuBaseId="sha256:" + "0"*64,
-            )))
-            self.assertEqual(load_lock("arm64", True, False)[1], b"arm64 requirements")
-            arm_requirements.write_bytes(b"changed")
+
+    def test_all_arm64_builds_require_matching_scientific_inputs(self):
+        build = runpy.run_path(str(self.build))
+        generator = runpy.run_path(str(self.build.with_name("generate-lock.py")))["main"]
+        with TemporaryDirectory() as temp, patch.dict(build["main"].__globals__, HERE=Path(temp)):
+            root = Path(temp)
+            self.lock_fixture(root)
+            requirements = root / "gis-oci-sci/requirements.arm64.lock"
+            requirements.write_text(f"example==1 --hash=sha256:{sha256(b'wheel').hexdigest()}\n")
+            image = f"linux arm64 sha256:{sha256(b'cpu').hexdigest()}"
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=image)):
+                generator(["--target-arch", "arm64"], root=root)
+            self.assertEqual(build["load_lock"]("arm64", True, False)[1], requirements.read_bytes())
+            requirements.write_bytes(b"changed")
             with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch for requirements.arm64.lock"):
-                load_lock("arm64", True, False)
+                build["load_lock"]("arm64", True, False)
+            requirements.unlink()
+            for image in build["IMAGES"]:
+                argv = [str(self.build), image, str(root / "report"), "--target-arch", "arm64"]
+                with (self.subTest(image=image), patch.object(sys, "argv", argv),
+                      self.assertRaisesRegex(SystemExit, "LIMITED.*requirements.arm64.lock")):
+                    build["main"]()
+            self.assertFalse((root / "report").exists())
 
     def test_resource_limits_and_report_use_the_same_effective_inputs(self):
         build = runpy.run_path(str(self.build))

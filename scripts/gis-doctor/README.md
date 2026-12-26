@@ -20,7 +20,7 @@ node scripts/gis-doctor/cli.mjs --profile all --json
 node scripts/gis-doctor/cli.mjs --profile all --human
 ```
 
-The JSON report uses schema version 1. Required checks must return `ok` for a profile to be ready. Missing optional dependencies such as `xpra`, `xpra-html5` and `gdal_translate` return `warn` and mark the profile as degraded. A check with an unavailable prerequisite returns `skip`. Each unresolved check has platform-labeled `remediation` commands. The terminal prints the current platform’s commands. On macOS and Windows, the native-profile commands guide you to a Linux environment. The CLI exits with 0 when all selected profiles are ready, 1 when a required capability is unavailable, and 2 for invalid arguments or input.
+The JSON report uses `schemaVersion: 2`. The `--env-spec` input uses `schemaVersion: 1`. Required checks must return `ok` for a profile to be ready. Missing optional dependencies such as `xpra`, `xpra-html5` and `gdal_translate` return `warn` and mark the profile as degraded. A check with an unavailable prerequisite returns `skip`. Each unresolved check has platform-labeled `remediation` commands. The terminal prints the current platform’s commands. On macOS and Windows, the native-profile commands guide you to a Linux environment. The CLI exits with 0 when all selected profiles are ready, 1 when a required capability is unavailable, and 2 for invalid arguments or input.
 
 The optional `gdal_translate` probe checks the native QGIS worker's executable locations on `/usr/bin:/bin`. A missing executable disables `gdal:cliprasterbyextent`. Manual raster conversion can use other locations on the host PATH.
 

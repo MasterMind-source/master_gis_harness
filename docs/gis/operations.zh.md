@@ -64,15 +64,24 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 ### 平台验证矩阵
 
-归档工具核验目录布局并打包目标平台的预构建二进制文件。目标平台的二进制构建与签名是独立的发布步骤。真机验收记录目标设备上的端到端表现。
+用[验证证据清单](../../scripts/gis-doctor/evidence-schema.mjs)记录证据层级、操作系统、架构、引擎、提交、检查结果、证据缺失原因和制品摘要。该清单独立于六层 Doctor v2 就绪报告，后者的输出上限为 64 KiB。
 
-| 目标或集成 | 真机状态 | 已验证范围或待验收项 |
-| --- | --- | --- |
-| Linux x86_64 | 已验证 | 工作台已通过端到端验证。 |
-| Windows | `LIMITED` | 仍待真机验证 NTFS 句柄固定的 ACL 检查及 Credential Manager 凭据配置。 |
-| macOS | `LIMITED` | 原生 `.app`、Keychain 和 WebView 仍待真机验收。 |
-| Docker Desktop 与 Podman Machine | `LIMITED` | 两种环境的本地 Linux 容器探测与生命周期仍待真机验收。 |
-| 原生 ARM64 与 GPU 容器构建 | `LIMITED` | 原生 ARM64 与 GPU 构建仍待真机验收。 |
+| 证据层级 | 覆盖范围 |
+| --- | --- |
+| `Cloud OS Runner`（云端系统运行器） | 在托管操作系统和架构上实际运行的检查。 |
+| `Virtualized`（虚拟化环境） | 指定虚拟机或虚拟化容器引擎中的端到端表现，包括本地 Linux 守护进程、镜像和容器生命周期。 |
+| `Physical Hardware`（真机） | 目标设备上的端到端表现，按需覆盖 GPU 加速、显示和签名发布包验收。 |
+
+GIS 平台工作流（`.github/workflows/gis-platform.yml`）覆盖以下 `Cloud OS Runner` 检查。以证据中记录的层级和配置解读每项结果。
+
+| 运行器 | 检查内容 |
+| --- | --- |
+| `windows-latest` | 基于固定句柄的 NTFS ACL、Credential Manager、摘要固定的 Python 解释器、SQLite WAL 和 Rust IPC。Windows 搭配本地 Linux 守护进程的 OCI 仍为 `LIMITED`。 |
+| `macos-latest`（`darwin/arm64`） | 使用隔离的临时 Keychain 检查原生 Node、TypeScript、Python 和 Rust。Docker Desktop 与 Podman Machine 需要各自的引擎证据。 |
+| `ubuntu-24.04-arm` | ARM64 原生 Node、TypeScript、Python 和 Rust 检查，以及缺少有效镜像锁时拒绝构建。签名 ARM64 OCI 镜像和 GPU 镜像仍为 `LIMITED`，有待官方签名的 ARM64 CPU 基础镜像。 |
+| `ubuntu-24.04`（x64） | AppArmor 用户命名空间、临时 Secret Service、开发测试签名包的安装与启动、发布包拒绝检查，以及 Xpra/HTML5 Mode A 冒烟检查。冒烟检查无法运行时记为 `PENDING`。 |
+
+真机 GPU 加速、显示与 WebView 表现，以及正式发布签名仍为 `LIMITED`。发布验收需要在目标硬件上使用正式签名的制品完成验证。GIS 工作流运行[供应链检查](../../scripts/gis-e2e/check-supply-chain.test.mjs)，扫描工作区包清单、pnpm 锁文件和 GIS 交付输入，拒绝 npm `dsh-whaley` 和未经授权的第三方伴随二进制文件。
 
 使用旧版 DPAPI XML 凭据的 Windows 用户，须通过启动器的凭据设置将密钥重新录入 Windows Credential Manager。
 

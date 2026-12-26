@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, t
 import type { MapFeature, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
 import type { CompareMode } from './view-state.ts'
+import { SwipeDivider } from './SwipeDivider.tsx'
 import css from './GisPreview.module.css'
 
 export type LayerPalette = 'teal' | 'coral' | 'viridis' | 'categorical'
@@ -284,11 +285,9 @@ export function MapView({
   onResetExtent,
   t,
 }: MapViewProps) {
-  const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const secondaryCanvasRef = useRef<HTMLCanvasElement>(null)
   const dragRef = useRef<Drag | null>(null)
-  const swipeDraggingRef = useRef(false)
   const drawingRef = useRef<Drawing[]>([])
 
   const [size, setSize] = useState<[number, number]>([480, 360])
@@ -481,15 +480,6 @@ export function MapView({
     })
   }, [onLoadWindow, size, worldBounds, scale, offset])
 
-  const updateSwipeFromClientX = useCallback((clientX: number) => {
-    const el = wrapRef.current
-    if (!el || !onSwipePosChange) return
-    const rect = el.getBoundingClientRect()
-    if (rect.width <= 0) return
-    const pct = Math.round(((clientX - rect.left) / rect.width) * 100)
-    onSwipePosChange(Math.max(5, Math.min(95, pct)))
-  }, [onSwipePosChange])
-
   const coordText = cursor
     ? t(geographic ? 'geoCoordinates' : 'projectedCoordinates')
       .replace('{x}', formatCoord(cursor[0], geographic)).replace('{y}', formatCoord(cursor[1], geographic))
@@ -498,7 +488,7 @@ export function MapView({
   return (
     <div data-testid="gis-map" className={css.body}>
       {effectiveCompareMode === 'side-by-side' ? (
-        <div ref={wrapRef} className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
+        <div className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
           <div className={css.sideBySidePanel}>
             <span className={css.sideBySideLabel}>{layers[0]?.label ?? t('mapA')}</span>
             <div className={css.mapStageWrap}>
@@ -531,14 +521,7 @@ export function MapView({
           </div>
         </div>
       ) : (
-        <div
-          ref={wrapRef}
-          className={css.mapStageWrap}
-          data-testid="gis-map-stage"
-          onPointerMove={(e) => { if (swipeDraggingRef.current) updateSwipeFromClientX(e.clientX) }}
-          onPointerUp={() => { swipeDraggingRef.current = false }}
-          onPointerCancel={() => { swipeDraggingRef.current = false }}
-        >
+        <div className={css.mapStageWrap} data-testid="gis-map-stage">
           <canvas
             ref={canvasRef}
             aria-label={t('map')}
@@ -554,28 +537,13 @@ export function MapView({
             onWheel={handleWheel}
           />
           {effectiveCompareMode === 'swipe' && (
-            <div
-              className={css.swipeDivider}
-              data-testid="gis-swipe-divider"
-              role="slider"
-              tabIndex={0}
-              aria-label={t('swipePosition')}
-              aria-valuemin={5}
-              aria-valuemax={95}
-              aria-valuenow={swipePos}
-              style={{ left: `${swipePos}%` }}
-              onPointerDown={(e) => {
-                e.stopPropagation()
-                swipeDraggingRef.current = true
-                e.currentTarget.setPointerCapture(e.pointerId)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft') onSwipePosChange?.(Math.max(5, swipePos - 5))
-                if (e.key === 'ArrowRight') onSwipePosChange?.(Math.min(95, swipePos + 5))
-              }}
-            >
-              <div className={css.swipeHandle}>↔</div>
-            </div>
+            <SwipeDivider
+              position={swipePos}
+              label={t('swipePosition')}
+              onPositionChange={onSwipePosChange && ((position) => {
+                onSwipePosChange(typeof position === 'number' ? position : position(swipePos))
+              })}
+            />
           )}
           <div className={css.mapToolbar}>
             <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"

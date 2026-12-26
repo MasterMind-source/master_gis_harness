@@ -25,7 +25,7 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
     fileURLToPath(new URL('../../../packages/gis/bundle-manifest/compile.mjs', import.meta.url)), '--pack-options',
   ], { encoding: 'utf8' }))
   const snapshot = {
-    selected: null, instances: [], running: [], cleanupFailed: [], packOptions,
+    selected: null, instances: [], running: [], cleanupFailed: [],
     usage: process.env.GIS_USAGE_ROOT ? JSON.parse(execFileSync(process.execPath, [
       fileURLToPath(new URL('../../../packages/gis/launcher-core/lib/cli.js', import.meta.url)), process.env.GIS_USAGE_ROOT, 'usage',
     ], { encoding: 'utf8' })) : { requests: 3, pending: 0, committed: 8, overruns: 0, failed: false, budgetCap: null,
@@ -36,9 +36,17 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
     calls.push(request)
     const { action, id, ...config } = request
     switch (action) {
-      case 'list': return snapshot
-      case 'gis-doctor': return { mode: request.mode, os: 'win32', arch: 'x64', freeBytes: 2 ** 32, node: '24.18',
-        engines: [], ready: false, checks: [{ name: 'wsl2', ok: false }] }
+      case 'list': return { ...snapshot, packOptions, releaseCandidates: [] }
+      case 'status': return snapshot
+      case 'credential-status': return { status: 'configured', backend: 'credential-manager', remediation: null }
+      case 'get-policy': return {
+        revision: 'a'.repeat(64),
+        policy: { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30,
+          rates: {}, budgetCap: snapshot.usage.budgetCap },
+      }
+      case 'gis-doctor': return { schemaVersion: 2, mode: request.mode, os: 'win32', arch: 'x64', freeBytes: 2 ** 32,
+        node: '24.18', engines: [], ready: false, degraded: false, capabilities: {},
+        checks: [{ name: 'wsl2', ok: false, action: 'Set up WSL2' }] }
       case 'create': snapshot.instances.push({ id, ...config }); break
       case 'select': snapshot.selected = id; break
       case 'update': Object.assign(snapshot.instances.find(i => i.id === id), config); break
@@ -66,11 +74,10 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
   const all = '[value=gis-pack-workbench-all]'
   const dev = '[value=gis-pack-geoai-dev]'
   await page.check(all)
-  assert.ok(await page.isDisabled(dev))
+  await page.check(dev)
+  assert.ok(await page.isDisabled('#verify'))
+  assert.ok(await page.isDisabled('#start'))
   await page.uncheck(all)
-  await page.click(dev)
-  await page.click('#confirm')
-  await page.waitForSelector(all + ':disabled')
   await page.click('#verify')
   await page.click('#confirm')
   await page.waitForSelector('#start:enabled')
@@ -92,7 +99,7 @@ test('instance editing, one-shot grants, launch, stop, delete and responsive sta
   await page.click('#start')
   await page.click('#confirm')
   await page.waitForSelector('#stop:enabled')
-  assert.ok(await page.isDisabled(dev))
+  assert.ok(await page.isVisible('#preview-switch'))
   assert.equal(calls.find(item => item.action === 'start').authorizeGeoaiDev, true)
   assert.ok(!('authorizeGeoaiDev' in snapshot.instances[0]))
   await page.click('#new')

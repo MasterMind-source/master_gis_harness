@@ -22,7 +22,7 @@ node scripts/gis-doctor/cli.mjs --profile all --json
 node scripts/gis-doctor/cli.mjs --profile all --human
 ```
 
-JSON 报告使用 schema 版本 1。所有必需检查均返回 `ok` 时，Profile 为就绪状态。缺少 `xpra`、`xpra-html5` 或 `gdal_translate` 等可选依赖时返回 `warn`，并标记该 Profile 的可选功能受限。前置条件不可用时，检查返回 `skip`。未通过的检查提供标明平台的 `remediation` 命令。终端输出当前平台的命令。macOS 和 Windows 上，原生 Profile 的命令指引用户进入 Linux 环境。所选 Profile 全部就绪时 CLI 返回 0，必需能力不可用时返回 1，参数或输入无效时返回 2。
+JSON 报告使用 `schemaVersion: 2`。`--env-spec` 输入使用 `schemaVersion: 1`。所有必需检查均返回 `ok` 时，Profile 为就绪状态。缺少 `xpra`、`xpra-html5` 或 `gdal_translate` 等可选依赖时返回 `warn`，并标记该 Profile 的可选功能受限。前置条件不可用时，检查返回 `skip`。未通过的检查提供标明平台的 `remediation` 命令。终端输出当前平台的命令。macOS 和 Windows 上，原生 Profile 的命令指引用户进入 Linux 环境。所选 Profile 全部就绪时 CLI 返回 0，必需能力不可用时返回 1，参数或输入无效时返回 2。
 
 可选的 `gdal_translate` 检查在原生 QGIS worker 的 `/usr/bin:/bin` 路径中查找可执行文件。缺少该命令时，`gdal:cliprasterbyextent` 无法运行。手动转换栅格时可使用宿主 PATH 中的其他位置。
 

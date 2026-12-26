@@ -1,13 +1,16 @@
 /** Each required tool must independently pass event, native receipt, file and request checks. */
 import { readAnalytical } from './analytics.mjs'
+import { reopenArtifact } from './readback-reopen.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { join, extname, relative, isAbsolute } from 'node:path'
+import { join, relative, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { SandboxError, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { producerReceipt, producerReceiptV1 } from '@deepseek-ai/dsh-gis-workbench-policy'
 import { gisCapability, matchesReceiptV2, nativeFacts, nativeReceiptReadbackFile } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+
+export { decodeReadback } from './readback-reopen.mjs'
 
 const fields = z.record(z.string().min(1), z.json()).refine(obj => Object.keys(obj).length > 0)
 const entry = z.strictObject({
@@ -42,51 +45,6 @@ export function substitute(data, variables) {
     if (typeof value !== 'string' || !value.startsWith('$')) return value
     check(Object.hasOwn(variables, value.slice(1)), 'REFERENCE')
     return variables[value.slice(1)]
-  })
-}
-
-const readbackBytes = 2 ** 20
-const shapeSidecars = new Set(['.dbf', '.shx', '.prj', '.cpg', '.qpj', '.qix', '.sbn', '.sbx',
-  '.aih', '.ain', '.atx', '.ixs', '.mxs', '.fbn', '.fbx', '.shp.xml', '.fix'])
-
-/** Decode a complete, bounded JSON reply.
- * @param {string} stdout - Worker output, including its final newline.
- * @returns {object} Independent artifact measurements.
- */
-export function decodeReadback(stdout) {
-  check(Buffer.byteLength(stdout, 'utf8') <= readbackBytes, 'READBACK_LIMIT')
-  const data = JSON.parse(stdout)
-  check(data && typeof data === 'object' && !Array.isArray(data), 'READBACK_FORMAT')
-  return data
-}
-
-async function reopen(root, output, signal, siblings = []) {
-  const {path, sha256, sizeBytes} = output
-  check(/^[a-f0-9]{64}$/.test(sha256) && Number.isSafeInteger(sizeBytes) && sizeBytes > 0, 'ARTIFACT')
-  const suffix = path.toLowerCase().endsWith('.geo.pdf') ? '.geo.pdf' : extname(path).toLowerCase()
-  const name = 'artifact' + suffix
-  const stem = path.slice(0, -suffix.length)
-  const shape = suffix === '.shp'
-  const sidecars = shape ? siblings.filter(item => item.path.startsWith(stem + '.')
-    && (shapeSidecars.has(item.path.slice(stem.length).toLowerCase())
-      || /^\.[^.]+\.atx$/i.test(item.path.slice(stem.length)))) : []
-  const expected = new Map([[name, output]])
-  for (const item of sidecars) {
-    const alias = 'artifact' + item.path.slice(stem.length).toLowerCase()
-    check(!expected.has(alias) && /^[a-f0-9]{64}$/.test(item.sha256)
-      && Number.isSafeInteger(item.sizeBytes) && item.sizeBytes > 0, 'ARTIFACT')
-    expected.set(alias, item)
-  }
-  const inputBytes = [...expected.values()].reduce((total, file) => total + file.sizeBytes, 0)
-  return withSandbox({root, worker: join(import.meta.dirname, 'readback.py'),
-    ...(['.nc', '.nc4', '.cdf'].includes(suffix) ? {deployment:{kind:'deps',venv:'time-cube',root:'/opt/venvs/time-cube'}} : {}),
-    inputs: [{path, name, ...(!shape && {sha256}), maxBytes:shape ? inputBytes : sizeBytes, exactBytes:true}], inputBytes,
-    outputBytes:readbackBytes, stdoutBytes:readbackBytes}, signal, async job => {
-    check(Object.keys(job.inputs).length === expected.size, 'HASH')
-    for (const [alias, file] of expected) {
-      check(job.inputs[alias]?.bytes === file.sizeBytes && job.inputs[alias].sourceSha256 === file.sha256, 'HASH')
-    }
-    return decodeReadback((await job.run({name})).stdout)
   })
 }
 
@@ -167,7 +125,7 @@ export async function verifyRow(row, {ctx, root, state, sessionId, events, reque
       if (row.isolated && !args.composite) {
         record.sessionId = sessionId
         Object.assign(record,await readAnalytical(root,record,raw,parts[0].text,
-          output=>reopen(root,output,signal,Object.values(receipt.artifacts ?? receipt.outputs ?? {})),row.group))
+          output=>reopenArtifact(root,output,signal,Object.values(receipt.artifacts ?? receipt.outputs ?? {})),row.group))
         if (['G3','G4','G5','G6','G7'].includes(row.group)) {
           check(isDeepStrictEqual(measurements,spec.facts),'FACTS')
         }
@@ -213,12 +171,12 @@ export async function verifyRow(row, {ctx, root, state, sessionId, events, reque
       }
       const members = receipt.artifacts ?? receipt.outputs
       const siblings = Object.values(members ?? {})
-      record.readback = await reopen(root, output, signal, siblings)
+      record.readback = await reopenArtifact(root, output, signal, siblings)
       expectFields(record.readback, spec.read, stage)
       if (members) {
         record.members = []
         for (const member of Object.values(members).filter(m=>m.path !== output.path)) {
-          record.members.push({output:member,readback:await reopen(root,member,signal,siblings)})
+          record.members.push({output:member,readback:await reopenArtifact(root,member,signal,siblings)})
         }
       }
       if (receipt.composite === 'archive') check(record.readback.digest === receipt.inputs[0].sha256, stage)

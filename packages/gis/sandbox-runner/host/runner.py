@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import platform
 import re
 from pathlib import Path
 import queue
@@ -29,7 +30,10 @@ ENV = dict(CUDA_VISIBLE_DEVICES='', NVIDIA_VISIBLE_DEVICES='void', PATH='/usr/bi
 
 OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7',
               'gis-oci-gpu': 'gis-oci-gpu', 'sci': 'gis-oci-sci:v9'}
-SCI_ID = 'sha256:00c655ee33eeac46d7e244388c80e5fee235b00d99c585e4e11d214f8c325f1e'
+SCI_ID_BY_ARCH = {
+    'amd64': 'sha256:00c655ee33eeac46d7e244388c80e5fee235b00d99c585e4e11d214f8c325f1e',
+}
+SCI_ID = SCI_ID_BY_ARCH['amd64']  # Legacy amd64 pin. Runtime selection uses scientific_image_id().
 ENGINE_NAMES = ('docker', 'podman')
 PROBE_SECONDS = 5
 ENGINE_RECORD = '.oci-engine.json'
@@ -169,12 +173,23 @@ def worker_engine(name):
     return binding
 
 
+def scientific_image_id():
+    """Resolve the host's immutable scientific image before contacting the engine."""
+    machine = platform.machine().lower()
+    arch = {'x86_64': 'amd64', 'x64': 'amd64', 'aarch64': 'arm64'}.get(machine, machine)
+    image_id = SCI_ID_BY_ARCH.get(arch)
+    require(image_id is not None, 'UNSUPPORTED_ARCH_IMAGE')
+    return image_id
+
+
 def probe_oci(name, image, workspace, *, create=True):
     """Include the validated argv prefix for host probes only. Never publish it in readiness reports."""
     result = dict(engine=name, enginePath=None, daemonReady=False, image=OCI_IMAGES[image],
                   imagePresent=None, gdalProjReady=None, reason=None)
-    reason = 'OCI_BINDING'
+    reason = 'UNSUPPORTED_ARCH_IMAGE'
     try:
+        expected = scientific_image_id() if image == 'sci' else None
+        reason = 'OCI_BINDING'
         binding = instance_engine(name, workspace, create=create or workspace is None)
         require(binding is not None, 'OCI_BINDING')
         result['enginePath'] = binding['path']
@@ -191,7 +206,7 @@ def probe_oci(name, image, workspace, *, create=True):
         image_id = entry.stdout.decode().strip()
         require(result['imagePresent'] and re.fullmatch(IMAGE_ID, image_id), reason)
         image_id = 'sha256:' + image_id.removeprefix('sha256:')
-        require(image != 'sci' or image_id == SCI_ID, 'OCI_IMAGE_MISMATCH')
+        require(image != 'sci' or image_id == expected, 'OCI_IMAGE_MISMATCH')
         reason = 'OCI_GDAL_PROJ_FAILED'
         result['gdalProjReady'] = False
         smoke_oci(engine, image, image_id, name)
@@ -251,13 +266,14 @@ def image_reference(engine, image):
     tag = OCI_IMAGES[image]
     if image != 'sci':
         return tag
+    expected = scientific_image_id()
     try:
         record, = json.loads(control(engine, 'image', 'inspect', tag))
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
         raise Refusal('IMAGE_UNAVAILABLE') from error
-    require(isinstance(record, dict) and record.get('Id') == SCI_ID, 'IMAGE_MISMATCH')
+    require(isinstance(record, dict) and record.get('Id') == expected, 'IMAGE_MISMATCH')
     # Local builds may have no RepoDigests. Create by immutable ID even if the tag moves.
-    return SCI_ID
+    return expected
 
 
 def check_options(config):
@@ -268,6 +284,7 @@ def check_options(config):
     require(isinstance(image, str) and image in OCI_IMAGES, 'CONFIG')
     if image == 'sci':
         require(config.get('mode') == 'L1_OCI' and not config.get('deployment') and not config.get('grassCrs'), 'CONFIG')
+        scientific_image_id()
     if 'extensionSnapshot' in config:
         require(image in ('gis-oci-cpu', 'sci') and not any(config.get(key) for key in
                 ('deployment', 'grassCrs', 'postgis', 'artifactsOnly')), 'CONFIG')
@@ -754,7 +771,7 @@ class Transaction:
         self.outputs = records
         reply = dict(stdout=stdout, outputs=records)
         if cfg['image'] == 'sci':
-            reply['imageDigest'] = SCI_ID
+            reply['imageDigest'] = scientific_image_id()
         if profile:
             timings['output_scan'] = (time.monotonic_ns() - settle) / 1e6
             reply['timings'] = timings

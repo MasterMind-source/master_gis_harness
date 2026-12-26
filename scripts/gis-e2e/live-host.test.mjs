@@ -1,5 +1,6 @@
-/** Linux-only cache and release checks with no provider traffic. */
+/** Linux-only live launch, cache and release checks with no provider traffic. */
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from 'node:fs/promises'
 import {homedir, tmpdir} from 'node:os'
 import {join, sep} from 'node:path'
@@ -36,6 +37,25 @@ test('explicit Web pack startup refuses to fork without a memory grant',async()=
   const args = ['--pack','foundation']
   await assert.rejects(open('unused','','web','deepseek-flash',args),{code:'MEMORY_GRANT_REQUIRED'})
   assert.equal(liveOptions([...args,'--authorize-memory']).authorizeMemory,true)
+})
+
+test('activation forks the live entrypoint and scans final evidence for leaked credentials',async t=>{
+  const home = await mkdtemp(join(tmpdir(),'gis-live-entry-'))
+  t.after(()=>rm(home,{recursive:true,force:true}))
+  const root = join(home,'evidence')
+  const file = join(home,'fixture.env')
+  const key = randomUUID()
+  await mkdir(root,{mode:0o700})
+  await writeFile(file,'DEEPSEEK_API_KEY='+key,{mode:0o600})
+  await writeFile(join(root,'artifact.bin'),Buffer.from('x'.repeat(65530)+key))
+  const env = {PATH:process.env.PATH,HOME:home,GIS_LAUNCHER_ENV_FILE:file,FILE_ALIAS:file,API_KEY:key,GIS_E2E_BUDGET_CAP:'0'}
+  const host = await isolateLiveHost(env)(root,'','activation','deepseek-flash')
+  await assert.rejects(host.close(),/HOST_CLEANUP/)
+  assert.equal(host.auth.model,'deepseek-flash')
+  assert.deepEqual(Object.keys(env).sort(),['GIS_E2E_BUDGET_CAP','HOME','PATH'])
+  const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
+  assert.equal(usage.requests,0)
+  assert.equal(JSON.parse(await readFile(join(root,'scan.json'),'utf8')).hits,1)
 })
 
 test('only the separate developer release and explicit launch grant admit authoring',()=>{

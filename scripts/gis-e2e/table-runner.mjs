@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { isolateLiveHost, liveEvidenceRoot } from './live-host.mjs'
 import { bindArtifacts } from './analytics.mjs'
+import { createSecretScanner } from './secret-scan.mjs'
 import { smokeHost } from './smoke-host.mjs'
 import { clean, substitute, tableSchema, usageSchema, verifyRow } from './verify.mjs'
 
@@ -46,12 +47,12 @@ async function liveTable(openHost, rows, model, maxTokens, root) {
   }
 }
 
-async function scan(dir, secrets) {
+async function scan(dir, secrets, containsSecret) {
   for (const item of await readdir(dir,{withFileTypes:true})) {
     const path = join(dir,item.name)
     if (item.isDirectory()) {
-      if (!await scan(path,secrets)) return false
-    } else if (!item.isFile()) return false
+      if (!await scan(path,secrets,containsSecret)) return false
+    } else if (!item.isFile() || await containsSecret(path)) return false
     else if (/\.(?:log|txt|jsonl?|yml|yaml|ndjson|out|err)$/i.test(path) && !clean(await readFile(path,'utf8'),secrets)) return false
   }
   return true
@@ -161,7 +162,7 @@ async function sessionRun(row, host, adapter, lane, signal) {
   const reader = await ctx.sessionPersistence.open(session.id,'read',{signal})
   try {
     const {events} = await reader.read(0,20001,{signal})
-    const filesClean = await scan(lane,secrets)
+    const filesClean = await scan(lane,secrets,createSecretScanner(secrets))
     const leakFree = failure !== 'SECRET' && clean(JSON.stringify([events,requests]),secrets) && filesClean
     const records = await verifyRow(row,{...host, variables, sessionId:session.id, events, requests, leakFree, signal})
     const last = events.filter(e=>e.type==='assistant/message').at(-1)?.data.message.content

@@ -679,22 +679,21 @@ fn broken_frame_closes_session_without_echoing_contents() {
     );
 }
 
-#[test]
-#[ignore = "Linux: requires GIS_TEST_INSTALLED pointing to an installed dev-test version"]
-fn signed_launch_stop_and_exit_while_running() {
+fn signed_install() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("root");
     fs::create_dir(&root).unwrap();
     let directory = PathBuf::from(env::var_os("GIS_TEST_INSTALLED").unwrap());
-    let trusted = scratch.path().join("trusted-test");
-    build(&trusted, "test-build", None);
     let policy = json!({"directory":directory,
         "rates":{"deepseek-flash":{"context":1048576,"input":1,"output":2}}});
     fs::write(root.join("policy.json"), policy.to_string()).unwrap();
-    let digest = node(
-        &trusted.join("scripts/gis-pack/sign.mjs"),
-        &["test-verify".as_ref(), directory.as_os_str()],
-    );
+    (scratch, root, directory)
+}
+
+#[test]
+#[ignore = "Linux: requires GIS_TEST_INSTALLED and the bundled production runtime"]
+fn signed_release_rejects_dev_install() {
+    let (scratch, root, _) = signed_install();
     let publisher = scratch.path().join("trusted-release");
     let release_pin = build(
         &publisher,
@@ -707,6 +706,18 @@ fn signed_launch_stop_and_exit_while_running() {
         "SIGNATURE_INVALID"
     );
     release_core.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "Linux: requires GIS_TEST_INSTALLED pointing to an installed dev-test version"]
+fn signed_launch_stop_and_exit_while_running() {
+    let (scratch, root, directory) = signed_install();
+    let trusted = scratch.path().join("trusted-test");
+    build(&trusted, "test-build", None);
+    let digest = node(
+        &trusted.join("scripts/gis-pack/sign.mjs"),
+        &["test-verify".as_ref(), directory.as_os_str()],
+    );
     let mut core = spawn_test(&trusted, &root).unwrap();
     data(
         &mut core,

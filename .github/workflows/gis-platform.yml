@@ -1,0 +1,369 @@
+name: GIS platform
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &gis-paths
+      - '.github/workflows/gis-platform.yml'
+      - 'apps/cli/**'
+      - 'apps/gis-launcher-desktop/**'
+      - 'apps/web/**'
+      - 'deploy/**'
+      - 'docker/**'
+      - 'lib/**'
+      - 'native/system/**'
+      - 'packages/bundle/**'
+      - 'packages/gis/**'
+      - '**/package.json'
+      - 'scripts/gis-*/**'
+      - 'scripts/build-exe-for-python-sdk-staging.ts'
+      - 'scripts/build.ts'
+      - 'skills/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+  push:
+    branches: [main]
+    paths: *gis-paths
+
+permissions:
+  contents: read
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  windows-native:
+    name: Windows native (Cloud OS Runner)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@v5.0.0
+      - &node
+        uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - &python
+        uses: actions/setup-python@v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Pin Python for the Windows launcher and IPC tests
+        run: |
+          $python = node -p "require('node:fs').realpathSync(process.argv[1])" (Join-Path $env:pythonLocation 'python.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $digest = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash.ToLowerInvariant()
+          "GIS_LAUNCHER_PYTHON=$python" >> $env:GITHUB_ENV
+          "GIS_LAUNCHER_PYTHON_SHA256=$digest" >> $env:GITHUB_ENV
+          "GIS_HOST_PYTHON=$python" >> $env:GITHUB_ENV
+      - &install
+        name: Install (immutable)
+        id: install
+        run: pnpm install --frozen-lockfile
+      - &supply-chain
+        name: Check zero dsh-whaley dependencies
+        id: supply-chain
+        run: node --test --test-isolation=none scripts/gis-e2e/check-supply-chain.test.mjs
+      - name: Build GIS verification artifacts
+        run: pnpm run build:artifacts --serial
+      - name: Windows native launcher verification
+        id: windows-verification
+        run: node scripts/gis-e2e/verify-windows-oci.mjs --native
+      - &rust-ipc
+        name: Run native Rust IPC tests
+        id: rust-ipc
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          cargo fetch --locked --manifest-path apps/gis-launcher-desktop/src-tauri/ipc/Cargo.toml
+          cargo test --locked --offline --manifest-path apps/gis-launcher-desktop/src-tauri/ipc/Cargo.toml
+      - name: Write verification report
+        if: always()
+        run: |
+          @'
+          Tier: Cloud OS Runner
+          Runner: windows-latest
+          Windows native verification: ${{ steps.windows-verification.outcome }}
+          Native Rust IPC: ${{ steps.rust-ipc.outcome }}
+          Supply-chain policy check: ${{ steps.supply-chain.outcome }}
+          Windows + Linux-daemon OCI: LIMITED on GitHub-hosted windows-latest
+          '@ | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'gis-platform-report.txt') | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - &upload-report
+        name: Upload sanitized verification report
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: gis-platform-${{ github.job }}
+          path: ${{ runner.temp }}/gis-platform-report.txt
+          if-no-files-found: error
+
+  macos-arm64-native:
+    name: darwin/arm64 Apple Silicon native (Cloud OS Runner)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *python
+      - *install
+      - name: Create, unlock and verify an isolated temporary Keychain
+        id: keychain
+        run: |
+          keychain="$RUNNER_TEMP/gis-platform.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security add-generic-password -a gis-ci -s gis-ci -w fixture "$keychain"
+          test "$(security find-generic-password -a gis-ci -s gis-ci -w "$keychain")" = fixture
+      - name: Run darwin/arm64 Node and TypeScript checks
+        id: node-ts
+        run: |
+          node -e 'require("node:assert/strict").deepEqual([process.platform, process.arch], ["darwin", "arm64"])'
+          pnpm --filter @deepseek-ai/dsh-gis-launcher-core run typecheck
+          node --test --test-isolation=none packages/gis/launcher-core/tests/credentials.test.mjs
+      - name: Run darwin/arm64 Python checks
+        id: python-native
+        run: |
+          python3 -B -c 'import platform; assert platform.system() == "Darwin" and platform.machine() == "arm64"'
+          python3 -B -m unittest packages/gis/sandbox-runner/tests/test_protocol.py \
+            -k test_approved_geopackage_stages_exact_checkpointed_bytes
+      - *rust-ipc
+      - name: Delete temporary Keychain
+        id: keychain-cleanup
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/gis-platform.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+      - name: Write verification report
+        if: always()
+        run: |
+          tee "$RUNNER_TEMP/gis-platform-report.txt" >> "$GITHUB_STEP_SUMMARY" <<'REPORT'
+          Tier: Cloud OS Runner
+          Runner: macos-latest (darwin/arm64 Apple Silicon)
+          Temporary Keychain: ${{ steps.keychain.outcome }}
+          Node and TypeScript: ${{ steps.node-ts.outcome }}
+          Native Python: ${{ steps.python-native.outcome }}
+          Native Rust IPC: ${{ steps.rust-ipc.outcome }}
+          Keychain cleanup: ${{ steps.keychain-cleanup.outcome }}
+          REPORT
+      - *upload-report
+
+  linux-arm64-native:
+    name: Linux ARM64 native (Cloud OS Runner)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *python
+      - *install
+      - name: Run Linux ARM64 Node and TypeScript checks
+        id: node-ts
+        run: |
+          node -e 'require("node:assert/strict").deepEqual([process.platform, process.arch], ["linux", "arm64"])'
+          pnpm --filter @deepseek-ai/dsh-gis-launcher-core run typecheck
+          node --test --test-isolation=none packages/gis/launcher-core/tests/credentials.test.mjs
+      - name: Run Linux ARM64 Python checks
+        id: python-native
+        run: |
+          python3 -B -c 'import platform; assert platform.system() == "Linux" and platform.machine() == "aarch64"'
+          python3 -B -m unittest packages/gis/sandbox-runner/tests/test_protocol.py \
+            -k test_approved_geopackage_stages_exact_checkpointed_bytes
+      - name: Check fail-closed Docker build and lock generation
+        id: docker-contract
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: docker/gis-oci-gpu
+        run: python3 -B -m unittest test_offline_images.BuildTest
+      - name: Check fail-closed host OCI routing
+        id: host-contract
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python3 -B -m unittest packages/gis/sandbox-runner/tests/test_windows.py
+      - *rust-ipc
+      - name: Write verification report
+        if: always()
+        run: |
+          tee "$RUNNER_TEMP/gis-platform-report.txt" >> "$GITHUB_STEP_SUMMARY" <<'REPORT'
+          Tier: Cloud OS Runner
+          Runner: ubuntu-24.04-arm (linux/arm64)
+          Node and TypeScript: ${{ steps.node-ts.outcome }}
+          Native Python: ${{ steps.python-native.outcome }}
+          Docker build and lock generation: ${{ steps.docker-contract.outcome }}
+          Host OCI routing: ${{ steps.host-contract.outcome }}
+          Native Rust IPC: ${{ steps.rust-ipc.outcome }}
+          ARM64 OCI/GPU builds: LIMITED until the official linux/arm64 CPU base image is bootstrapped and signed
+          REPORT
+      - *upload-report
+
+  linux-x64-host:
+    name: Linux x64 host (Cloud OS Runner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *python
+      - name: Install (immutable, hoisted for signed checkout staging)
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+      - *supply-chain
+      # Match sandbox.yml. The functional probe decides if the knob is absent.
+      - name: Install bubblewrap (unrestrict userns)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 \
+            || echo "apparmor userns knob absent — the functional probe decides"
+          bwrap --unshare-user --ro-bind / / -- /usr/bin/true
+      - name: Install Linux host prerequisites
+        run: |
+          sudo apt-get install -yq dbus gnome-keyring libglib2.0-bin libsecret-tools gdal-bin python3-gdal
+          sudo apt-get install -yq qgis python3-qgis xvfb xauth \
+            || echo '::warning::Legacy Mode A QGIS/Xvfb installation incomplete'
+          sudo apt-get install -yq xpra || echo '::warning::Xpra installation unavailable'
+          sudo apt-get install -yq xpra-html5 || echo '::warning::Standalone Xpra HTML5 package unavailable'
+      - name: Build GIS verification artifacts
+        id: build
+        run: pnpm run build:artifacts --serial
+      - name: Probe Xpra and Xpra HTML5 assets
+        id: xpra
+        run: |
+          status=LIMITED
+          if xpra_path=$(command -v xpra) && "$xpra_path" --version; then
+            share="$(dirname "$(dirname "$(realpath "$xpra_path")")")/share"
+            for directory in "$share/xpra/www" "$share/xpra-html5" "$share/xpra-html5/www"; do
+              if [[ -s "$directory/index.html" && -r "$directory/index.html" &&
+                    -s "$directory/js/Client.js" && -r "$directory/js/Client.js" ]]; then
+                status=available
+                break
+              fi
+            done
+          fi
+          if [[ "$status" == LIMITED ]]; then
+            echo '::warning::Xpra or readable Xpra HTML5 assets unavailable'
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Run Phase 1 legacy Mode A smoke
+        id: mode-a
+        run: |
+          exit_code=0
+          node --import tsx/esm scripts/gis-e2e/verify-mode-a.mjs || exit_code=$?
+          case "$exit_code" in
+            0) echo 'status=passed' >> "$GITHUB_OUTPUT" ;;
+            2)
+              echo 'status=pending (LIMITED)' >> "$GITHUB_OUTPUT"
+              echo '::warning::Phase 1 legacy Mode A is pending because a host prerequisite is unavailable'
+              ;;
+            *)
+              echo 'status=failed' >> "$GITHUB_OUTPUT"
+              exit "$exit_code"
+              ;;
+          esac
+      - name: Dev-test signed install launch + release rejection test
+        id: signed-ipc
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/gis-signed-ipc.XXXXXX")
+          trap 'chmod -R u+rwX "$scratch"; rm -rf -- "$scratch"' EXIT
+
+          mkdir -m 700 "$scratch/m4"
+          GIS_EXPERIMENTS_DIR="$scratch" python3 -B scripts/gis-pack/business.py build "$scratch/m4"
+          # The dev-test checkout signer requires real package directories. Materialize
+          # workspace links after package builds and the source-level Mode A smoke.
+          node --import tsx/esm --input-type=module <<'JS'
+          import { globSync } from 'node:fs'
+          import { dirname, resolve } from 'node:path'
+          import { materializeStagedLinks } from './scripts/build-exe-for-python-sdk-staging.ts'
+          const modules = globSync([
+            'node_modules', 'apps/*/node_modules', 'packages/*/*/node_modules',
+            'vendor/*/node_modules', 'native/system/node_modules', 'native/system/packages/*/node_modules',
+          ])
+          for (const directory of modules) await materializeStagedLinks(dirname(resolve(directory)))
+          JS
+          node scripts/gis-pack/sign.mjs test-build "$scratch/trusted"
+          signer="$scratch/trusted/scripts/gis-pack/sign.mjs"
+          node "$signer" stage "$PWD" "$scratch/m4/balanced" "$scratch/stage"
+          node "$signer" test-sign "$scratch/stage"
+          python=$(realpath "$pythonLocation/bin/python3.13")
+          export GIS_LAUNCHER_PYTHON="$python" GIS_HOST_PYTHON="$python"
+          export GIS_LAUNCHER_PYTHON_SHA256
+          GIS_LAUNCHER_PYTHON_SHA256=$(sha256sum "$python" | cut -d ' ' -f1)
+          GIS_TEST_INSTALLED=$(node "$signer" test-install "$scratch/stage" "$scratch/store")
+          export GIS_TEST_INSTALLED
+
+          # Core::spawn verifies the production launcher's runtime before it can reject the dev-test install.
+          export CARGO_TARGET_DIR="$scratch/target"
+          export GIS_LAUNCHER_NODE
+          GIS_LAUNCHER_NODE=$(node -p 'require("node:fs").realpathSync(process.execPath)')
+          export GIS_LAUNCHER_NODE_SHA256
+          GIS_LAUNCHER_NODE_SHA256=$(sha256sum "$GIS_LAUNCHER_NODE" | cut -d ' ' -f1)
+          export runtime="$scratch/runtime"
+          mkdir -p "$runtime/python/bin" "$runtime/python/lib"
+          cp "$python" "$runtime/python/bin/python3.13"
+          rsync -aL --exclude=__pycache__ --exclude=site-packages \
+            "$pythonLocation/lib/python3.13" "$pythonLocation"/lib/libpython3.13.so* "$runtime/python/lib/"
+          export GIS_LAUNCHER_PYTHON_MANIFEST_SHA256
+          GIS_LAUNCHER_PYTHON_MANIFEST_SHA256=$(node scripts/gis-pack/sign.mjs python-manifest \
+            "$runtime/python" bin/python3.13 --build-python "$python")
+          cargo fetch --locked --manifest-path apps/gis-launcher-desktop/src-tauri/ipc/Cargo.toml
+          # Run the exact Cargo test binary beside its verified Python bundle.
+          serve=$(cargo test --locked --offline --manifest-path apps/gis-launcher-desktop/src-tauri/ipc/Cargo.toml \
+            --test serve --no-run --message-format=json | "$python" -I -c '
+          import json, sys
+          binary, = (item["executable"] for item in map(json.loads, sys.stdin)
+                     if item["reason"] == "compiler-artifact" and item["target"]["name"] == "serve" and item["executable"])
+          print(binary)')
+          cp "$serve" "$runtime/serve"
+
+          export HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/run" TMPDIR="$scratch/tmp"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+          mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
+          dbus-run-session -- bash -euo pipefail <<'SESSION'
+          password=$(openssl rand -hex 24)
+          printf '%s' "$password" | gnome-keyring-daemon --unlock >/dev/null
+          gnome-keyring-daemon --start --components=secrets >/dev/null
+          fixture=$(openssl rand -hex 24)
+          printf '%s' "$fixture" | timeout 15s secret-tool store --label='GIS CI fixture' service gis-launcher-core account deepseek
+          test "$(timeout 15s secret-tool lookup service gis-launcher-core account deepseek)" = "$fixture"
+
+          run_signed_test() {
+            "$runtime/serve" --ignored --exact "$1" | tee "$TMPDIR/serve.txt"
+            grep -Fx "test $1 ... ok" "$TMPDIR/serve.txt"
+          }
+          # Production accepts only its bundled runtime. Keep the host pin for dev-test.
+          (
+            unset GIS_LAUNCHER_PYTHON GIS_LAUNCHER_PYTHON_SHA256 GIS_HOST_PYTHON
+            run_signed_test signed_release_rejects_dev_install
+          )
+          run_signed_test signed_launch_stop_and_exit_while_running
+          SESSION
+      - name: Write verification report
+        if: always()
+        run: |
+          tee "$RUNNER_TEMP/gis-platform-report.txt" >> "$GITHUB_STEP_SUMMARY" <<'REPORT'
+          Tier: Cloud OS Runner
+          Runner: ubuntu-24.04 (linux/x64)
+          Supply-chain policy check: ${{ steps.supply-chain.outcome }}
+          Dev-test signed install launch + release rejection test: ${{ steps.signed-ipc.outcome }}
+          Xpra and Xpra HTML5 assets: ${{ steps.xpra.outputs.status || steps.xpra.outcome }}
+          Phase 1 legacy Mode A smoke: ${{ steps.mode-a.outputs.status || steps.mode-a.outcome }}
+          REPORT
+      - *upload-report

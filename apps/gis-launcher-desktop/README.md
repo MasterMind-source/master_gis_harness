@@ -36,11 +36,15 @@ Run from this directory and build the renderer before Cargo embeds it. Export `G
 
 Before compiling with Cargo, set the required `GIS_LAUNCHER_NODE_SHA256` to the independently verified lowercase hexadecimal SHA-256 digest of the target Node.js executable. At runtime, set `GIS_LAUNCHER_NODE` to its absolute path or place `node` (`node.exe` on Windows) beside the desktop executable. A missing or mismatched pin causes `CHECK_LAUNCHER_NODE`.
 
-On Windows or when overriding Python, set `GIS_LAUNCHER_PYTHON_SHA256` at build time in the same digest format and `GIS_LAUNCHER_PYTHON` at runtime to the matching canonical absolute Python 3.13+ executable path. Unix defaults to the protected, root-owned system interpreter resolved from `/usr/bin/python3`. Verification failure raises `CHECK_LAUNCHER_PYTHON` without searching `PATH`.
+Before compiling with Cargo, set `GIS_LAUNCHER_PYTHON_MANIFEST_SHA256` to the lowercase hexadecimal SHA-256 digest of `python-runtime.json` printed by `sign.mjs python-manifest` for the target platform and architecture. Deploy the matching bundled Python 3.13 or later in `python/` and its manifest beside the launcher executable. For a macOS app bundle, place both in `Contents/Resources`.
+
+At startup, the launcher checks the manifest against the build-time digest and verifies every file in the bundled runtime before using its interpreter. A missing pin or runtime, a verification failure, or an environment override such as `GIS_LAUNCHER_PYTHON` causes `CHECK_LAUNCHER_PYTHON`. Reinstall the matching runtime and clear any Python overrides before relaunching.
 
 ```sh
 node build.mjs
 node --test tests/model.test.mjs
+# Windows dev-test IPC requires GIS_LAUNCHER_PYTHON (canonical Python 3.13+ path)
+# and GIS_LAUNCHER_PYTHON_SHA256 (verified lowercase SHA-256).
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
 ```
 
@@ -51,7 +55,9 @@ cargo check --offline -j 2 --manifest-path src-tauri/Cargo.toml
 cargo test --offline -j 2 --manifest-path src-tauri/Cargo.toml
 cargo build --offline -j 2 --manifest-path src-tauri/Cargo.toml
 src-tauri/target/debug/gis-launcher-desktop
-cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml -- --include-ignored --test-threads=1
+env -u GIS_LAUNCHER_PYTHON -u GIS_LAUNCHER_PYTHON_SHA256 -u GIS_HOST_PYTHON \
+  cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml --test serve -- --ignored --exact signed_release_rejects_dev_install
+cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml --test serve -- --ignored --exact signed_launch_stop_and_exit_while_running
 ```
 
 Windows requires Edge WebView2, Rust with the x64 MSVC target, Visual Studio C++ Build Tools and the Windows SDK. Use Developer PowerShell after the renderer build. Use a private NTFS root and Docker Desktop or Podman with a Linux backend.

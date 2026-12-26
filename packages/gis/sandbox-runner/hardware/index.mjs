@@ -10,7 +10,9 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 const MiB = 2 ** 20
 const sandboxMemoryMiB = 2048
 const cpuImage = 'gis-oci-cpu:v7'
-const gpuImage = 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8'
+const gpuImages = new Map([
+  ['x64', 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8'],
+])
 const smoke = 'gis-hardware-ok'
 const cpuCode = `import sys; print('${smoke}') if sys.version_info >= (3, 13) else sys.exit(1)`
 const cudaCode = `import json, torch
@@ -585,9 +587,9 @@ export function probeHardwareProfile(options = {}, host = local) {
   const oci = runOci?.(cpuImage, '/usr/bin/python3', cpuCode) === smoke
   const { detected, devices } = cudaInventory(host)
   const gpuLeases = options.gpuLeases ?? readGpuLeases(host.hostPython)
-  const optedGpu = mode === 'L1_OCI' && runOci
+  const gpuImage = gpuImages.get(host.arch)
   const runnableDevices = []
-  if (optedGpu) {
+  if (mode === 'L1_OCI' && runOci && gpuImage) {
     const deadline = performance.now() + 5000
     for (const device of devices) {
       if (performance.now() >= deadline) break
@@ -613,7 +615,8 @@ export function probeHardwareProfile(options = {}, host = local) {
     backends: {
       cuda: gpuCapability(detected, devices, runnableDevices, mode === 'L1_BWRAP'
         ? 'The GIS bwrap worker exposes no GPU devices.'
-        : 'CUDA passthrough is unverified. Check the local engine, pinned GIS GPU image and UUID passthrough.',
+        : gpuImage ? 'CUDA passthrough is unverified. Check the local engine, pinned GIS GPU image and UUID passthrough.'
+          : 'No GIS GPU image is pinned for this host architecture (UNSUPPORTED_ARCH_IMAGE).',
       'No NVIDIA CUDA device was reported by the host driver.'),
       rocm: gpuCapability(rocm.detected, rocm.devices, [], 'The GIS sandbox has no ROCm worker.',
         'No AMD ROCm device was reported by the host driver.'),

@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { auditedProducer, emitReceiptV2, matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { reopenArtifact } from './readback-reopen.mjs'
 import { clean, decodeReadback, tableSchema, verifyRow } from './verify.mjs'
 import rows from './w4.json' with {type:'json'}
 
@@ -123,6 +124,24 @@ test('a declared v1 style requires both native QC and an independently reopened 
   const [record] = await verifyRow({tools:[spec]},input)
   assert(record.passed)
   assert.equal((await verifyRow({tools:[{...spec,receipt:'v2'}]},input))[0].failure,'RECEIPT')
+})
+
+test('reopens an offline map independently and rejects changed bytes or unreadable content', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'gis-readback-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = 'atlas.html'
+  const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">
+<section><svg viewBox="0 0 1 1"><g></g></svg></section><script>map.onclick = () => {}</script>`
+  const output = {path, sha256:hash(html), sizeBytes:Buffer.byteLength(html)}
+  const signal = () => AbortSignal.timeout(25000)
+  await writeFile(join(root, path), html)
+  assert.deepEqual(await reopenArtifact(root, output, signal()), {sheets:1, maps:1, symbols:1})
+
+  const invalid = html.replace('.onclick', '.onkeyup')
+  assert.equal(Buffer.byteLength(invalid), output.sizeBytes)
+  await writeFile(join(root, path), invalid)
+  await assert.rejects(reopenArtifact(root, output, signal()), {code:'APPROVAL_DIGEST_MISMATCH'})
+  await assert.rejects(reopenArtifact(root, {...output, sha256:hash(invalid)}, signal()), {code:'PROCESS_FAILED'})
 })
 
 test('readback rejects oversized UTF-8 replies before JSON parsing', () => {

@@ -877,6 +877,10 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     DSH_SNAPSHOT_MODEL: route.model,
     DSH_TELEMETRY_DISABLED: '1',
     DSH_AGENTS_HOME: join(cwd, '.agents'),
+    // Each GIS replay owns its leases, independent of unsettled jobs in the user's ledger.
+    ...mode === 'replay' && scenario.name.startsWith('gis-')
+      ? { GIS_RESOURCE_BROKER_DB: join(dshHome, 'resource-broker.sqlite') }
+      : {},
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
     ...parentFixture === undefined ? {} : {
       DSH_SNAPSHOT_FILE: parentFixture,

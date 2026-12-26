@@ -15,10 +15,49 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 import files
 from files import Refusal, version
-from runner import command
+from runner import SCI_ID, check_options, command, image_reference, probe_oci
 
 
 class WindowsHost(unittest.TestCase):
+    def test_unlocked_scientific_arch_refuses_probe_and_launch_before_engine_access(self):
+        for machine in ('ARM64', 'aarch64', 'riscv64', ''):
+            with (self.subTest(machine=machine), patch('runner.platform.machine', return_value=machine),
+                  patch('runner.instance_engine') as bind, patch('runner.control') as inspect):
+                report = probe_oci('docker', 'sci', None)
+                self.assertEqual(report['reason'], 'UNSUPPORTED_ARCH_IMAGE')
+                self.assertIsNone(report['imagePresent'])
+                self.assertIsNone(report['gdalProjReady'])
+                with self.assertRaisesRegex(Refusal, '^UNSUPPORTED_ARCH_IMAGE$'):
+                    check_options(dict(mode='L1_OCI', image='sci'))
+                with self.assertRaisesRegex(Refusal, '^UNSUPPORTED_ARCH_IMAGE$'):
+                    image_reference('docker', 'sci')
+                self.assertEqual(image_reference('docker', 'gis-oci-cpu'), 'gis-oci-cpu:v7')
+                bind.assert_not_called()
+                inspect.assert_not_called()
+
+    def test_amd64_scientific_tag_requires_locked_id_in_probe_and_launch(self):
+        binding = dict(path='/usr/bin/docker')
+        for machine in ('AMD64', 'x86_64', 'x64'):
+            with (self.subTest(machine=machine), patch('runner.platform.machine', return_value=machine),
+                  patch('runner.instance_engine', return_value=binding),
+                  patch('runner.engine_command', return_value=['docker']),
+                  patch('runner.probe_call') as probe, patch('runner.smoke_oci') as smoke,
+                  patch('runner.control') as inspect):
+                for actual in ('sha256:' + 'a' * 64, SCI_ID):
+                    probe.side_effect = [SimpleNamespace(returncode=0, stdout=value)
+                                         for value in (b'linux', actual.encode())]
+                    inspect.return_value = json.dumps([dict(Id=actual)])
+                    report = probe_oci('docker', 'sci', None)
+                    if actual != SCI_ID:
+                        self.assertEqual(report['reason'], 'OCI_IMAGE_MISMATCH')
+                        smoke.assert_not_called()
+                        with self.assertRaisesRegex(Refusal, '^IMAGE_MISMATCH$'):
+                            image_reference('docker', 'sci')
+                    else:
+                        self.assertIsNone(report['reason'])
+                        smoke.assert_called_once_with(['docker'], 'sci', SCI_ID, 'docker')
+                        self.assertEqual(image_reference('docker', 'sci'), SCI_ID)
+
     def test_path_and_handle_ctime_can_differ_only_on_windows(self):
         fields = dict(st_dev=1, st_ino=2**56+1, st_size=8, st_mtime_ns=12, st_ctime_ns=13,
                       st_birthtime_ns=10, st_nlink=1)

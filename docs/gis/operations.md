@@ -64,15 +64,24 @@ With the required checks passing, the core can start when optional QGIS or GPU s
 
 ### Platform verification matrix
 
-The archive assembler verifies layout and packages prebuilt binaries for the target. Building and signing target binaries are separate release steps. Hardware sign-off records end-to-end behavior on the target.
+Use the [verification evidence manifest](../../scripts/gis-doctor/evidence-schema.mjs) to record the tier, OS, architecture, engine, commit, check results, missing evidence, and artifact digest. The manifest is separate from the six-tier Doctor v2 readiness report and its 64 KiB output limit.
 
-| Target or integration | Hardware status | Verified scope or remaining sign-off |
-| --- | --- | --- |
-| Linux x86_64 | Verified | End-to-end workbench verification. |
-| Windows | `LIMITED` | Real NTFS handle-pinned ACL checks and Credential Manager onboarding await hardware sign-off. |
-| macOS | `LIMITED` | Native `.app`, Keychain and WebView await hardware sign-off. |
-| Docker Desktop and Podman Machine | `LIMITED` | Local Linux-container probes and lifecycle await hardware sign-off in each environment. |
-| Native ARM64 and GPU container builds | `LIMITED` | Native ARM64 and GPU builds await hardware sign-off. |
+| Evidence tier | What it covers |
+| --- | --- |
+| `Cloud OS Runner` | Checks exercised on the hosted OS and architecture. |
+| `Virtualized` | End-to-end behavior in a named VM or virtualized container engine, including its local Linux daemon, image, and container lifecycle. |
+| `Physical Hardware` | End-to-end behavior on the target device, including GPU acceleration, display, and signed release acceptance where applicable. |
+
+The GIS platform workflow (`.github/workflows/gis-platform.yml`) covers these `Cloud OS Runner` checks. Read each result at the tier and configuration recorded in its evidence.
+
+| Runner | Checks |
+| --- | --- |
+| `windows-latest` | Handle-pinned NTFS ACLs, Credential Manager, a digest-pinned Python interpreter, SQLite WAL, and Rust IPC. Windows OCI with a local Linux daemon remains `LIMITED`. |
+| `macos-latest` (`darwin/arm64`) | Native Node, TypeScript, Python, and Rust checks with an isolated temporary Keychain. Docker Desktop and Podman Machine require separate engine evidence. |
+| `ubuntu-24.04-arm` | Native ARM64 Node, TypeScript, Python, and Rust checks and refusal to build without a valid image lock. Signed ARM64 OCI and GPU images remain `LIMITED` pending an official signed ARM64 CPU base image. |
+| `ubuntu-24.04` (x64) | AppArmor user namespaces, ephemeral Secret Service, dev-test signed install and launch, release rejection, and Xpra/HTML5 Mode A smoke. An unavailable Mode A smoke is `PENDING`. |
+
+Physical GPU acceleration, display and WebView behavior, and production release signing remain `LIMITED`. Release sign-off requires verification on the target hardware with production-signed artifacts. The GIS workflow runs the [supply-chain check](../../scripts/gis-e2e/check-supply-chain.test.mjs) against workspace package manifests, the pnpm lockfile, and GIS delivery inputs to reject npm `dsh-whaley` and unauthorized third-party companion binaries.
 
 Windows users with legacy DPAPI XML credentials must re-enter their key in Windows Credential Manager through the Launcher’s credential setup.
 
