@@ -1,7 +1,7 @@
 /** Independent, per-invocation review for GeoAI CPU scripts. */
 import { createHash, randomBytes } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -74,9 +74,34 @@ type Review = Omit<ReviewInput, 'inputs'> & { inputs: Reference[] }
 
 type Grant = { nonce: string; approval: string }
 
+type InactiveGrant = { readonly active: false; readonly capabilityTier: null; readonly scope: null; readonly expiresOn: null }
+
+/** Current grant availability for a Session. Expiration follows existing grant lifecycles. */
+export interface GeoaiGrantStatus {
+  readonly geoai: InactiveGrant | {
+    readonly active: true
+    readonly capabilityTier: 'geoai_cpu'
+    readonly scope: 'one-reviewed-run'
+    readonly expiresOn: 'use-replacement-or-session-end'
+  }
+  readonly dev: InactiveGrant | {
+    readonly active: true
+    readonly capabilityTier: 'dev_authoring'
+    readonly scope: 'session-workbench'
+    readonly expiresOn: 'workbench-unload-or-session-end'
+  }
+}
+
+const inactiveGrant = Object.freeze({ active: false, capabilityTier: null, scope: null, expiresOn: null } as const)
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     gisGeoaiReview: {
+      /** Read the pending CPU approval and live developer workbench status.
+       * @param session - Live Session being inspected by its Host.
+       * @returns Session-local grant state and lifecycle summaries. Reading never consumes a grant.
+       */
+      grantStatus(session: Session): GeoaiGrantStatus
       /**
        * Issue only after an independent human approval. Replaces this Session's pending grant.
        * @param session - Live writable Session.
@@ -147,12 +172,20 @@ export async function apply(ctx: Context, config: Config) {
   const lifetime = new AbortController()
   let uncertain = false
 
+  function liveSession(session: Session): boolean {
+    return !lifetime.signal.aborted && ctx.sessions.get(session.id) === session
+  }
+
+  function canWriteWorkspace(session: Session, cwd: string): boolean {
+    const policy = ctx.sandboxPolicy.resolve({ session })
+    return policy.mode !== 'read-only' && policy.workspaceRoot === cwd
+  }
+
   function authorize(session: Session) {
     if (uncertain) throw new LabError('INSPECTION_REQUIRED')
-    if (lifetime.signal.aborted || ctx.sessions.get(session.id) !== session
-      || session.header.cwd !== workspaceRoot) throw new LabError('PATH_DENIED')
-    const policy = ctx.sandboxPolicy.resolve({ session })
-    if (policy.mode === 'read-only' || policy.workspaceRoot !== workspaceRoot) throw new LabError('PATH_DENIED')
+    if (!liveSession(session) || session.header.cwd !== workspaceRoot || !canWriteWorkspace(session, workspaceRoot)) {
+      throw new LabError('PATH_DENIED')
+    }
   }
 
   function binding(session: Session, nonce: string, request: Review) {
@@ -166,6 +199,25 @@ export async function apply(ctx: Context, config: Config) {
   })
 
   ctx.provide('gisGeoaiReview', {
+    grantStatus(session) {
+      const cwd = session.header.cwd
+      if (!liveSession(session) || cwd === undefined || !canWriteWorkspace(session, cwd)) {
+        return { geoai: inactiveGrant, dev: inactiveGrant }
+      }
+      const agent = ctx.get('agents')?.get(session.id)
+      const child = relative(workspaceRoot, cwd)
+      const inWorkbench = child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child)
+      const authoring = inWorkbench && agent?.session === session
+        && ctx.root.get('tools')?.executable('gis_author_trial', agent) !== undefined
+      return {
+        geoai: cwd === workspaceRoot && !uncertain && pending.has(session)
+          ? { active: true, capabilityTier: 'geoai_cpu', scope: 'one-reviewed-run', expiresOn: 'use-replacement-or-session-end' }
+          : inactiveGrant,
+        dev: authoring
+          ? { active: true, capabilityTier: 'dev_authoring', scope: 'session-workbench', expiresOn: 'workbench-unload-or-session-end' }
+          : inactiveGrant,
+      }
+    },
     trainer(session, host) {
       authorize(session)
       const trainer = approvedTrainer({ ...host, owner: { ctx, session } })

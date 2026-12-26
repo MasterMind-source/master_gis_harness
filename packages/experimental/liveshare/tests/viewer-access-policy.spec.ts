@@ -500,7 +500,9 @@ describe('plugin capabilities a share exposes', () => {
     const actions = [
       'gisAssetRegistry/listInventory', 'gisAssetRegistry/installPack', 'gisAssetRegistry/activatePack',
       'gisAssetRegistry/deactivatePack', 'gisAssetRegistry/rollbackSnapshot', 'gisAssetRegistry/uninstallPack',
-      'gisAssetRegistry/verifySnapshot',
+      'gisAssetRegistry/verifySnapshot', 'gisAssetRegistry/inspectPack',
+      'gisContentCenter/listContent', 'gisContentCenter/inspectContent', 'gisContentCenter/setActiveTools',
+      'gisContentCenter/rescanSkills', 'gisContentCenter/setConnectorState',
       'gisWorkflowDag/listRuns', 'gisWorkflowDag/getRunSnapshot', 'gisWorkflowDag/validateDraft',
       'gisWorkflowDag/compareRuns', 'gisWorkflowDag/exportRunComparison',
       'gisWorkflowDag/getHardwareStatus', 'gisWorkflowDag/createRun', 'gisWorkflowDag/saveRevision',
@@ -513,6 +515,15 @@ describe('plugin capabilities a share exposes', () => {
       expect(grants().flatMap(grant => [...grant.actions])).not.toContain(action)
       for (const resource of VISIBLE) expect(decide(action, resource)).toEqual(deny('liveshare/read-only'))
     }
+  })
+
+  it.each(['view', 'write'] as const)('refuses new content center declarations in the %s tier', async (mode) => {
+    const { decide, offer, select, grants } = await fixture({ mode })
+    const action = 'gisContentCenter/futureOperation'
+    offer([capabilityGroup([action], [action])])
+    select([capabilityGroup([action], [action])])
+    expect(grants().flatMap(grant => [...grant.actions])).not.toContain(action)
+    for (const resource of VISIBLE) expect(decide(action, resource)).toEqual(deny('liveshare/read-only'))
   })
 
   it('keeps an exposed capability off the resources the reader cannot see', async () => {

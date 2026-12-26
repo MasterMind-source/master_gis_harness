@@ -10,6 +10,7 @@ import { parseExtensionContract as parseContract } from '@deepseek-ai/dsh-gis-sa
 import { provideExtensionAuthoring } from './extension-workbench.ts'
 import { digest } from './integrity.ts'
 import { candidatePluginId, scaffoldPlugin, type PluginScaffoldResult } from './lifecycle.ts'
+import type { ExtensionInventoryEntry } from './snapshot-store.ts'
 
 export { extensionAuthoringSchema, qgisAuthoringAdapter } from './extension-authoring-schema.ts'
 export { projectAuditDiagnostics, projectTrialDiagnostics } from './extension-diagnostics.ts'
@@ -18,6 +19,7 @@ export { auditExtension, validateExtensionCandidate, type StaticAuditResult, typ
   extensionInvocation, extensionWorker, readExtensionResult, type ExtensionInvocation,
   type ExtensionReadback, type ExtensionResult } from './lifecycle.ts'
 export { ReleaseError } from './integrity.ts'
+export type { ExtensionInventoryEntry } from './snapshot-store.ts'
 export { assertExtensionKeyDomain } from './extension-key.ts'
 export { extensionVerificationKey, parseExtensionManifest, verifyExtensionManifestSignature } from './extension-manifest.ts'
 export { RevocationStore, checkSnapshotAccess, trustDomain, type Revocation, type RevocationCheckpoint,
@@ -197,11 +199,22 @@ declare module '@deepseek-ai/cordis' {
 export default class GisAgentPluginCreation extends Service {
   static inject = ['agents', 'tools']
   private closed = false
+  private readonly readInventory: ReturnType<typeof provideExtensionAuthoring>
 
   constructor(ctx: Context, config?: Config) {
     super(ctx, 'gisAgentPluginCreation')
-    provideExtensionAuthoring(ctx, config)
+    this.readInventory = provideExtensionAuthoring(ctx, config)
     ctx.effect(() => () => { this.closed = true }, 'close GIS proposal reads on unload')
+  }
+
+  /** Discover the configured developer store from an authenticated Agent's workspace.
+   * @param agent - Live Agent selected by the trusted Host.
+   * @returns Installed summaries, or undefined when the developer store is unconfigured.
+   * @throws If the grant, workspace or store could not be verified.
+   */
+  async listExtensions(agent: Agent): Promise<readonly ExtensionInventoryEntry[] | undefined> {
+    if (this.closed) throw new CreationError('CREATION_UNAVAILABLE')
+    return this.readInventory?.(agent)
   }
 
   /**

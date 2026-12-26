@@ -94,6 +94,12 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'account/watch': 'owner-only', // owner account and sign-in; the served page never reads it
   'account/watchExpiry': 'owner-only', // owner account and sign-in; the served page never reads it
   // Session visibility alone does not grant access to workflow parameters, paths or draft previews.
+  'gisContentCenter/listContent': 'owner-only',
+  'gisContentCenter/inspectContent': 'owner-only',
+  'gisContentCenter/setActiveTools': 'owner-only',
+  'gisContentCenter/rescanSkills': 'owner-only',
+  'gisContentCenter/setConnectorState': 'owner-only',
+  'gisAssetRegistry/inspectPack': 'owner-only',
   'gisAssetRegistry/listInventory': 'owner-only',
   'gisAssetRegistry/installPack': 'owner-only',
   'gisAssetRegistry/activatePack': 'owner-only',

@@ -7,7 +7,8 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { registerServerContext } from '../src/server-context.ts'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { registerConnector, registerServerContext, type McpConnectorStatus } from '../src/server-context.ts'
 
 const roots: Context[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose())) })
@@ -56,5 +57,32 @@ describe('MCP server context', () => {
     } })
     expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: scopeKey }))).toContain('Private server instructions.')
     expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('Private server instructions.')
+  })
+
+  it('limits management to exact session ownership even across nested scopes and roots', async () => {
+    const ctx = await setup()
+    const owner = Session.create(SessionId('mcp-parent'))
+    const child = Session.create(SessionId('mcp-child'))
+    const parentKey = { session: owner }
+    const parent = createScope(ctx, parentKey)
+    createScope(ctx, { session: child }, { parent: parentKey })
+    const status: McpConnectorStatus = {
+      connectorId: 'mcp:docs', serverName: 'docs', kind: 'mcp', state: 'connected', generation: 1,
+      policy: { transport: 'stdio', automaticReconnect: false, inventory: 'pinned', resources: 'allowlist' },
+      registeredToolCount: 1, errorCode: null,
+    }
+    const control = { status: () => status, setState: async () => status }
+    registerConnector(parent.ctx, control)
+
+    const otherRoot = await setup()
+    registerConnector(createScope(otherRoot, { session: child }).ctx, control)
+    expect(otherRoot.mcpConnectors.readStatus(owner)).toEqual([])
+    expect(ctx.mcpConnectors.readStatus(child)).toEqual([])
+    expect(ctx.mcpConnectors.readStatus(owner)).toEqual([status])
+
+    await expect(ctx.mcpConnectors.setConnectorState(child, 'mcp:docs', 'reconnect'))
+      .rejects.toMatchObject({ code: 'MCP_CONNECTOR_UNAVAILABLE' })
+    await parent.dispose()
+    expect(ctx.mcpConnectors.readStatus(owner)).toEqual([])
   })
 })

@@ -43,11 +43,11 @@ kind: package-bundle
 
 `gis_extension_author` 在工作区外暂存一个候选扩展，离线试跑后申请签名并启用。每次审批绑定审核人、会话、当前轮次、调用、操作以及确切的候选扩展或选中快照。只有 `allowed-once` 允许变更。宿主只消费一次原始试跑凭据，在签名、发布和切换前复核授权、回执、描述符、载荷和密钥指纹。取消、卸载、拒绝或超时都会清理暂存目录。扩展创作遇到终止性拒绝时，本轮的修复额度即告耗尽。可选宿主配置 `authoringTimeoutMs` 默认为 180000，取值范围为 1–300000 毫秒。Processing 试跑需要宿主用 `GIS_QGIS_PROCESSING_SHA256` 固定可执行文件摘要。
 
-用 `gis_extension_manage` 的 `status` 查看选中的签名快照，包括已停用或撤销的快照。执行 `setEnabled`、`rollback` 或 `revoke` 时，将其 `snapshot_id` 作为 `expectedSnapshotId` 传入。宿主在写锁内核对选中快照，撤销记录也在锁内追加。撤销将永久阻止该快照执行。安装成功返回 `published`，新会话即可发现扩展。`inactive` 表示快照已发布，但未切换选中记录。遇到 `PUBLICATION_UNKNOWN` 须停止变更，先核对选中记录和撤销检查点。清理同时失败时保留该状态，并报告 `cleanupFailed: true`。
+用 `gis_extension_manage` 的 `status` 查看选中的签名快照，包括已停用或撤销的快照。执行 `setEnabled`、`rollback`、`revoke` 或 `uninstall` 时，将其 `snapshot_id` 作为 `expectedSnapshotId` 传入。宿主在写锁内核对选中快照，撤销记录也在锁内追加。撤销将永久阻止该快照执行。安装成功返回 `published`，新会话即可发现扩展。`inactive` 表示快照已发布，但未切换选中记录。遇到 `PUBLICATION_UNKNOWN` 须停止变更，先核对选中记录和撤销检查点。清理同时失败时保留该状态，并报告 `cleanupFailed: true`。
 
 候选扩展通过 `runExtensionTrial` 后，由宿主核实审核人的身份。调用 `confirmAndMountExtension`，传入原始回执、候选载荷和包含 `confirmed: true`、非空 `approvedBy` 及可选 `approvalNote` 的决定。宿主重新核对文件并用本地 Ed25519 密钥签名。选中的快照对后续解析立即生效。设置 `enabled: false` 可选中快照并保持停用。
 
-在 `ExtensionSnapshotStore` 上调用 `setEnabled(id, enabled)` 切换启用状态。用 `rollback(id)` 恢复最近的前序快照，或用 `rollback(id, snapshotId)` 恢复历史中指定的快照。回滚会重新核验目标签名与文件、保留启用状态，并从历史中移除恢复的条目及更新的条目。调用 `uninstall(id)` 移除选中记录和回滚历史。已发布的快照仍可通过此前固定的 ID 读取。
+在 `ExtensionSnapshotStore` 上调用 `setEnabled(id, enabled)` 切换启用状态。用 `rollback(id)` 恢复最近的前序快照，或用 `rollback(id, snapshotId)` 恢复历史中指定的快照。回滚会重新核验目标签名与文件、保留启用状态，并从历史中移除恢复的条目及更新的条目。调用 `uninstall(id, expectedSnapshotId)` 移除选中记录和回滚历史。传入当前的 `snapshot_id`。存储在写锁内核对选中记录，并以 `INVALID_ACTIVE` 拒绝缺失或过期的快照 ID。已发布的快照仍可通过此前固定的 ID 读取。
 
 用 `exportExtensionBundle` 将已核验的快照导出到新目录。目录包含 `manifest.json`、`signature.json`、`payload/` 和 `public_key.pem`。签名记录导出者公钥指纹。导出仅使用公开数据。
 

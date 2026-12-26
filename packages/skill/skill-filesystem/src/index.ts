@@ -30,6 +30,7 @@ import {
   type SkillProviderControl,
   type SkillProviderObservation,
   type SkillSource,
+  type SkillViewOptions,
 } from '@deepseek-ai/dsh-skill'
 
 const PROJECT_DSH_RANK = 100
@@ -134,6 +135,69 @@ interface ResolvedWatchConfig {
   followSymlinks: boolean
 }
 
+/** Trusted skill-loader policy for the Session's catalog. */
+export interface WorkspaceSkillPolicy {
+  /** Omission means the loader imposes no model name restriction. */
+  readonly modelSkillAllowlist?: readonly string[]
+  /** Omission means the loader imposes no user name restriction. */
+  readonly userSkillAllowlist?: readonly string[]
+}
+
+/** Live Session lookup with its skill loader policy. */
+export interface WorkspaceSkillOptions extends SkillViewOptions, WorkspaceSkillPolicy {
+  /** Canonical cwd from the Session header. Scoped presets require the Session's Agent scope. */
+  readonly cwd: string
+}
+
+type WhitelistStatus = 'allowed' | 'blocked' | 'unrestricted'
+type WorkspaceSkillIssue = 'INVALID_SKILL' | 'SYMLINK'
+
+/** Session skill discovery and the result of applying catalog precedence and invocation restrictions. */
+export interface WorkspaceSkillDiagnostics {
+  readonly root: 'skills'
+  readonly complete: boolean
+  readonly reason?: 'WORKSPACE_UNAVAILABLE' | 'ROOT_UNREADABLE' | 'SYMLINK' | 'CATALOG_INCOMPLETE'
+  readonly discovered: readonly {
+    readonly path: string
+    readonly name?: string
+    readonly state: 'discovered' | 'active' | 'shadowed' | 'blocked' | 'invalid'
+    readonly reason?: WorkspaceSkillIssue | 'DUPLICATE_NAME' | 'NOT_IN_CATALOG' | 'ALLOWLIST' | 'INVOCATION_DISABLED'
+    readonly whitelist: { readonly model: WhitelistStatus; readonly user: WhitelistStatus } | null
+  }[]
+}
+
+type WorkspaceSkillEntry = { path: string } & ({ candidate: SkillCandidate } | { issue: WorkspaceSkillIssue })
+type WorkspaceSkillSession = { readonly header: { readonly cwd?: string | undefined } }
+
+interface SessionWorkspaceSkills {
+  /**
+   * @param policy - The Session's skill loader name restrictions.
+   * @returns Diagnostics while the Session still owns the preset.
+   */
+  diagnostics(policy: WorkspaceSkillPolicy): Promise<WorkspaceSkillDiagnostics>
+  /**
+   * @param policy - The Session's skill loader name restrictions.
+   * @returns Refreshed diagnostics while the Session still owns the preset.
+   */
+  rescan(policy: WorkspaceSkillPolicy): Promise<WorkspaceSkillDiagnostics>
+}
+
+interface WorkspaceSkillService {
+  /**
+   * @param session - Session accepted by the preset registry.
+   * @param current - Live Agent and preset ownership check.
+   * @returns Operations bound to the Session's canonical cwd and catalog scope.
+   */
+  forPresetAgent(session: WorkspaceSkillSession, current: () => boolean): SessionWorkspaceSkills
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Host diagnostics available through the preset mount owning the workspace provider. */
+    skillFilesystem: WorkspaceSkillService
+  }
+}
+
 /** Register the local filesystem skill provider on `ctx.skills`. */
 export function apply(ctx: Context, config: Config = {}): void {
   let provider!: FileSystemSkillProvider
@@ -141,6 +205,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     provider = new FileSystemSkillProvider(ctx, control, config)
     return provider
   })
+  if (config.workspaceSkillRoot !== undefined) {
+    ctx.isolate('skillFilesystem').provide('skillFilesystem', {
+      forPresetAgent(session, current) {
+        const agents = ctx.get('agents') as { list(): readonly { readonly session: WorkspaceSkillSession }[] } | undefined
+        const scope = agents?.list().find(agent => agent.session === session)
+        const read = async (operation: 'diagnostics' | 'rescan', policy: WorkspaceSkillPolicy) => {
+          const cwd = session.header.cwd
+          if (!current() || scope === undefined || cwd === undefined) return unavailableWorkspace()
+          const result = await provider[operation]({ ...policy, cwd, scope })
+          return current() ? result : unavailableWorkspace()
+        }
+        return { diagnostics: policy => read('diagnostics', policy), rescan: policy => read('rescan', policy) }
+      },
+    })
+  }
   ctx.effect(function* () {
     yield async () => { await provider.dispose() }
   }, 'skill-filesystem watcher')
@@ -164,7 +243,7 @@ export class FileSystemSkillProvider implements SkillProvider {
 
   constructor(
     private readonly ctx: Context,
-    control: SkillProviderControl,
+    private readonly control: SkillProviderControl,
     config: Config = {},
   ) {
     this.name = config.providerName ?? 'filesystem'
@@ -239,6 +318,84 @@ export class FileSystemSkillProvider implements SkillProvider {
   }
 
   /**
+   * Inspect canonical workspace skills against the current Session catalog.
+   * @param options - Session cwd, Agent scope and name restrictions from the skill loader.
+   * @returns Relative entry labels, catalog state and whitelist status. Incomplete catalogs cannot establish precedence.
+   */
+  diagnostics(options: WorkspaceSkillOptions): Promise<WorkspaceSkillDiagnostics> {
+    return this.inspectWorkspace(options, false)
+  }
+
+  /**
+   * Invalidate the live provider catalog and rediscover the Session's workspace skills.
+   * @param options - Session cwd, Agent scope and name restrictions from the skill loader.
+   * @returns The refreshed diagnostics. The next catalog read uses the new discovery with the supplied policy intact.
+   */
+  rescan(options: WorkspaceSkillOptions): Promise<WorkspaceSkillDiagnostics> {
+    return this.inspectWorkspace(options, true)
+  }
+
+  private async inspectWorkspace(options: WorkspaceSkillOptions, refresh: boolean): Promise<WorkspaceSkillDiagnostics> {
+    const { cwd, scope, signal, modelSkillAllowlist, userSkillAllowlist } = options
+    const empty = { root: 'skills', complete: false, discovered: [] } as const
+    const providerAborted = () => this.control.signal.aborted
+    signal?.throwIfAborted()
+    if (providerAborted() || this.disposal || !this.containsWorkspace(cwd)) return unavailableWorkspace()
+
+    const root = await this.workspaceRoot(cwd)
+    signal?.throwIfAborted()
+    if (providerAborted()) return unavailableWorkspace()
+    if (refresh) this.control.invalidate()
+    if (root === undefined) return unavailableWorkspace()
+
+    const entries: WorkspaceSkillEntry[] = []
+    try {
+      const info = await localPathInfo(root.path)
+      if (info?.isSymbolicLink()) {
+        return { ...empty, reason: 'SYMLINK' }
+      }
+      if (info !== undefined && !info.isDirectory()) return { ...empty, reason: 'ROOT_UNREADABLE' }
+      await discoverRoot(root, this.ctx, this.name, { entries, signal })
+    } catch (_unreadable) {
+      signal?.throwIfAborted()
+      return { ...empty, reason: 'ROOT_UNREADABLE' }
+    }
+
+    const { complete, skills } = await this.ctx.skills.snapshot({ cwd, scope, signal }).catch((_unavailable: unknown) => {
+      signal?.throwIfAborted()
+      return { complete: false, skills: [] }
+    })
+    if (providerAborted()) return unavailableWorkspace()
+    const winners = new Map(skills.map(skill => [skill.name, skill]))
+    const discovered: WorkspaceSkillDiagnostics['discovered'] = entries.map((entry) => {
+      const { path } = entry
+      if ('issue' in entry) {
+        return { path, state: entry.issue === 'SYMLINK' ? 'blocked' : 'invalid', reason: entry.issue, whitelist: null }
+      }
+      const { name } = entry.candidate
+      const whitelist = { model: whitelistStatus(modelSkillAllowlist, name), user: whitelistStatus(userSkillAllowlist, name) }
+      const row = { path, name, whitelist }
+      const winner = winners.get(name)
+      if (!complete) return { ...row, state: 'discovered' }
+      if (winner === undefined) return { ...row, state: 'discovered', reason: 'NOT_IN_CATALOG' }
+      if (winner.path !== entry.candidate.path || winner.provider !== entry.candidate.provider
+        || winner.source !== entry.candidate.source) {
+        return { ...row, state: 'shadowed', reason: 'DUPLICATE_NAME' }
+      }
+      const { invocation } = winner
+      if (!invocation.modelInvocable && !invocation.userInvocable) {
+        return { ...row, state: 'blocked', reason: 'INVOCATION_DISABLED' }
+      }
+      if ((!invocation.modelInvocable || whitelist.model === 'blocked')
+        && (!invocation.userInvocable || whitelist.user === 'blocked')) {
+        return { ...row, state: 'blocked', reason: 'ALLOWLIST' }
+      }
+      return { ...row, state: 'active' }
+    })
+    return { root: 'skills', complete, discovered, ...(!complete && { reason: 'CATALOG_INCOMPLETE' }) }
+  }
+
+  /**
    * Invalidate this provider synchronously after a first-party filesystem mutation.
    * @param path - host display path observed after a model-facing write or edit.
    */
@@ -264,16 +421,8 @@ export class FileSystemSkillProvider implements SkillProvider {
         { path: join(projectRoot, '.agents/skills'), source: 'project-agents', rank: PROJECT_AGENTS_RANK, projectRoot },
       )
     }
-    if (cwd !== undefined && this.workspaceSkillRoot !== undefined
-      && containedSegments(this.workspaceSkillRoot, cwd) !== undefined) {
-      try {
-        if (await realpath(cwd) === cwd) {
-          roots.push({ path: join(cwd, 'skills'), source: 'project-dsh', rank: PROJECT_DSH_RANK, projectRoot: cwd, rejectLinks: true })
-        }
-      } catch (_unavailable) {
-        // A vanished or inaccessible workspace provides no local skills.
-      }
-    }
+    const workspace = cwd === undefined ? undefined : await this.workspaceRoot(cwd)
+    if (workspace !== undefined) roots.push(workspace)
     roots.push(...this.customSkillDirs.map(path => ({ path, source: 'custom' as const, rank: CUSTOM_RANK })))
     if (this.includeDefaultRoots) {
       roots.push(
@@ -285,6 +434,21 @@ export class FileSystemSkillProvider implements SkillProvider {
       roots.push({ path: this.bundledSkillDir, source: 'bundled', rank: BUNDLED_SKILL_RANK, trustedHost: true })
     }
     return roots
+  }
+
+  private containsWorkspace(cwd: string): boolean {
+    return this.workspaceSkillRoot !== undefined && isAbsolute(cwd)
+      && containedSegments(this.workspaceSkillRoot, cwd) !== undefined
+  }
+
+  private async workspaceRoot(cwd: string): Promise<SkillRoot | undefined> {
+    if (!this.containsWorkspace(cwd)) return undefined
+    try {
+      if (await realpath(cwd) !== cwd) return undefined
+      return { path: join(cwd, 'skills'), source: 'project-dsh', rank: PROJECT_DSH_RANK, projectRoot: cwd, rejectLinks: true }
+    } catch (_unavailable) {
+      return undefined
+    }
   }
 }
 
@@ -751,20 +915,52 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code
 }
 
-async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Promise<SkillCandidate[]> {
+function unavailableWorkspace(): WorkspaceSkillDiagnostics {
+  return { root: 'skills', complete: false, discovered: [], reason: 'WORKSPACE_UNAVAILABLE' }
+}
+
+function whitelistStatus(allowlist: readonly string[] | undefined, name: string): WhitelistStatus {
+  if (allowlist === undefined) return 'unrestricted'
+  return allowlist.includes(name) ? 'allowed' : 'blocked'
+}
+
+async function localPathInfo(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if (isAbsentPathError(error)) return undefined
+    throw error
+  }
+}
+
+async function discoverRoot(root: SkillRoot, ctx: Context, provider: string,
+  inspection?: { entries: WorkspaceSkillEntry[]; signal: AbortSignal | undefined }): Promise<SkillCandidate[]> {
   const skills: SkillCandidate[] = []
   const entries = await listSkillRootEntries(root, ctx)
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    inspection?.signal?.throwIfAborted()
     if (root.skipSystem && entry.name === '.system') continue
+    const entryPath = root.rejectLinks ? join(root.path, entry.name) : entry.path
     const locator = entry.type === 'directory'
-      ? { path: join(entry.path, 'SKILL.md'), directory: entry.path }
+      ? { path: join(entryPath, 'SKILL.md'), directory: entryPath }
       : entry.type === 'file' && entry.name.endsWith('.md')
-        ? { path: entry.path, directory: root.path }
+        ? { path: entryPath, directory: root.path }
         : undefined
+    const label = inspection === undefined ? undefined : workspaceEntryLabel(entry.name, entry.type)
+    if (inspection !== undefined && label !== undefined) {
+      if ((await localPathInfo(entryPath))?.isSymbolicLink()
+        || (entry.type === 'directory' && locator !== undefined && (await localPathInfo(locator.path))?.isSymbolicLink())) {
+        inspection.entries.push({ path: label, issue: 'SYMLINK' })
+        continue
+      }
+    }
     if (locator === undefined) continue
-    const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true, root.rejectLinks)
-    if (parsed === undefined) continue
-    skills.push({
+    const parsed = await parseSkillFile(locator.path, ctx, inspection?.signal, root.trustedHost === true, root.rejectLinks)
+    if (parsed === undefined) {
+      if (label !== undefined) inspection?.entries.push({ path: label, issue: 'INVALID_SKILL' })
+      continue
+    }
+    const candidate: SkillCandidate = {
       name: parsed.name,
       description: parsed.description,
       ...parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {},
@@ -776,9 +972,16 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
       resourceBase: { kind: 'directory', path: locator.directory },
       path: parsed.path,
       ...parsed.metadata !== undefined ? { metadata: parsed.metadata } : {},
-    })
+    }
+    skills.push(candidate)
+    if (label !== undefined) inspection?.entries.push({ path: label, candidate })
   }
   return skills
+}
+
+function workspaceEntryLabel(name: string, type: SkillRootEntry['type']): string | undefined {
+  if (!name.isWellFormed() || /[\\/:\p{Cc}]/u.test(name)) return undefined
+  return type === 'directory' ? `skills/${name}/SKILL.md` : `skills/${name}`
 }
 
 async function listSkillRootEntries(root: SkillRoot, ctx: Context): Promise<SkillRootEntry[]> {
@@ -817,7 +1020,7 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Prom
   const result: SkillRootEntry[] = []
   for (const entry of entries) {
     const path = join(root.path, entry.name)
-    const type = await nodeEntryKind(path, entry, ctx)
+    const type = root.rejectLinks && entry.isSymbolicLink() ? 'other' : await nodeEntryKind(path, entry, ctx)
     result.push({ name: entry.name, type: type ?? 'other', path })
   }
   return result
@@ -884,7 +1087,7 @@ async function readSkillText(
   }
   try {
     const resolvedPath = await realpath(path)
-    if (rejectLinks && resolvedPath !== path) return undefined
+    if (rejectLinks && (resolvedPath !== path || !(await stat(resolvedPath)).isFile())) return undefined
     return { path: resolvedPath, content: await readFile(resolvedPath, { encoding: 'utf8', signal }) }
   } catch (error) {
     signal?.throwIfAborted()

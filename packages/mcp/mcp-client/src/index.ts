@@ -20,7 +20,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_MAX_INSTRUCTION_BYTES, RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
 import type { McpPreRegistration } from './pre-registration.ts'
-import { registerServerContext } from './server-context.ts'
+import { connectorSessionOf, registerConnector, registerServerContext, type McpConnectorKind } from './server-context.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
@@ -28,6 +28,10 @@ export { createMcpToolDefinition, publicToolName } from './tools.ts'
 export type { McpResult, McpToolDefinitionOptions } from './tools.ts'
 export type { McpPreRegistration, RawMcpTool } from './pre-registration.ts'
 export type { ReconnectConfig, ResolvedReconnectPolicy } from './connection.ts'
+export { McpConnectorError } from './server-context.ts'
+export type {
+  McpConnectorAction, McpConnectorErrorCode, McpConnectorKind, McpConnectorService, McpConnectorState, McpConnectorStatus,
+} from './server-context.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'mcp-client'
@@ -68,7 +72,7 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Timeout in milliseconds per tool call, resource request, or controlled drain. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
@@ -92,7 +96,7 @@ export interface StreamableHttpConfig {
   url: string
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Timeout in milliseconds per tool call, resource request, or controlled drain. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
@@ -104,6 +108,12 @@ export interface StreamableHttpConfig {
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
 export type Config = StdioConfig | StreamableHttpConfig
+
+/** Inventory policy and optional connector classification supplied by a Host integration. */
+export interface McpMountPolicy extends McpPreRegistration {
+  /** Connector kind displayed in session status. Omission identifies a generic MCP connector. */
+  readonly connectorKind?: McpConnectorKind
+}
 
 type StdioConfigInput = Omit<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'failOnStartupError'>
   & Partial<Pick<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'failOnStartupError'>>
@@ -164,37 +174,44 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
  * @param preRegistration - Policy for instructions, resources, and generation-bound tools.
  * @returns Startup readiness after connection and initial tool discovery settle.
  */
-export async function mountMcpClient(ctx: Context, config: Config, preRegistration?: McpPreRegistration): Promise<void> {
+export async function mountMcpClient(ctx: Context, config: Config, preRegistration?: McpMountPolicy): Promise<void> {
+  const { serverName } = config
+  if (!SERVER_NAME_PATTERN.test(serverName)) throw new Error('mcp-client: invalid serverName')
   // Fail loud at load: reconnect misconfiguration (including programmatic
   // construction that bypassed Schemastery) rejects THIS instance before any
   // effect registers.
-  const reconnect = resolveReconnectPolicy(config.reconnect, `mcp-client(${config.serverName}): reconnect`)
+  const reconnect = resolveReconnectPolicy(config.reconnect, `mcp-client(${serverName}): reconnect`)
 
   // Reserve the namespace next: a duplicate `serverName` fails THIS instance
   // at load with an actionable error and leaves the earlier instance intact.
+  const shutdown: { request?: () => Promise<boolean> } = {}
   ctx.effect(() => {
-    const owner = scopeOf(ctx) ?? ctx.root
+    const owner = connectorSessionOf(ctx) ?? scopeOf(ctx) ?? ctx.root
     let names = activeServerNames.get(owner)
     if (!names) {
       names = new Set()
       activeServerNames.set(owner, names)
     }
-    if (names.has(config.serverName)) {
+    if (names.has(serverName)) {
       throw new Error(
-        `mcp-client: serverName "${config.serverName}" is already in use by another mcp-client instance — pick a unique serverName in cordis.yml`,
+        `mcp-client: serverName "${serverName}" is already in use by another mcp-client instance — pick a unique serverName in cordis.yml`,
       )
     }
-    names.add(config.serverName)
-    return () => void names.delete(config.serverName)
+    names.add(serverName)
+    return async () => {
+      // Keep the reservation when shutdown leaves the old transport unconfirmed.
+      if (shutdown.request === undefined || await shutdown.request()) names.delete(serverName)
+    }
   }, 'mcp-client.serverName')
 
   // The supervisor owns the client/transport generations, the reconnect
   // loop, and the live tool registrations; disposal stops reconnection,
   // quiesces in-flight work, and unregisters the current generation.
   const connection = startConnection(ctx, config, reconnect, preRegistration)
-  registerServerContext(ctx, config.serverName, connection)
-  let stopping: Promise<void> | undefined
-  const dispose = (): Promise<void> => stopping ??= connection.dispose()
+  let stopping: Promise<boolean> | undefined
+  const requestStop = (): Promise<boolean> => stopping ??= connection.dispose()
+  shutdown.request = requestStop
+  const dispose = async (): Promise<void> => { await requestStop() }
   // Cordis announces unload before awaiting an unfinished apply(). Closing
   // the transport here releases startup requests that are still awaiting a reply.
   // oxlint-disable-next-line typescript/no-misused-promises -- Cordis contains observer failures; the effect also awaits this promise.
@@ -203,6 +220,8 @@ export async function mountMcpClient(ctx: Context, config: Config, preRegistrati
     return dispose()
   }, { global: true })
   ctx.effect(() => dispose, 'mcp-client.connection')
+  registerServerContext(ctx, serverName, connection)
+  registerConnector(ctx, connection)
 
   // Block plugin activation on the initial connection + tool discovery so
   // Cordis consumers observe the tools immediately after the fiber activates.
@@ -211,6 +230,6 @@ export async function mountMcpClient(ctx: Context, config: Config, preRegistrati
   // supervisor enters its reconnect loop.
   const outcome = await connection.ready
   if (outcome.error !== undefined && config.failOnStartupError) {
-    throw new Error(`mcp-client(${config.serverName}): initial connection or tool synchronization failed`, { cause: outcome.error })
+    throw new Error(`mcp-client(${serverName}): initial connection or tool synchronization failed`, { cause: outcome.error })
   }
 }

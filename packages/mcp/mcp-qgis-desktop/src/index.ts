@@ -125,7 +125,9 @@ export function createConnectorPolicy(source: ConnectorPolicy, execute: Connecto
 }
 
 /**
- * Mount the connector under the caller's Cordis lifecycle.
+ * Mount the QGIS Desktop MCP connector under the caller's Cordis lifecycle.
+ * A Session Agent mount appears as `qgis-desktop-mcp` in MCP status. Studio
+ * project and desktop-stream lifecycles belong to the QGIS Studio service.
  * @param ctx Connector plugin context.
  * @param config Server settings, reviewed pins, and execution authorizer.
  * @returns Readiness of the policy-validated connection.
@@ -165,11 +167,13 @@ export async function apply(ctx: Context, config: ConnectorConfig): Promise<void
       return configured && active.has(name) ? generation : null
     },
   })
-  await mountMcpClient(ctx, server, {
+  const desktopConnector = {
     ...connector,
-    inventoryChanged(names, revision) {
+    connectorKind: 'qgis-desktop-mcp' as const,
+    inventoryChanged(names: ReadonlySet<string>, revision: number | null) {
       active = new Set(names)
       generation = revision
     },
-  })
+  }
+  await mountMcpClient(ctx, server, desktopConnector)
 }

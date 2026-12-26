@@ -349,6 +349,7 @@
     { "path": "./packages/gis/agent-plugin-creation" },
     { "path": "./packages/gis/asset-registry/tsconfig.host.json" },
     { "path": "./packages/gis/bundle-manifest" },
+    { "path": "./packages/gis/content-center/tsconfig.host.json" },
     { "path": "./packages/gis/agent-tool-discovery" },
     { "path": "./packages/gis/temporal-query" },
     { "path": "./packages/gis/trajectory" },

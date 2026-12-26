@@ -19,6 +19,10 @@
   disabled: &gisWorkbench !!js >-
     ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false
 
+- id: plugin-manager
+  disabled: !!js >-
+    !ctx.get('profileContext') || ctx.get('profileContext').startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id))
+
 - id: bash-sandbox
   disabled: !!js >-
     process.platform === 'win32' || (ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
@@ -148,11 +152,15 @@
 
     - id: gis-workflow-dag-host
       name: '@deepseek-ai/dsh-schedule/workflow-dag-host'
-      disabled: !!js >-
+      disabled: &outsideGisWorkbench !!js >-
         !(ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
       inject: [gisHardwareAdvisor]
       config:
         databasePath: !!js dshHomePath('gis-workflow.sqlite')
+
+    - id: gis-content-center
+      name: '@deepseek-ai/dsh-gis-content-center'
+      disabled: *outsideGisWorkbench
 
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.

@@ -32,6 +32,26 @@ export interface VerifiedExtensionSnapshot {
   readonly payloadDirectory: string
 }
 
+/** Bounded public summary of a committed extension selection. */
+export interface ExtensionInventoryEntry {
+  readonly extensionId: string
+  readonly displayName: string
+  readonly source: 'authored' | 'imported' | 'published'
+  readonly trustDomain: TrustDomain
+  readonly snapshotId: string
+  readonly installed: boolean
+  /** The signed snapshot passed verification and is eligible to be enabled. */
+  readonly ready: boolean
+  readonly enabled: boolean
+  /** The selection resolves for execution through the store. Workers start on demand. */
+  readonly mounted: boolean
+  readonly revoked: boolean
+  readonly createdAt: string
+  readonly approvedAt: string
+}
+
+const inventoryBytes = 1024 * 1024
+
 function selection(state: ExtensionActiveState, id: string): ExtensionSelection | undefined {
   if (Object.hasOwn(state.extensions, id)) return state.extensions[id]
 }
@@ -191,13 +211,22 @@ export class ExtensionSnapshotStore {
    * @returns Immutable metadata only. Neither decision grants execution or returns a payload path.
    */
   async inspectSnapshot(snapshotId: string, access: Exclude<SnapshotAccess, { mode: 'execution' }>): Promise<
-    Readonly<ReturnType<typeof checkSnapshotAccess> & { extensionId: string; version: string; reviewDigest: string }>
+    Readonly<ReturnType<typeof checkSnapshotAccess> & {
+      extensionId: string
+      version: string
+      reviewDigest: string
+      source: ExtensionInventoryEntry['source']
+      createdAt: string
+      approvedAt: string
+    }>
   > {
     const { manifest } = await this.#verify(snapshotId)
     if (!isInspectionMode(access.mode)) throw new ReleaseError('APPROVAL_REQUIRED')
     const evidence = checkSnapshotAccess(identity(manifest, this.#fingerprint), access, this.#log())
-    const { extension_id, version, approval } = manifest.descriptor
-    return Object.freeze({ ...evidence, extensionId: extension_id, version, reviewDigest: approval.review_digest })
+    const { extension_id, version, approval, created_at } = manifest.descriptor
+    const source = approval.external_bundle ? 'imported' : evidence.trustDomain === 'local-authoring' ? 'authored' : 'published'
+    return Object.freeze({ ...evidence, extensionId: extension_id, version, reviewDigest: approval.review_digest,
+      source, createdAt: new Date(created_at).toISOString(), approvedAt: new Date(approval.approved_at).toISOString() })
   }
 
   async #verify(snapshotId: string): Promise<VerifiedExtensionSnapshot> {
@@ -219,6 +248,29 @@ export class ExtensionSnapshotStore {
    */
   async readActive(): Promise<ExtensionActiveState> {
     return readExtensionActive(this.#root)
+  }
+
+  /** Discover installed extensions, including disabled and revoked selections.
+   * @returns Frozen summaries in extension ID order. The signed ID also serves as the display name.
+   * @throws An invalid selection, failed audit or result over 1 MiB rejects the inventory.
+   */
+  async readInventory(): Promise<readonly ExtensionInventoryEntry[]> {
+    const { extensions } = await this.readActive()
+    const rows: ExtensionInventoryEntry[] = []
+    let bytes = 2
+    for (const [id, { snapshot_id, enabled }] of Object.entries(extensions).sort(([a], [b]) => a.localeCompare(b, 'en'))) {
+      const { extensionId, source, trustDomain, snapshotId, revoked, createdAt, approvedAt } =
+        await this.inspectSnapshot(snapshot_id, { mode: 'historical-audit' })
+      if (extensionId !== id) throw new ReleaseError('INVALID_ACTIVE')
+      const row = Object.freeze({
+        extensionId, displayName: extensionId, source, trustDomain, snapshotId,
+        installed: true, ready: !revoked, enabled, mounted: enabled && !revoked, revoked, createdAt, approvedAt,
+      })
+      bytes += Buffer.byteLength(JSON.stringify(row)) + Number(rows.length > 0)
+      if (bytes > inventoryBytes) throw new ReleaseError('AUDIT_UNAVAILABLE')
+      rows.push(row)
+    }
+    return Object.freeze(rows)
   }
 
   /** Resolve an enabled selection and verify that its snapshot belongs to the requested extension.
@@ -313,17 +365,17 @@ export class ExtensionSnapshotStore {
     return writer.checkpoint
   }
 
-  /** Remove an extension selection and its history. Published snapshots stay available for existing pins.
+  /** Remove the approved selection and its rollback pointers. Published snapshots and revocation records remain available for audit.
    * @param id - Extension to uninstall.
-   * @returns Whether an existing selection was removed.
+   * @param expectedSnapshotId - Exact selected snapshot, checked under the active writer lock.
+   * @param recheck - Optional final Host authorization under the same lock.
+   * @returns True after the selection was removed.
+   * @throws INVALID_ACTIVE if the pin is missing, invalid or stale. Reconcile PUBLICATION_UNKNOWN before retrying.
    */
-  async uninstall(id: string): Promise<boolean> {
-    let removed = false
-    await this.#update(id, (current) => {
-      removed = current !== undefined
-      return undefined
-    })
-    return removed
+  async uninstall(id: string, expectedSnapshotId: string, recheck?: Recheck): Promise<boolean> {
+    if (!sha256Text.safeParse(expectedSnapshotId).success) throw new ReleaseError('INVALID_ACTIVE')
+    await this.#update(id, () => undefined, recheck, expectedSnapshotId)
+    return true
   }
 
   #checkId(id: string): void {
@@ -339,7 +391,8 @@ export class ExtensionSnapshotStore {
 
   async #update(id: string, update: SelectionUpdate,
     recheck?: Recheck, expectedSnapshotId?: string | null): Promise<ExtensionSelection>
-  async #update(id: string, update: (current: ExtensionSelection | undefined) => undefined): Promise<undefined>
+  async #update(id: string, update: () => undefined,
+    recheck: Recheck | undefined, expectedSnapshotId: string): Promise<undefined>
   async #update(id: string, update: SelectionUpdate | ((current: ExtensionSelection | undefined) => undefined),
     recheck?: Recheck, expectedSnapshotId?: string | null) {
     this.#checkId(id)

@@ -13,6 +13,13 @@ import { VIEWER_ENDPOINT_CLASSES, assertSameViewerActions } from '../src/endpoin
 const CLASSIFIED = Object.keys(VIEWER_ENDPOINT_CLASSES)
 
 describe('viewer endpoint classification', () => {
+  it.each([
+    'gisContentCenter/listContent', 'gisContentCenter/inspectContent', 'gisContentCenter/setActiveTools',
+    'gisContentCenter/rescanSkills', 'gisContentCenter/setConnectorState', 'gisAssetRegistry/inspectPack',
+  ] as const)('classifies %s as owner-only', (endpoint) => {
+    expect(COMPLETE_VIEWER_ENDPOINT_CLASSES[endpoint]).toBe('owner-only')
+  })
+
   it('exports the compiled classification without changing its keys', () => {
     expect(Object.keys(COMPLETE_VIEWER_ENDPOINT_CLASSES)).toEqual(CLASSIFIED)
   })

@@ -2,18 +2,20 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { emitReceiptV2, receiptV2Fields } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import schema from '@deepseek-ai/schemastery'
 import { realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AssetRegistryError } from './errors.ts'
 import { AssetRegistry } from './registry.ts'
 import { AssetSnapshotResolver, type AssetManifestSummaries, type BuiltinAssets } from './resolver.ts'
-import { isDigest, isPackId, isPathSegment, parseInput } from './validation.ts'
+import { isDigest, isPackId, isPathSegment, isVersion, parseInput } from './validation.ts'
 import { requireDirectory } from './storage.ts'
 import type {
-  ActiveAssetSnapshot, AssetGeneration, AssetInventoryView, AssetOperation, AssetPack, AssetPackInput, AssetPackSummary,
+  ActiveAssetSnapshot, AssetGeneration, AssetInventoryView, AssetOperation, AssetPack, AssetPackInput, AssetPackInspection,
+  AssetPackSummary,
 } from './types.ts'
 
 /** Deployment-controlled registry, import staging area and builtin manifest. */
@@ -58,6 +60,9 @@ type ToolInventory = AssetManifestSummaries & AssetGeneration & {
   integrityVerified: boolean
   packs: AssetInventoryView['packs'][number][]
 }
+
+const inspectionByteLimit = 2048
+const inspectionFileTypeLimit = 12
 
 /** Host service exposing the registry writer and snapshot-pinned reads. */
 export class GisAssetRegistry extends TypertRemoteService {
@@ -104,6 +109,53 @@ export class GisAssetRegistry extends TypertRemoteService {
       return { ...generationOf(snapshot), history,
         packs: packs.map(pack => ({ ...summarize(pack), installed: pack.installed, active: pack.active })) }
     })
+  }
+
+  /**
+   * Inspect one pack index for an owner Peer with a live Session.
+   * @param sessionId - Session resource authorizing the read.
+   * @param packId - Pack ID.
+   * @param selector - Exact version or pack SHA-256.
+   * @returns Up to 2 KiB of JSON, including at most 12 file types. `pinned`
+   *   indicates membership in the returned snapshot digest.
+   */
+  @Remote({ resources: { session: (sessionId: SessionId) => sessionId } })
+  async inspectPack(sessionId: SessionId, packId: string, selector: string): Promise<AssetOperation<AssetPackInspection>> {
+    const unavailable = { ok: false, code: 'NOT_FOUND', message: 'Open an available Session as the owner.' } as const
+    const peer = this.ctx.invocation?.peer
+    if (peer?.principal.kind !== 'owner') return unavailable
+    const peerAborted = () => peer.signal.aborted
+    if (peerAborted()) return unavailable
+    const session = this.ctx.get('sessions')?.get(sessionId)
+    if (session === undefined) return unavailable
+    if (!isPackId(packId) || (!isDigest(selector) && !isVersion(selector))) {
+      return { ok: false, code: 'INVALID_PACK', message: 'Select a pack ID and an exact version or digest.' }
+    }
+
+    try {
+      const { snapshot, packs } = await this.registry.inventory()
+      if (peerAborted() || this.ctx.get('sessions')?.get(sessionId) !== session) return unavailable
+      const pack = packs.find(pack => pack.packId === packId && (pack.version === selector || pack.packDigest === selector))
+      if (!pack) return { ok: false, code: 'NOT_FOUND', message: 'The selected asset pack is unavailable.' }
+
+      const result: AssetOperation<AssetPackInspection> = { ok: true, value: {
+        ...summarize(pack), installed: pack.installed, pinned: pack.active,
+        assetSnapshotDigest: snapshot.assetSnapshotDigest,
+        manifest: {
+          schemaVersion: pack.schemaVersion,
+          totalBytes: pack.files.reduce((bytes, file) => bytes + file.size, 0),
+          fileTypes: [...new Set(pack.files.map(file => extname(file.path).toLowerCase()))].sort()
+            .slice(0, inspectionFileTypeLimit),
+        },
+      } }
+      if (Buffer.byteLength(JSON.stringify(result)) > inspectionByteLimit) {
+        return { ok: false, code: 'PACK_LIMIT', message: 'The asset pack summary exceeds the inspection limit.' }
+      }
+      return result
+    } catch (error) {
+      const code = error instanceof AssetRegistryError ? error.code : 'IO_ERROR'
+      return { ok: false, code, message: 'Asset pack inspection failed. Check the registry status.' }
+    }
   }
 
   /**

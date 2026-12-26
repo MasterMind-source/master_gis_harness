@@ -24,7 +24,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-void test('generated Asset Registry Remote exposes only seven operations and uses the durable registry', async (t) => {
+void test('generated Asset Registry Remote exposes only eight operations and uses the durable registry', async (t) => {
   const parent = await mkdtemp(join(tmpdir(), 'gis-asset-remote-'))
   const root = join(parent, 'registry')
   const importRoot = join(parent, 'imports')
@@ -62,7 +62,9 @@ void test('generated Asset Registry Remote exposes only seven operations and use
 
   const namespace = 'gisAssetRegistry'
   const peer = new Peer(ctx, { principal: { kind: 'owner' } })
-  const methodNames = ['activatePack', 'deactivatePack', 'installPack', 'listInventory', 'rollbackSnapshot', 'uninstallPack', 'verifySnapshot']
+  const methodNames = [
+    'activatePack', 'deactivatePack', 'inspectPack', 'installPack', 'listInventory', 'rollbackSnapshot', 'uninstallPack', 'verifySnapshot',
+  ]
   assert.deepEqual(Object.keys(remote.methods).sort(), methodNames.map(method => `${namespace}/${method}`))
   const invoke = (method: string, args: Readonly<Record<string, unknown>> = {}): Promise<unknown> =>
     ctx.typertGateway.invoke({ peer, namespace, method, args, signal: peer.signal })

@@ -10,11 +10,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
 import { withRegistryLock } from '../../asset-registry/src/storage.ts'
 import {
   ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
 } from '../src/lifecycle.ts'
-import { extensionRevocationPath, RevocationStore } from '../src/index.ts'
+import Creation, { extensionRevocationPath, RevocationStore } from '../src/index.ts'
 import { devAuthority } from '../src/dev-extension-storage.ts'
 import { readExtensionSigningKey } from '../src/extension-key.ts'
 import { canonical } from '../src/integrity.ts'
@@ -340,6 +341,137 @@ test('active pointer replacement gives readers whole generations and preserves r
   await rm(lock, { recursive: true })
   assert.deepEqual(await readFile(join(root, 'active.json')), before)
   assert.deepEqual((await readdir(root)).sort(), ['active.json', 'snapshots'])
+})
+
+test('inventory discovers every installed selection and projects only safe audit metadata', async t => {
+  const { root, store, keys, trust, publish, input } = await fixture(t)
+  assert.deepEqual(await store.readInventory(), [])
+  const revoked = snapshotId(await publish())
+  const disabled = snapshotId(await publish({ extension_id: 'disabled-layer', approval: {
+    ...input.approval, approval_note: root, external_bundle: {
+      trustDomain: 'local-authoring', snapshot_id: sha('bundle'), manifest_sha256: sha('manifest'), key_fingerprint: null,
+    },
+  } }))
+  const mounted = snapshotId(await publish({ extension_id: 'active-layer' }))
+  await publish({ extension_id: 'publication-only' })
+  await store.activate('layer-qc', revoked)
+  await store.activate('disabled-layer', disabled, false)
+  await store.activate('active-layer', mounted)
+  const log = RevocationStore.open(extensionRevocationPath(root), createPublicKey(trust.pem))
+  const authority = await readExtensionSigningKey(keys)
+  log.revoke({ by: 'snapshotId', value: revoked, trustDomain: 'local-authoring' }, authority)
+  const inventory = await new ExtensionSnapshotStore(root, trust.pem).readInventory()
+  const row = (extensionId, snapshotId, source, enabled, revoked) => ({
+    extensionId, displayName: extensionId, snapshotId, source, trustDomain: 'local-authoring',
+    installed: true, ready: !revoked, enabled, mounted: enabled && !revoked, revoked,
+    createdAt: '2026-01-01T00:00:00.000Z', approvedAt: '2026-01-01T00:00:00.000Z',
+  })
+  assert.deepEqual(inventory, [
+    row('active-layer', mounted, 'authored', true, false),
+    row('disabled-layer', disabled, 'imported', false, false),
+    row('layer-qc', revoked, 'authored', true, true),
+  ])
+  assert(Object.isFrozen(inventory) && inventory.every(Object.isFrozen))
+})
+
+test('uninstall requires the selected snapshot and preserves its payload and append-only revocations', async t => {
+  const { root, store, keys, trust, publish } = await fixture(t)
+  const id = 'layer-qc'
+  const first = await publish()
+  const second = await publish({ version: '2' })
+  const other = snapshotId(await publish({ extension_id: 'other-layer' }))
+  const pinned = snapshotId(second)
+  await store.activate(id, snapshotId(first))
+  await store.activate(id, pinned)
+  await store.activate('other-layer', other)
+  const path = extensionRevocationPath(root)
+  const log = RevocationStore.open(path, createPublicKey(trust.pem))
+  const authority = await readExtensionSigningKey(keys)
+  const owner = new ExtensionSnapshotStore(root, trust.pem, { trustDomain: 'local-authoring', revocations: log })
+  await owner.revoke(id, pinned, authority, () => {})
+  const history = await readFile(path)
+  const checkpoint = await readFile(path + '.checkpoint')
+  const before = await owner.readActive()
+  await assert.rejects(owner.uninstall(id), { code: 'INVALID_ACTIVE' })
+  await assert.rejects(owner.uninstall(id, snapshotId(first), () => assert.fail('stale pin reached authorization')),
+    { code: 'INVALID_ACTIVE' })
+  const refused = new Error('authorization withdrawn')
+  await assert.rejects(owner.uninstall(id, pinned, () => { throw refused }), error => error === refused)
+  assert.deepEqual(await owner.readActive(), before)
+  let rechecked = false
+  assert.equal(await owner.uninstall(id, pinned, async () => {
+    await assert.rejects(store.uninstall(id, pinned), { code: 'ACTIVE_BUSY' })
+    rechecked = true
+  }), true)
+  assert.equal(rechecked, true)
+  assert.deepEqual((await owner.readInventory()).map(row => row.snapshotId), [other])
+  await assert.rejects(owner.uninstall(id, pinned), { code: 'INVALID_ACTIVE' })
+  for (const snapshot of [first, second]) {
+    assert.equal(await readFile(join(snapshot.payloadDirectory, 'gis/worker.py'), 'utf8'), 'def run(): return 1\n')
+  }
+  assert.deepEqual(await readFile(path), history)
+  assert.deepEqual(await readFile(path + '.checkpoint'), checkpoint)
+  const reader = new ExtensionSnapshotStore(root, trust.pem)
+  assert.equal((await reader.inspectSnapshot(pinned, { mode: 'historical-audit' })).revoked, true)
+  await assert.rejects(reader.activate(id, pinned), { code: 'REVOKED' })
+})
+
+test('workbench uninstall binds approval to its original snapshot across a concurrent replacement', async t => {
+  const { parent, root, keys, store, trust, publish } = await fixture(t)
+  const cwd = await mkdtemp(join(await realpath(tmpdir()), 'extension-session-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const publicKeyPath = join(parent, 'ed25519-public.pem')
+  await writeFile(publicKeyPath, trust.pem, { mode: 0o600 })
+  const id = 'layer-qc'
+  const first = snapshotId(await publish())
+  const second = snapshotId(await publish({ version: '2' }))
+  await store.activate(id, first)
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const agent = { id: 'owner', session: { id: 'owner', header: { cwd } } }
+  ctx.provide('agents', { get: id => id === agent.id ? agent : undefined, turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: cwd, mode: 'workspace-write' }) })
+  const tools = new Map()
+  ctx.provide('tools', {
+    get: name => tools.get(name),
+    register(tool) {
+      tools.set(tool.name, tool)
+      return () => tools.delete(tool.name)
+    },
+  })
+  const revocationPath = extensionRevocationPath(root)
+  const creation = new Creation(ctx, { devExtensions: {
+    root: parent, keyDirectory: keys, keyFingerprint: trust.fingerprint,
+    revocationPath, revocationCheckpointPath: revocationPath + '.checkpoint',
+    extensions: { storeRoot: root, publicKeyPath, revocationPublicKeyPath: publicKeyPath, trustDomain: 'local-authoring' },
+  } })
+  const dispose = ctx.get('gisExtensionAuthoring').bindWorkbench(ctx)
+  t.after(dispose)
+  let approvals = 0
+  ctx.provide('approval', {
+    overrideOf: () => undefined,
+    async request() {
+      approvals++
+      if (approvals === 1) await store.activate(id, second)
+      return 'allowed-once'
+    },
+  })
+  const uninstall = (expectedSnapshotId, callId) => tools.get('gis_extension_manage').execute({
+    action: 'uninstall', extension_id: id, expectedSnapshotId,
+  }, { agent, callId, signal: t.signal })
+  assert.deepEqual((await creation.listExtensions(agent)).map(row => row.snapshotId), [first])
+  await assert.rejects(creation.listExtensions({ ...agent }), { code: 'APPROVAL_REQUIRED' })
+  assert.equal((await uninstall(undefined, 'missing')).success, false)
+  assert.equal(approvals, 0)
+  const stale = await uninstall(first, 'stale')
+  assert.equal(stale.success, false)
+  assert.equal(stale.readback.code, 'INVALID_ACTIVE')
+  assert.deepEqual((await creation.listExtensions(agent)).map(row => row.snapshotId), [second])
+  const removed = await uninstall(second, 'current')
+  assert.equal(removed.success, true, JSON.stringify(removed.readback))
+  assert.equal(removed.readback.installed, false)
+  assert.equal(approvals, 2)
+  assert.deepEqual(await creation.listExtensions(agent), [])
 })
 
 test('verifiers check the exact Ed25519 message, fingerprint, and language-neutral payload digest', async t => {

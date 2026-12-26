@@ -7,6 +7,7 @@ import { loadOptionalPatches, PROFILE_PATCH_FILENAME, readProfileManifest } from
 import { readPluginInventory, type PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventory'
 import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager'
 import type { } from '@deepseek-ai/dsh-session'
+import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import {
   ActivationError, configSchema, intentSchema, scopeSchema, type ActivationIntent, type ActivationPreview, type ActivationSnapshot,
@@ -16,7 +17,7 @@ import { admittedTool, gateTool, type AdmissionAgent, type SessionToolAdmission 
 import { ApprovedExtensionError, type ApprovedExtension, type ApprovedExtensionFilter } from './approved-extensions.ts'
 import { executeOperator, operatorTool, resolveOperatorConfig, type OperatorRequest, type OperatorResult } from './operator.ts'
 import { mutateProfile, profileState, type ProfileCompensation, type ProfileMutationReceipt } from './profile-mutation.ts'
-import { mountAgentTools, type GisAgentMount, type GisAgentMountOptions } from './dynamic-mount.ts'
+import { mountAgentTools, type GisAgentActivationSnapshot, type GisAgentMount, type GisAgentMountOptions } from './dynamic-mount.ts'
 import type { GisIsolatedService } from './dynamic-plugin.ts'
 import { previewSelection } from './planner.ts'
 
@@ -24,7 +25,7 @@ export type {
   ActivationDiagnostic, ActivationIntent, ActivationOperation, ActivationPreview, ActivationSnapshot,
   ActivationState, Config, DiagnosticCode, ProfileScope,
 } from './contract.ts'
-export type { GisAgentMount, GisAgentMountOptions } from './dynamic-mount.ts'
+export type { GisAgentActivationSnapshot, GisAgentMount, GisAgentMountOptions } from './dynamic-mount.ts'
 export type { AdmissionAgent, SessionToolAdmission } from './admission.ts'
 export type { ProfileCompensation, ProfileMutationReceipt } from './profile-mutation.ts'
 export { ActivationError } from './contract.ts'
@@ -162,6 +163,17 @@ export default class GisPluginActivation extends Service {
     const owner = mountAgentTools(agent, this.mapping.rows, options, () => this.mounts.delete(agent))
     this.mounts.set(agent, owner)
     return owner
+  }
+
+  /**
+   * Read the existing mount owned by this exact Agent.
+   * @param agent - Agent whose thematic selection to observe.
+   * @param toolSet - Existing step grant. Omit to read without admission.
+   * @returns The current observation, or undefined when no live owner is available.
+   */
+  readAgentActivation(agent: AdmissionAgent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined {
+    if (this.lifetime.signal.aborted) return
+    return this.mounts.get(agent)?.snapshot(toolSet)
   }
 
   /**

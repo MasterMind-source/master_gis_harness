@@ -1,4 +1,5 @@
 /** Host-only binding for developer workbenches. Approval decisions never cross tool calls. */
+import { createPublicKey } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -15,6 +16,7 @@ import { extensionId, inspectExtensionPayload, sha256Text } from './extension-ma
 import { runExtensionTrial, verifyTrialReceipt } from './extension-trial.ts'
 import { digest, receipt, ReleaseError } from './integrity.ts'
 import { withStage } from './snapshot-fs.ts'
+import { ExtensionSnapshotStore, type ExtensionInventoryEntry } from './snapshot-store.ts'
 
 const active = { extension_id: extensionId, expectedSnapshotId: sha256Text }
 const management = z.discriminatedUnion('action', [
@@ -22,15 +24,17 @@ const management = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('setEnabled'), ...active, enabled: z.boolean() }),
   z.strictObject({ action: z.literal('rollback'), ...active, snapshotId: sha256Text.optional() }),
   z.strictObject({ action: z.literal('revoke'), ...active }),
+  z.strictObject({ action: z.literal('uninstall'), ...active }),
 ])
 const manageSchema = {
   description: 'Inspect a local extension with status. For each change supply its current snapshot_id as expectedSnapshotId '
     + 'and wait for approval. setEnabled requires enabled. rollback restores the previous snapshot or a history snapshotId. '
-    + 'revoke permanently blocks the current snapshot. Stop and inspect status on an unknown publication outcome.',
+    + 'revoke permanently blocks the current snapshot. uninstall removes the selection and keeps the snapshots for audit. '
+    + 'Stop and inspect status on an unknown publication outcome.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['action', 'extension_id'],
     properties: {
-      action: { type: 'string', enum: ['status', 'setEnabled', 'rollback', 'revoke'] },
+      action: { type: 'string', enum: ['status', 'setEnabled', 'rollback', 'revoke', 'uninstall'] },
       extension_id: { type: 'string' }, expectedSnapshotId: { type: 'string' },
       enabled: { type: 'boolean' }, snapshotId: { type: 'string' },
     },
@@ -64,8 +68,10 @@ class Refusal extends Error {
 
 /** @param host - Developer plugin lifetime and authenticated Agent registry.
  * @param config - Launcher-supplied grant and pinned local storage.
+ * @returns The trusted Host inventory reader when a developer grant is configured.
  */
-export function provideExtensionAuthoring(host: Context, config: unknown): void {
+export function provideExtensionAuthoring(host: Context, config: unknown):
+((agent: Agent) => Promise<readonly ExtensionInventoryEntry[]>) | undefined {
   const authority = devAuthority(config)
   if (!authority) return
   const busy = new Set<string>()
@@ -114,6 +120,23 @@ export function provideExtensionAuthoring(host: Context, config: unknown): void 
       return dispose
     },
   })
+  return async (agent) => {
+    const { session } = agent
+    const cwd = session.header.cwd
+    if (!cwd) throw new ReleaseError('APPROVAL_REQUIRED')
+    const authorize = () => {
+      lifetime.signal.throwIfAborted()
+      authority.authorize(cwd)
+      if (host.agents.get(session.id) !== agent || agent.session !== session || session.header.cwd !== cwd
+        || realpathSync(cwd) !== cwd) throw new ReleaseError('APPROVAL_REQUIRED')
+    }
+    authorize()
+    const key = await authority.check(cwd)
+    const pem = createPublicKey(key).export({ type: 'spki', format: 'pem' }).toString()
+    const rows = await new ExtensionSnapshotStore(authority.settings.extensions.storeRoot, pem).readInventory()
+    authorize()
+    return rows
+  }
 }
 
 function beginCall({ host, scope, turns, authority }: Workbench, tool: ToolDefinition,
@@ -236,6 +259,11 @@ async function executeCall(workbench: Workbench, tool: ToolDefinition, args: unk
           await approve({ irreversible: true })
           const checkpoint = await store.revoke(id, request.expectedSnapshotId, await recheck(), check)
           return receipt(action, { extension_id: id, snapshot_id: current.snapshot_id, revoked: true, sequence: checkpoint.sequence })
+        }
+        case 'uninstall': {
+          await approve({ removesSelection: true })
+          await store.uninstall(id, request.expectedSnapshotId, check)
+          return receipt(action, { extension_id: id, snapshot_id: current.snapshot_id, installed: false })
         }
       }
     }

@@ -2,7 +2,7 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { GisAgentMount } from '@deepseek-ai/dsh-gis-plugin-activation'
+import type { GisAgentActivationSnapshot, GisAgentMount } from '@deepseek-ai/dsh-gis-plugin-activation'
 import { getGisCatalogEntry, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { defineTool, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 
@@ -33,7 +33,21 @@ export interface ThematicActivationConfig {
   hasSeparateAuthorization?: (agent: Agent, entry: GisCatalogEntry) => boolean
 }
 
+/** Host observation of one Agent's thematic tools under the bridge's live route policy. */
+export interface GisThematicActivation {
+  /**
+   * @param agent - Live Agent selected by the Host.
+   * @param toolSet - An existing step grant. Omit to use the Agent's most recent assembled step, if available.
+   * @returns Read-only activation state, or undefined without a live thematic mount.
+   */
+  readSnapshot(agent: Agent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined
+}
+
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Available while thematic tool selection is installed. */
+    gisThematicActivation: GisThematicActivation
+  }
   interface Events {
     /**
      * Revoke an Agent's thematic tools when the selection is cleared or the Host withdraws access.
@@ -69,6 +83,7 @@ export function installActivation(ctx: Context, names: readonly string[], config
   const deferred = [...new Set(names)].sort()
   const selectable = new Set(deferred)
   const mounts = new Map<Agent, GisAgentMount>()
+  const admissions = new WeakMap<Agent, ResolvedToolSet>()
   let closing = false
   function open(agent: Agent) {
     if (closing || mounts.has(agent)) return
@@ -94,6 +109,7 @@ export function installActivation(ctx: Context, names: readonly string[], config
     try {
       await mounts.get(agent)?.dispose()
     } finally {
+      admissions.delete(agent)
       mounts.delete(agent)
     }
   }
@@ -107,6 +123,17 @@ export function installActivation(ctx: Context, names: readonly string[], config
     await mounts.get(agent)?.revoke()
     return undefined
   })
+  ctx.on('system-prompt/assemble', (_assembly, { agent, toolSet }, next) => {
+    if (agent && toolSet && mounts.has(agent)) admissions.set(agent, toolSet)
+    return next()
+  })
+  const readSnapshot: GisThematicActivation['readSnapshot'] = (agent, toolSet = admissions.get(agent)) => {
+    if (closing || !mounts.has(agent) || ctx.agents.get(agent.id) !== agent) return
+    const snapshot = ctx.gisPluginActivation.readAgentActivation(agent, toolSet)
+    if (snapshot) return Object.freeze({ ...snapshot,
+      admitted: Object.freeze(snapshot.admitted.filter(name => routeAllowed(ctx, agent, name))),
+    })
+  }
   const control = defineTool({
     name: 'gis_set_active_tools',
     description: 'Replace the active thematic GIS tools for the next step. Use exact deferred tool names. An empty list revokes all.',
@@ -141,6 +168,7 @@ export function installActivation(ctx: Context, names: readonly string[], config
       }
     })
     yield ctx.tools.register(control)
+    yield ctx.provide('gisThematicActivation', { readSnapshot } satisfies GisThematicActivation)
     yield async () => {
       closing = true
       const results = await Promise.allSettled([...mounts.keys()].map(close))
@@ -149,9 +177,5 @@ export function installActivation(ctx: Context, names: readonly string[], config
     }
     ctx.agents.list().forEach(open)
   }, 'GIS thematic tool selection')
-  return (agent, toolSet) => {
-    const mount = mounts.get(agent)
-    if (closing || !mount) return []
-    return deferred.filter(name => routeAllowed(ctx, agent, name) && mount.admits(name, toolSet))
-  }
+  return (agent, toolSet) => [...readSnapshot(agent, toolSet)?.admitted ?? []]
 }

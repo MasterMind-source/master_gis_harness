@@ -185,6 +185,103 @@ describe('dsh-skill-filesystem plugin exports', () => {
 })
 
 describe('FileSystemSkillProvider', () => {
+  it('reports canonical workspace skill state and whitelist status without exposing host metadata', async () => {
+    const cwd = await tempDir('skill-diagnostics')
+    const root = join(cwd, 'skills')
+    await writeSkill(root, 'available', `Instructions under ${cwd}`, 'Private instructions.')
+    await writeSkill(root, 'duplicate', 'Workspace instructions')
+    await writeFlatSkill(join(cwd, '.dsh/skills'), 'duplicate', 'Earlier project instructions')
+    await writeFlatSkill(root, 'unlisted', 'Unlisted instructions')
+    await writeFile(join(root, 'invalid.md'), `---\nname: [${cwd}\n---\n`)
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const session = { header: { cwd } }
+    const agent = { session }
+    ctx.provide('agents', { list: () => [agent] })
+    const fiber = ctx.plugin(SkillFileSystem, {
+      workspaceSkillRoot: cwd, dshHome: join(cwd, 'dsh-home'), agentsHome: join(cwd, 'agents-home'), watch: false,
+    })
+    await fiber
+    onTestFinished(() => fiber.dispose())
+    expect(ctx.get('skillFilesystem')).toBeUndefined()
+    const service = [...fiber.provisions].find(provision => provision.name === 'skillFilesystem')?.value as Context['skillFilesystem']
+    let current = true
+    const workspace = service.forPresetAgent(session, () => current)
+    const policy = { modelSkillAllowlist: ['available', 'duplicate'], userSkillAllowlist: [] }
+
+    const result = await workspace.diagnostics(policy)
+
+    expect(result).toEqual({ root: 'skills', complete: true, discovered: [
+      { path: 'skills/available/SKILL.md', name: 'available', state: 'active', whitelist: { model: 'allowed', user: 'blocked' } },
+      { path: 'skills/duplicate/SKILL.md', name: 'duplicate', state: 'shadowed', reason: 'DUPLICATE_NAME',
+        whitelist: { model: 'allowed', user: 'blocked' } },
+      { path: 'skills/invalid.md', state: 'invalid', reason: 'INVALID_SKILL', whitelist: null },
+      { path: 'skills/unlisted.md', name: 'unlisted', state: 'blocked', reason: 'ALLOWLIST',
+        whitelist: { model: 'blocked', user: 'blocked' } },
+    ] })
+    current = false
+    expect(await workspace.rescan(policy)).toEqual({ root: 'skills', complete: false, discovered: [], reason: 'WORKSPACE_UNAVAILABLE' })
+  })
+
+  it('rescans an edited workspace catalog without changing either allowlist', async () => {
+    const cwd = await tempDir('skill-rescan')
+    const root = join(cwd, 'skills')
+    await writeFlatSkill(root, 'reload', 'Original description')
+    await writeFlatSkill(root, 'removed', 'Removed description')
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    let provider!: SkillFileSystem.FileSystemSkillProvider
+    ctx.skills.registerProvider(control => provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      includeDefaultRoots: false, workspaceSkillRoot: cwd, watch: false,
+    }))
+    onTestFinished(() => ctx.fiber.dispose())
+    const modelSkillAllowlist = Object.freeze(['reload', 'removed'])
+    const userSkillAllowlist = Object.freeze(['reload'])
+    const options = { cwd, modelSkillAllowlist, userSkillAllowlist }
+    expect((await ctx.skills.list({ cwd })).map(skill => skill.name)).toEqual(['reload', 'removed'])
+
+    await writeFlatSkill(root, 'reload', 'Updated description', 'Updated body.')
+    await rm(join(root, 'removed.md'))
+    await writeFlatSkill(root, 'new', 'New description')
+    expect((await provider.diagnostics(options)).discovered).toContainEqual({
+      path: 'skills/new.md', name: 'new', state: 'discovered', reason: 'NOT_IN_CATALOG',
+      whitelist: { model: 'blocked', user: 'blocked' },
+    })
+
+    const rescanned = await provider.rescan(options)
+
+    expect(rescanned.discovered.map(({ name, state }) => ({ name, state }))).toEqual([
+      { name: 'new', state: 'blocked' }, { name: 'reload', state: 'active' },
+    ])
+    expect((await ctx.skills.list({ cwd })).map(({ name, description }) => ({ name, description }))).toEqual([
+      { name: 'new', description: 'New description' }, { name: 'reload', description: 'Updated description' },
+    ])
+    expect((await ctx.skills.get('reload', { cwd }))?.content).toBe('Updated body.')
+    expect(modelSkillAllowlist).toEqual(['reload', 'removed'])
+    expect(userSkillAllowlist).toEqual(['reload'])
+  })
+
+  it.skipIf(process.platform === 'win32')('reports a workspace skill link without following it outside skills', async () => {
+    const cwd = await tempDir('skill-link-diagnostics')
+    const other = await tempDir('skill-link-target')
+    await writeFlatSkill(other, 'external', 'Outside the workspace')
+    const root = join(cwd, 'skills')
+    await mkdir(root)
+    await symlink(join(other, 'external.md'), join(root, 'linked.md'))
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    let provider!: SkillFileSystem.FileSystemSkillProvider
+    ctx.skills.registerProvider(control => provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      includeDefaultRoots: false, workspaceSkillRoot: cwd, watch: false,
+    }))
+    onTestFinished(() => ctx.fiber.dispose())
+
+    expect(await provider.rescan({ cwd })).toEqual({ root: 'skills', complete: true, discovered: [
+      { path: 'skills/linked.md', state: 'blocked', reason: 'SYMLINK', whitelist: null },
+    ] })
+    expect(await ctx.skills.list({ cwd })).toEqual([])
+  })
+
   it('discovers project, custom, user, and agents skill roots in priority order', async () => {
     const home = await tempDir('skill-home')
     const project = await tempDir('skill-project')

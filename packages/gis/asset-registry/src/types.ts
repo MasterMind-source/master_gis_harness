@@ -66,6 +66,18 @@ export type AssetPackSummary = Pick<AssetPack, 'packId' | 'version' | 'kind' | '
   readonly fileCount: number
 }
 
+/** Metadata from one pack index observed with the active snapshot. */
+export interface AssetPackInspection extends AssetPackSummary {
+  readonly installed: boolean
+  readonly pinned: boolean
+  readonly assetSnapshotDigest: string
+  readonly manifest: {
+    readonly schemaVersion: AssetPack['schemaVersion']
+    readonly totalBytes: number
+    readonly fileTypes: readonly string[]
+  }
+}
+
 /** Registry state published to the Assets tab in one read. */
 export interface AssetInventoryView extends AssetGeneration {
   readonly packs: readonly (AssetPackSummary & Pick<ListedAssetPack, 'installed' | 'active'>)[]

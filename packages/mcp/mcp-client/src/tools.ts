@@ -31,6 +31,10 @@ export interface ToolBridgeOptions {
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+  /** Run an admitted call for this connection generation. */
+  runCall?<T>(operation: () => Promise<T>): Promise<T>
+  /** Whether this discovery may still replace live tool registrations. */
+  canPublish?(): boolean
   /** Optional validation and execution guards for this inventory. */
   preRegistration?: {
     policy: McpPreRegistration
@@ -160,26 +164,42 @@ export async function syncTools(
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
       call: (args, execution) => {
-        const call = () => {
-          preRegistration?.assertActive()
-          return client.callTool(
+        const invoke = async () => {
+          const call = () => client.callTool(
             { name: tool.name, arguments: args },
             { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
           )
-        }
-        if (!preRegistration) return call()
-        preRegistration.assertActive()
-        return preRegistration.policy.execute(tool.name, args, execution, async () => {
-          const result = await call()
+          if (!preRegistration) return call()
           preRegistration.assertActive()
-          if (result.isError) throw new Error('Policy-managed MCP tool reported a failure')
-          return result
-        })
+          let authorized = true
+          const pending: Promise<unknown>[] = []
+          try {
+            return await preRegistration.policy.execute(tool.name, args, execution, () => {
+              if (!authorized) return Promise.reject(new Error('MCP tool authorization expired'))
+              const request = (async () => {
+                preRegistration.assertActive()
+                const result = await call()
+                preRegistration.assertActive()
+                if (result.isError) throw new Error('Policy-managed MCP tool reported a failure')
+                return result
+              })()
+              pending.push(request)
+              // The connection owns the request even if the policy settles first.
+              void request.catch(() => undefined)
+              return request
+            })
+          } finally {
+            authorized = false
+            await Promise.allSettled(pending)
+          }
+        }
+        return opts.runCall ? opts.runCall(invoke) : invoke()
       },
     }))
   }
 
   // Phase 2: swap generations.
+  if (opts.canPublish && !opts.canPublish()) return previous
   for (const dispose of previous.values()) dispose()
   const disposers: ToolDisposers = new Map()
   try {

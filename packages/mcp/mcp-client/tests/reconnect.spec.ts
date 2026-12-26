@@ -18,31 +18,35 @@ import type { Config } from '@deepseek-ai/dsh-mcp-client'
 
 // vi.mock factories are hoisted above every import/const, so the mock fns and
 // class must be created inside vi.hoisted to exist when the factories run.
-const { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler, MockClient, instances } = vi.hoisted(() => {
+const {
+  mockConnect, mockClose, mockListTools, mockCallTool, mockReadResource, mockSetNotificationHandler, MockClient, instances,
+} = vi.hoisted(() => {
   const mockConnect = vi.fn<() => Promise<void>>()
   const mockClose = vi.fn<() => Promise<void>>()
   const mockListTools = vi.fn<(_params?: Record<string, unknown>) => Promise<unknown>>()
   const mockCallTool = vi.fn<(
     _params?: Record<string, unknown>, _options?: unknown,
   ) => Promise<unknown>>()
+  const mockReadResource = vi.fn<() => Promise<unknown>>()
   const mockSetNotificationHandler = vi.fn()
   class MockClient {
     transport: object | undefined = {}
     onclose: (() => void) | undefined
     connect = mockConnect
     close = mockClose
-    getServerCapabilities = () => ({ tools: {} })
+    getServerCapabilities = () => ({ tools: {}, resources: {} })
     getInstructions(): string | undefined { return undefined }
     listResources = async () => ({ resources: [] })
     listTools = mockListTools
     callTool = mockCallTool
+    readResource = mockReadResource
     constructor(_info: unknown, options: { listChanged: { tools: { onChanged: () => void } } }) {
       instances.push(this)
       mockSetNotificationHandler('notifications/tools/list_changed', options.listChanged.tools.onChanged)
     }
   }
   const instances: MockClient[] = []
-  return { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotificationHandler, MockClient, instances }
+  return { mockConnect, mockClose, mockListTools, mockCallTool, mockReadResource, mockSetNotificationHandler, MockClient, instances }
 })
 
 vi.mock('@modelcontextprotocol/client', async importOriginal => ({
@@ -134,7 +138,273 @@ describe('reconnect supervisor', () => {
     })
     mockListTools.mockResolvedValue(listing('remote'))
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    mockReadResource.mockResolvedValue({ contents: [] })
     ctx = await mountRegistry()
+  })
+
+  it('drains admitted calls, reads, and queued tool discovery before closing and replacing a transport', async () => {
+    await ctx.plugin(McpResources)
+    const handle = startConnection(ctx, stdioConfig(), resolveReconnectPolicy(undefined, 'reconnect'))
+    const tool = Promise.withResolvers<{ content: { type: string; text: string }[] }>()
+    const resource = Promise.withResolvers<{ contents: [] }>()
+    const discovery = Promise.withResolvers<ReturnType<typeof listing>>()
+    const secondDiscovery = Promise.withResolvers<ReturnType<typeof listing>>()
+    const closeStarted: PromiseWithResolvers<void> = Promise.withResolvers()
+    const call = (name: string, args: object) => executeToolFixture(ctx, {
+      name, arguments: args, callId: nextCallId(), signal: testToolSignal,
+    })
+    const read = () => call('read_mcp_resource', { server: 'srv', uri: 'file:///example' })
+    try {
+      await handle.ready
+      ctx.mcpResources.register('srv', handle.resources)
+      mockCallTool.mockReturnValueOnce(tool.promise)
+      mockReadResource.mockReturnValueOnce(resource.promise)
+      mockListTools.mockReturnValueOnce(discovery.promise)
+      mockClose.mockImplementationOnce(async () => { closeStarted.resolve() })
+      const pendingTool = call('mcp__srv__remote', {})
+      const pendingResource = read()
+      const notify = mockSetNotificationHandler.mock.calls[0]![1] as () => void
+      notify()
+      await vi.waitFor(() => {
+        expect(mockCallTool).toHaveBeenCalledTimes(1)
+        expect(mockReadResource).toHaveBeenCalledTimes(1)
+        expect(mockListTools).toHaveBeenCalledTimes(2)
+      })
+      notify() // Admit a second discovery behind the running one.
+      const reconnecting = handle.setState('reconnect')
+      expect(handle.status()).toMatchObject({ state: 'draining', generation: 1 })
+      notify()
+      expect((await call('mcp__srv__remote', {})).isError).toBe(true)
+      expect((await read()).isError).toBe(true)
+      expect(mockCallTool).toHaveBeenCalledTimes(1)
+      expect(mockReadResource).toHaveBeenCalledTimes(1)
+      mockListTools.mockReturnValueOnce(secondDiscovery.promise)
+      discovery.resolve(listing('remote'))
+      tool.resolve({ content: [{ type: 'text', text: 'done' }] })
+      resource.resolve({ contents: [] })
+      expect((await pendingTool).isError).toBe(false)
+      expect((await pendingResource).isError).toBe(false)
+      await vi.waitFor(() => { expect(mockListTools).toHaveBeenCalledTimes(3) })
+      expect(mockClose).not.toHaveBeenCalled()
+      secondDiscovery.resolve(listing('remote'))
+      await closeStarted.promise
+      expect(instances).toHaveLength(1)
+      expect(mockConnect).toHaveBeenCalledTimes(1)
+      instances[0]!.onclose?.()
+      await expect(reconnecting).resolves.toMatchObject({ state: 'connected', generation: 2, registeredToolCount: 1 })
+      expect(mockListTools).toHaveBeenCalledTimes(4)
+    } finally {
+      tool.resolve({ content: [] })
+      resource.resolve({ contents: [] })
+      discovery.resolve(listing('remote'))
+      secondDiscovery.resolve(listing('remote'))
+      instances[0]?.onclose?.()
+      await handle.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('waits for an admitted wire request when its tool policy settles early', async () => {
+    const request = Promise.withResolvers<{ content: [] }>()
+    const called: PromiseWithResolvers<void> = Promise.withResolvers()
+    mockCallTool.mockImplementationOnce(() => {
+      called.resolve()
+      return request.promise
+    })
+    const handle = startConnection(ctx, stdioConfig(), resolveReconnectPolicy(undefined, 'reconnect'), {
+      instructions: () => '',
+      tools: () => new Map([['remote', 'Reviewed remote tool']]),
+      allowsResource: () => false,
+      async execute(_name, _args, _execution, call) {
+        void call()
+        throw new Error('policy ended early')
+      },
+    })
+    try {
+      await handle.ready
+      const pending = executeToolFixture(ctx, {
+        name: 'mcp__srv__remote', arguments: {}, callId: nextCallId(), signal: testToolSignal,
+      })
+      await called.promise
+      const disconnecting = handle.setState('disconnect')
+      await vi.waitFor(() => { expect(handle.status().state).toBe('draining') })
+      expect(mockClose).not.toHaveBeenCalled()
+      request.resolve({ content: [] })
+      expect((await pending).isError).toBe(true)
+      await expect(disconnecting).resolves.toMatchObject({ state: 'disconnected', generation: 1 })
+      expect(mockClose).toHaveBeenCalledTimes(1)
+    } finally {
+      request.resolve({ content: [] })
+      await handle.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('drains old reads, tool authorization, and queued discovery before automatically reconnecting', async () => {
+    await ctx.plugin(McpResources)
+    vi.useFakeTimers()
+    const config = stdioConfig({ initialDelayMs: 5 })
+    const events: string[] = []
+    const read: PromiseWithResolvers<void> = Promise.withResolvers()
+    const wire: PromiseWithResolvers<void> = Promise.withResolvers()
+    const authorization: PromiseWithResolvers<void> = Promise.withResolvers()
+    const discovery: PromiseWithResolvers<void> = Promise.withResolvers()
+    const close: PromiseWithResolvers<void> = Promise.withResolvers()
+    mockConnect.mockImplementation(async () => { events.push(`connect${instances.length}`) })
+    mockReadResource.mockImplementationOnce(async () => {
+      events.push('read-start')
+      await read.promise
+      events.push('read-end')
+      return { contents: [] }
+    })
+    mockCallTool.mockImplementationOnce(async () => {
+      await wire.promise
+      return { content: [] }
+    })
+    mockClose.mockImplementationOnce(async function (this: { onclose?: () => void }) {
+      events.push('close')
+      await close.promise
+      this.onclose?.()
+    })
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(config.reconnect, 'reconnect'), {
+      instructions: () => '',
+      tools: () => new Map([['remote', 'Reviewed remote tool']]),
+      allowsResource: () => true,
+      async execute(_name, _args, _execution, call) {
+        try { return await call() } finally { await authorization.promise }
+      },
+    })
+    try {
+      await handle.ready
+      ctx.mcpResources.register('srv', handle.resources)
+      const pendingTool = executeToolFixture(ctx, {
+        name: 'mcp__srv__remote', arguments: {}, callId: nextCallId(), signal: testToolSignal,
+      })
+      const pendingRead = executeToolFixture(ctx, {
+        name: 'read_mcp_resource', arguments: { server: 'srv', uri: 'file:///example' },
+        callId: nextCallId(), signal: testToolSignal,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCallTool).toHaveBeenCalledOnce()
+      expect(events).toEqual(['connect1', 'read-start'])
+      const notify = mockSetNotificationHandler.mock.calls[0]![1] as () => void
+      mockListTools.mockImplementationOnce(async () => {
+        await discovery.promise
+        return listing('remote')
+      })
+      notify()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockListTools).toHaveBeenCalledTimes(2)
+      notify()
+      events.push('disconnect')
+      instances[0]!.onclose?.()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(handle.status()).toMatchObject({ state: 'draining', generation: 1 })
+      expect(events).toEqual(['connect1', 'read-start', 'disconnect'])
+
+      read.resolve()
+      wire.resolve()
+      await pendingRead
+      await vi.advanceTimersByTimeAsync(10)
+      expect(events).toEqual(['connect1', 'read-start', 'disconnect', 'read-end'])
+      authorization.resolve()
+      await pendingTool
+      await vi.advanceTimersByTimeAsync(10)
+      expect(mockClose).not.toHaveBeenCalled()
+
+      discovery.resolve()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(events).toEqual(['connect1', 'read-start', 'disconnect', 'read-end', 'close'])
+      close.resolve()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(events).toEqual(['connect1', 'read-start', 'disconnect', 'read-end', 'close', 'connect2'])
+      expect(handle.status()).toMatchObject({ state: 'connected', generation: 2 })
+    } finally {
+      read.resolve()
+      wire.resolve()
+      authorization.resolve()
+      discovery.resolve()
+      close.resolve()
+      await handle.dispose()
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('serializes concurrent reconnects and a disconnect behind the preceding close notification', async () => {
+    const handle = startConnection(ctx, stdioConfig(), resolveReconnectPolicy(undefined, 'reconnect'))
+    const firstClosing: PromiseWithResolvers<void> = Promise.withResolvers()
+    const secondClosing: PromiseWithResolvers<void> = Promise.withResolvers()
+    const thirdClosing: PromiseWithResolvers<void> = Promise.withResolvers()
+    let actions: Promise<unknown>[] = []
+    try {
+      await handle.ready
+      mockClose
+        .mockImplementationOnce(async () => { firstClosing.resolve() })
+        .mockImplementationOnce(async () => { secondClosing.resolve() })
+        .mockImplementationOnce(async () => { thirdClosing.resolve() })
+      const first = handle.setState('reconnect')
+      const second = handle.setState('reconnect')
+      const third = handle.setState('disconnect')
+      actions = [first, second, third]
+      await firstClosing.promise
+      expect(instances).toHaveLength(1)
+      instances[0]!.onclose?.()
+      await expect(first).resolves.toMatchObject({ state: 'connected', generation: 2 })
+      await secondClosing.promise
+      expect(instances).toHaveLength(2)
+      instances[1]!.onclose?.()
+      await expect(second).resolves.toMatchObject({ state: 'connected', generation: 3 })
+      await thirdClosing.promise
+      expect(instances).toHaveLength(3)
+      expect(handle.status()).toMatchObject({ state: 'draining', generation: 3 })
+      instances[2]!.onclose?.()
+      await expect(third).resolves.toMatchObject({ state: 'disconnected', generation: 3, registeredToolCount: 0 })
+      expect(mockClose).toHaveBeenCalledTimes(3)
+      expect(instances).toHaveLength(3)
+    } finally {
+      for (const instance of instances) instance.onclose?.()
+      await handle.dispose()
+      await Promise.allSettled(actions)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['work', 'closure'] as const)('fails closed with a fixed diagnostic when waiting for %s times out', async (phase) => {
+    vi.useFakeTimers()
+    const config = { ...stdioConfig(), toolCallTimeoutMs: 100 }
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(undefined, 'reconnect'))
+    const result = Promise.withResolvers<{ content: [] }>()
+    let pendingCall: Promise<unknown> | undefined
+    try {
+      await handle.ready
+      if (phase === 'work') {
+        mockCallTool.mockReturnValueOnce(result.promise)
+        pendingCall = executeToolFixture(ctx, {
+          name: 'mcp__srv__remote', arguments: {}, callId: nextCallId(), signal: testToolSignal,
+        })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockCallTool).toHaveBeenCalledTimes(1)
+      } else {
+        mockClose.mockRejectedValueOnce(new Error('secret bearer token and /private/socket'))
+      }
+      const code = phase === 'work' ? 'MCP_DRAIN_TIMEOUT' : 'MCP_CLOSE_UNCONFIRMED'
+      const failure = expect(handle.setState('reconnect')).rejects.toMatchObject({ message: code, code })
+      await vi.advanceTimersByTimeAsync(phase === 'work' ? 100 : 5_000)
+      await failure
+      expect(handle.status()).toMatchObject({ state: 'failed', errorCode: code, generation: 1, registeredToolCount: 0 })
+      await expect(handle.setState('reconnect')).rejects.toMatchObject({ code })
+      expect(mockClose).toHaveBeenCalledTimes(1)
+      expect(instances).toHaveLength(1)
+      expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
+    } finally {
+      result.resolve({ content: [] })
+      instances[0]?.onclose?.()
+      await pendingCall
+      await handle.dispose()
+      await ctx.fiber.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('keeps instructions withdrawn when disposal interrupts initial discovery', async () => {
@@ -239,7 +509,7 @@ describe('reconnect supervisor', () => {
     expect(mockConnect).toHaveBeenCalledTimes(3)
   })
 
-  it('gives up behind an in-flight re-sync and removes the generation it publishes', async () => {
+  it('drains an in-flight re-sync before retrying and removes tools after giving up', async () => {
     const { errors } = captureLogs(ctx)
     await apply(ctx, stdioConfig({ initialDelayMs: 2, maxDelayMs: 8, maxAttempts: 1 }))
     await vi.waitFor(() => { expect(ctx.tools.get('mcp__srv__remote')).toBeDefined() })
@@ -252,11 +522,12 @@ describe('reconnect supervisor', () => {
 
     mockConnect.mockRejectedValue(new Error('server gone'))
     instances[0]!.onclose?.()
+    expect(mockConnect).toHaveBeenCalledTimes(1)
+    gate.resolve(listing('late'))
     await vi.waitFor(() => {
       expect(errors.some(line => line.includes('giving up after 1 consecutive failed reconnect attempts'))).toBe(true)
     })
 
-    gate.resolve(listing('late'))
     await vi.waitFor(() => {
       expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
       expect(ctx.tools.get('mcp__srv__late')).toBeUndefined()

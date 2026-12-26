@@ -57,6 +57,7 @@
   ],
   "references": [
     { "path": "./packages/gis/asset-registry/tsconfig.client.json" },
+    { "path": "./packages/gis/content-center/tsconfig.client.json" },
     { "path": "./packages/gis/data-preview/tsconfig.client.json" },
     { "path": "./packages/experimental/client-ui-action-cards" },
     { "path": "./packages/experimental/client-ui-creation-recommendations" },

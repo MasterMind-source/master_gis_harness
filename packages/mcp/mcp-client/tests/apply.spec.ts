@@ -4,12 +4,15 @@
  */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { createScope } from '@deepseek-ai/dsh-scope'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { Config } from '@deepseek-ai/dsh-mcp-client'
+import { apply as applyQgisDesktop, inject as qgisDesktopInject, schemaPin } from '@deepseek-ai/dsh-mcp-qgis-desktop'
 
 // ---- Mock MCP SDK ----
 
@@ -165,6 +168,103 @@ describe('apply (plugin lifecycle)', () => {
     })
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
     ctx = await mountRegistry()
+  })
+
+  it('projects detached status only to the owning session and withholds shared connectors', async () => {
+    const owner = Session.create(SessionId('mcp-owner'))
+    const sameId = Session.create(owner.id)
+    const scoped = createScope(ctx, { session: owner })
+    const other = createScope(ctx, { session: sameId })
+    try {
+      await apply(ctx, { ...stdioConfig, serverName: 'shared' })
+      await scoped.ctx.plugin({ apply, inject }, {
+        ...stdioConfig,
+        command: '/private/path/mcp', args: ['private-arg'], env: { PRIVATE_TOKEN: 'secret-value' },
+      })
+      await other.ctx.plugin({ apply, inject }, { ...stdioConfig, serverName: 'unrelated' })
+      const service = ctx.mcpConnectors
+      const status = service.readStatus(owner)
+      expect(status).toEqual([{
+        connectorId: 'mcp:srv', serverName: 'srv', kind: 'mcp', state: 'connected', generation: 1,
+        policy: { transport: 'stdio', automaticReconnect: true, inventory: 'server-advertised', resources: 'server-advertised' },
+        registeredToolCount: 1, errorCode: null,
+      }])
+      expect(Object.isFrozen(status)).toBe(true)
+      expect(Object.isFrozen(status[0])).toBe(true)
+      expect(Object.isFrozen(status[0]?.policy)).toBe(true)
+      expect(service.readStatus(sameId).map(entry => entry.connectorId)).toEqual(['mcp:unrelated'])
+      for (const [session, id] of [[sameId, 'mcp:srv'], [owner, 'mcp:shared'], [owner, 'mcp:unrelated']] as const) {
+        await expect(service.setConnectorState(session, id, 'disconnect'))
+          .rejects.toMatchObject({ code: 'MCP_CONNECTOR_UNAVAILABLE' })
+      }
+      expect(mockClose).not.toHaveBeenCalled()
+      await expect(service.setConnectorState(owner, 'mcp:srv', 'disconnect'))
+        .resolves.toMatchObject({ state: 'disconnected', generation: 1, registeredToolCount: 0 })
+      expect(status[0]?.state).toBe('connected')
+      await scoped.dispose()
+      expect(service.readStatus(owner)).toEqual([])
+      expect(service.readStatus(sameId)[0]?.state).toBe('connected')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('returns a fixed error code when a controlled reconnect fails with sensitive transport details', async () => {
+    const owner = Session.create(SessionId('mcp-http-owner'))
+    const scoped = createScope(ctx, { session: owner })
+    try {
+      await scoped.ctx.plugin({ apply, inject }, {
+        transport: 'streamable-http', serverName: 'http', toolCallTimeoutMs: 500,
+        failOnStartupError: false, url: 'https://example.invalid/private', headers: { Authorization: 'Bearer private-token' },
+      })
+      mockConnect.mockRejectedValueOnce(new Error('Bearer private-token at /private/socket'))
+      const service = ctx.mcpConnectors
+      await expect(service.setConnectorState(owner, 'mcp:http', 'reconnect')).rejects.toMatchObject({
+        message: 'MCP_CONNECT_FAILED', code: 'MCP_CONNECT_FAILED',
+      })
+      expect(service.readStatus(owner)).toEqual([{
+        connectorId: 'mcp:http', serverName: 'http', kind: 'mcp', state: 'failed', generation: 2,
+        policy: { transport: 'streamable-http', automaticReconnect: true, inventory: 'server-advertised', resources: 'server-advertised' },
+        registeredToolCount: 0, errorCode: 'MCP_CONNECT_FAILED',
+      }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('registers QGIS Desktop as an MCP connector while QGIS Studio keeps its own service', async () => {
+    const owner = Session.create(SessionId('mcp-qgis-owner'))
+    const scoped = createScope(ctx, { session: owner })
+    const studio = { status: vi.fn(() => 'ready') }
+    const inputSchema = { type: 'object' } as const
+    const cwd = resolve('qgis-fixture')
+    try {
+      ctx.provide('gisQgisStudio', studio)
+      await scoped.ctx.plugin({ apply: applyQgisDesktop, inject: qgisDesktopInject }, {
+        server: {
+          ...stdioConfig, serverName: 'qgis-desktop', command: resolve(cwd, 'mcp'), cwd, failOnStartupError: true,
+        },
+        policy: {
+          tools: { remote: { schemaSha256: schemaPin({ inputSchema }), description: 'Reviewed remote tool' } },
+          instructions: { allowSystemPrompt: false }, resources: ['file:///private/qgis.project'],
+        },
+        execute: (_name, _args, _execution, call) => call(),
+      })
+      const service = ctx.mcpConnectors
+      expect(service.readStatus(owner)).toEqual([{
+        connectorId: 'mcp:qgis-desktop', serverName: 'qgis-desktop', kind: 'qgis-desktop-mcp', state: 'connected', generation: 1,
+        policy: { transport: 'stdio', automaticReconnect: true, inventory: 'pinned', resources: 'allowlist' },
+        registeredToolCount: 1, errorCode: null,
+      }])
+      await expect(service.setConnectorState(owner, 'gis-qgis-studio', 'disconnect'))
+        .rejects.toMatchObject({ code: 'MCP_CONNECTOR_UNAVAILABLE' })
+      await expect(service.setConnectorState(owner, 'mcp:qgis-desktop', 'disconnect'))
+        .resolves.toMatchObject({ kind: 'qgis-desktop-mcp', state: 'disconnected' })
+      expect(ctx.get('gisQgisStudio')).toBe(studio)
+      expect(studio.status).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it.each([undefined, '', ' \n\t'])(

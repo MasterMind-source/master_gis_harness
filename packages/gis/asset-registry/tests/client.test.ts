@@ -25,6 +25,7 @@ void test('mutations refresh after refusal and uncertain transport; verification
   const summary = { generation: 4, assetSnapshotDigest }
   const inventory = { ...summary, packs: [], history: [] }
   const remote: AssetRemote = {
+    inspectPack: async () => assert.fail('The asset lifecycle action requested pack inspection'),
     listInventory: async () => {
       calls.push('list')
       return { ok: true, value: { ok: true, value: inventory } }

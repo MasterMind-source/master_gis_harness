@@ -26,6 +26,18 @@ export interface GisAgentMountOptions {
   hasSeparateAuthorization?(entry: GisCatalogEntry): boolean
 }
 
+/** Live, read-only view of an Agent's thematic selection and execution grants. */
+export interface GisAgentActivationSnapshot {
+  /** Desired tools during preparation, otherwise the last committed selection. */
+  readonly requested: readonly string[]
+  /** Deferred tools with a live registration owned by this mount, including dependency tools and tools draining. */
+  readonly mounted: readonly string[]
+  /** Tools still executable with the observed step's existing grant. */
+  readonly admitted: readonly string[]
+  /** Host selection intent for Content Center. The model selector stages tools for a subsequent step. */
+  readonly effectTiming: 'next-turn'
+}
+
 /** Exclusive Agent-local owner. The profile stays unchanged. */
 export interface GisAgentMount {
   /**
@@ -43,6 +55,11 @@ export interface GisAgentMount {
    * @returns Whether the calling step still owns an executable grant.
    */
   admits(name: string, toolSet: ResolvedToolSet): boolean
+  /**
+   * @param toolSet - Existing step grant. Omit to observe selection and mounts with no admission.
+   * @returns Immutable observation without preparing or modifying any tool grants.
+   */
+  snapshot(toolSet?: ResolvedToolSet): GisAgentActivationSnapshot
   /**
    * @param name - Isolated service requested by the trusted Host.
    * @returns The selected plugin's service while its tool and dependencies remain admitted.
@@ -82,8 +99,9 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
   const tools = registry
   let selected = new Map<string, GisCatalogEntry[]>()
   let mounted = new Map<string, Mounted>()
+  const published = new Map<string, ToolDefinition>()
   const calls = new Set<Promise<unknown>>()
-  let pending: Promise<readonly string[]> | undefined
+  let pending: { names: readonly string[]; completion: Promise<readonly string[]> } | undefined
   let draining: Promise<void> | undefined
   let closed: Promise<void> | undefined
 
@@ -123,9 +141,14 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
         },
       }
       record.live = wrapped
-      record.remove = tools.register(wrapped, {
+      const unregister = tools.register(wrapped, {
         when: step => step.agent === agent && current(name) && (record.options.when?.(step) ?? true),
       })
+      published.set(name, wrapped)
+      record.remove = () => {
+        unregister()
+        published.delete(name)
+      }
       mount.lifetime.defer(record.remove)
     }
   }
@@ -182,7 +205,7 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
     selected.clear()
     tools.stage(agent, [...deferred], [])
     draining = Promise.resolve().then(async () => {
-      await Promise.allSettled([pending, ...calls])
+      await Promise.allSettled([pending?.completion, ...calls])
       await release(mounted.values())
       mounted.clear()
     }).finally(() => { draining = undefined })
@@ -212,8 +235,20 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
       }
       if (pending || draining) throw new ActivationError('PROFILE_BUSY')
       if (names.some(name => !deferred.has(name))) throw new ActivationError('UNSUPPORTED_TOOL')
-      pending = replace([...new Set(names)].sort(), signal)
-      try { return await pending } finally { pending = undefined }
+      const requested = [...new Set(names)].sort()
+      pending = { names: requested, completion: replace(requested, signal) }
+      try { return await pending.completion } finally { pending = undefined }
+    },
+    snapshot(toolSet) {
+      const committed = [...selected.keys()].sort()
+      const requested = draining ? [] : pending?.names ?? committed
+      const live = [...published].filter(([name, definition]) => deferred.has(name) && tools.get(name, agent) === definition)
+        .map(([name]) => name).sort()
+      return Object.freeze({
+        requested: Object.freeze([...requested]), mounted: Object.freeze(live),
+        admitted: Object.freeze(toolSet ? committed.filter(name => admits(name, toolSet)) : []),
+        effectTiming: 'next-turn',
+      })
     },
     serviceFor(name) {
       for (const mount of mounted.values()) {

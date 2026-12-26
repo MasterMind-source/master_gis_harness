@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
-import Activation from '@deepseek-ai/dsh-gis-plugin-activation'
+import Activation from '../../../gis/plugin-activation/src/index.ts'
 import Discovery, { discoveryToolName } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import Catalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import { getGisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
@@ -95,7 +95,11 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
   })
   await bridge
   const later = await addAgent('later')
-  const step = (owner = agent) => ctx.tools.resolve({ agent: owner, signal: new AbortController().signal })
+  const step = async (owner = agent) => {
+    const toolSet = await ctx.tools.resolve({ agent: owner, signal: new AbortController().signal })
+    await ctx.waterfall('system-prompt/assemble', {}, { agent: owner, toolSet }, async () => ({}))
+    return toolSet
+  }
   async function run(tool, toolSet, args = {}, owner = agent) {
     const { results } = await executor.execute({ agent: owner, toolSet, signal: new AbortController().signal,
       calls: [{ type: 'tool-call', id: crypto.randomUUID(), name: tool, arguments: JSON.stringify(args) }] })
@@ -108,20 +112,28 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
 test('the full selection mounts catalog tools for the next step of the selecting Agent', async t => {
   const { ctx, agent, later, imports, step, run, select } = await fixture(t, { profileLoader: true })
   const names = [name, modeling.tools[0]].sort()
+  const snapshot = ctx.gisThematicActivation.readSnapshot
   const before = await step()
+  assert.deepEqual(snapshot(agent), { requested: [], mounted: [], admitted: [], effectTiming: 'next-turn' })
   assert.ok(names.every(tool => before.registration(tool) === undefined))
   assert.deepEqual(imports, [])
   assert.deepEqual(await select(names.toReversed(), before), { status: 'STAGED', active: names })
+  assert.deepEqual(snapshot(agent), { requested: names, mounted: names, admitted: [], effectTiming: 'next-turn' })
   assert.deepEqual(imports.toSorted(), [analysis.moduleSpecifier, modeling.moduleSpecifier].sort())
   assert.equal((await run(name, before)).isError, true)
   assert.equal(ctx.tools.get(name, later.agent), undefined)
   const active = await step()
+  assert.deepEqual(snapshot(agent), { requested: names, mounted: names, admitted: names, effectTiming: 'next-turn' })
+  assert.deepEqual(snapshot(agent, before).admitted, [])
+  assert.deepEqual(snapshot(later.agent, active), { requested: [], mounted: [], admitted: [], effectTiming: 'next-turn' })
   assert.ok(names.every(tool => active.exposure(tool) === 'activated'))
   assert.equal((await run(name, active)).value, 'done')
   assert.equal((await run(name, active, {}, later.agent)).isError, true)
   assert.equal(ctx.tools.get(name), undefined)
   assert.equal((await step(later.agent)).registration(name), undefined)
   assert.ok(ctx.tools.get(name, agent))
+  active.dispose()
+  assert.deepEqual(snapshot(agent).admitted, [])
 })
 
 test('route and entry revocation deny stale calls while Host revocation drains in-flight work', async t => {
@@ -141,6 +153,9 @@ test('route and entry revocation deny stale calls while Host revocation drains i
     routeDenied.add(`${agent.id}:${name}`)
     assert.match((await run(name, active)).content[0].text, /GIS route no longer authorized/u)
     assert.deepEqual(readActivated(agent, active), [])
+    assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), {
+      requested: [name], mounted: [name], admitted: [], effectTiming: 'next-turn',
+    })
     routeDenied.clear()
     revoked.add(analysis.id)
     assert.deepEqual(readActivated(agent, active), [])
@@ -148,6 +163,9 @@ test('route and entry revocation deny stale calls while Host revocation drains i
     const cleanup = ctx.serial('gis/revoke-thematic-tools', { agent })
     assert.equal(active.exposure(name), 'deferred')
     assert.ok(ctx.tools.get(name, agent))
+    assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), {
+      requested: [], mounted: [name], admitted: [], effectTiming: 'next-turn',
+    })
     assert.equal((await run(name, active)).isError, true)
     finish.resolve('done')
     assert.equal((await running).value, 'done')
@@ -196,6 +214,7 @@ test('empty selection and teardown release tools and Agent scopes', async t => {
   assert.equal(ctx.tools.get(name, later.agent), undefined)
   assert.equal(children[2].uid, null)
   assert.equal(ctx.tools.get(control), undefined)
+  assert.equal(ctx.get('gisThematicActivation'), undefined)
   const replacement = ctx.gisPluginActivation.createAgentMount(later.agent, { deferred: [name], isRevoked: () => false })
   await replacement.dispose()
 })

@@ -519,7 +519,7 @@ test('the offline workbench releases, selects and imports extensions', { timeout
     assert.equal((await json(activeFile)).extensions[id].enabled, false)
     await call(operatorTool, { ...directMeasure, output_dir: 'disabled' }, 'EXTENSION_NOT_ACTIVE')
     await absent(join(workspace, 'disabled'))
-    assert.equal(await store.uninstall(id), true)
+    assert.equal(await store.uninstall(id, first.identity.snapshot_id), true)
     assert(!Object.hasOwn((await json(activeFile)).extensions, id))
     const { capability_tag: _tag, ...byId } = directMeasure
     await call(operatorTool, { ...byId, extension_id: id, output_dir: 'uninstalled' }, 'EXTENSION_NOT_ACTIVE')

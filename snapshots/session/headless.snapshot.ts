@@ -1325,12 +1325,19 @@ describe('headless recorded-session snapshots', () => {
       let qgisProjectId: string | undefined
       const mcpDemo = scenario.name === 'plugin-manager-mcp' ? await startHttpMcpFixture() : undefined
       let result: Awaited<ReturnType<typeof runLoaderSmoke>>
+      const outsideTemp = scenario.manifest.workspace?.parent === 'outside-temp'
+      let isolatedParent: string | undefined
       try {
+        if (outsideTemp) {
+          isolatedParent = await mkdtemp(join(outsideTempWorkspaceParent(), 'dsh-snapshot-parent-'))
+          // Stop project skill discovery here when the host's home directory is a Git checkout.
+          await mkdir(join(isolatedParent, '.git'))
+        }
         result = await runLoaderSmoke({
           label: `${scenario.name} headless snapshot`,
           tempDirPrefix: 'dsh-log-snap-',
           ...(scenario.name === 'compaction-recovery' ? await compactionWorkspaceOptions() : {}),
-          ...(scenario.manifest.workspace?.parent === 'outside-temp' ? { tempDirParent: outsideTempWorkspaceParent() } : {}),
+          ...(isolatedParent === undefined ? {} : { tempDirParent: isolatedParent }),
           binScript: dshBin,
           sourceImport: 'tsx/esm',
           configPath: join(baseComposition.dir, 'cordis.yml'),
@@ -1373,7 +1380,7 @@ describe('headless recorded-session snapshots', () => {
             ...(mcpDemo === undefined ? {} : { DSH_MCP_DEMO_URL: mcpDemo.url }),
           },
           prepare: async (cwd) => {
-            if (scenario.manifest.workspace?.parent === 'outside-temp') assertWorkspaceOutsideTemp(cwd)
+            if (outsideTemp) assertWorkspaceOutsideTemp(cwd)
             await mkdir(join(cwd, patchRoot), { recursive: true })
             patchSources.forEach((source, index) => {
               materializeProfilePatch(source, cwd, 'headless', join(cwd, patchRoot), index)
@@ -1478,6 +1485,7 @@ describe('headless recorded-session snapshots', () => {
       } finally {
         await mcpDemo?.close()
         await rm(spillRoot, { recursive: true, force: true })
+        if (isolatedParent !== undefined) await rm(isolatedParent, { recursive: true, force: true })
       }
 
       const stderrLog = mode === 'replay' ? primaryFixture : actualLogs[0]?.content

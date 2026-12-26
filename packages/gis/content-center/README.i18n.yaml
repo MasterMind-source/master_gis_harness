@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/gis/content-center/README.md
+/:
+  en: d16ca5378c378668
+  zh: 6447ebe943e7fc17
+/gis-content-center:
+  en: 6458f5706a5dc5ec
+  zh: 34e082edf5b6c097
+/gis-content-center/summary:
+  en: f923d2bf51d7f596
+  zh: a1e294c2c6fb96c0
+/gis-content-center/table-of-contents:
+  en: 08f4be32241df4d0
+  zh: efbe7d584d329bf1
+/gis-content-center/workbench-composition:
+  en: e9bf1d6e03bcde33
+  zh: 66084bad5403308e
+/gis-content-center/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/gis-content-center/model-experience/inventory-types:
+  en: ba56bcfb2d1c819e
+  zh: 4840ddc0b7a8acb5
+/gis-content-center/model-experience/inventory-types/what-the-model-sees:
+  en: 7b0b3082dab8020d
+  zh: 378a7d6a9655fcdc
+/gis-content-center/model-experience/inventory-types/token-effect:
+  en: ee45bc510394f3a8
+  zh: f90ab3eea42616a5
+/gis-content-center/model-experience/inventory-types/kv-cache-effect:
+  en: 21c96d456ecf4d4f
+  zh: 73fa133269858ac6
+/gis-content-center/known-limitations-and-deferred-work:
+  en: db8b49e216a3cdfc
+  zh: 502d3f179f926f89

@@ -11,6 +11,13 @@ import { VIEWER_ENDPOINT_CLASSES, assertSameViewerActions } from '../src/endpoin
 const CLASSIFIED = Object.keys(VIEWER_ENDPOINT_CLASSES)
 
 describe('viewer endpoint classification', () => {
+  it.each([
+    'gisContentCenter/listContent', 'gisContentCenter/inspectContent', 'gisContentCenter/setActiveTools',
+    'gisContentCenter/rescanSkills', 'gisContentCenter/setConnectorState', 'gisAssetRegistry/inspectPack',
+  ] as const)('classifies %s as owner-only', (endpoint) => {
+    expect(VIEWER_ENDPOINT_CLASSES[endpoint]).toBe('owner-only')
+  })
+
   it('reports the endpoint a classification is missing', () => {
     const incomplete = Object.fromEntries(
       Object.entries(VIEWER_ENDPOINT_CLASSES).filter(([endpoint]) => endpoint !== 'session/prompt'),

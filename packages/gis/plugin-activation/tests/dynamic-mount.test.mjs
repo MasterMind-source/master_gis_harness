@@ -57,7 +57,7 @@ async function fixture(t, graph = { [base]: [], [target]: [base] }) {
 }
 
 test('a child registration is Agent-local, step-pinned and drained before reverse dependency disposal', async t => {
-  const { ctx, agent, other, scope, events, open, policy } = await fixture(t)
+  const { ctx, agent, other, scope, events, open, policy, activation } = await fixture(t)
   const start = Promise.withResolvers()
   const finish = Promise.withResolvers()
   const stopped = Promise.withResolvers()
@@ -82,6 +82,11 @@ test('a child registration is Agent-local, step-pinned and drained before revers
   assert.throws(() => open({}, { ctx }), { code: 'UNSUPPORTED_SCOPE' })
   const before = await resolveStep(ctx, agent)
   assert.deepEqual(await owner.stage([name, name]), [name])
+  const mounted = [...getGisCatalogEntry(base).tools, name].sort()
+  assert.deepEqual(activation.readAgentActivation(agent, before), {
+    requested: [name], mounted, admitted: [], effectTiming: 'next-turn',
+  })
+  assert.equal(activation.readAgentActivation(other, before), undefined)
   assert.equal(ctx.tools.get(name), undefined)
   assert.equal(ctx.tools.get(name, other), undefined)
   assert.equal(ctx.tools.executable(name, agent), undefined)
@@ -90,6 +95,12 @@ test('a child registration is Agent-local, step-pinned and drained before revers
   assert.equal(step.exposure(name), 'activated')
   assert.equal(owner.admits(name, step), true)
   assert.equal(owner.admits(tool(base), step), false)
+  assert.deepEqual(activation.readAgentActivation(agent).admitted, [])
+  assert.deepEqual(owner.snapshot(await resolveStep(ctx, other)).admitted, [])
+  const observation = activation.readAgentActivation(agent, step)
+  assert.deepEqual(observation, { requested: [name], mounted, admitted: [name], effectTiming: 'next-turn' })
+  assert(Object.isFrozen(observation) && Object.isFrozen(observation.requested)
+    && Object.isFrozen(observation.mounted) && Object.isFrozen(observation.admitted))
   const body = ctx.tools.executable(name, agent, step)
   await assert.rejects(body.execute({}, { agent: other, toolSet: step }), { code: 'STALE_ADMISSION' })
   const call = body.execute({}, { agent, toolSet: step })
@@ -98,6 +109,7 @@ test('a child registration is Agent-local, step-pinned and drained before revers
   const disposing = owner.dispose()
   assert.equal(owner.dispose(), disposing)
   assert.equal(owner.admits(name, step), false)
+  assert.deepEqual(owner.snapshot(step), { requested: [], mounted, admitted: [], effectTiming: 'next-turn' })
   await assert.rejects(body.execute({}, { agent, toolSet: step }), { code: 'STALE_ADMISSION' })
   await assert.rejects(owner.stage([name]), { code: 'CANCELLED' })
   assert.deepEqual(events, [getGisCatalogEntry(base).moduleSpecifier])
@@ -108,6 +120,8 @@ test('a child registration is Agent-local, step-pinned and drained before revers
   assert.deepEqual(events.slice(1), ['stopping', 'stopped', 'stop ' + base])
   assert.equal(ctx.tools.get(name, agent), undefined)
   assert.equal(ctx.tools.get(tool(base), agent), undefined)
+  assert.equal(activation.readAgentActivation(agent, step), undefined)
+  assert.deepEqual(observation.admitted, [name])
 })
 
 for (const failed of [viewer, target]) {
@@ -132,6 +146,7 @@ for (const failed of [viewer, target]) {
     assert.deepEqual(events.slice(1), failed === viewer ? [viewer] : [target, viewer])
     assert.equal(slots(), count)
     assert.equal(owner.admits(tool(base), step), true)
+    assert.deepEqual(owner.snapshot(step).requested, [tool(base)])
     assert.equal(ctx.tools.get(tool(target), agent), undefined)
     assert.equal(ctx.tools.get(tool(viewer), agent), undefined)
   })
@@ -183,11 +198,15 @@ test('revoke during import cancels the transaction before plugin startup', async
   const owner = open({ load() { loading.resolve(); return imported.promise } })
   const stage = owner.stage([tool(target)])
   await loading.promise
+  assert.deepEqual(owner.snapshot(), {
+    requested: [tool(target)], mounted: [], admitted: [], effectTiming: 'next-turn',
+  })
   await assert.rejects(owner.stage([tool(base)]), { code: 'PROFILE_BUSY' })
   const drain = owner.revoke()
   imported.resolve({ plugin() { events.push('unexpected startup') } })
   await assert.rejects(stage, { code: 'CANCELLED' })
   await drain
+  assert.deepEqual(owner.snapshot(), { requested: [], mounted: [], admitted: [], effectTiming: 'next-turn' })
   assert.deepEqual(events, [])
   assert.equal(ctx.tools.get(tool(base), agent), undefined)
 })
