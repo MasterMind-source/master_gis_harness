@@ -212,10 +212,12 @@ test('overlay computes and independently reopens its GeoPackage under the same r
 
 test('delivery checks Session file versions again before publication', async () => {
   const { deliver } = await import('../../delivery-export/src/delivery.ts')
+  const { bundle } = await import('../../delivery-export/src/bundle.ts')
   execFileSync(python, ['-I', '-B', '-c', 'from PIL import Image; Image.new("RGB",(5,5)).save("map.png")'], { cwd: root })
   const png = await readFile(join(root, 'map.png'))
   const job = { session: {}, scope: { workspaceRoot: root, sessionId: 'test' }, signal, policy() {}, tick() {},
-    deadline: performance.now() + 30000, async current() {}, mode: 'legacy', output: 'map.zip',
+    deadline: performance.now() + 30000, async current() {}, output: 'map.zip',
+    plan: entries => bundle(entries, 'legacy'),
     items: [{ path: 'map.png', size: png.length, sha256: hash(png), packagePath: 'map/map.png',
       mediaType: 'image/png', role: 'recorded-artifact', source: { ...identity, tool: 'map.produce' } }] }
   let version = 0

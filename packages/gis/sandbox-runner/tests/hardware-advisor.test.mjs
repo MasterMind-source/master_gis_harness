@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
-import * as hardware from '../hardware/index.mjs'
+import * as plugin from '../src/hardware-advisor.ts'
 
 test('advisor registers a structured v2 receipt, validates workload arguments and disposes', async t => {
   const unavailable = { detected: false, runnableInSandbox: false, isolationTier: 'unavailable',
@@ -18,17 +18,16 @@ test('advisor registers a structured v2 receipt, validates workload arguments an
   let calls = 0
   const uuid = 'GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
   let gpuLeases
-  t.mock.module(new URL('../hardware/index.mjs', import.meta.url), { exports: {
-    ...hardware, readGpuLeases: () => gpuLeases,
+  const probes = {
+    readGpuLeases: () => gpuLeases,
     probeHardwareProfileAsync: async () => { calls++; return { ...profile, ...gpuLeases && { gpuLeases } } },
-  } })
-  const plugin = await import('../src/hardware-advisor.ts')
+  }
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   ctx.provide('systemPrompt', { tools() {} })
   await ctx.plugin(Tools)
   const tools = ctx.get('tools')
-  const fiber = ctx.plugin(plugin)
+  const fiber = ctx.plugin({ ...plugin, apply(ctx, config) { plugin.apply(ctx, config, probes) } })
   await fiber
   const [tool] = tools.definitions()
   assert.equal(tool.name, 'gis_hardware_advise')

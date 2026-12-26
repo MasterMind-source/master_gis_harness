@@ -17,14 +17,32 @@ export type AvailableCapability = {
   extension?: { snapshotId: string; manifestSha256: string }
 }
 
-type Decision =
+type TierId = keyof typeof remediation
+type DoctorCapability = {
+  readonly status: 'ready' | 'degraded' | 'blocked'
+  readonly reasonCode: string
+  readonly affectedPacks: readonly string[]
+}
+
+/** Doctor observations used to qualify discovery advice. */
+export type Doctor = NonNullable<RuntimeAggregate['sources']['doctor']['value']> & {
+  readonly mode?: 'native' | 'oci'
+  readonly capabilities?: Readonly<Record<TierId, DoctorCapability>>
+}
+
+/** Doctor evidence and a recovery action for the affected tier. */
+export type RuntimeHint = ProjectedCapability & { tier: TierId; remediation?: string }
+type ProjectedCapability = Omit<DoctorCapability, 'affectedPacks'> & { affectedPacks: string[] }
+
+type Decision = (
   | { status: 'available'; mode: 'active'; target: AvailableCapability }
   | { status: 'available'; mode: 'activation'; target: AvailableCapability & { source: 'lib'; packId: string } }
   | { status: 'forbidden'; reason: 'policy' | 'separate-authorization'; canonicalId: string }
-  | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured' }
+  | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured' | 'runtime-tier' }
   | { status: 'missing' }
+) & { runtime?: RuntimeHint }
 
-/** Read-only assessment of one exact request in the current Agent scope. */
+/** Read-only assessment in the current Agent scope. A Doctor tier alone carries no tool admission. */
 export type CapabilityGap = Decision & { capability: string }
 
 /** Verified descriptor fields used by discovery. Manifest text is untrusted data. */
@@ -71,6 +89,70 @@ const geoaiPack = 'gis-pack-geoai-dev'
 const geoaiEntries = gisCatalogEntries.filter(row => row.source === 'lib' && row.id.startsWith('gis-geoai-')
   && row.requiresSeparateAuthorization)
 const activationTool = 'gis_set_active_tools'
+const qgisEntries = new Set([
+  'gis-qgis-studio', 'gis-qgis-layout-bridge', 'gis-ext-qgis-processing',
+  'gis-map-atlas', 'gis-map-labeling', 'gis-map-layout', 'gis-map-production',
+])
+
+const remediation = {
+  core_vector_table: 'Verify the configured sandbox and restore the Python, GDAL and PROJ worker.',
+  qgis_cartography: 'Install the supported QGIS runtime in the worker environment and rerun Doctor.',
+  geoai_cpu: 'Verify Python, GDAL and PROJ inside the configured CPU sandbox.',
+  geoai_gpu: 'Stage the supported GPU image and verify CUDA passthrough on the selected local OCI engine.',
+  oci_sandbox: 'Start the selected local OCI engine in Linux container mode, stage the approved CPU image and rerun Doctor.',
+  dev_authoring: 'Select the developer pack separately, authorize this launch and verify the CPU worker.',
+}
+const tierIds = Object.keys(remediation) as TierId[]
+const recoveryByReason = new Map([
+  ['PACK_NOT_SELECTED', 'Select an affected pack and rerun Doctor.'],
+  ['QGIS_VIEWER_UNAVAILABLE', 'Install Xpra and its HTML5 client for interactive viewing and rerun Doctor.'],
+  ['OCI_NOT_PROBED', 'Select OCI and rerun Doctor to verify the local engine and CPU image.'],
+  ['OCI_PROBE_CLEANUP_FAILED', 'Confirm probe container cleanup on the selected engine before retrying Doctor.'],
+])
+
+function projectCapability({ status, reasonCode, affectedPacks }: DoctorCapability): ProjectedCapability {
+  return { status, reasonCode, affectedPacks: [...affectedPacks] }
+}
+
+/**
+ * Copy all six sanitized tiers into the discovery result.
+ * @param tiers - Capability observations from the fresh Doctor source.
+ * @returns Model-facing capability observations.
+ */
+export function projectRuntimeCapabilities(tiers: NonNullable<Doctor['capabilities']>): Record<TierId, ProjectedCapability> {
+  return Object.fromEntries(tierIds.map(id => [id, projectCapability(tiers[id])])) as Record<TierId, ProjectedCapability>
+}
+
+function runtimeHint(tier: TierId, capability: DoctorCapability): RuntimeHint {
+  return { tier, ...projectCapability(capability), ...(capability.status !== 'ready' && {
+    remediation: recoveryByReason.get(capability.reasonCode) ?? remediation[tier],
+  }) }
+}
+
+function viewerOnly(capability: DoctorCapability): boolean {
+  return capability.status === 'degraded' && capability.reasonCode === 'QGIS_VIEWER_UNAVAILABLE'
+}
+
+/**
+ * Find the Doctor tier that limits the specified tools.
+ * @param doctor - Current, sanitized Doctor observation, if available.
+ * @param entryId - Canonical owner of the requested tools.
+ * @param tools - Specific tools under consideration.
+ * @returns The relevant runtime issue, if the matrix reports one.
+ */
+export function runtimeIssue(doctor: Doctor | null, entryId: string, tools: readonly string[]): RuntimeHint | undefined {
+  const tiers = doctor?.capabilities
+  if (!tiers) return undefined
+  if (doctor.mode === 'oci' && tiers.oci_sandbox.status !== 'ready') return runtimeHint('oci_sandbox', tiers.oci_sandbox)
+  if (tiers.core_vector_table.status !== 'ready') return runtimeHint('core_vector_table', tiers.core_vector_table)
+  if (entryId === authoringId && tiers.dev_authoring.status !== 'ready') return runtimeHint('dev_authoring', tiers.dev_authoring)
+  if (entryId === 'gis-geoai-lab' && tiers.geoai_cpu.status !== 'ready') return runtimeHint('geoai_cpu', tiers.geoai_cpu)
+  const qgis = tiers.qgis_cartography
+  if ((qgisEntries.has(entryId) || tools.includes('map.styling.export')) && qgis.status !== 'ready'
+    && (!viewerOnly(qgis) || tools.includes('gis.qgis.handover'))) {
+    return runtimeHint('qgis_cartography', qgis)
+  }
+}
 
 function activeConfig(ctx: Context, id: string): unknown {
   const rows = [...ctx.get('loader')?.entries() ?? []].filter(entry => entry.options.id === id)
@@ -100,7 +182,8 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
   const deferred = new Set(bridge?.deferredTools)
   const enabledPacks = new Set(bridge?.enabledPacks)
   const admitted = (name: string) => routeAllowed(name) && !!ctx.tools.executable(name, agent, toolSet)
-  const backendReady = sources.doctor.value?.ready
+  const doctor: Doctor | null = sources.doctor.value
+  const backendReady = doctor?.ready
   const installations = new Map(sources.installation.value?.map(row => [row.id, row]))
   const observedCatalog = new Map(sources.catalog.value?.map(row => [row.id, row]))
   const catalogComplete = sources.catalog.freshness === 'fresh' && observedCatalog.size === catalog.size
@@ -126,6 +209,8 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
   function activationBlock(entry: GisCatalogEntry, tools: readonly string[], ancestors = new Set<string>()): Decision | undefined {
     const denied = policy(entry, tools)
     if (denied) return denied
+    const runtime = runtimeIssue(doctor, entry.id, tools)
+    if (runtime && !viewerOnly(runtime)) return { ...unready, runtime }
     const row = mapping.get(entry.id)
     if (!row || ancestors.has(entry.id)) return incomplete
     if (row.readiness === 'unavailable' || (entry.source === 'core' && installations.get(entry.id)?.loader !== 'active'
@@ -144,6 +229,9 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     if (entry.source === 'cloud') return forbidden(entry.id)
     const installation = installations.get(entry.id)
     if (installation?.loader === 'disabled') return forbidden(entry.id)
+    const runtime = runtimeIssue(doctor, entry.id, tools)
+    if (runtime && !viewerOnly(runtime)) return { ...unready, runtime }
+    const advice = runtime && { runtime }
     if (entry.source === 'lib' && !library) return incomplete
     const projected = library?.domains.get(entry.id)
     const target: AvailableCapability = {
@@ -155,7 +243,7 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
         const blocked = activationBlock(entry, tools)
         if (blocked) return blocked
       }
-      return backendReady === false ? unready : { status: 'available', mode: 'active', target }
+      return backendReady === false ? unready : { status: 'available', mode: 'active', target, ...advice }
     }
     if (entry.source === 'core') {
       if (installation?.loader === 'unconfigured' || tools.some(name =>
@@ -170,7 +258,7 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     const blocked = activationBlock(entry, tools)
     if (blocked) return blocked
     if (backendReady !== true || !admitted(activationTool)) return unready
-    return { status: 'available', mode: 'activation', target: { ...target, source: 'lib', packId: projected.packId } }
+    return { status: 'available', mode: 'activation', target: { ...target, source: 'lib', packId: projected.packId }, ...advice }
   }
 
   function extensionDecision(row: ApprovedExtension): Decision {
@@ -180,6 +268,8 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     const owner = gisCatalogEntries.find(entry => entry.tools.includes(name))
     if (!owner) return incomplete
     if (policy(owner, [name]) || installations.get(owner.id)?.loader === 'disabled') return forbidden(row.extension_id)
+    const runtime = runtimeIssue(doctor, owner.id, [name])
+    if (runtime) return { ...unready, runtime }
     if (!admitted(name) || backendReady === false) return unready
     return { status: 'available', mode: 'active', target: {
       canonicalId: row.extension_id, source: 'approved-extension', packId: null,
@@ -189,6 +279,13 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
   }
 
   function classify(request: string): Decision {
+    const tier = tierIds.find(id => id === request)
+    if (tier) {
+      const capability = doctor?.capabilities?.[tier]
+      if (!capability) return unready
+      const runtime = runtimeHint(tier, capability)
+      return { status: 'unknown', reason: runtime.status === 'ready' ? 'runtime-tier' : 'backend-unready', runtime }
+    }
     const exact = catalog.get(request === 'agent-plugin-creation' || request === authoringTool ? authoringId : request)
     if (exact) return catalogDecision(exact, exact.id === authoringId ? [authoringTool] : exact.tools)
     const toolOwner = gisCatalogEntries.find(row => row.tools.includes(request))

@@ -22,13 +22,13 @@ GIS 适配器通过 `withSandbox` 在私有快照上执行计算。宿主在提�
 <a id="usage"></a>
 ## 用法
 
-Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。可用 `gpuDeviceUuid` 指定物理 GPU。省略时，资源管理器按驱动枚举顺序尝试各 UUID。NVML 解析设备节点，无网只读容器通过 `CUDA_VISIBLE_DEVICES` 接收同一 UUID，内存与内存加交换上限相等，进程上限为 64。
+Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。监护器和 [GeoAI 训练器](../geoai-lab/README.zh.md#dev-note)同时固定本地镜像 ID 和训练器 SHA-256。检测评测器使用独立固定的 CPU 镜像，经标准输出返回 JSON。可用 `gpuDeviceUuid` 指定物理 GPU。省略时，资源管理器按驱动枚举顺序尝试各 UUID。NVML 解析设备节点，无网只读容器通过 `CUDA_VISIBLE_DEVICES` 接收同一 UUID，内存与内存加交换上限相等，进程上限为 64。已启动的 OCI 实例在探测、执行和清理时使用同一份记录中的 CLI 和连接，绑定丢失时拒绝操作。
 
 静态检查和地理留出评分均使用本地固定镜像 `gis-oci-eval:v7`，禁用网络和 GPU。`verify.py --eval-only` 核对镜像标签与固定 ID，并在评估入口的 Python 运行环境（`/opt/python/bin/python3.12`）中检查禁用包。运行器只读挂载经摘要核验的私有输入副本。对于 YOLO11，先按冻结划分核对发布清单与唯一测试场景，再仅将计算图和场景目录分别挂载到 `/best.onnx` 和 `/test`，交由镜像内的检测评估器处理。其他任务另行挂载受审评估程序。CPU 评估器拒绝 pickle 和对象数组。运行器在启动容器前拒绝不安全的扩展名、符号链接和路径越界。产物格式及读回结果见 [GeoAI 包](../geoai-lab/README.zh.md#dev-note)。
 
 普通 CPU 工作进程的 `CUDA_VISIBLE_DEVICES` 为空，且不挂载 GPU 设备。视觉训练监护器核验已安装的[工作进程](host/vision_driver.py)摘要、请求的 UUID 和训练验证清单后才挂载私有副本。`pytorch_pixel_regression` 的输入数据仅含训练清单、六个训练和验证数组及验证窗口坐标。监护器核验这些文件的摘要，并将冻结划分与 ONNX 模型的摘要一同写入回执绑定的发布清单。最后一次心跳将相对 NVML 基线的显存峰值增量记录为 `peakVramBytes`。发生隔离时，`SandboxError.quarantine` 给出设备和待检查原因。
 
-`withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本，可通过 `GIS_HOST_PYTHON` 覆盖系统解释器。
+`withSandbox(spec, signal, inspect)` 为可信 GIS 适配器管理一次事务。适配器授权规范化工作区，指定包内 Python 程序、相对输入路径、字节配额、合并取消与超时的信号及完整产物集。省略目标时只支持探测或内存结果。宿主须提供带 SQLite 的 Python 3.13 以上版本。在 Windows 上，必须将 `GIS_HOST_PYTHON` 设为可信解释器的绝对路径。资源管理器要求 NTFS 目录的 DACL 受保护，仅显式授权给所有者，并允许子项继承。它持有主库、WAL 和 SHM 的句柄直到数据库关闭，并在切换到 WAL 时通过句柄核验并持有回滚日志。在 Unix 上，该变量可覆盖系统解释器。
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
 
@@ -60,7 +60,7 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 通过 `job.input` 读取冻结输入，用 `job.prepare` 添加派生数据，再调用 `job.run(request)`。工作进程从标准输入接收 JSON，只读访问 `/app` 和 `/input`，拥有私有 `/tmp` 和初始为空的 `/output`。后续调用只读打开首轮结果以独立检查。核验响应后，用 `job.artifact` 添加宿主生成的报告。回调返回后执行最终检查和同卷独占重命名，抛出异常可阻止发布。工作流的 `onInputSnapshot` 在工作进程执行前接收原文件的 SHA-256 和字节数。输出验证完毕后、宿主发出提交请求前，同步回调 `beforePublish` 可拒绝发布。
 
-硬件探测返回主机设备、经验证的沙箱就绪状态和隔离层级。bwrap 检查在生产命名空间限制下启动 CPU worker。OCI 检查使用本地镜像，在禁用拉取且无网络的容器中运行。两项 CPU 检查均要求 Python 3.13 或更高版本以及就绪标记。CUDA 检查以 GPU 或 MIG UUID 运行固定计算。开启 MIG 的父设备本身不能确认硬件隔离。整卡透传在获得独占租约前按共享处理。Linux GIS 沙箱目前没有 ROCm 或 MPS worker。设备清单仅收录可从驱动取得稳定 UUID 的设备。
+硬件探测返回主机设备、经验证的沙箱就绪状态和隔离层级。bwrap 检查在生产命名空间限制下启动 CPU worker。OCI 检查使用本地镜像，在禁用拉取且无网络的容器中运行。两项 CPU 检查均要求 Python 3.13 或更高版本以及就绪标记。运行器的 `probeOci` 在辅助进程失败或返回无效报告时返回 `OCI_PROBE_FAILED` 错误。CUDA 检查以 GPU 或 MIG UUID 运行固定计算。开启 MIG 的父设备本身不能确认硬件隔离。整卡透传在获得独占租约前按共享处理。Linux GIS 沙箱目前没有 ROCm 或 MPS worker。设备清单仅收录可从驱动取得稳定 UUID 的设备。
 
 将 `@deepseek-ai/dsh-gis-sandbox-runner/hardware-advisor` 挂载为 `gis-hardware-advisor`，即可使用 `ctx.gisHardwareAdvisor` 和 `gis_hardware_advise`。工具实时采样硬件，返回带已核验事实和工作负载放置建议的 `gis.receipt.v2`。上下文可复用 `guidanceTtlMs` 内的样本，默认 60 秒。建议包含线程预算和预计内存上限。任意 GPU 工作负载需要通过验证的 MIG 实例。放置建议本身不提供资源预留或执行授权。
 

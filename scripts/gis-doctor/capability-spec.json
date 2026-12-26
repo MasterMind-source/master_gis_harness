@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 2,
+  "packs": [
+    "gis-pack-3d-pointcloud",
+    "gis-pack-cartography-pro",
+    "gis-pack-cartography",
+    "gis-pack-ext-engines",
+    "gis-pack-foundation",
+    "gis-pack-geoai-dev",
+    "gis-pack-geodesy-survey",
+    "gis-pack-photogrammetry",
+    "gis-pack-qgis",
+    "gis-pack-remote-sensing",
+    "gis-pack-scenario-accessibility",
+    "gis-pack-scenario-aerial-reconstruction",
+    "gis-pack-scenario-change-detection",
+    "gis-pack-scenario-parcel-map",
+    "gis-pack-scenario-survey-model",
+    "gis-pack-scenario-watershed-map",
+    "gis-pack-spatial-analytics",
+    "gis-pack-terrain-hydro",
+    "gis-pack-vector-data",
+    "gis-pack-workbench-all"
+  ],
+  "capabilities": {
+    "core_vector_table": {
+      "affectedTools": ["vector.reproject", "vector.buffer", "vector.overlay.intersection", "dataset.attributes.clean", "dataset.schema_validate"],
+      "affectedPacks": ["gis-pack-foundation", "gis-pack-vector-data"],
+      "message": "The core vector and table worker is unavailable.",
+      "remediation": "Restore the required Python, GDAL and PROJ runtime and verify its configured sandbox."
+    },
+    "qgis_cartography": {
+      "affectedTools": ["gis_ext_qgis_processing.run", "gis.qgis.inspect", "gis.qgis.sync", "gis.qgis.handover", "map.export_layout"],
+      "affectedPacks": ["gis-pack-cartography", "gis-pack-cartography-pro", "gis-pack-qgis", "gis-pack-workbench-all", "gis-pack-scenario-parcel-map", "gis-pack-scenario-watershed-map"],
+      "message": "The QGIS runtime or its browser viewing components are unavailable.",
+      "remediation": "Install a supported QGIS processing runtime in the worker environment. Install Xpra and its HTML5 client for interactive viewing."
+    },
+    "geoai_cpu": {
+      "affectedTools": ["geoai.run_python", "geoai.scaffold_tabular"],
+      "affectedPacks": ["gis-pack-geoai-dev"],
+      "message": "The sandboxed GeoAI CPU worker is unavailable.",
+      "remediation": "Verify the CPU worker and its Python, GDAL and PROJ dependencies inside the configured sandbox."
+    },
+    "geoai_gpu": {
+      "affectedTools": ["geoai.run_python", "geoai.scaffold_vision"],
+      "affectedPacks": ["gis-pack-geoai-dev"],
+      "message": "A sandboxed GPU worker has not passed its runtime checks.",
+      "remediation": "Select OCI and stage the supported GPU image. Verify CUDA device passthrough on the selected local engine."
+    },
+    "oci_sandbox": {
+      "affectedTools": ["gis_ext_gdal_ogr.run", "gis_ext_saga_gis.run", "geoai.run_python"],
+      "affectedPacks": ["gis-pack-foundation"],
+      "message": "The selected local OCI runtime has not passed its sandbox checks.",
+      "remediation": "Install and start the selected engine in Linux container mode, stage the approved CPU image locally, and rerun Doctor."
+    },
+    "dev_authoring": {
+      "affectedTools": ["gis_extension_run_operator", "geoai.run_python"],
+      "affectedPacks": ["gis-pack-geoai-dev"],
+      "message": "Developer authoring requires an available worker and a separate launch authorization.",
+      "remediation": "Select the developer pack separately, authorize developer use for this launch, and verify the CPU worker."
+    }
+  }
+}

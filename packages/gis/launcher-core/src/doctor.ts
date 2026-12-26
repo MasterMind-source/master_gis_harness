@@ -1,13 +1,73 @@
 /** Host prerequisites with replaceable command and storage probes. */
 import { spawnSync } from 'node:child_process'
 import { statfsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
-import { probeHardwareProfile, type HardwareProbeHost, type HardwareProfile } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+import { probeHardwareProfile, probeHostResources, type HardwareProbeHost, type HardwareProfile } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, Refusal, trustedPython } from './common.ts'
-import { windowsTarget } from './credentials.ts'
+import { probeContainers } from './containers.ts'
+import type { CredentialStatus } from './credentials.ts'
 
-const local: HardwareProbeHost & { node: string; free(path: string): number } = {
-  os: process.platform, arch: process.arch, node: process.versions.node,
+type Engine = Parameters<typeof probeContainers>[0]
+type OciProbe = ReturnType<typeof probeContainers>
+type Facts = {
+  platform: NodeJS.Platform
+  mode: 'native' | 'oci'
+  engine: Engine
+  packs: readonly string[] | undefined
+  coreReady: boolean
+  cpuRuntimeReady: boolean
+  nativeSandboxReady: boolean
+  qgisReady: boolean
+  qgisExtrasReady: boolean
+  gpuReady: boolean
+  oci: OciProbe | undefined
+  authoringAuthorized: boolean | undefined
+  credential: CredentialStatus | undefined
+}
+type Capability = {
+  status: 'ready' | 'degraded' | 'blocked'
+  affectedPacks: string[]
+  affectedTools: string[]
+  reason: { code: string; message: string }
+  remediation: string
+}
+type Readiness = {
+  schemaVersion: 2
+  mode: Facts['mode']
+  engine: Engine
+  packs?: string[]
+  ready: boolean
+  degraded: boolean
+  capabilities: Record<'core_vector_table' | 'qgis_cartography' | 'geoai_cpu' | 'geoai_gpu' | 'oci_sandbox' | 'dev_authoring', Capability>
+  credential?: Pick<CredentialStatus, 'status' | 'backend'>
+}
+type DoctorOptions = {
+  engine?: Engine
+  packs?: readonly string[]
+  workspace?: string
+  authoringAuthorized?: boolean
+  forLaunch?: boolean
+  probe?: typeof probeContainers
+  credential?: CredentialStatus | undefined
+}
+
+type MatrixModule = {
+  ociReady(engine: Engine, probe: OciProbe | undefined): boolean
+  ociCapability(engine: Engine, mode: Facts['mode'], probe: OciProbe | undefined): Capability
+  capabilityMatrix(facts: Facts): Readiness
+  boundedProjection<R extends object>(required: R): R
+}
+
+// The source and bundled launcher both sit one directory below the launcher package.
+function matrix(): MatrixModule {
+  return createRequire(import.meta.url)(join(import.meta.dirname, '../../../../scripts/gis-doctor/matrix.mjs')) as MatrixModule
+}
+
+type DoctorHost = HardwareProbeHost & { node: string; free(path: string): number; python?(): string }
+
+const local: DoctorHost = {
+  os: process.platform, arch: process.arch, node: process.versions.node, resources: probeHostResources,
   free(path: string) {
     const stat = statfsSync(path)
     return stat.bavail * stat.bsize
@@ -18,20 +78,21 @@ const local: HardwareProbeHost & { node: string; free(path: string): number } = 
   },
 }
 
-interface Diagnosis {
+interface Detail {
   os: NodeJS.Platform
   arch: NodeJS.Architecture
   node: string
-  mode: 'native' | 'oci'
   freeBytes: number
   minBytes: number
   engines: { engine: string; installed: boolean; ready: boolean; remediation: Remediation[] }[]
   wsl2: boolean | null
   checks: { name: string; ok: boolean; required: boolean; action: string; remediation: Remediation[] }[]
-  ready: boolean
-  degraded: boolean
-  hardwareProfile: HardwareProfile
+  hardwareProfile: Omit<HardwareProfile, 'gpuLeases'>
 }
+type Diagnosis = Readiness & {
+  observedAt: number
+  profiles: { name: 'gis-core'; ready: boolean; degraded: boolean }[]
+} & Detail
 
 type Remediation = { platform: NodeJS.Platform; label: string; command: string }
 
@@ -56,21 +117,52 @@ function engineFix(os: NodeJS.Platform, engine: 'docker' | 'podman', installed: 
   return { 'Docker Desktop': installed ? start : install }
 }
 
+/** Measure hardware within the selected deployment. The caller projects the reportable fields.
+ * @param mode - Native Linux isolation or local OCI.
+ * @param engine - Explicit OCI engine selection.
+ * @param oci - CPU sandbox evidence for that engine.
+ * @param probeGpu - Whether to check GPU passthrough after the CPU probe succeeds.
+ * @param host - Host command adapter.
+ * @returns Host inventory and sandbox smoke-test results.
+ */
+export function doctorHardware(mode: Facts['mode'], engine: Engine, oci: OciProbe | undefined, probeGpu: boolean,
+  host = local): HardwareProfile {
+  const ociCommand = probeGpu && oci?.enginePath && oci.engineArgs?.length && matrix().ociReady(engine, oci)
+    ? [oci.enginePath, ...oci.engineArgs] : null
+  return probeHardwareProfile({
+    mode: mode === 'native' ? 'L1_BWRAP' : 'L1_OCI', engine,
+    ...!ociCommand ? { gpuLeases: { busyGpuUuids: [], quarantinedGpuUuids: [], exclusiveReadyGpuUuids: [] } } : {},
+  }, {
+    ...host, ociCommand,
+    ...(ociCommand && process.platform === 'win32' ? { hostPython: trustedPython() } : {}),
+  })
+}
+
 /** Diagnose prerequisites without reading a key or starting a VM.
  * @param mode - Native Linux isolation or local OCI.
  * @param root - Existing instance volume.
  * @param minBytes - Deployment disk requirement.
  * @param host - Injectable probe adapter.
  * @param memory - Explicit Linux opt-in to credentials held in memory.
- * @returns Required readiness, optional degradation and host-specific commands. The native worker and host CLI checks
- * use separate search paths. Instance snapshots retain only readiness.
+ * @param options - Engine, pack selection, and instance-bound OCI probe inputs.
+ * @returns Bounded readiness and host diagnostics. A launch check refuses unavailable required OCI before DSH spawns.
  */
-export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false): Diagnosis {
+export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false,
+  options: DoctorOptions = {}): Diagnosis {
   const { os, arch, node } = host
   const windows = os === 'win32'
   const mac = os === 'darwin'
   const linux = os === 'linux'
-  const checks: Diagnosis['checks'] = []
+  const readinessMatrix = matrix()
+  const engine = options.engine ?? (process.env.GIS_OCI_ENGINE === 'podman' ? 'podman' : 'docker')
+  if (options.forLaunch && mode === 'native' && !linux) throw new Refusal('USE_OCI')
+  const probe = options.probe ?? probeContainers
+  const oci = mode === 'oci' ? probe(engine, 'gis-oci-cpu', options.workspace, options.forLaunch === true) : undefined
+  const sandboxReady = readinessMatrix.ociReady(engine, oci)
+  if (options.forLaunch && mode === 'oci' && !sandboxReady) {
+    throw new Refusal(readinessMatrix.ociCapability(engine, mode, oci).reason.code)
+  }
+  const checks: Detail['checks'] = []
   function check(name: string, ok: boolean, action: string, commands: Record<string, string>, required = true) {
     checks.push({ name, ok, required, action: ok ? '' : action, remediation: ok ? [] : fixes(os, commands) })
   }
@@ -84,19 +176,17 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     { 'Inspect available space': windows ? 'Get-Volume' : 'df -h' })
   const available = (cmd: string, ...args: string[]) => host.run(cmd, ...args) !== null
   if (!linux || !memory) {
-    const keyring = windows ? available('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-      "if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'gis-launcher-core\\deepseek.xml'))) {exit 1}")
-      || host.run('cmdkey.exe', '/list:' + windowsTarget)?.split(/\r?\n/u).some(line => line.trimEnd().endsWith('LegacyGeneric:target=' + windowsTarget)) === true
+    const keyring = windows ? options.credential?.backend === 'credential-manager' && options.credential.status === 'configured'
       : mac ? available('security', 'default-keychain') : available('which', 'secret-tool')
         && available('gdbus', 'call', '--session', '--dest', 'org.freedesktop.secrets', '--object-path',
           '/org/freedesktop/secrets', '--method', 'org.freedesktop.Secret.Service.ReadAlias', 'default')
-    check('keyring', keyring, windows ? 'Use an interactive login and add gis-launcher-core/deepseek in Windows Credential Manager or provision the current user DPAPI credential with PowerShell.'
+    check('keyring', keyring, windows ? 'Sign in interactively and check the generic gis-launcher-core/deepseek entry in Windows Credential Manager. Legacy DPAPI XML users must re-enter the key there.'
       : mac ? 'Unlock the login Keychain.' : 'Install libsecret tools and unlock the desktop keyring, or authorize headless memory access.',
     windows ? { 'Credential Manager': 'control.exe /name Microsoft.CredentialManager' } : mac ? { Keychain: 'security unlock-keychain' }
       : linuxInstall('libsecret', 'libsecret-tools'))
   }
   let python: string | undefined
-  try { python = trustedPython() }
+  try { python = host.python ? host.python() : trustedPython() }
   catch (error) {
     if (!(error instanceof Refusal)) throw error
   }
@@ -104,11 +194,10 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     '-I', '-B', '-S', '-c', 'import sqlite3,sys; sys.exit(sys.version_info < (3,13))'),
   'Install Python 3.13+ with SQLite and check GIS_LAUNCHER_PYTHON and its SHA-256 pin.', windows
     ? { winget: 'winget install --id Python.Python.3.13 --exact' } : mac ? { Homebrew: 'brew install python' } : linuxInstall('python3'))
-  const engines = (['docker', 'podman'] as const).map((engine) => {
-    const installed = available(engine, '--version')
-    const format = engine === 'docker' ? '{{.OSType}}' : '{{.Host.Os}}'
-    const ready = installed && host.run(engine, 'info', '--format', format) === 'linux'
-    return { engine, installed, ready, remediation: ready ? [] : fixes(os, engineFix(os, engine, installed)) }
+  const engines = (['docker', 'podman'] as const).map((name) => {
+    const installed = name === engine && Boolean(oci?.enginePath) || available(name, '--version')
+    const ready = name === engine && sandboxReady
+    return { engine: name, installed, ready, remediation: ready ? [] : fixes(os, engineFix(os, name, installed)) }
   })
   const wsl2 = windows ? /\b2\s*$/mu.test(host.run('wsl.exe', '--list', '--verbose') ?? '') : null
   if (mode === 'native') {
@@ -116,16 +205,19 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     check('bwrap', linux && available('/usr/bin/bwrap', '--version'),
       'Use OCI on Windows or macOS. On Linux install bubblewrap and enable user namespaces.', linux ? linuxInstall('bubblewrap') : installOci)
     check('gdal', linux && available('/usr/bin/python3', '-I', '-B', '-c',
-      "from osgeo import gdal; gdal.UseExceptions(); ds = gdal.GetDriverByName('MEM').Create('', 1, 1); ds.GetRasterBand(1).Fill(1)"),
-    'Install the GDAL Python bindings and raster drivers for /usr/bin/python3.', linux ? linuxInstall('python3-gdal') : installOci)
+      'from osgeo import gdal, ogr, osr; gdal.UseExceptions(); osr.UseExceptions(); '
+      + "ds = gdal.GetDriverByName('MEM').Create('', 1, 1); ds.GetRasterBand(1).Fill(1); "
+      + 'assert ogr.GetDriverCount() > 0; osr.SpatialReference().ImportFromEPSG(4326)'),
+    'Install the GDAL Python bindings, vector and raster drivers, and the PROJ database for the native worker.', linux ? linuxInstall('python3-gdal') : installOci)
   } else {
-    const ready = engines.some(row => row.ready)
-    check('engine', engines.some(row => row.installed), 'Install Docker Desktop or Podman and add its CLI to PATH.', engineFix(os, 'docker', false))
-    if (windows && !ready) check('wsl2', Boolean(wsl2), 'Run wsl --install, enable virtualization and set WSL version 2, or start a Linux VM.',
-      { WSL2: 'wsl --install' })
-    const preferred = engines.find(row => row.installed)
-    check('vm', ready, windows || mac ? 'Start Docker Desktop in Linux mode or run podman machine start.'
-      : 'Start a local Docker or Podman engine and check user access.', engineFix(os, preferred?.engine ?? 'docker', Boolean(preferred)))
+    const selected = engines.find(row => row.engine === engine)
+    const installed = selected?.installed === true
+    check('engine', installed, 'Install the selected Docker or Podman engine and add its CLI to PATH.', engineFix(os, engine, false))
+    if (windows && !oci?.daemonReady) check('wsl2', Boolean(wsl2), 'Run wsl --install, enable virtualization and set WSL version 2, or start a Linux VM.',
+      { WSL2: 'wsl --install' }, false)
+    check('vm', oci?.daemonReady === true, windows || mac ? 'Start the selected engine in Linux container mode.'
+      : 'Start the selected local OCI engine and check user access.', engineFix(os, engine, installed))
+    check('oci-worker', sandboxReady, 'Stage the approved CPU image and verify GDAL and PROJ in its sandbox.', {})
   }
   if (linux) {
     const xpra = host.run('which', 'xpra')
@@ -144,11 +236,40 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
       'Install gdal_translate on the native QGIS worker PATH (/usr/bin:/bin) to enable gdal:cliprasterbyextent.',
       linuxInstall('gdal', 'gdal-bin'), false)
   }
-  const configuredEngine = process.env.GIS_OCI_ENGINE
-  const engine = configuredEngine === 'docker' || configuredEngine === 'podman' ? configuredEngine
-    : engines.find(row => row.ready)?.engine ?? 'docker'
-  const hardwareProfile = probeHardwareProfile({ mode: mode === 'native' ? 'L1_BWRAP' : 'L1_OCI', engine },
-    host === local ? undefined : host)
-  return { os, arch, node, mode, freeBytes, minBytes, engines, wsl2, checks,
-    ready: checks.every(row => !row.required || row.ok), degraded: checks.some(row => !row.required && !row.ok), hardwareProfile }
+  const probeGpu = options.packs === undefined || options.packs.includes('gis-pack-geoai-dev')
+  const hardware = doctorHardware(mode, engine, oci, probeGpu, host)
+  const qgisReady = linux && mode === 'native' && hardware.sandbox.bwrap
+    && /^QGIS [34]\./u.test(host.run('/usr/bin/bwrap',
+      '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--cap-drop', 'ALL',
+      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+      '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
+      '--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp',
+      '--', '/usr/bin/qgis_process', '--version') ?? '')
+  const cpuRuntimeReady = mode === 'oci' ? sandboxReady : checks.some(row => row.name === 'gdal' && row.ok)
+  const readiness = readinessMatrix.capabilityMatrix({
+    platform: os, mode, engine, packs: options.packs, cpuRuntimeReady, coreReady: checks.every(row => !row.required || row.ok),
+    nativeSandboxReady: hardware.sandbox.bwrap, qgisReady,
+    qgisExtrasReady: checks.filter(row => row.name === 'xpra' || row.name === 'xpra-html5').every(row => row.ok),
+    gpuReady: hardware.backends.cuda.runnableInSandbox, oci,
+    authoringAuthorized: options.authoringAuthorized, credential: options.credential,
+  })
+  const { cpu, ram, sandbox, backends } = hardware
+  const facts = (backend: HardwareProfile['backends']['cpu']): HardwareProfile['backends']['cpu'] => ({
+    detected: backend.detected, runnableInSandbox: backend.runnableInSandbox, isolationTier: backend.isolationTier,
+    ...(backend.reason ? { reason: backend.reason } : {}), devices: [], runnableDevices: [],
+  })
+  const hardwareProfile = { cpu: { ...cpu, platform: os, arch }, ram,
+    sandbox: { ...sandbox, oci: sandboxReady }, backends: {
+      cpu: mode === 'oci' ? {
+        detected: true, runnableInSandbox: sandboxReady, isolationTier: sandboxReady ? 'cpu_only' as const : 'unavailable' as const,
+        ...!sandboxReady ? { reason: readiness.capabilities.oci_sandbox.reason.message } : {},
+        devices: [], runnableDevices: [],
+      } : facts(backends.cpu),
+      cuda: facts(backends.cuda), rocm: facts(backends.rocm), mps: facts(backends.mps),
+    } }
+  const degraded = readiness.degraded || checks.some(row => !row.required && !row.ok)
+  return readinessMatrix.boundedProjection({ ...readiness, degraded, observedAt: Date.now(),
+    profiles: [{ name: 'gis-core' as const, ready: readiness.ready, degraded }],
+    os, arch, node, freeBytes, minBytes, engines, wsl2, checks, hardwareProfile,
+  })
 }

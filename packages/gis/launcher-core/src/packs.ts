@@ -1,8 +1,8 @@
 /** Compile pack selections only from authenticated, installed releases. */
 import { execFileSync } from 'node:child_process'
-import { lstatSync, realpathSync, type Stats } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { hostEnv, record, Refusal } from './common.ts'
+import { hostEnv, pinWindowsPath, privatePrincipal, record, Refusal } from './common.ts'
 import { initializeDevExtensionStorage, type DevExtensionStorage } from './dev-extensions.ts'
 import { openRelease, type Domain } from './release.ts'
 
@@ -61,21 +61,20 @@ export function packOptions(release: Release, domain: Domain = 'release'): PackO
 type LaunchOverlay = { patch: string; digest: string }
 
 function privateConfig(path: string, root: string | undefined) {
-  function owned(info: Stats) {
-    return (!process.getuid || info.uid === process.getuid())
-      && (process.platform === 'win32' || (info.mode & 0o077) === 0)
-  }
   try {
-    if (root && dirname(path) === root && realpathSync(root) === root) {
-      const dir = lstatSync(root)
-      const file = lstatSync(path)
-      if (dir.isDirectory() && owned(dir) && file.isFile() && owned(file)
-        && file.nlink === 1 && realpathSync(path) === path) return path
+    if (!root || dirname(path) !== root || realpathSync(root) !== root || realpathSync(path) !== path) {
+      throw new Refusal('UNSAFE_PACK_CONFIG')
     }
-  } catch {
+    const directory = privatePrincipal(root, 'directory', 'UNSAFE_PACK_CONFIG')
+    const file = privatePrincipal(path, 'file', 'UNSAFE_PACK_CONFIG')
+    if ('sid' in file) {
+      if (!('sid' in directory) || file.sid !== directory.sid) throw new Refusal('UNSAFE_PACK_CONFIG')
+      return pinWindowsPath({ path, sid: file.sid, kind: 'config' })
+    }
+  } catch (error) {
+    if (error instanceof Refusal) throw error
     throw new Refusal('UNSAFE_PACK_CONFIG')
   }
-  throw new Refusal('UNSAFE_PACK_CONFIG')
 }
 
 /** Compile the launch patch and bind it to the executable paths from the same verified version.
@@ -100,18 +99,21 @@ export function prepare(release: Release, choices: string[], authorize: boolean,
   const verified = installed(release, domain)
   const { runtime, digest, index } = verified
   if (choices.some(id => !Object.hasOwn(index, id))) throw new Refusal('PACK_SET_INVALID')
-  const configPath = packConfigPath === undefined ? undefined : privateConfig(packConfigPath, instanceRoot)
-  const devExtensions = intent === 'launch' ? initializeDevExtensionStorage(instanceRoot ?? '', choices, authorize) : undefined
+  const configPath = packConfigPath
+  const pin = configPath === undefined ? undefined : privateConfig(configPath, instanceRoot)
   try {
+    const devExtensions = intent === 'launch' ? initializeDevExtensionStorage(instanceRoot ?? '', choices, authorize) : undefined
+    pin?.check()
     const patch = execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler),
       '--patch', ...choices, ...authorize ? ['--authorize-geoai-dev'] : [],
       ...devExtensions ? ['--trusted-dev-extensions'] : []],
     { ...opts, cwd: runtime,
       env: { ...hostEnv(), GIS_PACK_CONFIG: configPath, GIS_TRUSTED_DEV_EXTENSIONS: devExtensions && JSON.stringify(devExtensions) } })
     return { overlay: { patch, digest }, verified, devExtensions }
-  } catch {
+  } catch (error) {
+    if (error instanceof Refusal) throw error
     throw new Refusal('CHECK_SBOM_AND_COMPILER')
-  }
+  } finally { pin?.release() }
 }
 
 /** Preview an installed release with the same verification as start.

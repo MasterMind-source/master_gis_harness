@@ -7,6 +7,7 @@ import {
   assertExtensionKeyDomain, authentic, canonical, fingerprint, ReleaseError, sha, trustDomain, type TrustDomain,
 } from './extension-integrity.ts'
 import { assertPrivatePermissions, WindowsPrivatePermissionError } from './private-permissions.ts'
+import { windowsStorage } from './extension-files.ts'
 
 /** Locate the revocation log beside the extension store.
  * @param root - Private extension store. Its trusted parent owns the log and checkpoint.
@@ -57,8 +58,8 @@ export type RevocationCheckpoint = z.infer<typeof checkpointSchema>
 const maximum = 1024 * 1024
 
 function checkPath(path: string) {
-  assertPrivatePermissions()
-  if (!isAbsolute(path) || resolve(path) !== path || realpathSync(dirname(path)) !== dirname(path))
+  if (!isAbsolute(path) || resolve(path) !== path
+    || (process.platform !== 'win32' && realpathSync(dirname(path)) !== dirname(path)))
     throw new ReleaseError('REVOCATION_INVALID')
 }
 
@@ -72,6 +73,7 @@ function checkFile(fd: number) {
 
 function read(path: string) {
   try {
+    if (process.platform === 'win32') return windowsStorage({ op: 'read', path, maxBytes: maximum }).data
     checkPath(path)
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -114,7 +116,10 @@ function hostFloor(path: string) {
 }
 
 function checkHostDirectory(journal: string) {
-  assertPrivatePermissions()
+  if (process.platform === 'win32') {
+    windowsStorage({ op: 'verify', path: dirname(journal), kind: 'directory' })
+    return
+  }
   try {
     const dir = lstatSync(dirname(journal))
     assertPrivatePermissions({ stat: dir, kind: 'directory', mode: 0, mask: 0o077, owner: 'current',

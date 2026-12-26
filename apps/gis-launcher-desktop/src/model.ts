@@ -54,7 +54,7 @@ type Command =
   | { action: 'list' | 'usage' }
   | { action: 'configure'; policy: InitialPolicy }
   | { action: 'probe'; model: string; live: boolean }
-  | { action: 'gis-doctor'; mode: Mode }
+  | { action: 'gis-doctor'; mode: Mode; engine?: Instance['engine']; packs?: string[] }
   | ({ action: 'create' | 'update' } & Instance)
   | { action: 'select' | 'delete' | 'stop'; id: string }
   | { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }
@@ -363,7 +363,7 @@ declare global {
  * @returns The operation result after Rust has consumed any launch credentials.
  */
 export function send(request: { action: 'list' }): Promise<Snapshot>
-export function send(request: { action: 'gis-doctor'; mode: Mode }): Promise<Doctor>
+export function send(request: { action: 'gis-doctor'; mode: Mode; engine?: Instance['engine']; packs?: string[] }): Promise<Doctor>
 export function send(request: { action: 'configure'; policy: InitialPolicy }): Promise<{ configured: true }>
 export function send(request: { action: 'probe'; model: string; live: boolean }): Promise<Probe>
 export function send(request: { action: 'verify' | 'start'; id: string; authorizeGeoaiDev: boolean }): Promise<{ digest?: string }>

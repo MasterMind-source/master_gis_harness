@@ -52,12 +52,15 @@ function receipt(profile: HardwareProfile) {
   }
 }
 
+const liveProbes = { probeHardwareProfileAsync, readGpuLeases }
+
 /**
  * Publish the advisory service and register its point-in-time tool.
  * @param ctx - Cordis scope owning the service and tool.
  * @param config - Context sample freshness window.
+ * @param probes - Hardware and lease readers for this advisor instance.
  */
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, config: Config, probes = liveProbes): void {
   const ended = new AbortController()
   let pending: Promise<HardwareProfile> | undefined
   let sample: { profile: HardwareProfile; at: number } | undefined
@@ -66,7 +69,7 @@ export function apply(ctx: Context, config: Config): void {
     async probe(signal) {
       signal.throwIfAborted()
       ended.signal.throwIfAborted()
-      pending ??= probeHardwareProfileAsync(ended.signal).then((profile) => {
+      pending ??= probes.probeHardwareProfileAsync(ended.signal).then((profile) => {
         sample = { profile, at: performance.now() }
         return profile
       }).finally(() => { pending = undefined })
@@ -77,7 +80,7 @@ export function apply(ctx: Context, config: Config): void {
     async guidance(signal) {
       signal.throwIfAborted()
       ended.signal.throwIfAborted()
-      const live = readGpuLeases()
+      const live = probes.readGpuLeases()
       const cached = sample?.profile.gpuLeases
       const unchanged = isDeepStrictEqual(live?.busyGpuUuids, cached?.busyGpuUuids)
         && isDeepStrictEqual(live?.quarantinedGpuUuids, cached?.quarantinedGpuUuids)

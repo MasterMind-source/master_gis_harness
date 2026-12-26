@@ -43,11 +43,11 @@ host_calls = {
     },
     'sandbox-runner/host/gpu.py': {
         ('subprocess.check_output', "['nvidia-smi', '--query-gpu=uuid', '--format=csv,noheader']"),
-        ('subprocess.check_output', "['docker', *args]"),
-        ('subprocess.check_output', "['docker', 'run', '--name', name, *args]"),
-        ('subprocess.Popen', "['docker', 'wait', name]"),
-        ('subprocess.Popen', "['docker', 'start', '-a', name]"),
-        ('subprocess.run', "['docker', 'kill', '--signal=KILL', name]"),
+        ('subprocess.check_output', "[*engine(), *args]"),
+        ('subprocess.check_output', "[*engine(), 'run', '--name', name, *args]"),
+        ('subprocess.Popen', "[*engine(), 'wait', name]"),
+        ('subprocess.Popen', "[*engine(), 'start', '-a', name]"),
+        ('subprocess.run', "[*engine(), 'kill', '--signal=KILL', name]"),
     },
 }
 
@@ -143,10 +143,12 @@ if __name__ == '__main__':
     for example in studio_examples:
         assert any(issue['kind'] == 'process' for issue in scan('qgis-studio/workers/mode_a.py', example, False)[0])
     evaluator_file = 'sandbox-runner/host/gpu.py'
-    evaluator = "subprocess.Popen(['docker', 'start', '-a', name])"
+    evaluator = "subprocess.Popen([*engine(), 'start', '-a', name])"
     assert all(issue['kind'].startswith('missing reviewed site')
                for issue in scan(evaluator_file, evaluator, False)[0])
     assert any(issue['kind'] == 'process' for issue in scan(evaluator_file, evaluator + '\n' + evaluator, False)[0])
+    assert any(issue['kind'] == 'process' for issue in
+               scan(evaluator_file, evaluator.replace('*engine()', "'docker'"), False)[0])
     terrain_file = 'hydro-flood/src/backend.py'
     terrain_probe = "subprocess.run([job['grassBinary'], '--config', 'version'])"
     assert scan(terrain_file, terrain_probe, True)[1][0]['method'] == 'subprocess.run'

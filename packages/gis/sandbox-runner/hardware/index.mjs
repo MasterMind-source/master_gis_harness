@@ -1,9 +1,10 @@
 /** Offline probes of host inventory and the configured GIS sandbox. */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, cpus, freemem, homedir, totalmem } from 'node:os'
-import { isAbsolute, join, posix } from 'node:path'
+import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
 const MiB = 2 ** 20
@@ -17,17 +18,16 @@ assert torch.cuda.device_count() == 1
 assert torch.ones(1, device="cuda").add_(1).item() == 2
 free, total = torch.cuda.mem_get_info()
 print(json.dumps([free >> 20, total >> 20]))`
-const localEndpoint = /^(?:unix|npipe):\/\//u
 const nvidiaId = /^(?:GPU-|MIG-)[a-f0-9-]{36}$/iu
 const tierRank = { hw_mig: 3, exclusive_uuid: 2, shared_soft: 1 }
 
-/** Windows cannot establish private ownership and ACLs with Node filesystem metadata. */
+/** Windows private access failed or the caller supplied only Node metadata. */
 export class WindowsPrivatePermissionError extends Error {
   /** Stable refusal for an operation requiring private filesystem access. */
   code = 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED'
 
   constructor() {
-    super('Private ownership and permissions are unverified. Native Windows ACL verification is deferred to Windows hardware and CI.')
+    super('Private storage is unverified. Use a trusted Python runtime and check the Windows owner and ACL. Native Windows ACL verification is deferred for metadata-only callers.')
     this.name = 'WindowsPrivatePermissionError'
   }
 }
@@ -45,6 +45,153 @@ export function assertPrivatePermissions(entry, platform = process.platform) {
   const uid = owner === 'current' ? process.getuid?.() : owner
   if (!(kind === 'directory' ? stat.isDirectory() : stat.isFile()) || stat.isSymbolicLink()
     || (stat.mode & mask) !== mode || (owner !== undefined && stat.uid !== uid)) throw invalid()
+}
+
+const privateHelper = fileURLToPath(new URL('../host/files.py', import.meta.url))
+const privateLimit = 16 * MiB
+
+function requireWindowsPython(trustedPython) {
+  if (process.platform !== 'win32' || typeof trustedPython !== 'string'
+    || !/^[a-z]:\\[^:\0]+\.exe$/iu.test(trustedPython) || win32.normalize(trustedPython) !== trustedPython) throw new WindowsPrivatePermissionError()
+}
+
+// A separate event loop observes helper failure even during synchronous SQLite calls.
+function monitorPin({ request, state, python }) {
+  function signal(value) {
+    Atomics.store(state, 0, value)
+    Atomics.notify(state, 0)
+  }
+  try {
+    requireWindowsPython(python)
+    const child = spawn(python, ['-I', '-B', '-S', privateHelper, '--pin'], {
+      env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, shell: false, stdio: 'pipe',
+    })
+    let releasing = false
+    function fail() {
+      signal(-1)
+      child.kill()
+    }
+    child.on('error', fail)
+    child.stdin.on('error', fail)
+    child.stderr.on('error', fail)
+    child.stdout.on('error', fail)
+    child.stderr.on('data', fail)
+    child.stdout.on('data', (data) => {
+      if (data.toString() !== '1' || Atomics.load(state, 0) !== 0) fail()
+      else signal(1)
+    })
+    child.once('close', (code) => {
+      signal(releasing && code === 0 && Atomics.load(state, 0) === 1 ? 2 : -1)
+      parentPort?.close()
+    })
+    parentPort.on('message', command => {
+      if ((command === 'check' || command === 'wal') && request.kind === 'sqlite' && !releasing) {
+        child.stdin.write(command === 'wal' ? 'W' : '?')
+        return
+      }
+      if (command !== 'release' || releasing) return fail()
+      releasing = true
+      child.stdin.end()
+    })
+    child.stdin.write(JSON.stringify(request) + '\n')
+  } catch (_error) {
+    // No child diagnostics or private paths cross the worker channel.
+    signal(-1)
+  }
+}
+
+if (!isMainThread && process.platform === 'win32') {
+  const data = workerData
+  if (data && typeof data === 'object' && 'launcherPrivatePin' in data) {
+    const pin = data.launcherPrivatePin
+    if (!pin || typeof pin !== 'object' || !('request' in pin) || !('state' in pin)
+      || !(pin.state instanceof Int32Array) || !(pin.state.buffer instanceof SharedArrayBuffer) || pin.state.length !== 1) {
+      throw new WindowsPrivatePermissionError()
+    }
+    const { request, state } = pin
+    if (!request || typeof request !== 'object' || !('path' in request) || typeof request.path !== 'string'
+      || !('sid' in request) || typeof request.sid !== 'string' || !('kind' in request)
+      || (request.kind !== 'sqlite' && request.kind !== 'config' && request.kind !== 'release')) {
+      throw new WindowsPrivatePermissionError()
+    }
+    const { path, sid, kind } = request
+    monitorPin({ request: { path, sid, kind }, state, python: pin.python })
+  }
+}
+
+/** @type {typeof import('./index.d.mts').pinPrivatePath} */
+export function pinPrivatePath(python, request) {
+  requireWindowsPython(python)
+  const state = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+  const worker = new Worker(new URL(import.meta.url), {
+    workerData: { launcherPrivatePin: { request, state, python } }, execArgv: [],
+    env: { SystemRoot: process.env.SystemRoot },
+  })
+  worker.once('error', () => Atomics.store(state, 0, -1))
+  worker.once('exit', () => Atomics.compareExchange(state, 0, 1, -1))
+  function expect(value) {
+    if (Atomics.load(state, 0) !== value) {
+      void worker.terminate()
+      throw new WindowsPrivatePermissionError()
+    }
+  }
+  Atomics.wait(state, 0, 0, request.kind === 'release' ? 60_000 : 15_000)
+  expect(1)
+  return {
+    check(mode) {
+      expect(1)
+      if (request.kind !== 'sqlite') return
+      if (Atomics.compareExchange(state, 0, 1, 0) !== 1) throw new WindowsPrivatePermissionError()
+      worker.postMessage(mode ?? 'check')
+      Atomics.wait(state, 0, 0, 15_000)
+      expect(1)
+    },
+    release() {
+      worker.postMessage('release')
+      Atomics.wait(state, 0, 1, 15_000)
+      expect(2)
+    },
+  }
+}
+
+/** Complete one operation in the process that holds the verified handles.
+ * @param {string} trustedPython - Absolute executable already authenticated by the launcher.
+ * @param {import('./index.d.mts').WindowsPrivateRequest} request - Local drive path and operation.
+ * @returns Verified principal, presence and any bytes read.
+ * @throws {WindowsPrivatePermissionError} On refusal or unknown outcome. Do not retry writes blindly.
+ */
+export function windowsPrivateStorage(trustedPython, request) {
+  const denied = new WindowsPrivatePermissionError()
+  requireWindowsPython(trustedPython)
+  const { op, path } = request
+  const limit = op === 'read' ? request.maxBytes : 0
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > privateLimit) throw denied
+  const data = op === 'write' ? request.data : Buffer.alloc(0)
+  if (!(data instanceof Uint8Array) || data.byteLength > privateLimit) throw denied
+  const header = { op, path, size: data.byteLength }
+  if (op === 'read') header.maxBytes = limit
+  if (op === 'verify' || op === 'ensure') header.kind = request.kind
+  if (op === 'write') header.replace = request.replace
+  if (op === 'sqlite') header.create = request.create
+  const line = Buffer.from(JSON.stringify(header) + '\n')
+  if (line.length > 65536) throw denied
+  try {
+    const result = spawnSync(trustedPython, ['-I', '-B', '-S', privateHelper, '--private'], {
+      env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, shell: false,
+      input: Buffer.concat([line, data]), timeout: 15000, killSignal: 'SIGKILL', maxBuffer: limit + 1024,
+    })
+    if (result.error || result.status !== 0 || result.signal || result.stderr.length) throw denied
+    const end = result.stdout.indexOf(10)
+    if (end < 1 || end >= 1024) throw denied
+    const { sid, present, size } = JSON.parse(result.stdout.toString('utf8', 0, end))
+    const bytes = result.stdout.subarray(end + 1)
+    if (typeof sid !== 'string' || !/^S-1-\d+(?:-\d+){1,15}$/u.test(sid) || typeof present !== 'boolean'
+      || (!present && (op !== 'sqlite' || request.create)) || size !== bytes.length || size > limit) throw denied
+    return { sid, present, data: bytes }
+  } catch (error) {
+    // Child diagnostics and launch errors may contain private names or input bytes.
+    throw denied
+  }
 }
 
 /**
@@ -275,20 +422,25 @@ function bwrapReady(host) {
     '--remount-ro', '/', '--chdir', '/tmp', '--', '/usr/bin/python3', '-IB', '-c', cpuCode) === smoke
 }
 
-function localEngine(host, engine) {
-  if (engine === 'docker') {
-    return localEndpoint.test(host.run(engine, 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}') ?? '')
+function localEngine(host, engine, python) {
+  const workspace = process.env.GIS_WORKSPACE_ROOT
+  const snapshot = process.env.GIS_DOCTOR_SNAPSHOT
+  if (snapshot !== undefined && (!workspace || !isAbsolute(workspace) || dirname(snapshot) !== dirname(workspace))) {
+    throw new Error('Invalid OCI workspace binding.')
   }
-  if (host.os === 'linux') return true
-  const connections = json(host.run(engine, 'system', 'connection', 'list', '--format', 'json'))
-  return Array.isArray(connections) && connections.some(row => row?.Default === true
-    && typeof row.URI === 'string' && (localEndpoint.test(row.URI) || /^ssh:\/\/[^@/]+@(?:localhost|127\.0\.0\.1):\d+\//u.test(row.URI)))
+  if (process.platform === 'win32') requireWindowsPython(python)
+  const runner = fileURLToPath(new URL('../host/runner.py', import.meta.url))
+  return json(host.run(python ?? '/usr/bin/python3', '-I', '-B', runner, '--oci-binding', engine,
+    ...snapshot === undefined ? [] : [workspace]))
 }
 
 function ociCommand(engine, host) {
-  if (!localEngine(host, engine)) return undefined
-  const prefix = engine === 'podman' && host.os === 'linux' ? ['--remote=false'] : []
-  const run = (...args) => host.run(engine, ...prefix, ...args)
+  const binding = host.ociCommand === undefined
+    ? localEngine(host, engine, host.hostPython ?? process.env.GIS_HOST_PYTHON) : host.ociCommand
+  if (!Array.isArray(binding) || binding.length < 2 || !binding.every(arg => typeof arg === 'string')
+    || !isAbsolute(binding[0])) return undefined
+  const [binary, ...prefix] = binding
+  const run = (...args) => host.run(binary, ...prefix, ...args)
   const format = engine === 'docker' ? '{{.OSType}}' : '{{.Host.Os}}'
   if (run('info', '--format', format) !== 'linux') return undefined
   return (image, python, code, device) => {
@@ -344,15 +496,26 @@ function defaultBrokerDirectory() {
 }
 
 /** Resolve the shared per-user ledger independently of the workspace and DSH profile.
+ * @param {string} [python] - Authenticated Windows interpreter.
  * @returns An absolute operator override or a file in a private user-owned state directory.
  */
-export function resourceBrokerPath() {
+export function resourceBrokerPath(python = process.env.GIS_HOST_PYTHON) {
+  if (process.platform === 'win32') requireWindowsPython(python)
   const override = process.env.GIS_RESOURCE_BROKER_DB
   if (override !== undefined) {
     if (!isAbsolute(override)) throw new RangeError('Use an absolute GIS resource database path.')
     return override
   }
   const directory = defaultBrokerDirectory()
+  if (process.platform === 'win32') {
+    const missing = [directory]
+    for (let path = dirname(directory); !lstatSync(path, { throwIfNoEntry: false }); path = dirname(path)) {
+      if (path === dirname(path)) throw new WindowsPrivatePermissionError()
+      missing.unshift(path)
+    }
+    for (const path of missing) windowsPrivateStorage(python, { op: 'ensure', path, kind: 'directory' })
+    return join(directory, 'resource-broker.sqlite')
+  }
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const info = lstatSync(directory)
   if (!info.isDirectory() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
@@ -361,22 +524,51 @@ export function resourceBrokerPath() {
   return join(directory, 'resource-broker.sqlite')
 }
 
-/** @type {typeof import('./index.d.mts').readGpuLeases} */
-export function readGpuLeases() {
-  const path = process.env.GIS_RESOURCE_BROKER_DB ?? join(defaultBrokerDirectory(), 'resource-broker.sqlite')
+/** @type {typeof import('./index.d.mts').openResourceDatabase} */
+export function openResourceDatabase(path, readOnly, python = process.env.GIS_HOST_PYTHON) {
   if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
-  if (!existsSync(path)) return undefined
+  let pin
+  if (process.platform === 'win32') {
+    requireWindowsPython(python)
+    if (readOnly && !lstatSync(dirname(path), { throwIfNoEntry: false })) return undefined
+    const { sid, present } = windowsPrivateStorage(python, { op: 'sqlite', path, create: !readOnly })
+    if (!present) return undefined
+    pin = pinPrivatePath(python, { path, sid, kind: 'sqlite' })
+  } else if (readOnly && !existsSync(path)) return undefined
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-  const db = new DatabaseSync(path, { readOnly: true })
+  let db
+  function close() {
+    try {
+      db?.close()
+      pin?.check()
+    } finally { pin?.release() }
+  }
+  try {
+    db = new DatabaseSync(path, { readOnly })
+    pin?.check()
+    return { db, check: mode => pin?.check(mode), close }
+  } catch (error) {
+    close()
+    throw error
+  }
+}
+
+/** @type {typeof import('./index.d.mts').readGpuLeases} */
+export function readGpuLeases(python) {
+  const path = process.env.GIS_RESOURCE_BROKER_DB ?? join(defaultBrokerDirectory(), 'resource-broker.sqlite')
+  const connection = openResourceDatabase(path, true, python)
+  if (!connection) return undefined
+  const { db } = connection
   try {
     const rows = db.prepare(`SELECT gpu_device_uuid AS gpuDeviceUuid, state FROM resource_leases
       WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled' ORDER BY lease_generation`).all()
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='exclusive_gpu_uuid'").get()) {
       throw new Error('Initialize the UUID resource broker before probing GPU availability.')
     }
+    connection.check()
     return gpuLeaseStatus(rows)
   } finally {
-    db.close()
+    connection.close()
   }
 }
 
@@ -392,7 +584,7 @@ export function probeHardwareProfile(options = {}, host = local) {
   const runOci = ociCommand(engine, host)
   const oci = runOci?.(cpuImage, '/usr/bin/python3', cpuCode) === smoke
   const { detected, devices } = cudaInventory(host)
-  const gpuLeases = options.gpuLeases ?? readGpuLeases()
+  const gpuLeases = options.gpuLeases ?? readGpuLeases(host.hostPython)
   const optedGpu = mode === 'L1_OCI' && runOci
   const runnableDevices = []
   if (optedGpu) {

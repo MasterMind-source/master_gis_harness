@@ -1,13 +1,16 @@
 /** Exercise diagnostics with the host GIS tools and task-owned fixtures. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { doctor } from '../../packages/gis/launcher-core/src/doctor.ts'
 import { diagnose, formatHuman, loadEnvSpec } from './index.mjs'
+import { boundedProjection, capabilityMatrix } from './matrix.mjs'
 
 const run = promisify(execFile)
 const profile = 'gis-3d-survey'
@@ -22,17 +25,17 @@ async function fixture(t) {
   return path
 }
 
-test('real host report has stable profile and executable identities', { skip: !linux }, async () => {
+test('real host report lists stable profiles and safe check statuses', { skip: !linux }, async () => {
   const report = await diagnose({ env: {} })
-  assert.equal(report.schemaVersion, 1)
+  assert.equal(report.schemaVersion, 2)
   assert.deepEqual(report.profiles.map(entry => entry.name), [
     'gis-core', 'gis-terrain-hydro', 'gis-remote-sensing', 'gis-3d-survey', 'gis-dev-authoring',
   ])
   const core = checks(report)
   assert.equal(core.proc.status, 'ok')
-  assert.equal(core.workerPython.resolvedRealpath, await realpath(python))
-  assert.match(core.workerPython.version, /^\d+\.\d+\.\d+$/u)
-  assert.match(core.workerPython.sha256, /^[a-f0-9]{64}$/u)
+  assert.equal(core.qgis.required, false)
+  assert.equal(core.workerPython.resolvedRealpath, undefined)
+  assert.ok(Buffer.byteLength(JSON.stringify(report) + '\n') <= 64 * 1024)
   for (const entry of report.profiles) {
     assert.equal(entry.ready, entry.checks.every(check => !check.required || check.status === 'ok'))
     for (const check of entry.checks.filter(check => check.status !== 'ok')) assert(check.reason && check.hint)
@@ -61,7 +64,7 @@ test('missing optional tools degrade a ready task and host PATH cannot satisfy t
   await writeFile(join(hostBin, 'gdal_translate'), '#!/bin/sh\necho GDAL 3.12.0\n', { mode: 0o700 })
   const report = await diagnose({ profile: 'task', spec, env: { PATH: hostBin } })
   const [task] = report.profiles
-  assert.equal(report.schemaVersion, 1)
+  assert.equal(report.schemaVersion, 2)
   assert.equal(task.name, 'task')
   assert.equal(task.ready, true)
   assert.equal(task.degraded, true)
@@ -83,7 +86,7 @@ test('missing optional tools degrade a ready task and host PATH cannot satisfy t
   assert.match(formatHuman(blocked), /fail Worker Python \(required\)[\s\S]+sudo dnf install python3\.14/u)
 })
 
-test('plugin config wins over environment and records both paths', { skip: !linux }, async t => {
+test('plugin config wins over environment and keeps paths private', { skip: !linux }, async t => {
   const dir = await fixture(t)
   const pythonPath = join(dir, 'python')
   const bwrapPath = join(dir, 'bwrap')
@@ -92,12 +95,10 @@ test('plugin config wins over environment and records both paths', { skip: !linu
   const env = { GIS_3D_WEB_PYTHON: 'ignored-python', GIS_3D_WEB_BWRAP: bwrapPath, PATH: dir }
   const config = { profiles: { [profile]: { plugins: { 'gis-3d-web': { pythonPath } } } } }
   const result = checks(await diagnose({ profile, config, env }))
-  assert.equal(result.webPython.configuredSource, 'config.profiles.gis-3d-survey.plugins.gis-3d-web.pythonPath')
-  assert.equal(result.webPython.configuredPath, pythonPath)
-  assert.equal(result.webPython.resolvedRealpath, await realpath(python))
-  assert.equal(result.webBwrap.configuredSource, 'env.GIS_3D_WEB_BWRAP')
-  assert.equal(result.webBwrap.resolvedRealpath, await realpath(bwrap))
-  assert.equal(result.workerPython.configuredPath, python)
+  assert.equal(result.webPython.status, 'ok')
+  assert.equal(result.webBwrap.status, 'ok')
+  assert.ok(!JSON.stringify(result).includes(dir))
+  assert.ok(!JSON.stringify(result).includes('ignored-python'))
 })
 
 test('missing and invalid overrides fail closed and leave files untouched', { skip: !linux }, async t => {
@@ -116,6 +117,7 @@ test('missing and invalid overrides fail closed and leave files untouched', { sk
   assert.match(result.webPython.reason, /normalized absolute/u)
   assert.match(result.webBwrap.reason, /ENOENT/u)
   assert.equal(result.webUserns.status, 'skip')
+  assert.ok(!JSON.stringify(report).includes(dir))
   await assert.rejects(stat(missing), { code: 'ENOENT' })
   assert.equal(await readFile(file, 'utf8'), 'untouched')
 })
@@ -211,9 +213,7 @@ EOF
   const report = await run()
   const { hostPython, workerPython, gpuPython } = checks(report)
   assert.deepEqual([hostPython.version, workerPython.version, gpuPython.version], ['3.11.2', '3.14.1', '3.12.13'])
-  assert.deepEqual([hostPython.configuredPath, workerPython.configuredPath, gpuPython.configuredPath], [host, worker, executable])
-  assert.equal(gpuPython.configuredSource, 'env.GIS_GPU_PYTHON_ROOT')
-  assert.equal(gpuPython.soabi, evidence.soabi)
+  assert.ok(!JSON.stringify(report).includes(dir))
   assert.equal(gpuPython.status, 'ok')
   assert.match(formatHuman(report), /Host Python ok.*Worker Python ok.*GPU Python ok/u)
   for (const mismatch of [{ machine: 'other' }, { soabi: 'cpython-311' }]) {
@@ -226,4 +226,232 @@ EOF
   const missing = checks(await diagnose({ profile: 'fixture', spec, env: { ...env, GIS_GPU_PYTHON_ROOT: '' } }))
   assert.equal(missing.gpuPython.status, 'warn')
   assert.equal(missing.workerPython.status, 'ok')
+})
+
+const tierIds = [
+  'core_vector_table', 'qgis_cartography', 'geoai_cpu', 'geoai_gpu', 'oci_sandbox', 'dev_authoring',
+]
+const dev = 'gis-pack-geoai-dev'
+const vector = 'gis-pack-vector-data'
+const cartography = 'gis-pack-cartography-pro'
+const secretPath = '/private/operator/fixture-token'
+const secret = 'sk-fixture-doctor-value'
+
+function oci(engine, fields = {}) {
+  return { engine, enginePath: secretPath, daemonReady: true, image: 'gis-oci-cpu:v7',
+    imagePresent: true, gdalProjReady: true, reason: null, ...fields }
+}
+
+function launcherHost(os) {
+  return {
+    os, arch: 'x64', node: '24.18.0', free: () => 2 ** 30, python: () => process.execPath,
+    run(command, ...args) {
+      if (command === '/usr/bin/bwrap' && args.includes('--unshare-all')) {
+        return args.includes('/usr/bin/qgis_process') ? null : 'gis-hardware-ok'
+      }
+      if (command === '/usr/bin/bwrap' || command === '/usr/bin/python3' || command === process.execPath
+        || command === 'security' || command === 'powershell.exe') return 'ok'
+      return null
+    },
+  }
+}
+
+test('Doctor retains all declared pack IDs in selection order with bounded tool lists', async () => {
+  const names = await readdir(new URL('../../packages/gis/bundle-manifest/packs/', import.meta.url))
+  const packs = names.filter(name => name.endsWith('.pack.json')).map(name => name.split('.')[0]).reverse()
+  const report = capabilityMatrix({ mode: 'oci', engine: 'podman', packs: [...packs, ...packs, 'gis-pack-invalid'] })
+  assert.deepEqual(report.packs, packs)
+  assert.ok(report.packs.includes('gis-pack-terrain-hydro') && report.packs.includes('gis-pack-remote-sensing'))
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) + 1 <= 65536)
+  for (const tier of Object.values(report.capabilities)) assert.ok(tier.affectedTools.length)
+})
+
+test('all tiers report readiness, affected packs and fixed guidance', () => {
+  const facts = { platform: 'linux', mode: 'oci', engine: 'podman', oci: oci('podman'),
+    packs: [vector, cartography, dev], coreReady: true, cpuRuntimeReady: true,
+    qgisReady: true, gpuReady: true, authoringAuthorized: true }
+  const report = capabilityMatrix(facts)
+  assert.equal(report.schemaVersion, 2)
+  assert.equal(report.ready, true)
+  assert.equal(report.degraded, false)
+  assert.deepEqual(Object.keys(report.capabilities), tierIds)
+  for (const capability of Object.values(report.capabilities)) {
+    assert.equal(capability.status, 'ready')
+    assert.ok(capability.affectedPacks.length > 0)
+    assert.ok(capability.affectedTools.length > 0)
+    assert.equal(capability.reason.code, 'READY')
+    assert.ok(capability.reason.message)
+    assert.ok(capability.remediation)
+  }
+  const unauthorized = capabilityMatrix({ ...facts, authoringAuthorized: false })
+  assert.equal(unauthorized.capabilities.dev_authoring.reason.code, 'DEV_AUTHORIZATION_REQUIRED')
+  const flagship = capabilityMatrix({ ...facts, packs: [...facts.packs, 'gis-pack-workbench-all'] })
+  assert.equal(flagship.capabilities.dev_authoring.status, 'blocked')
+})
+
+test('launch check keeps the core ready when QGIS and GPU are missing', () => {
+  const report = doctor('native', '/', 1, launcherHost('linux'), true, {
+    engine: 'podman', packs: [vector, cartography, dev], authoringAuthorized: true, forLaunch: true,
+  })
+  assert.equal(report.engine, 'podman')
+  assert.ok(report.packs.includes(cartography))
+  assert.equal(report.ready, true)
+  assert.equal(report.capabilities.core_vector_table.status, 'ready')
+  assert.equal(report.capabilities.qgis_cartography.status, 'degraded')
+  assert.equal(report.capabilities.geoai_gpu.status, 'degraded')
+  assert.equal(report.capabilities.geoai_cpu.status, 'ready')
+  assert.equal(report.capabilities.dev_authoring.status, 'ready')
+  const vectorOnly = doctor('native', '/', 1, launcherHost('linux'), true, { packs: [vector], forLaunch: true })
+  for (const id of ['qgis_cartography', 'geoai_cpu', 'geoai_gpu', 'dev_authoring']) {
+    assert.equal(vectorOnly.capabilities[id].reason.code, 'PACK_NOT_SELECTED')
+  }
+  assert.equal(vectorOnly.ready, true)
+})
+
+for (const os of ['darwin', 'win32']) {
+  test(`${os} launch requires an offline CPU probe on the selected OCI engine`, async () => {
+    const workspace = secretPath + '/workspace'
+    const host = launcherHost(os)
+    const seen = []
+    const options = { engine: 'podman', packs: [vector], workspace, probe(engine, image, root) {
+      seen.push([engine, image, root])
+      return oci(engine, { daemonReady: false, reason: 'OCI_ENGINE_MISSING' })
+    } }
+    const report = doctor('oci', secretPath, 1, host, false, options)
+    assert.equal(report.ready, false)
+    assert.equal(report.capabilities.core_vector_table.status, 'blocked')
+    assert.equal(report.capabilities.oci_sandbox.reason.code, 'OCI_ENGINE_MISSING')
+    assert.throws(() => doctor('oci', secretPath, 1, host, false, { ...options, forLaunch: true }),
+      { code: 'OCI_ENGINE_MISSING' })
+    assert.deepEqual(seen, Array.from({ length: 2 }, () => ['podman', 'gis-oci-cpu', workspace]))
+    assert.throws(() => doctor('native', secretPath, 1, host, false, { forLaunch: true }), { code: 'USE_OCI' })
+    for (const wrong of [oci('docker'), oci('podman', { imagePresent: false }), oci('podman', { gdalProjReady: false })]) {
+      assert.throws(() => doctor('oci', secretPath, 1, host, false, { ...options, forLaunch: true, probe: () => wrong }),
+        { code: 'OCI_PROBE_FAILED' })
+    }
+    const healthy = doctor('oci', secretPath, 1, host, false, {
+      ...options, forLaunch: true, probe: () => oci('podman'),
+      ...(os === 'win32' && { credential: { backend: 'credential-manager', status: 'configured' } }),
+    })
+    assert.equal(healthy.ready, true)
+    assert.equal(healthy.capabilities.oci_sandbox.status, 'ready')
+    assert.equal(healthy.engines.find(row => row.engine === 'docker').ready, false)
+    assert.ok(!JSON.stringify(healthy).includes(secretPath))
+    const cli = await diagnose({ platform: os, profile: 'gis-core', config: { engine: 'podman' }, probeOci: options.probe })
+    assert.equal(cli.profiles[0].ready, false)
+    assert.deepEqual(cli.capabilities.oci_sandbox, report.capabilities.oci_sandbox)
+  })
+}
+
+test('probe paths, arbitrary reasons, credentials and native remediation never enter the projection', async () => {
+  const credential = { status: 'missing', backend: 'keychain', remediation: secret, key: secret }
+  const response = oci('podman', { gdalProjReady: false, reason: secret + ' ' + secretPath })
+  const config = { engine: 'podman', checkCredential: true, packs: [vector] }
+  let queried = 0
+  const opts = { profile: 'gis-core', platform: 'darwin', probeOci: () => response,
+    probeCredential: () => { queried++; return credential } }
+  const report = await diagnose({ ...opts, config })
+  const launcher = doctor('oci', secretPath, 1, launcherHost('darwin'), false,
+    { ...config, probe: () => response, credential })
+  for (const candidate of [report, launcher]) {
+    assert.deepEqual(candidate.credential, { status: 'missing', backend: 'keychain' })
+    assert.equal(candidate.capabilities.oci_sandbox.reason.code, 'OCI_PROBE_FAILED')
+    assert.ok(candidate.capabilities.oci_sandbox.remediation.includes('selected engine'))
+    assert.ok(!JSON.stringify(candidate).includes(secret))
+    assert.ok(!JSON.stringify(candidate).includes(secretPath))
+  }
+  await diagnose({ ...opts, config: { ...config, checkCredential: false } })
+  assert.equal(queried, 1)
+})
+
+test('JSON cap counts UTF-8 and newline and preserves mandatory readiness', () => {
+  const required = capabilityMatrix({
+    platform: 'win32', mode: 'oci', engine: 'docker', coreReady: false, cpuRuntimeReady: false,
+    oci: oci('docker', { imagePresent: false, reason: 'OCI_IMAGE_UNAVAILABLE' }),
+  })
+  const empty = { ...required, detail: '' }
+  const available = 64 * 1024 - Buffer.byteLength(JSON.stringify(empty) + '\n')
+  const exact = boundedProjection(required, { detail: 'x'.repeat(available) })
+  assert.equal(Buffer.byteLength(JSON.stringify(exact) + '\n'), 64 * 1024)
+  const truncated = boundedProjection(required, { detail: '界'.repeat(Math.floor(available / 3) + 1) })
+  assert.deepEqual(truncated, { ...required, truncated: true })
+  assert.equal(truncated.capabilities.oci_sandbox.reason.code, 'OCI_IMAGE_UNAVAILABLE')
+  assert.throws(() => boundedProjection({ ...required, mandatory: '界'.repeat(32 * 1024) }), /64 KiB/u)
+})
+
+test('CLI retains its flags and ready, blocked and invalid exit codes', { skip: !linux }, async t => {
+  const dir = await fixture(t)
+  const spec = await loadEnvSpec()
+  spec.profiles = { task: { required: ['workerPython'], optional: [] } }
+  spec.checks.workerPython = { kind: 'version', paths: [process.execPath], config: ['pythonPath'] }
+  const specPath = join(dir, 'spec.json')
+  await writeFile(specPath, JSON.stringify(spec))
+  const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url))
+  const invoke = (...options) => run(process.execPath, [cli, '--profile', 'task', '--env-spec', specPath, ...options],
+    { env: { PATH: process.env.PATH } })
+  const { stdout } = await invoke('--json')
+  assert.equal(JSON.parse(stdout).schemaVersion, 2)
+  assert.equal(JSON.parse(stdout).profiles[0].ready, true)
+  assert.ok(Buffer.byteLength(stdout) <= 64 * 1024)
+  await assert.rejects(invoke('--json', '--config', JSON.stringify({ pythonPath: join(dir, secret) })), error => {
+    assert.equal(error.code, 1)
+    assert.equal(JSON.parse(error.stdout).profiles[0].ready, false)
+    assert.ok(!error.stdout.includes(dir))
+    assert.ok(!error.stdout.includes(secret))
+    return true
+  })
+  const human = await invoke('--human')
+  assert.match(human.stdout, /core_vector_table/u)
+  await assert.rejects(invoke('--config', join(dir, secret)), error => {
+    assert.equal(error.code, 2)
+    assert.ok(!error.stderr.includes(secret))
+    return true
+  })
+})
+
+test('an OCI CLI report uses the selected engine GPU evidence', async () => {
+  const cpuProbe = oci('podman')
+  const report = await diagnose({
+    platform: 'darwin', profile: 'gis-dev-authoring',
+    config: { engine: 'podman', packs: [dev], authorizeGeoaiDev: true },
+    probeOci(engine) { assert.equal(engine, 'podman'); return cpuProbe },
+    probeGpu(engine, evidence) {
+      assert.equal(engine, 'podman')
+      assert.equal(evidence, cpuProbe)
+      return true
+    },
+  })
+  for (const id of ['core_vector_table', 'geoai_cpu', 'geoai_gpu', 'oci_sandbox', 'dev_authoring']) {
+    assert.equal(report.capabilities[id].status, 'ready')
+  }
+})
+
+test('oversized profile check detail is omitted from the emitted report', { skip: !linux }, async () => {
+  const spec = await loadEnvSpec()
+  const ids = Array.from({ length: 400 }, (_, index) => 'extra' + index)
+  spec.profiles = { task: { required: [], optional: ids } }
+  spec.checks = Object.fromEntries(ids.map(id => [id, { kind: 'version', dependency: 'absent' }]))
+  const report = await diagnose({ profile: 'task', spec, env: {} })
+  assert.equal(report.truncated, true)
+  assert.deepEqual(report.profiles, [{ name: 'task', ready: true, degraded: true }])
+  assert.deepEqual(Object.keys(report.capabilities), tierIds)
+  for (const capability of Object.values(report.capabilities)) assert.ok(capability.reason.message)
+  assert.ok(Buffer.byteLength(JSON.stringify(report) + '\n') <= 64 * 1024)
+})
+
+test('child stderr cannot become a check reason or a remediation field', { skip: !linux }, async t => {
+  const dir = await fixture(t)
+  const executable = join(dir, 'probe')
+  await writeFile(executable, `#!/bin/sh\necho '${secret} ${secretPath}' >&2\nexit 1\n`, { mode: 0o700 })
+  const spec = await loadEnvSpec()
+  spec.profiles = { task: { required: ['workerPython'], optional: [] } }
+  spec.checks.workerPython = { kind: 'version', paths: [executable], hint: secret, label: secret }
+  const report = await diagnose({ profile: 'task', spec, env: {} })
+  assert.equal(report.profiles[0].ready, false)
+  assert.equal(checks(report).workerPython.reason, 'Probe command failed')
+  for (const output of [JSON.stringify(report), formatHuman(report)]) {
+    assert.ok(!output.includes(dir))
+    assert.ok(!output.includes(secret))
+    assert.ok(!output.includes(secretPath))
+  }
 })

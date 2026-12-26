@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContextSnapshotSection } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { DoctorObservation } from './index.ts'
 import { z } from 'zod'
 
 const identifier = z.string().max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/u)
@@ -78,6 +79,7 @@ interface StateInput {
   workflow: GisWorkflowState | undefined
   omitted: number
   maxReferences: number
+  capabilities: DoctorObservation['value']['capabilities']
 }
 
 /**
@@ -98,6 +100,7 @@ export function renderRequestState(input: StateInput, maxBytes: number): Context
   const activatedTools = bounded(input.activatedTools, identifier)
   const artifactIds = bounded(input.workflow?.artifactIds ?? [], identifier)
   const receiptIds = bounded(input.workflow?.receiptIds ?? [], sha256)
+  const capabilities = Object.entries(input.capabilities ?? {})
   const version = selectionVersion === undefined ? undefined : selectionVersionOf({ version: selectionVersion })
   const render = () => ({
     name: 'gis-state',
@@ -106,11 +109,12 @@ export function renderRequestState(input: StateInput, maxBytes: number): Context
       packRevision: identifier.safeParse(packRevision).data, bundleVersion: identifier.safeParse(bundleVersion).data,
       activatedTools, selectionVersion: version,
       workflow: scopedWorkflow.success ? { ...scopedWorkflow.data, artifactIds, receiptIds } : undefined,
+      ...(capabilities.length && { capabilities: Object.fromEntries(capabilities) }),
       ...(switched && { toolGroup: 'changed' }), ...(omitted && { truncated: omitted }),
     }),
   })
   let section = render()
-  for (const values of [receiptIds, artifactIds, packs, activatedTools]) {
+  for (const values of [receiptIds, artifactIds, capabilities, packs, activatedTools]) {
     while (values.length && Buffer.byteLength(JSON.stringify(section)) > maxBytes) {
       values.pop()
       omitted++

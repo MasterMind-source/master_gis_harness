@@ -4,14 +4,18 @@ import { addAbortListener } from 'node:events'
 import { mkdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { SandboxError, extensionSchemas } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { z } from 'zod'
 import {
   candidateSchema, extensionManifest, inspectExtensionPayload, type ExtensionCandidate, type ExtensionManifest,
 } from './extension-manifest.ts'
-import { canonical, digest, ReleaseError } from './integrity.ts'
-import { checkedDirectory, containsPrivateKey, scanPayload, withStage, writeNew, type ExtensionPayloadFile } from './snapshot-fs.ts'
+import { canonical, digest, ReleaseError, sha } from './integrity.ts'
+import {
+  checkedDirectory, containsPrivateKey, extensionPython, makeWindowsDirectory, scanPayload, withStage, writeNew,
+  type ExtensionPayloadFile,
+} from './snapshot-fs.ts'
 
 /** Largest manifest the offline runner accepts. */
 export const extensionManifestByteLimit = 16 * 2 ** 20
@@ -63,12 +67,20 @@ interface StagedCandidate {
   audit: StaticAuditResult
 }
 
-async function inspectPython(snapshotDirectory: string, entry: string, name: string, signal?: AbortSignal): Promise<StaticAuditResult> {
+async function inspectPython(snapshotDirectory: string, entry: string, name: string, manifestSha: string,
+  signal?: AbortSignal): Promise<StaticAuditResult> {
   try {
     signal?.throwIfAborted()
-    const auditProcess = promisify(execFile)('/usr/bin/python3', [
-      '-I', '-S', '-B', join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name,
-    ], { env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })
+    const args = [join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name]
+    const windows = process.platform === 'win32'
+    if (windows) {
+      const hardware = import.meta.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware')
+      args.unshift(fileURLToPath(new URL('../host/extension.py', hardware)), '--audit')
+      args.push(manifestSha)
+    }
+    const auditProcess = promisify(execFile)(extensionPython(), ['-I', '-S', '-B', ...args], {
+      env: windows ? { SystemRoot: process.env.SystemRoot } : {},
+      windowsHide: true, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })
     // Wait for the killed child to close before removing the audit stage.
     const cancel = signal && addAbortListener(signal, () => auditProcess.child.kill('SIGKILL'))
     try {
@@ -111,11 +123,12 @@ export async function withCandidate<T>(source: string, descriptor: ExtensionCand
   if (bytes.length > extensionManifestByteLimit) throw new ReleaseError('INVALID_MANIFEST')
   return withStage(await realpath(tmpdir()), async (root) => {
     const snapshotDirectory = join(root, manifest.descriptor.snapshot_id)
-    await mkdir(snapshotDirectory, { mode: 0o700 })
+    if (process.platform === 'win32') makeWindowsDirectory(snapshotDirectory, true)
+    else await mkdir(snapshotDirectory, { mode: 0o700 })
     await scanPayload(await checkedDirectory(directory), join(snapshotDirectory, 'payload'), files)
     await writeNew(join(snapshotDirectory, 'manifest.json'), bytes)
     signal?.throwIfAborted()
-    const audit = await inspectPython(snapshotDirectory, entry.path, descriptor.entrypoint.callable, signal)
+    const audit = await inspectPython(snapshotDirectory, entry.path, descriptor.entrypoint.callable, sha(bytes), signal)
     return inspect({ root, snapshotDirectory, manifest, bytes, audit })
   }, cause => new SandboxError('CLEANUP_FAILED', undefined, cause))
 }

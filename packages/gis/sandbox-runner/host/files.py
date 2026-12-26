@@ -1,4 +1,5 @@
 """Host-only dataset admission, pinned traversal and exclusive publication."""
+import ctypes as c
 import hashlib
 import json
 import os
@@ -490,3 +491,379 @@ class Snapshot:
             if name.lower().endswith(('.tif', '.tiff')):
                 for suffix in ('.msk', '.aux.xml', '.ovr'):
                     require(not os.path.lexists(directory.held / (name + suffix)), 'UNSUPPORTED_SIDECAR')
+
+
+# Win32 DWORD is 32 bits on both x86 and x64.
+_DWORD = c.c_uint32
+_PTR = c.c_void_p
+_FILE_PERSISTENT_ACLS = 0x8
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_READ_ATTRIBUTES = 0x80
+_READ_CONTROL = 0x20000
+_SYNCHRONIZE = 0x100000
+_DELETE = 0x10000
+_FILE_OPEN = 1
+_FILE_CREATE = 2
+_FILE_OPEN_IF = 3
+_STATUS_OBJECT_NAME_NOT_FOUND = c.c_int32(0xC0000034).value
+_PRIVATE_LIMIT = 16 * BLOCK
+
+
+class _SECURITY_ATTRIBUTES(c.Structure):
+    _fields_ = [('nLength', _DWORD), ('lpSecurityDescriptor', _PTR), ('bInheritHandle', _DWORD)]
+
+
+class _UnicodeString(c.Structure):
+    _fields_ = [('length', c.c_uint16), ('capacity', c.c_uint16), ('buffer', c.c_wchar_p)]
+
+
+class _ObjectAttributes(c.Structure):
+    _fields_ = [('length', _DWORD), ('root', _PTR), ('name', c.POINTER(_UnicodeString)),
+                ('attributes', _DWORD), ('security', _PTR), ('qos', _PTR)]
+
+
+class _HandleInfo(c.Structure):
+    _fields_ = [('attributes', _DWORD), ('times', _DWORD * 6), ('serial', _DWORD),
+                ('high', _DWORD), ('low', _DWORD), ('nNumberOfLinks', _DWORD), ('index', _DWORD * 2)]
+
+
+class _RenameInfo(c.Structure):
+    _fields_ = [('flags', _DWORD), ('root', _PTR), ('length', _DWORD), ('name', c.c_uint16)]
+
+
+def _private_path(path):
+    # A drive root is the only name resolved by Win32. Each NT child name is one component.
+    require(isinstance(path, str) and re.match(r'^[A-Za-z]:[\\/]', path))
+    names = path[3:].replace('\\', '/').split('/')
+    for name in names:
+        leaf(name)
+        require(len(name.encode('utf-16-le')) <= 510 and not re.search(r'[\x00-\x1f<>|"?*]', name))
+    return path[:2] + '\\', names
+
+
+def _win_api():
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    adv = c.WinDLL('advapi32', use_last_error=True)
+    nt = c.WinDLL('ntdll', use_last_error=True)
+    string = c.c_wchar_p
+
+    def bind(dll, name, result, *args):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = result, args
+
+    bind(kernel, 'CreateFileW', _PTR, string, _DWORD, _DWORD, _PTR, _DWORD, _DWORD, _PTR)
+    bind(kernel, 'CloseHandle', _DWORD, _PTR)
+    bind(kernel, 'LocalFree', _PTR, _PTR)
+    bind(kernel, 'GetCurrentProcess', _PTR)
+    bind(kernel, 'GetFileType', _DWORD, _PTR)
+    bind(kernel, 'GetVolumeInformationByHandleW', _DWORD, _PTR, _PTR, _DWORD, _PTR, _PTR, _PTR, _PTR, _DWORD)
+    bind(kernel, 'GetFileInformationByHandle', _DWORD, _PTR, _PTR)
+    bind(kernel, 'SetFileInformationByHandle', _DWORD, _PTR, _DWORD, _PTR, _DWORD)
+    for name in ('ReadFile', 'WriteFile'):
+        bind(kernel, name, _DWORD, _PTR, _PTR, _DWORD, _PTR, _PTR)
+    bind(kernel, 'FlushFileBuffers', _DWORD, _PTR)
+    bind(adv, 'OpenProcessToken', _DWORD, _PTR, _DWORD, _PTR)
+    bind(adv, 'GetTokenInformation', _DWORD, _PTR, _DWORD, _PTR, _DWORD, _PTR)
+    bind(adv, 'ConvertSidToStringSidW', _DWORD, _PTR, _PTR)
+    bind(adv, 'ConvertStringSecurityDescriptorToSecurityDescriptorW', _DWORD, string, _DWORD, _PTR, _PTR)
+    bind(adv, 'GetSecurityInfo', _DWORD, _PTR, _DWORD, _DWORD, _PTR, _PTR, _PTR, _PTR, _PTR)
+    bind(adv, 'GetSecurityDescriptorControl', _DWORD, _PTR, _PTR, _PTR)
+    bind(adv, 'IsValidAcl', _DWORD, _PTR)
+    bind(adv, 'GetAce', _DWORD, _PTR, _DWORD, _PTR)
+    bind(nt, 'NtCreateFile', c.c_int32, _PTR, _DWORD, _PTR, _PTR, _PTR, _DWORD, _DWORD,
+         _DWORD, _DWORD, _PTR, _DWORD)
+    bind(nt, 'NtSetInformationFile', c.c_int32, _PTR, _PTR, _PTR, _DWORD, _DWORD)
+    return kernel, adv, nt
+
+
+class _WindowsStorage:
+    """One synchronous operation owns all handles, token and descriptors until its result is complete."""
+
+    def __init__(self, stack):
+        self.stack = stack
+        self.kernel, self.adv, self.nt = _win_api()
+        token = _PTR()
+        require(self.adv.OpenProcessToken(self.kernel.GetCurrentProcess(), 8, c.byref(token)))  # TOKEN_QUERY
+        stack.callback(self.kernel.CloseHandle, token)
+        user = c.create_string_buffer(256)  # TOKEN_USER and the maximum 68-byte SID
+        require(self.adv.GetTokenInformation(token, 1, user, len(user), c.byref(_DWORD())))
+        self.sid = self.sid_string(_PTR.from_buffer(user).value)
+
+    def sid_string(self, sid):
+        text = _PTR()
+        require(sid and self.adv.ConvertSidToStringSidW(sid, c.byref(text)))
+        try:
+            return c.wstring_at(text)
+        finally:
+            self.kernel.LocalFree(text)
+
+    def security(self, directory):
+        # Protected owner-only DACL. SQLite creates siblings with inherited access.
+        inheritance = 'OICI' if directory else ''
+        sddl = f'O:{self.sid}D:P(A;{inheritance};FA;;;{self.sid})'
+        descriptor = _PTR()
+        require(self.adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, 1, c.byref(descriptor), None))
+        self.stack.callback(self.kernel.LocalFree, descriptor)
+        return _SECURITY_ATTRIBUTES(c.sizeof(_SECURITY_ATTRIBUTES), descriptor, False)
+
+    def check_acl(self, handle, inherit=False):
+        owner, dacl, descriptor = _PTR(), _PTR(), _PTR()
+        # SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        require(self.adv.GetSecurityInfo(handle, 1, 5, c.byref(owner), None, c.byref(dacl),
+                                         None, c.byref(descriptor)) == 0)
+        try:
+            require(descriptor.value and self.sid_string(owner.value) == self.sid)
+            if inherit:
+                control = c.c_uint16()
+                require(self.adv.GetSecurityDescriptorControl(descriptor, c.byref(control), c.byref(_DWORD())))
+                require(control.value & 0x1000)  # SE_DACL_PROTECTED
+            require(dacl.value and self.adv.IsValidAcl(dacl))
+            count = c.c_uint16.from_address(dacl.value + 4).value
+            require(count > 0)
+            effective = inheritable = False
+            for index in range(count):
+                ace = _PTR()
+                require(self.adv.GetAce(dacl, index, c.byref(ace)) and ace.value)
+                # Only plain ACCESS_ALLOWED_ACE for TokenUser is private. This also
+                # excludes inherited, object and conditional grants to other SIDs.
+                header = (c.c_ubyte * 4).from_address(ace.value)
+                require(header[0] == 0 and int.from_bytes(bytes(header[2:]), 'little') >= 16)
+                require(not inherit or not header[1] & 0x10)  # INHERITED_ACE
+                require(self.sid_string(ace.value + 8) == self.sid)
+                mask = _DWORD.from_address(ace.value + 4).value
+                if mask & 0x90000001:  # GENERIC_ALL, GENERIC_READ or FILE_READ_DATA
+                    effective |= not header[1] & 8  # INHERIT_ONLY_ACE
+                    inheritable |= header[1] & 7 == 3  # OI | CI, without NO_PROPAGATE
+            require(effective and (not inherit or inheritable))
+        finally:
+            self.kernel.LocalFree(descriptor)
+
+    def inspect(self, handle, directory, private=True, inherit=False):
+        info, flags = _HandleInfo(), _DWORD()
+        fs = c.create_unicode_buffer(64)
+        require(self.kernel.GetFileType(handle) == 1)  # FILE_TYPE_DISK
+        require(self.kernel.GetVolumeInformationByHandleW(
+            handle, None, 0, None, None, c.byref(flags), fs, len(fs)))
+        require(flags.value & _FILE_PERSISTENT_ACLS and fs.value.upper() in ('NTFS', 'REFS'))
+        require(self.kernel.GetFileInformationByHandle(handle, c.byref(info)))
+        require(not info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and
+                bool(info.attributes & stat.FILE_ATTRIBUTE_DIRECTORY) == directory and
+                info.nNumberOfLinks == 1)
+        if private:
+            self.check_acl(handle, inherit)
+        return (info.high << 32) | info.low
+
+    def root(self, drive):
+        handle = self.kernel.CreateFileW(drive, _READ_ATTRIBUTES | 0x20, 3, None, 3,
+                                         0x02000000 | _FILE_FLAG_OPEN_REPARSE_POINT, None)
+        require(handle and handle != _PTR(-1).value)
+        self.stack.callback(self.kernel.CloseHandle, handle)
+        self.inspect(handle, True, private=False)
+        return handle
+
+    def child(self, parent, name, directory, disposition=_FILE_OPEN, *, private=True,
+              missing=False, read=False, staging=False, inherit=False, lifetime=None, share_delete=False):
+        # NtCreateFile returns a handle even for new directories. The native
+        # OBJECT_ATTRIBUTES carries SECURITY_ATTRIBUTES' non-inheritable descriptor.
+        security = self.security(directory) if disposition != _FILE_OPEN else None
+        size = len(name.encode('utf-16-le'))
+        string = _UnicodeString(size, size, name)
+        attrs = _ObjectAttributes(c.sizeof(_ObjectAttributes), parent, c.pointer(string),
+                                  0x40, security.lpSecurityDescriptor if security else None, None)
+        access = _SYNCHRONIZE | _READ_ATTRIBUTES | (_READ_CONTROL if private else 0)
+        # Metadata-only opens can bypass sharing checks. Request FILE_TRAVERSE
+        # or FILE_READ_DATA even for verification to keep the name pinned.
+        access |= 0x20 if directory else 1
+        if staging:
+            access |= _DELETE | 0x40000000  # GENERIC_WRITE
+        # Only the rollback journal may be unlinked during the WAL transition.
+        share = 0 if staging else 1 if read else 3
+        if share_delete:
+            share |= 4  # FILE_SHARE_DELETE
+        options = 0x20 | _FILE_FLAG_OPEN_REPARSE_POINT | (1 if directory else 0x40)
+        handle, iosb = _PTR(), (_PTR * 2)()
+        status = self.nt.NtCreateFile(c.byref(handle), access, c.byref(attrs), iosb, None, 0,
+                                      share, disposition, options, None, 0)
+        if missing and status == _STATUS_OBJECT_NAME_NOT_FOUND:
+            return None, 0
+        require(status == 0 and handle.value)
+        (lifetime or self.stack).callback(self.kernel.CloseHandle, handle.value)
+        length = self.inspect(handle.value, directory, private, inherit)
+        return handle.value, length
+
+    def read(self, handle, length, limit):
+        require(type(limit) is int and 0 <= length <= limit <= _PRIVATE_LIMIT)
+        data, count = c.create_string_buffer(length), _DWORD()
+        if length:
+            require(self.kernel.ReadFile(handle, data, length, c.byref(count), None) and count.value == length)
+        require(self.inspect(handle, False) == length)
+        return data.raw
+
+    def publish(self, parent, name, data, existing):
+        handle, _ = self.child(parent, os.urandom(16).hex() + '.tmp', False, _FILE_CREATE, staging=True)
+        published = False
+        try:
+            count = _DWORD()
+            require(self.kernel.WriteFile(handle, data, len(data), c.byref(count), None) and count.value == len(data))
+            require(self.kernel.FlushFileBuffers(handle) and self.inspect(handle, False) == len(data))
+            encoded = name.encode('utf-16-le')
+            record = c.create_string_buffer(c.sizeof(_RenameInfo) + len(encoded))
+            rename = _RenameInfo.from_buffer(record)
+            # FileRenameInformationEx permits atomic replacement while the old file
+            # remains pinned. An absent destination always uses no-replace semantics.
+            if existing is not None:
+                self.inspect(existing, False)
+                rename.flags = 3  # FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS
+            rename.root, rename.length = parent, len(encoded)
+            c.memmove(c.addressof(record) + _RenameInfo.name.offset, encoded, len(encoded))
+            require(self.nt.NtSetInformationFile(handle, (_PTR * 2)(), record, len(record), 65) == 0)
+            published = True
+        finally:
+            if not published:
+                # FileDispositionInfo on the original handle only.
+                require(self.kernel.SetFileInformationByHandle(handle, 4, c.byref(_DWORD(1)), 4))
+
+    def sqlite_siblings(self, parent, name, held, journal=None):
+        """Acquire newly created sidecars without dropping existing deny-delete handles."""
+        for suffix in ('-wal', '-shm', '-journal'):
+            if suffix in held:
+                self.inspect(held[suffix], False)
+            else:
+                handle, _ = self.child(parent, name + suffix, False, missing=True,
+                                       lifetime=journal if suffix == '-journal' else None)
+                if handle is not None:
+                    held[suffix] = handle
+
+    def file_id(self, handle):
+        info = _HandleInfo()
+        require(self.kernel.GetFileInformationByHandle(handle, c.byref(info)))
+        return info.serial, *info.index
+
+    def execute(self, request, data):
+        drive, names = _private_path(request['path'])
+        op = request['op']
+        require(op in ('mkdir', 'ensure', 'verify', 'read', 'write', 'sqlite'))
+        kind = request['kind'] if op in ('verify', 'ensure') else 'directory' if op == 'mkdir' else 'file'
+        require(kind in ('file', 'directory'))
+        require(len(data) <= _PRIVATE_LIMIT and (op == 'write' or not data))
+        directory = kind == 'directory'
+        require(directory or len(names) > 1)
+        parent = self.root(drive)
+        for i, component in enumerate(names[:-1]):
+            last = i == len(names) - 2
+            parent, _ = self.child(parent, component, True, private=last and not directory,
+                                   inherit=last and op == 'sqlite')
+        name = names[-1]
+        if op == 'write':
+            replace = request.get('replace', False)
+            require(type(replace) is bool)
+            existing = self.child(parent, name, False, missing=True, read=True)[0] if replace else None
+            self.publish(parent, name, data, existing)
+            return True, b''
+        if op == 'sqlite':
+            create = request.get('create', False)
+            require(type(create) is bool)
+            siblings = {}
+            self.sqlite_siblings(parent, name, siblings)
+            existing, _ = self.child(parent, name, False, missing=True)
+            if existing is None:
+                require(not siblings)
+                if create:
+                    self.child(parent, name, False, _FILE_CREATE)
+            return existing is not None or create, b''
+        disposition = {'mkdir': _FILE_CREATE, 'ensure': _FILE_OPEN_IF}.get(op, _FILE_OPEN)
+        handle, size = self.child(parent, name, directory, disposition, read=op == 'read')
+        return True, self.read(handle, size, request['maxBytes']) if op == 'read' else b''
+
+
+def windows_private_storage(request, data=b''):
+    """Return the token SID, presence and pinned bytes. No permission to reopen a name survives this call."""
+    require(WINDOWS)
+    with ExitStack() as stack:
+        storage = _WindowsStorage(stack)
+        present, result = storage.execute(request, data)
+        return storage.sid, present, result
+
+
+def _pin(storage, request, source, destination):
+    """W holds the rollback journal until the next check. Other pins last until EOF."""
+    drive, names = _private_path(request['path'])
+    require(storage.sid == request['sid'] and len(names) >= 2)
+    parent = storage.root(drive)
+    fs, flags = c.create_unicode_buffer(64), _DWORD()
+    require(storage.kernel.GetVolumeInformationByHandleW(parent, None, 0, None, None, c.byref(flags), fs, len(fs)))
+    require(fs.value.upper() == 'NTFS')
+    for name in names[:-2]:
+        parent, _ = storage.child(parent, name, True, private=False)
+    kind = request['kind']
+    parent, _ = storage.child(parent, names[-2], True, inherit=kind == 'sqlite')
+    if kind == 'release':
+        root, _ = storage.child(parent, names[-1], True)
+        pending = [(request['path'], root)]
+        while pending:
+            path, directory = pending.pop()
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    folder = entry.is_dir(follow_symlinks=False)
+                    handle, _ = storage.child(directory, leaf(entry.name), folder, read=not folder)
+                    if folder:
+                        pending.append((entry.path, handle))
+    else:
+        require(kind in ('sqlite', 'config'))
+        database, _ = storage.child(parent, names[-1], False, read=kind == 'config')
+    siblings = {}
+    journal = storage.stack.enter_context(ExitStack())
+    command = b'?'
+    transition = None
+    while True:
+        if kind == 'sqlite':
+            storage.inspect(parent, True, inherit=True)
+            storage.inspect(database, False)
+            storage.sqlite_siblings(parent, names[-1], siblings, journal)
+            if command == b'W':
+                # Keep any previous deny-delete handle until the shared handle is verified.
+                with journal.pop_all():
+                    handle, _ = storage.child(parent, names[-1] + '-journal', False, _FILE_OPEN_IF,
+                                              lifetime=journal, share_delete=True)
+                    transition = storage.file_id(handle)
+                    if '-journal' in siblings:
+                        require(storage.file_id(siblings.pop('-journal')) == transition)
+            elif transition is not None:
+                if '-journal' in siblings:
+                    require(storage.file_id(siblings['-journal']) == transition)
+                transition = None
+        destination.write(b'1')
+        destination.flush()
+        command = source.read(1)
+        if not command:
+            return
+        require(kind == 'sqlite' and command in (b'?', b'W'))
+        if transition is not None:
+            # Drop the last handle before reopening the name. NTFS can defer deletion until then.
+            require(command == b'?')
+            journal.close()
+
+
+def _private_main():
+    require(sys.argv[1:] in (['--private'], ['--pin']) and sys.flags.isolated and sys.flags.no_site and
+            sys.dont_write_bytecode)
+    header = sys.stdin.buffer.readline(65537)
+    require(len(header) <= 65536 and header.endswith(b'\n'))
+    request = json.loads(header)
+    if sys.argv[1] == '--pin':
+        require(WINDOWS)
+        with ExitStack() as stack:
+            return _pin(_WindowsStorage(stack), request, sys.stdin.buffer, sys.stdout.buffer)
+    data = sys.stdin.buffer.read(_PRIVATE_LIMIT + 1)
+    require(type(request['size']) is int and request['size'] == len(data))
+    sid, present, result = windows_private_storage(request, data)
+    reply = json.dumps(dict(sid=sid, present=present, size=len(result))).encode('ascii')
+    sys.stdout.buffer.write(reply + b'\n' + result)
+
+
+if __name__ == '__main__':
+    try:
+        _private_main()
+    except (Refusal, OSError, KeyError, ValueError, TypeError):
+        sys.exit(1)

@@ -7,9 +7,10 @@ import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
-import { hostEnv, privateDir, Refusal, trustedPython } from './common.ts'
+import { createPrivateFile, hostEnv, privateDir, Refusal, trustedPython } from './common.ts'
 import { reap } from './containers.ts'
 import type { DevExtensionStorage } from './dev-extensions.ts'
+import type { CredentialStatus } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { prepare, type Release } from './packs.ts'
 import type { Domain } from './release.ts'
@@ -22,6 +23,7 @@ type Launch = {
   authorize: boolean
   packConfigPath?: string | undefined
   memory?: boolean
+  credential?: CredentialStatus | undefined
   config: ReturnType<typeof settings>
   defaultModel: string
   minBytes: number
@@ -96,7 +98,8 @@ async function terminate(child: ChildProcess, exit: Promise<void>, graceMs: numb
 }
 
 /** Probe the instance volume and selected sandbox at launch and on explicit rechecks.
- * Only the instance receives the private report path. Exit invalidates the report.
+ * The instance receives a private, bounded capability report. Exit invalidates the report.
+ * OCI launch requires a successful probe on the same engine binding the worker will use.
  * Only accept a complete DSH readiness line. Arbitrary stdout and stderr never enter the archive.
  * @param launch - Trusted paths and ephemeral session grant.
  * @returns Readiness, live doctor refresh, idempotent stop and unexpected-exit notification.
@@ -104,7 +107,7 @@ async function terminate(child: ChildProcess, exit: Promise<void>, graceMs: numb
 export function supervise(launch: Launch): {
   ready: Promise<{ url: string; token: string }>
   exit: Promise<void>
-  refreshDoctor: () => void
+  refreshDoctor: (credential?: CredentialStatus) => void
   stop: () => Promise<void>
 } {
   const { config, session } = launch
@@ -119,30 +122,32 @@ export function supervise(launch: Launch): {
   const snapshot = join(dir, id + '.doctor.json')
   const started = new Date().toISOString()
   const events = ['starting']
+  const python = trustedPython()
   const env = {
     ...hostEnv(), ...deployment, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1',
     DSH_FS_READ_ROOTS: workspace, GIS_WORKSPACE_ROOT: workspace,
     GIS_ASSET_ROOT: assets, GIS_ASSET_IMPORT_ROOT: imports, GIS_DOCTOR_SNAPSHOT: snapshot,
-    GIS_RESOURCE_BROKER_DB: resourceBrokerPath(),
+    GIS_RESOURCE_BROKER_DB: resourceBrokerPath(python),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
-    GIS_HOST_PYTHON: trustedPython(),
+    GIS_HOST_PYTHON: python,
   }
   const bridge = pathToFileURL(join(verified.runtime, 'packages/gis/launcher-core/lib/bridge.js')).href
   const bin = join(verified.runtime, 'apps/cli/lib/bin.js')
   const args = ['--no-global-search-paths', '--import', bridge, bin, '--profile', profile, '--patch', patch,
     '--host', '127.0.0.1', '--port', '0', '--no-open']
-  function report() {
-    const diagnosis = doctor(config.mode, dir, launch.minBytes, undefined, launch.memory)
-    const ready = diagnosis.ready && (config.mode === 'native'
-      || diagnosis.engines.some(row => row.engine === config.engine && row.ready))
-    return { schemaVersion: 1, observedAt: Date.now(), profiles: [{ name: profile, ready }] }
+  function report(forLaunch: boolean, credential?: CredentialStatus) {
+    const { schemaVersion, observedAt, profiles, capabilities, ready, degraded, mode, engine, packs } =
+      doctor(config.mode, dir, launch.minBytes, undefined, launch.memory, {
+        engine: config.engine, packs: config.packs, workspace, authoringAuthorized: launch.authorize, forLaunch, credential,
+      })
+    return { schemaVersion, observedAt, profiles, capabilities, ready, degraded, mode, engine, packs }
   }
   const modelPatch = '\n- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: '
     + JSON.stringify(launch.defaultModel) + '\n'
   const child = (() => {
     try {
-      writeFileSync(snapshot, JSON.stringify(report()) + '\n', { mode: 0o600, flag: 'wx' })
+      createPrivateFile(snapshot, JSON.stringify(report(true, launch.credential)) + '\n')
       writeFileSync(patch, overlay.patch + modelPatch
         + '- id: llm-deepseek\n  config:\n    apiKeyEnv: GIS_SESSION_TOKEN\n    visionMode: inline-only\n',
       { mode: 0o600, flag: 'wx' })
@@ -204,9 +209,9 @@ export function supervise(launch: Launch): {
     if (failures.length) throw new Refusal('CHECK_CLEANUP_LOG')
   }
   let stopping: Promise<void> | undefined
-  function refreshDoctor() {
+  function refreshDoctor(credential?: CredentialStatus) {
     if (stopping || child.exitCode !== null || child.signalCode !== null) return
-    replaceJson(snapshot, report())
+    replaceJson(snapshot, report(false, credential))
   }
   return { ready, exit, refreshDoctor, stop: () => stopping ??= cleanup() }
 }

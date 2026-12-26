@@ -2,14 +2,180 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import './isolated-broker.mjs'
 import {
   adviseHardware, hardwareGuidance, linuxMemoryHeadroomMiB, probeHardwareProfile, probeHardwareProfileAsync,
   probeHostResources,
 } from '../hardware/index.mjs'
+import { probeOci, withSandbox } from '../src/index.ts'
+import { doctorHardware } from '../../launcher-core/src/doctor.ts'
+import { probeContainers, reap } from '../../launcher-core/src/containers.ts'
 
 const MiB = 2 ** 20
+
+function ociFixture(t, engine, failure = '') {
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'gis-oci-bound-')))
+  const workspace = join(root, 'workspace')
+  const binary = join(root, engine)
+  const calls = join(root, 'calls')
+  fs.mkdirSync(workspace, { mode: 0o700 })
+  const env = {
+    PATH: root + delimiter + process.env.PATH, GIS_OCI_ENGINE: engine, GIS_SANDBOX_MODE: 'L1_OCI',
+    GIS_WORKSPACE_ROOT: workspace, GIS_DOCTOR_SNAPSHOT: join(root, 'probe.doctor.json'),
+    DOCKER_HOST: 'ssh://private.invalid/token', CONTAINER_HOST: 'ssh://private.invalid/token',
+    DEEPSEEK_API_KEY: 'probe-must-not-pass-this',
+  }
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
+  Object.assign(process.env, env)
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  const prefix = engine === 'docker' ? '--host=unix:///run/gis-test-engine.sock' : '--remote=false'
+  fs.writeFileSync(binary, `#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+state = root / 'state'
+with (root / 'calls').open('a') as log:
+    print(json.dumps(sys.argv), file=log)
+assert not {'DEEPSEEK_API_KEY', 'DOCKER_HOST', 'CONTAINER_HOST'} & os.environ.keys()
+args = sys.argv[1:]
+if args[:2] == ['context', 'inspect']:
+    if (root / 'changed-default').exists():
+        print('unix:///run/other-engine.sock')
+        sys.exit(0)
+    print('${failure === 'remote' ? 'ssh://private.invalid/token' : 'unix:///run/gis-test-engine.sock'}')
+    sys.exit(0)
+assert args.pop(0) == '${prefix}'
+action = args[0]
+if action == 'info':
+    print('linux')
+elif action == 'image':
+    if '${failure}' == 'missing':
+        sys.exit(1)
+    print('sha256:' + '1' * 64)
+elif action == 'create':
+    state.write_text(args[args.index('--name') + 1])
+elif action == 'start':
+    assert args[-1] == state.read_text()
+    if args[-1].startswith('gis-oci-probe-'):
+        print('private stdout')
+        print('private stderr', file=sys.stderr)
+        sys.exit(int('${failure}' == 'smoke'))
+    sys.stdin.read()
+    print('{}')
+elif action == 'inspect':
+    assert args[-1] == state.read_text()
+    if '.Mounts' in args[2]:
+        print(json.dumps([dict(Destination='/app', Source=str(root / 'workspace' / ('.' + args[-1]) / 'app'))]))
+    else:
+        print('{"ExitCode":0,"OOMKilled":false,"Running":false}')
+elif action == 'ps':
+    if state.exists():
+        print(state.read_text())
+elif action == 'rm':
+    assert args[-1] == state.read_text()
+    state.unlink()
+else:
+    sys.exit(2)
+`, { mode: 0o700 })
+  return { root, workspace, binary, prefix,
+    calls: () => fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)) }
+}
+
+for (const engine of ['docker', 'podman']) {
+  test('OCI probe, worker and reaper retain the selected ' + engine + ' CLI and connection',
+    { skip: process.platform !== 'linux' || process.getuid?.() === 0 }, async t => {
+      const fixture = ociFixture(t, engine)
+      const report = probeContainers(engine, 'gis-oci-cpu', fixture.workspace)
+      const { engineArgs, ...status } = report
+      assert.deepEqual(engineArgs, [fixture.prefix])
+      assert.deepEqual(status, { engine, enginePath: fixture.binary, daemonReady: true, image: 'gis-oci-cpu:v7',
+        imagePresent: true, gdalProjReady: true, reason: null })
+      fs.writeFileSync(join(fixture.root, 'changed-default'), '')
+      const shadow = join(fixture.root, 'shadow')
+      fs.mkdirSync(shadow)
+      fs.writeFileSync(join(shadow, engine), '#!/bin/sh\nexit 91\n', { mode: 0o700 })
+      process.env.PATH = shadow + delimiter + process.env.PATH
+      assert.deepEqual(probeOci(), status)
+      const source = host('linux', { oci: true, cuda: true, shared: true })
+      const run = source.run
+      source.run = (command, ...args) => {
+        assert.ok(!args.includes('--oci-binding') && !args.includes('context'))
+        if (command === fixture.binary) {
+          assert.equal(args[0], fixture.prefix)
+          return run('/usr/bin/' + engine, ...args)
+        }
+        return run(command, ...args)
+      }
+      assert.ok(doctorHardware('oci', engine, report, true, source).sandbox.gpuPassthrough)
+      const gpu = spawnSync('/usr/bin/python3', ['-IB', '-c', `
+import sys
+sys.path.insert(0, sys.argv[1])
+import gpu
+assert gpu.docker('info') == 'linux'
+`, join(import.meta.dirname, '../host')], { env: { PATH: process.env.PATH, GIS_OCI_WORKSPACE: fixture.workspace, GIS_OCI_ENGINE: engine } })
+      assert.equal(gpu.status, 0, gpu.stderr.toString())
+      const spec = { root: fixture.workspace, worker: join(import.meta.dirname, 'worker.py'), inputs: [],
+        inputBytes: 1024, outputBytes: MiB, stdoutBytes: 1024 }
+      await withSandbox(spec, AbortSignal.timeout(15_000), job => job.run({}))
+      const recoveredTask = 'gis-task-' + 'b'.repeat(32)
+      const folder = join(fixture.workspace, '.' + recoveredTask)
+      fs.mkdirSync(folder, { mode: 0o700 })
+      fs.writeFileSync(join(fixture.root, 'state'), recoveredTask)
+      const ociEngine = JSON.parse(fs.readFileSync(join(fixture.root, '.oci-engine.json'), 'utf8'))
+      const { dev, ino } = fs.statSync(folder, { bigint: true })
+      const recovery = spawnSync('/usr/bin/python3', ['-IB', join(import.meta.dirname, '../host/runner.py'), '--recover'], {
+        env: { PATH: process.env.PATH }, timeout: 5000,
+        input: JSON.stringify({ folder, device: String(dev), inode: String(ino), mode: 'L1_OCI', engine, ociEngine }),
+      })
+      assert.equal(recovery.status, 0)
+      assert(!fs.existsSync(folder))
+      const survivingTask = 'gis-task-' + 'a'.repeat(32)
+      fs.writeFileSync(join(fixture.root, 'state'), survivingTask)
+      assert.throws(() => reap(engine === 'docker' ? 'podman' : 'docker', fixture.workspace), { code: 'CHECK_OCI_CLEANUP' })
+      reap(engine, fixture.workspace)
+      assert(!fs.existsSync(join(fixture.root, 'state')))
+      assert.throws(() => reap(engine, fixture.workspace), { code: 'CHECK_OCI_BINDING' })
+      assert.equal(probeOci().reason, 'OCI_BINDING')
+      assert.equal(probeContainers(engine, 'gis-oci-cpu', fixture.workspace, false).reason, 'OCI_BINDING')
+      await assert.rejects(withSandbox(spec, AbortSignal.timeout(15_000), job => job.run({})), { code: 'OCI_BINDING' })
+      assert(!fs.existsSync(join(fixture.root, '.oci-engine.json')))
+      const calls = fixture.calls()
+      assert(calls.every(([path]) => path === fixture.binary))
+      assert.equal(calls.filter(([, action]) => action === 'context').length, engine === 'docker' ? 1 : 0)
+      assert(calls.filter(([, action]) => action !== 'context').every(([, prefix]) => prefix === fixture.prefix))
+      const creates = calls.filter(([, , action]) => action === 'create')
+      assert.equal(creates.length, 3)
+      assert(creates.every(args => args.includes('--pull=never') && args.includes('--network=none')))
+      assert.match(creates[0].at(-1), /GetRasterBand.*\n[^]+TransformPoint/u)
+      assert(calls.some(([, , action, ...args]) => action === 'rm' && args.at(-1) === survivingTask))
+    })
+}
+
+for (const [failure, code] of [['remote', 'OCI_ENDPOINT_NOT_LOCAL'], ['missing', 'OCI_IMAGE_UNAVAILABLE'],
+  ['smoke', 'OCI_GDAL_PROJ_FAILED']]) {
+  test('OCI readiness reports ' + failure + ' with a fixed code and cleans up any probe',
+    { skip: process.platform !== 'linux' }, t => {
+      const fixture = ociFixture(t, 'docker', failure)
+      const report = probeContainers('docker', 'gis-oci-cpu', fixture.workspace)
+      assert.equal(report.reason, code)
+      assert.equal(report.enginePath, fixture.binary)
+      assert.equal(report.daemonReady, failure !== 'remote')
+      assert.equal(report.imagePresent, failure === 'remote' ? null : failure === 'smoke')
+      assert.equal(report.gdalProjReady, failure === 'smoke' ? false : null)
+      assert(!/private\.invalid|private stdout|private stderr/u.test(JSON.stringify(report)))
+      assert(!fs.existsSync(join(fixture.root, 'state')))
+      assert.equal(fixture.calls().some(([, , command]) => command === 'create'), failure === 'smoke')
+    })
+}
 
 test('exclusive inventory combines MemAvailable and the process cgroup on each sample', t => {
   if (process.platform !== 'linux') {
@@ -134,9 +300,13 @@ function host(os, options = {}) {
       if (command === '/usr/sbin/system_profiler' && options.mps) {
         return JSON.stringify({ SPDisplaysDataType: [{ spdisplays_metal: 'spdisplays_supported' }] })
       }
-      if (command === 'docker' || command === 'podman') {
-        const [operation] = args[0] === '--remote=false' ? args.slice(1) : args
-        if (operation === 'context') return options.endpoint ?? 'unix:///tmp/engine.sock'
+      if (args.includes('--oci-binding')) {
+        if (options.endpoint?.startsWith('ssh:')) return null
+        const engine = args.at(-1)
+        return JSON.stringify(['/usr/bin/' + engine, engine === 'podman' ? '--remote=false' : '--host=unix:///tmp/engine.sock'])
+      }
+      if (command === '/usr/bin/docker' || command === '/usr/bin/podman') {
+        const [, operation] = args
         if (operation === 'info') return options.oci ? 'linux' : null
         if (operation === 'create') {
           device = args.find(arg => arg.startsWith('--gpus=') || arg.startsWith('--device='))
@@ -172,7 +342,7 @@ test('the shared CPU smoke emits its marker only on a supported Python version',
   const native = host('linux', { bwrap: true, oci: true })
   probeHardwareProfile({ mode: 'L1_BWRAP', engine: 'docker' }, native)
   const bwrap = native.calls.find(([command]) => command === '/usr/bin/bwrap')
-  const oci = native.calls.find(([command, action]) => command === 'docker' && action === 'create')
+  const oci = native.calls.find(([command, , action]) => command === '/usr/bin/docker' && action === 'create')
   assert.equal(bwrap.at(-1), oci.at(-1))
   const run = version => spawnSync('python3', ['-IB', '-c', 'import sys; sys.version_info = ' + version + '; ' + oci.at(-1)],
     { encoding: 'utf8' })
@@ -195,7 +365,7 @@ test('OCI validates UUID-specific shared and MIG CUDA, without exposing the MIG 
   assert.deepEqual(profile.backends.cuda.runnableDevices, [
     { uuid: first, isolationTier: 'shared_soft' }, { uuid: mig, isolationTier: 'hw_mig' },
   ])
-  const launches = vm.calls.filter(([, operation]) => operation === 'create')
+  const launches = vm.calls.filter(([, , operation]) => operation === 'create')
   assert.equal(launches.length, 3)
   assert.deepEqual(launches.flat().filter(arg => arg.startsWith('--gpus=')),
     ['--gpus=device=' + first, '--gpus=device=' + mig])
@@ -228,7 +398,7 @@ test('Metal stays unavailable in the macOS Linux VM and remote engines never sta
   })
   assert.match(profile.backends.mps.reason, /Metal/)
   assert.equal(adviseHardware(profile).recommendedBackend, null)
-  assert.ok(mac.calls.every(([, operation]) => operation !== 'create'))
+  assert.ok(mac.calls.every(([, , operation]) => operation !== 'create'))
 })
 
 test('GPU discovery with a failed container compute check keeps UUIDs in the host inventory', () => {
@@ -237,9 +407,9 @@ test('GPU discovery with a failed container compute check keeps UUIDs in the hos
   const run = vm.run
   let gpu = false
   vm.run = (command, ...args) => {
-    if (args[0] === 'create') gpu = args.some(arg => arg.startsWith('--gpus='))
+    if (args[1] === 'create') gpu = args.some(arg => arg.startsWith('--gpus='))
     const result = run(command, ...args)
-    return args[0] === 'start' && gpu ? null : result
+    return args[1] === 'start' && gpu ? null : result
   }
   const profile = probeHardwareProfile({ mode: 'L1_OCI', engine: 'docker' }, vm)
   assert.deepEqual(signature(profile).cuda, [true, false, 'unavailable'])

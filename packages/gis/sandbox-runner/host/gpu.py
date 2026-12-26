@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 import ctypes as c
 import fcntl
+from functools import cache
 from hashlib import sha256
 import json
 from math import isfinite
@@ -95,8 +96,16 @@ class Nvidia:
                     pids=[p.pid for p in processes[:count.value]])
 
 
+@cache
+def engine():
+    """One supervisor process owns one CLI and connection through cleanup."""
+    from runner import ENGINE_NAMES, engine_command, worker_engine
+    name = os.environ.get("GIS_OCI_ENGINE", ENGINE_NAMES[0])
+    return tuple(engine_command(worker_engine(name), name))
+
+
 def docker(*args):
-    return subprocess.check_output(["docker", *args], text=True, timeout=15).strip()
+    return subprocess.check_output([*engine(), *args], text=True, timeout=15).strip()
 
 
 def devices(nvml):
@@ -488,7 +497,7 @@ def evaluate_yolo(model, model_sha256, test, test_sha256, confidence, *, scene_i
                 f"--volume={weights}:/best.onnx:ro,Z", EVAL_IMAGE, EVAL_SHA, model_sha256, str(confidence)]
         try:
             if cancelled is None:
-                data = subprocess.check_output(["docker", "run", "--name", name, *args],
+                data = subprocess.check_output([*engine(), "run", "--name", name, *args],
                                                stderr=subprocess.DEVNULL, timeout=600)
             else:
                 if cancelled():
@@ -608,7 +617,7 @@ def supervise(job, notify, control, monitor=Nvidia):
                         or cgroup["PidsLimit"] != 64):
                     raise Stop("CGROUP_UNAVAILABLE")
                 docker("start", name)
-                wait = subprocess.Popen(["docker", "wait", name], stdout=subprocess.PIPE, text=True)
+                wait = subprocess.Popen([*engine(), "wait", name], stdout=subprocess.PIPE, text=True)
                 deadline = time.monotonic() + job["timeoutMs"] / 1000
                 while True:
                     sample = nvml.sample()
@@ -636,7 +645,7 @@ def supervise(job, notify, control, monitor=Nvidia):
                 start = time.monotonic()
                 try:
                     if wait and wait.poll() is None:
-                        subprocess.run(["docker", "kill", "--signal=KILL", name], timeout=5, stdout=subprocess.DEVNULL)
+                        subprocess.run([*engine(), "kill", "--signal=KILL", name], timeout=5, stdout=subprocess.DEVNULL)
                     state = json.loads(docker("inspect", "--format", "{{json .State}}", name))
                     if state["OOMKilled"] and failure not in ("MONITOR_LOST", "WATCHDOG_LOST"):
                         failure = "OOM"
@@ -697,7 +706,7 @@ def remove_evaluator(name):
 
 def static_container_output(name, cancelled, timeout=120):
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(["docker", "start", "-a", name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+    with subprocess.Popen([*engine(), "start", "-a", name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         try:
             while not cancelled():
                 remaining = deadline - time.monotonic()

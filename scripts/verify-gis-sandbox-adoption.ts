@@ -16,9 +16,39 @@ const workers: [string, boolean][] = []
 const audited: string[] = []
 const trusted: string[] = []
 const extensionAuditFile = 'agent-plugin-creation/src/extension-audit.ts'
-const extensionAuditCall = "promisify(execFile)('/usr/bin/python3', [ '-I', '-S', '-B', "
-  + "join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name, ], "
-  + "{ env: {}, timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })"
+const extensionAuditCall = "promisify(execFile)(extensionPython(), ['-I', '-S', '-B', ...args], "
+  + '{ env: windows ? { SystemRoot: process.env.SystemRoot } : {}, windowsHide: true, '
+  + "timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: 2 ** 20 })"
+const extensionAuditArgs = [
+  "const args = [join(import.meta.dirname, '../host/audit.py'), snapshotDirectory, entry, name]",
+  "const windows = process.platform === 'win32'",
+  "if (windows) { const hardware = import.meta.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware') "
+    + "args.unshift(fileURLToPath(new URL('../host/extension.py', hardware)), '--audit') args.push(manifestSha) }",
+]
+const credentialFile = 'launcher-core/src/credentials.ts'
+const credentialCall = 'host.spawn(command.file, command.args, { env: hostEnv(), windowsHide: true, '
+  + "timeout: 5000, killSignal: 'SIGKILL', stdio: reading ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'ignore', 'ignore'], })"
+const credentialCommands = 'function nativeStore(host: CredentialHost, backend: CredentialBackend, target = windowsTarget): NativeStore { '
+  + "if (backend === 'secret-service') { const file = '/usr/bin/secret-tool' const entry = ['service', service, 'account', account] "
+  + "return { read: { file, args: ['lookup', ...entry] }, write: { file, args: ['store', '--label=GIS Launcher (DeepSeek)', ...entry] }, } } "
+  + "const file = host.python() const windows = backend === 'credential-manager' "
+  + "const flags = ['-I', '-B', '-S', '-c', windows ? windowsScript : macScript] const entry = windows ? [target] : [service, account] "
+  + "return { read: { file, args: [...flags, 'read', ...entry] }, write: { file, args: [...flags, 'write', ...entry] }, } }"
+const hardwareFile = 'sandbox-runner/hardware/index.mjs'
+const storageEnv = 'env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, shell: false,'
+const hardwarePrivateCall = "spawnSync(trustedPython, ['-I', '-B', '-S', privateHelper, '--private'], "
+  + `{ ${storageEnv} input: Buffer.concat([line, data]), timeout: 15000, killSignal: 'SIGKILL', maxBuffer: limit + 1024, })`
+const assetStorageFile = 'asset-registry/src/storage.ts'
+const assetStorageCall = "spawnSync(python, ['-I', '-B', '-S', helper], "
+  + `{ ${storageEnv} input: Buffer.concat([header, data]), timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: maxBytes + 1024, })`
+const privateCalls = new Map([
+  [assetStorageFile, [assetStorageCall]],
+  [hardwareFile, [hardwarePrivateCall, "spawn(python, ['-I', '-B', '-S', privateHelper, '--pin'], "
+    + `{ ${storageEnv} stdio: 'pipe', })`]],
+  [credentialFile, [credentialCall]],
+  ['sandbox-runner/src/extension-files.ts', ["spawnSync(extensionPython(), ['-I', '-B', '-S', helper], "
+    + `{ ${storageEnv} input: Buffer.concat([header, data]), timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: maxBytes + 1024, })`]],
+])
 // The installed release verifier and compiler use verified paths and a controlled environment.
 const packCompilerEnv = '{ ...hostEnv(), GIS_PACK_CONFIG: configPath, '
   + 'GIS_TRUSTED_DEV_EXTENSIONS: devExtensions && JSON.stringify(devExtensions) }'
@@ -37,20 +67,38 @@ const launcherReleaseCalls = new Map([
       + "{ cwd: runtime, env: { ...hostEnv(), GIS_PACK_NODE: process.execPath }, stdio: 'pipe', timeout: 60_000, windowsHide: true })",
   ]],
 ])
+const containersFile = 'launcher-core/src/containers.ts'
+const containerCalls: [string, string] = [
+  "execFileSync(trustedPython(), ['-I', '-B', helper, ...args], { env: ociEnv(), timeout: 45_000, "
+    + "killSignal: 'SIGKILL', maxBuffer: 16_384, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], })",
+  "execFileSync(cli, [...prefix, ...args], { env, timeout: 15_000, killSignal: 'SIGKILL', "
+    + "maxBuffer: 2 ** 20, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })",
+]
+const doctorFile = 'launcher-core/src/doctor.ts'
+const qgisProbe = "host.run('/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--cap-drop', 'ALL', "
+  + "'--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', "
+  + "'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', "
+  + "'--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp', '--', '/usr/bin/qgis_process', '--version')"
+const helperPaths = new Map([
+  [assetStorageFile, ['helper', "fileURLToPath(new URL('../host/extension.py', hardwareEntry()))"]],
+  [containersFile, ['helper', "fileURLToPath(new URL('../host/runner.py', hardware))"]],
+  [hardwareFile, ['privateHelper', "fileURLToPath(new URL('../host/files.py', import.meta.url))"]],
+  ['sandbox-runner/src/extension-files.ts', ['helper', "fileURLToPath(new URL('../host/extension.py', import.meta.url))"]],
+])
 // Reviewed host commands manage fixed services. Each site may occur only once.
 const hostCalls = new Map([
   ...launcherReleaseCalls,
+  ...privateCalls,
   [extensionAuditFile, [extensionAuditCall]],
   ['asset-registry/src/sanitize.ts', ["execFile(hostPython(), ['-IB', xmlHelper, extension],"]],
-  ['asset-registry/src/storage.ts', ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],"]],
+  [assetStorageFile, ["spawn(hostPython(), ['-IBc', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'],", assetStorageCall]],
   // Processing parses signed bytes from stdin. Only a sandbox worker loads the artifact.
   ['ext-qgis-processing/src/custom.ts', ["execFile('/usr/bin/python3', ['-I', '-B', '-S', audit, kind], "
     + '{ env: {}, signal, timeout: 5000, maxBuffer: 1024 }, (cause, stdout) =>']],
-  ['sandbox-runner/hardware/index.mjs', ['spawnSync(command, args,']],
+  [hardwareFile, ['spawnSync(command, args,', ...privateCalls.get(hardwareFile) ?? []]],
   ['sandbox-runner/src/gpu-telemetry.ts', ["execFileSync('nvidia-smi', args,"]],
-  ['launcher-core/src/containers.ts', ['execFileSync(engine, args,']],
-  ['launcher-core/src/credentials.ts', ['promisify(execFile)']],
-  ['launcher-core/src/doctor.ts', ['spawnSync(command, args,']],
+  [containersFile, containerCalls],
+  [doctorFile, ['spawnSync(command, args,']],
   ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
   ['qgis-studio/src/assets.ts', ["execFile(process.env.GIS_HOST_PYTHON ?? '/usr/bin/python3', "
     + "['-IB', helper, root, join(registry, '../host')], "
@@ -69,17 +117,22 @@ function reviewedImport(file: string, node: ts.Node): boolean {
   const names = node.importClause?.namedBindings
   if (!names || !ts.isNamedImports(names)) return false
   return names.elements.every(item => !item.propertyName && (item.isTypeOnly
-    || hostCalls.get(file)?.some(site => site.startsWith(item.name.text + '(') || site === `promisify(${item.name.text})`
-      || (file === extensionAuditFile && item.name.text === 'execFile'))))
+    || hostCalls.get(file)?.some(site => site.startsWith(item.name.text + '('))
+    || (file === extensionAuditFile && item.name.text === 'execFile')
+    || (file === credentialFile && item.name.text === 'spawn')))
 }
 const packages: { name: string; domain: string; adopted: boolean }[] = []
 
 function scan(file: string, source: string, violations: Issue[]) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   const remaining = new Set(hostCalls.get(file))
+  const matched = new Set<ts.Node>()
   const patterns = new Set<string>()
   const imports = new Set<string>()
   const strings = new Map<string, string>()
+  const helper = helperPaths.get(file)
+  const fixedSites = new Set<'helper' | 'credentials'>()
+  let checkedQgisProbe: ts.CallExpression | undefined
   let adopted = false
   let hardware = false
   function literal(node: ts.Node): string {
@@ -91,6 +144,12 @@ function scan(file: string, source: string, violations: Issue[]) {
   }
   function visit(node: ts.Node) {
     const deny = (kind: string) => violations.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind })
+    if (file === doctorFile && !checkedQgisProbe && ts.isCallExpression(node)
+      && node.expression.getText() === 'host.run' && node.getText().replace(/\s+/g, ' ') === qgisProbe) checkedQgisProbe = node
+    if (file === credentialFile && ts.isFunctionDeclaration(node) && node.name?.text === 'nativeStore') {
+      if (fixedSites.has('credentials') || node.getText().replace(/\s+/g, ' ') !== credentialCommands) deny('process')
+      else fixedSites.add('credentials')
+    }
     if (ts.isImportDeclaration(node)) {
       const source = literal(node.moduleSpecifier)
       if (source === runner + '/hardware') hardware = true
@@ -106,6 +165,10 @@ function scan(file: string, source: string, violations: Issue[]) {
     }
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
       const init = node.initializer
+      if (helper && node.name.text === helper[0]) {
+        if (fixedSites.has('helper') || !(node.parent.flags & ts.NodeFlags.Const) || init.getText() !== helper[1]) deny('process')
+        else fixedSites.add('helper')
+      }
       if (ts.isRegularExpressionLiteral(init) || (ts.isNewExpression(init) && init.expression.getText() === 'RegExp')) patterns.add(node.name.text)
       if (literal(init)) strings.set(node.name.text, literal(init))
     }
@@ -116,9 +179,10 @@ function scan(file: string, source: string, violations: Issue[]) {
       // W2 still rejects incompatible values of its legacy configuration field.
       const validation = file === 'ext-qgis-processing/src/index.ts' && ts.isBinaryExpression(node.parent)
         && node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken && node.parent.left.getText() === 'config.bubblewrap'
-      const probe = file === 'launcher-core/src/doctor.ts' && ts.isCallExpression(node.parent)
+      const probe = file === doctorFile && ts.isCallExpression(node.parent)
         && (node.parent.getText() === "available('/usr/bin/bwrap', '--version')"
-          || (text === 'bwrap' && node.parent.expression.getText() === 'check' && node === node.parent.arguments[0]))
+          || (text === 'bwrap' && node.parent.expression.getText() === 'check' && node === node.parent.arguments[0])
+          || (node.parent === checkedQgisProbe && (node === node.parent.arguments[0] || node === node.parent.arguments[1])))
       const hardwareProbe = file === 'sandbox-runner/hardware/index.mjs' && ts.isCallExpression(node.parent)
         && node.parent.expression.getText() === 'host.run' && node.parent.arguments[0]?.getText() === "'/usr/bin/bwrap'"
         && ((text === '/usr/bin/bwrap' && node.parent.arguments[0] === node)
@@ -132,13 +196,36 @@ function scan(file: string, source: string, violations: Issue[]) {
     if (file === extensionAuditFile && ts.isIdentifier(node) && node.text === 'execFile' && !ts.isImportSpecifier(node.parent)) {
       // The fixed Host helper parses measured Python sources as ASTs. Payload execution uses the sandbox runner.
       const call = node.parent.parent
+      const statement = ts.findAncestor(call.parent, ts.isVariableStatement)
+      const block = statement?.parent
+      const index = statement && block && ts.isBlock(block) ? block.statements.indexOf(statement) : -1
       if (!ts.isCallExpression(call) || call.getText().replace(/\s+/g, ' ') !== extensionAuditCall
+        || !block || !ts.isBlock(block) || index < extensionAuditArgs.length
+        || !extensionAuditArgs.every((text, offset) =>
+          block.statements[index - extensionAuditArgs.length + offset]?.getText().replace(/\s+/g, ' ') === text)
         || !remaining.delete(extensionAuditCall)) deny('process')
       else reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(call.getStart()).line + 1, kind: extensionAuditCall })
     }
+    if (file === credentialFile && ts.isIdentifier(node) && node.text === 'spawn'
+      && !ts.isImportSpecifier(node.parent) && !ts.isMethodSignature(node.parent) && !ts.isPropertyAccessExpression(node.parent)
+      && !(ts.isTypeQueryNode(node.parent) && node.parent.parent.getText() === 'ReturnType<typeof spawn>')
+      && !(ts.isShorthandPropertyAssignment(node.parent) && node.parent.parent.parent.getText()
+        === 'local: CredentialHost = { platform: process.platform, python: trustedPython, spawn }')) deny('process')
+    if (ts.isCallExpression(node) && (ts.isIdentifier(node.expression) || file === credentialFile)) {
+      const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
+      const requireExact = file === containersFile || launcherReleaseCalls.has(file)
+      const site = [...remaining].find(site =>
+        requireExact || privateCalls.get(file)?.includes(site) ? call === site : call.startsWith(site))
+      if (site) {
+        remaining.delete(site)
+        matched.add(node)
+        reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind: site })
+      }
+    }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal(node.argumentExpression)
-      if (['spawn', 'spawnSync', 'subprocess', 'execFile', 'execFileSync', 'execSync', 'fork'].includes(key)) deny('process')
+      if (['spawn', 'spawnSync', 'subprocess', 'execFile', 'execFileSync', 'execSync', 'fork'].includes(key)
+        && !(matched.has(node.parent) && ts.isCallExpression(node.parent) && node.parent.expression === node)) deny('process')
       const database = node.expression.getText()
       const sql = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments[0] : undefined
       const brokerSql = sql && ((database === 'db' && ts.isTemplateExpression(sql) && sql.head.text.trimStart().startsWith('PRAGMA busy_timeout=250;'))
@@ -153,16 +240,15 @@ function scan(file: string, source: string, violations: Issue[]) {
       if (imports.has(callee) || enclosing?.parameters.some(({ name, initializer }) =>
         ts.isIdentifier(name) && name.text === callee && initializer && ts.isIdentifier(initializer) && imports.has(initializer.text),
       )) adopted = true
-      const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
-      const site = [...remaining].find(site => launcherReleaseCalls.has(file) ? call === site : call.startsWith(site))
-      if (site) {
-        remaining.delete(site)
-        reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind: site })
-      } else if (/^(?:spawn|exec|execFile|fork)(?:Sync)?$/.test(node.expression.text)) deny('process')
+      if (!matched.has(node) && /^(?:spawn|exec|execFile|fork)(?:Sync)?$/.test(callee)) deny('process')
     }
     ts.forEachChild(node, visit)
   }
   visit(tree)
+  if (helper && !fixedSites.has('helper')) violations.push({ file, line: 1, kind: 'missing fixed host helper' })
+  if (file === credentialFile && !fixedSites.has('credentials')) {
+    violations.push({ file, line: 1, kind: 'missing fixed credential commands' })
+  }
   for (const site of remaining) violations.push({ file, line: 1, kind: 'missing host site ' + site })
   return { adopted, hardware }
 }
@@ -174,13 +260,16 @@ for (const example of ["import {spawn as launch} from 'node:child_process'", "ct
   assert.ok(found.length, example)
 }
 const unexpected: Issue[] = []
-scan('launcher-core/src/doctor.ts', `
+scan(doctorFile, `
   import { spawnSync, spawn as extra } from 'node:child_process'
   spawnSync(command, args, {})
   spawnSync(command, args, {})
   available('/usr/bin/bwrap', '--unshare-all')
 `, unexpected)
 assert.deepEqual(unexpected.map(issue => issue.kind), ['process', 'process', 'bwrap', 'bwrap'])
+const doctorIssues: Issue[] = []
+scan(doctorFile, read(doctorFile) + '\n' + qgisProbe + '\n' + qgisProbe.replace("'/usr/bin/qgis_process'", 'tool'), doctorIssues)
+assert.deepEqual(doctorIssues.map(issue => issue.kind), ['bwrap', 'bwrap', 'bwrap', 'bwrap'])
 const hardwareIssues: Issue[] = []
 for (const [source, adopted] of [
   [`import { withWorkflowSandbox as run } from '${runner}'; run()`, true],
@@ -210,16 +299,45 @@ scan('qgis-studio/src/worker.ts', `
   spawn(binding.python, ['-c', command], options)
 `, studioIssues)
 assert.deepEqual(studioIssues.map(issue => issue.kind), ['process', 'process'])
-const auditImport = "import { execFile } from 'node:child_process'\n"
+const auditSource = read(extensionAuditFile)
 const auditIssues: Issue[] = []
-scan(extensionAuditFile, auditImport + extensionAuditCall, auditIssues)
+scan(extensionAuditFile, auditSource, auditIssues)
 assert.deepEqual(auditIssues, [])
-for (const source of [extensionAuditCall.replace('env: {}', 'env: process.env'),
-  extensionAuditCall.replace('../host/audit.py', '../host/worker.py'),
-  `${extensionAuditCall}\n${extensionAuditCall}`, `${extensionAuditCall}\nconst alternate = promisify(execFile)`]) {
+for (const source of [auditSource.replace('env: windows ? { SystemRoot: process.env.SystemRoot } : {}', 'env: process.env'),
+  auditSource.replace('../host/extension.py', '../host/worker.py'),
+  auditSource.replace("'-B', ...args", "'-B', worker"), `${auditSource}\nconst alternate = promisify(execFile)`]) {
   const findings: Issue[] = []
-  scan(extensionAuditFile, auditImport + source, findings)
+  scan(extensionAuditFile, source, findings)
   assert.ok(findings.some(issue => issue.kind === 'process'))
+}
+for (const [file, calls] of privateCalls) for (const call of calls) {
+  assert.ok(call, file)
+  const source = read(file)
+  assert.ok(source.replace(/\s+/g, ' ').includes(call), file)
+  const duplicate: Issue[] = []
+  scan(file, source + '\n' + call, duplicate)
+  assert.ok(duplicate.some(issue => issue.kind === 'process'), file)
+  const changed: Issue[] = []
+  scan(file, file === credentialFile ? source.replace('host.spawn(command.file,', 'host.spawn(other,')
+    : source.replaceAll("['-I', '-B', '-S',", "['-I', '-B', '-u',"), changed)
+  assert.ok(changed.some(issue => issue.kind === 'missing host site ' + call), file)
+}
+for (const [original, replacement] of [["'/usr/bin/secret-tool'", "'secret-tool'"], ["'-S', '-c',", "'-c',"],
+  ['python: trustedPython, spawn', 'python: otherPython, spawn']] as const) {
+  const findings: Issue[] = []
+  scan(credentialFile, read(credentialFile).replace(original, replacement), findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'))
+}
+const containerIssues: Issue[] = []
+const [containerProbe, containerCleanup] = containerCalls
+scan(containersFile, read(containersFile) + '\n' + containerProbe + '\n'
+  + containerCleanup.replace('timeout: 15_000', 'shell: true'), containerIssues)
+assert.deepEqual(containerIssues.map(issue => issue.kind), ['process', 'process'])
+for (const [file, [, helper]] of helperPaths) {
+  assert.ok(helper, file)
+  const findings: Issue[] = []
+  scan(file, read(file).replace(helper, 'otherHelper'), findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'), file)
 }
 for (const [file, calls] of launcherReleaseCalls) {
   const imports = "import { execFileSync } from 'node:child_process'\n"
@@ -273,6 +391,42 @@ const xmlFinding = { file: xmlResolver, line: 1, kind: 'process' }
 assert.equal(reviewXmlCheck(xmlCheck.join('\n'), [xmlFinding]).length, 0)
 assert.ok(reviewXmlCheck(xmlCheck.join('\n').replace('check=True', 'shell=True'), [xmlFinding]).includes(xmlFinding))
 assert.ok(reviewXmlCheck([...xmlCheck, ...xmlCheck].join('\n'), [xmlFinding, { ...xmlFinding, line: 3 }]).includes(xmlFinding))
+
+// The OCI binding replaces the runner's former bare-engine call with an endpoint-pinned argv prefix.
+const ociRunner = 'sandbox-runner/host/runner.py'
+const oldOciCall = 'missing reviewed site subprocess.run [engine, *args]'
+const ociProbe = ['return subprocess.run(argv, env=launcher_env(), stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,',
+  'stdout=subprocess.PIPE if capture else subprocess.DEVNULL, timeout=PROBE_SECONDS)']
+const ociWorker = ['result = subprocess.run([*engine, *args], env=launcher_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,',
+  'stderr=subprocess.DEVNULL, timeout=15, check=True)']
+const ociChecks = [ociProbe, ociWorker]
+
+function reviewOciChecks(source: string, findings: Issue[]) {
+  const lines = source.split(/\r?\n/u)
+  const retired = findings.filter(issue => issue.file === ociRunner && issue.kind === oldOciCall)
+  const reviewed = ociChecks.map(signature => ({
+    signature,
+    sites: findings.filter(({ file, line, kind }) => file === ociRunner && kind === 'process'
+      && signature.every((text, offset) => lines[line - 1 + offset]?.trim() === text)),
+  }))
+  if (retired.length !== 1 || reviewed.some(({ sites }) => sites.length !== 1)) {
+    return [...findings, { file: ociRunner, line: 1, kind: 'expected one call per reviewed OCI site and no bare-engine call' }]
+  }
+  for (const { signature, sites } of reviewed) {
+    for (const site of sites) reviewedHostCalls.push({ ...site, kind: signature.join(' ') })
+  }
+  return findings.filter(issue => !retired.includes(issue) && !reviewed.some(({ sites }) => sites.includes(issue)))
+}
+
+const ociFixture = ociChecks.flat().join('\n')
+const ociProbeFinding = { file: ociRunner, line: 1, kind: 'process' }
+const ociWorkerFinding = { file: ociRunner, line: 3, kind: 'process' }
+const ociFindings = [ociProbeFinding, ociWorkerFinding, { file: ociRunner, line: 1, kind: oldOciCall }]
+assert.deepEqual(reviewOciChecks(ociFixture, ociFindings), [])
+assert.ok(reviewOciChecks(ociFixture.replace('check=True', 'shell=True'), ociFindings).includes(ociWorkerFinding))
+assert.ok(reviewOciChecks(ociFixture, ociFindings.slice(0, 2)).length > 0)
+assert.ok(reviewOciChecks(ociFixture + '\n' + ociProbe.join('\n'),
+  [...ociFindings, { file: ociRunner, line: 5, kind: 'process' }]).includes(ociProbeFinding))
 reviewedHostCalls.length = 0
 
 function sources(dir: string, packageSources = true): string[] {
@@ -345,7 +499,7 @@ for (const dir of ['asset-registry/host/', 'sandbox-runner/host/']) {
 }
 const python = JSON.parse(execFileSync('python3', ['-I', '-B', join(import.meta.dirname, 'verify-gis-workers.py')],
   { cwd: root, input: JSON.stringify(workers), encoding: 'utf8' })) as { issues: Issue[]; secondary: object[] }
-issues.push(...reviewXmlCheck(read(xmlResolver), python.issues))
+issues.push(...reviewOciChecks(read(ociRunner), reviewXmlCheck(read(xmlResolver), python.issues)))
 for (const issue of issues) issue.file = libraryWorkers.get(issue.file) ?? issue.file
 console.log(JSON.stringify({
   ok: !issues.length, root: 'packages/gis', libraryRoot: 'lib', packageCount: packages.length,

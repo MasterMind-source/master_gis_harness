@@ -32,9 +32,9 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" s
 node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" list
 ```
 
-向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查必需的 GDAL Python 绑定。Linux Xpra 组件和两项 `gdal_translate` 检查均为可选项。手动转换使用宿主 PATH。原生 worker 检查使用 `/usr/bin:/bin`，QGIS 的 `gdal:cliprasterbyextent` 需要从此处调用该命令。缺少可选项时报告 `degraded`，`ready` 由必需检查判定。失败检查提供对应平台的 `remediation`。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。Windows 和 macOS 使用 OCI。将 `engine` 设为 `docker` 或 `podman`。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
+向 `gis-doctor` 传入 `{"mode":"oci"}` 或 `{"mode":"native"}`。原生模式通过内存栅格检查必需的 GDAL Python 绑定。Linux Xpra 组件和两项 `gdal_translate` 检查均为可选项。手动转换使用宿主 PATH。原生 worker 检查使用 `/usr/bin:/bin`，QGIS 的 `gdal:cliprasterbyextent` 需要从此处调用该命令。缺少可选项时报告 `degraded`，`ready` 由必需检查判定。失败检查提供对应平台的 `remediation`。响应的 `hardwareProfile` 包含主机资源、驱动检测和所选沙箱模式的实测就绪状态。Windows 和 macOS 使用 OCI。可选字段 `engine`（`docker` 或 `podman`）和 `packs` 指定要检查的部署。每项能力都列出受影响的包和工具。`update` 整体替换配置。`delete` 必须指定 ID，会删除已停止实例及其数据和日志。
 
-启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器将检查时间和配置档就绪结果原子写入各实例的私有快照。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
+启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器原子替换各实例的私有 v2 就绪报告，记录检查时间、配置档就绪结果及所选能力包和部署方式对应的能力状态。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
 
 在 Linux 上显式使用 `--authorize-memory` 时，两类报告都跳过桌面钥匙串检查。启动和转发仍要求相应模型具备有效的宿主凭据。
 
@@ -55,7 +55,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 
-libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。Windows 从 `%LOCALAPPDATA%\gis-launcher-core\deepseek.xml` 读取当前用户 DPAPI 保护的 PowerShell PSCredential。文件不存在时，启动器通过 Python 读取 Windows 凭据管理器的普通凭据 `gis-launcher-core/deepseek`。请使用交互式登录。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
+libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。在 Windows 上，请交互式登录并将密钥保存为凭据管理器中的普通凭据 `gis-launcher-core/deepseek`。体检会确认启动器能读取有效凭据。使用旧版 DPAPI XML 文件的用户须在凭据管理器中重新输入密钥，启动器不会导入 XML。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。
 
 Web 宿主以内联方式发送图片，图片编码累计上限为 20 MiB，代理请求上限为 32 MiB。代理在环回响应中返回已验证的 `x-request-id`。私有账本的 `requests` 表记录请求 ID、可用的业务会话 ID、内联图片数量及 Base64 编码总字节数。压缩和一次性请求省略会话 ID。关联请求头仅在宿主内部使用，账本不存储消息正文或凭据。
 
@@ -86,6 +86,6 @@ Web 宿主以内联方式发送图片，图片编码累计上限为 20 MiB，代
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办工作
 
-- Windows 私有权限采用 Option-1。打开或创建开发扩展私有存储时，宿主无法确认所有权和访问权限，因此拒绝操作并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。原生 Windows ACL 验证延期至 Windows 真机与 CI 阶段。
+- 在 Windows 上，可信 Python 辅助程序通过已打开的句柄核验所有者和私有 ACL，无法核验时返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。SQLite 要求使用 NTFS。父目录的 DACL 必须受保护，仅显式授权给所有者，并允许子项继承。辅助程序持有主库、WAL 和 SHM 的句柄直到数据库关闭。切换到 WAL 时，辅助程序持有已核验的回滚日志句柄，允许 SQLite 删除日志，切换后复查仍存在的日志。
 - 仅开放经公网 IPv4 访问的固定 DeepSeek Messages 端点，暂不支持 Files API 或自动对账。手工结算前须用提供商记录核对待定请求。发生故障时一并保留数据库和 WAL。
 - 清理失败时查看 `instances/<id>/logs` 中的实例日志，其中只含生命周期元数据。OCI 回收按实例工作区内的任务挂载识别归属。部署前须在目标系统验证原生密钥库、引擎和进程回收。

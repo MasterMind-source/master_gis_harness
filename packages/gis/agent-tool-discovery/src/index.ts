@@ -5,7 +5,10 @@ import { projectToolSchema, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
-import { classifyCapabilityGaps, type ApprovedExtension, type CapabilityGap, type ExtensionInventory } from './capability-gaps.ts'
+import {
+  classifyCapabilityGaps, projectRuntimeCapabilities, runtimeIssue,
+  type ApprovedExtension, type CapabilityGap, type Doctor, type ExtensionInventory, type RuntimeHint,
+} from './capability-gaps.ts'
 import { readLibraryIndex } from './library-index.ts'
 export type { AvailableCapability, CapabilityGap } from './capability-gaps.ts'
 export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
@@ -77,7 +80,7 @@ export interface DiscoveryResult {
   truncated: boolean
 }
 
-type CapabilityCard = { id: string; source: string; tools: string[]; status: string }
+type CapabilityCard = { id: string; source: string; tools: string[]; status: string; runtime?: RuntimeHint }
 
 type ExtensionCard = {
   id: string
@@ -158,6 +161,8 @@ export type RuntimeDiscoveryResult =
     truncated: boolean
     sources: CapabilitySourceMetadata[]
     backendReady: boolean | null
+    /** Readiness tiers from the current Doctor observation, when available. */
+    runtimeCapabilities?: ReturnType<typeof projectRuntimeCapabilities>
     /** Present when exact capability requests were supplied, in request order. */
     capabilityGaps?: CapabilityGap[]
   }
@@ -401,6 +406,7 @@ export default class GisAgentToolDiscovery extends Service {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
+    const doctor: Doctor | null = sources.doctor.value
     const capabilityGaps = requested?.length ? classifyCapabilityGaps({
       ctx: this.ctx, agent, presetId, sources, toolSet, routeAllowed, library: index.value, extensions,
     }, requested) : requested && []
@@ -418,11 +424,11 @@ export default class GisAgentToolDiscovery extends Service {
     const candidates: CapabilityCard[] = (sources.catalog.value ?? [])
       .filter(row => matches(row.id, row.name, row.category, ...row.tools)
         && (!row.tools.length || row.tools.some(name => routeAllowed(name) && !admitted.has(name))))
-      .map(row => ({
-        id: row.id, source: 'gis-plugin-catalog',
-        tools: row.tools.filter(name => routeAllowed(name) && !admitted.has(name)).slice(0, 4),
-        status: row.designStatus,
-      }))
+      .map((row) => {
+        const tools = row.tools.filter(name => routeAllowed(name) && !admitted.has(name)).slice(0, 4)
+        const runtime = row.source === 'cloud' ? undefined : runtimeIssue(doctor, row.id, tools)
+        return { id: row.id, source: 'gis-plugin-catalog', tools, status: row.designStatus, ...(runtime && { runtime }) }
+      })
     for (const name of mcp) candidates.push({
       id: name, source: 'MCP', tools: [name],
       status: typeof inventoryPolicy?.revision(name) === 'number' ? 'POLICY_VALIDATED' : 'REGISTERED',
@@ -437,7 +443,8 @@ export default class GisAgentToolDiscovery extends Service {
       approvedExtensions,
       truncated: approvedExtensions.truncated || [admittedTools, candidates, skills].some(items => items.length > limit),
       sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
-      backendReady: sources.doctor.value?.ready ?? null,
+      backendReady: doctor?.ready ?? null,
+      ...(doctor?.capabilities && { runtimeCapabilities: projectRuntimeCapabilities(doctor.capabilities) }),
       ...(capabilityGaps && { capabilityGaps }),
     }
   }

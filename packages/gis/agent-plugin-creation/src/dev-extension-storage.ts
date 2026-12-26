@@ -8,7 +8,7 @@ import type { Config } from './index.ts'
 import { extensionVerificationKey, sha256Text } from './extension-manifest.ts'
 import { digest, fingerprint, ReleaseError } from './integrity.ts'
 import { RevocationStore } from './revocation.ts'
-import { checkedDirectory, errno, overlaps, readMetadata } from './snapshot-fs.ts'
+import { checkedDirectory, errno, overlaps, readMetadata, windowsStorage } from './snapshot-fs.ts'
 import { extensionRevocationPath, ExtensionSnapshotStore } from './snapshot-store.ts'
 
 const path = z.string().refine(isAbsolute)
@@ -34,17 +34,29 @@ type Storage = z.output<typeof storage>
 const { assertPrivatePermissions } = extensionFiles
 const invalidKey = () => new ReleaseError('KEY_INVALID')
 
-async function checkKeys(settings: Storage, uid: number) {
+type Principal = { uid: number } | { sid: string }
+
+function directorySid(path: string): string {
+  return windowsStorage({ op: 'verify', path, kind: 'directory' }).sid
+}
+
+async function checkKeys(settings: Storage, principal: Principal) {
   const { root, keyDirectory, keyFingerprint, extensions: { storeRoot, publicKeyPath } } = settings
   if (await checkedDirectory(root) !== root) throw invalidKey()
   for (const directory of [root, storeRoot, keyDirectory]) {
-    const stat = await lstat(directory)
-    assertPrivatePermissions({ stat, kind: 'directory', mode: 0o700, mask: 0o7777, owner: uid, invalid: invalidKey })
+    if ('sid' in principal) {
+      if (directorySid(directory) !== principal.sid) throw invalidKey()
+    } else {
+      const stat = await lstat(directory)
+      assertPrivatePermissions({ stat, kind: 'directory', mode: 0o700, mask: 0o7777, owner: principal.uid, invalid: invalidKey })
+    }
   }
-  for (const file of [publicKeyPath, join(keyDirectory, 'ed25519-private.pem')]) {
-    const stat = await lstat(file)
-    assertPrivatePermissions({ stat, kind: 'file', mode: 0o600, mask: 0o7777, owner: uid, invalid: invalidKey })
-    if (stat.size > 4096) throw invalidKey()
+  if ('uid' in principal) {
+    for (const file of [publicKeyPath, join(keyDirectory, 'ed25519-private.pem')]) {
+      const stat = await lstat(file)
+      assertPrivatePermissions({ stat, kind: 'file', mode: 0o600, mask: 0o7777, owner: principal.uid, invalid: invalidKey })
+      if (stat.size > 4096) throw invalidKey()
+    }
   }
   const pem = (await readMetadata(publicKeyPath, { mode: 0o600, maxBytes: 4096 })).toString('utf8')
   const key = extensionVerificationKey(pem, 'local-authoring')
@@ -54,8 +66,8 @@ async function checkKeys(settings: Storage, uid: number) {
   return { key, pem, authority }
 }
 
-async function openStore(settings: Storage, uid: number) {
-  const { key, pem } = await checkKeys(settings, uid)
+async function openStore(settings: Storage, principal: Principal) {
+  const { key, pem } = await checkKeys(settings, principal)
   const { revocationPath, extensions: { storeRoot, trustDomain } } = settings
   try {
     await lstat(revocationPath)
@@ -78,28 +90,34 @@ async function openStore(settings: Storage, uid: number) {
 export function devAuthority(config: unknown) {
   const parsed = devConfig.safeParse(config)
   if (!parsed.success) return
-  assertPrivatePermissions()
-  const uid = process.getuid?.()
-  if (uid === undefined) return
   const { devExtensions: settings, authoringTimeoutMs } = parsed.data
+  const uid = process.platform === 'win32' ? undefined : process.getuid?.()
+  const current: Principal | undefined = process.platform === 'win32' ? { sid: directorySid(settings.root) }
+    : uid === undefined ? undefined : { uid }
+  if (!current) return
+  const principal: Principal = current
   const pin = digest(parsed.data)
   let opening: ReturnType<typeof openStore> | undefined
 
   function authorize(cwd: string) {
     const live = devConfig.safeParse(config)
-    if (process.getuid?.() !== uid || process.geteuid?.() !== uid || !live.success || digest(live.data) !== pin
+    if (!live.success || digest(live.data) !== pin
       || !isAbsolute(cwd) || overlaps(settings.root, cwd)) throw new ReleaseError('APPROVAL_REQUIRED')
+    const samePrincipal = 'sid' in principal ? directorySid(settings.root) === principal.sid
+      : process.getuid?.() === principal.uid && process.geteuid?.() === principal.uid
+    if (!samePrincipal) throw new ReleaseError('APPROVAL_REQUIRED')
   }
 
   return {
-    settings, authoringTimeoutMs, approvedBy: `local-uid:${uid}`, authorize,
+    settings, authoringTimeoutMs,
+    approvedBy: 'sid' in principal ? `local-sid:${principal.sid}` : `local-uid:${principal.uid}`, authorize,
     open(cwd: string) {
       authorize(cwd)
-      return opening ??= openStore(settings, uid)
+      return opening ??= openStore(settings, principal)
     },
     async check(cwd: string) {
       authorize(cwd)
-      const { authority } = await checkKeys(settings, uid)
+      const { authority } = await checkKeys(settings, principal)
       authorize(cwd)
       return authority
     },

@@ -1,10 +1,10 @@
 /** Offline installer and verifier. Ship this module with the trusted launcher, separately from its input. */
 import { execFileSync } from 'node:child_process'
-import { createHash, createPublicKey, verify } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { hostEnv, record, Refusal, trustedPython } from './common.ts'
+import { createPrivateFile, hostEnv, pinWindowsPath, privateDir, privatePrincipal, record, Refusal, trustedPython } from './common.ts'
 import { fingerprint, publisher } from './release-pin.ts'
 
 export { trustedPython } from './common.ts'
@@ -77,6 +77,7 @@ function inventory(root: string, domain: Domain, frozen: boolean, destination?: 
     const out = destination && join(destination, name)
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) {
+      if (process.platform === 'win32') throw new Refusal('UNSAFE_RELEASE')
       const link = readlinkSync(path)
       const target = resolve(dirname(path), link)
       if (!/\/node_modules\/(?:@[^/]+\/)?[^/]+$/u.test(name) || isAbsolute(link)
@@ -88,6 +89,7 @@ function inventory(root: string, domain: Domain, frozen: boolean, destination?: 
     }
     check(path, frozen, stat)
     if (stat.isDirectory()) {
+      // The entire payload inherits the exclusive stage's owner-only ACL on Windows.
       if (out) mkdirSync(out, { mode: 0o700 })
       for (const child of readdirSync(path).sort()) {
         if (/[\\:\0]|[. ]$/u.test(child) || /\.(pub|pem|key|pfx|p12)$/iu.test(child)) throw new Refusal('UNSAFE_RELEASE')
@@ -144,10 +146,14 @@ function authenticate(root: string, domain: Domain, frozen: boolean) {
 }
 
 function validate(root: string, domain: Domain, frozen: boolean) {
-  const { data, digest } = authenticate(root, domain, frozen)
-  const actual = inventory(root, domain, frozen)
-  if (!actual.data.equals(data)) throw new Refusal('HASH_INVALID')
-  return { digest, version: actual.version, index: actual.index, runtime: join(root, 'runtime') }
+  const principal = frozen && process.platform === 'win32' ? privatePrincipal(root, 'directory', 'UNSAFE_RELEASE') : undefined
+  const handles = principal && 'sid' in principal ? pinWindowsPath({ path: root, sid: principal.sid, kind: 'release' }) : undefined
+  try {
+    const { data, digest } = authenticate(root, domain, frozen)
+    const actual = inventory(root, domain, frozen)
+    if (!actual.data.equals(data)) throw new Refusal('HASH_INVALID')
+    return { digest, version: actual.version, index: actual.index, runtime: join(root, 'runtime') }
+  } finally { handles?.release() }
 }
 
 /** Verify an unpacked distribution without executing any of its contents.
@@ -201,11 +207,13 @@ function discard(stage: string) {
   rmSync(stage, { recursive: true })
 }
 
+function freezeFile(path: string, data: Buffer) {
+  createPrivateFile(path, data)
+  chmodSync(path, 0o400)
+}
+
 function checkStore(parent: string) {
-  const stat = lstatSync(parent)
-  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
-    throw new Refusal('UNSAFE_RELEASE')
-  }
+  privatePrincipal(parent, 'directory', 'UNSAFE_RELEASE')
   // Node can search ancestors for undeclared and optional imports even with global lookup disabled.
   for (let path = parent; ; path = dirname(path)) {
     if (existsSync(join(path, 'node_modules'))) throw new Refusal('UNSAFE_RELEASE')
@@ -222,7 +230,8 @@ function checkStore(parent: string) {
 export function installRelease(source: string, store: string, domain: Domain = 'release'): string {
   const root = realpathSync(source)
   const { data, sig, digest } = authenticate(root, domain, false)
-  mkdirSync(store, { recursive: true, mode: 0o700 })
+  if (process.platform === 'win32') privateDir(store)
+  else mkdirSync(store, { recursive: true, mode: 0o700 })
   const parent = realpathSync(store)
   if (!lstatSync(store).isDirectory() || inside(root, parent)) throw new Refusal('UNSAFE_RELEASE')
   checkStore(parent)
@@ -232,15 +241,12 @@ export function installRelease(source: string, store: string, domain: Domain = '
     openRelease(version, domain)
     return version
   }
-  const stage = mkdtempSync(join(parent, '.install-'))
+  const stage = join(parent, '.install-' + randomUUID())
+  privateDir(stage, true)
   try {
     if (!inventory(root, domain, false, stage).data.equals(data)) throw new Refusal('HASH_INVALID')
-    writeFileSync(join(stage, manifest), data, { flag: 'wx', mode: 0o400 })
-    writeFileSync(join(stage, signature), sig, { flag: 'wx', mode: 0o400 })
-    if (process.platform === 'win32') {
-      chmodSync(join(stage, manifest), 0o400)
-      chmodSync(join(stage, signature), 0o400)
-    }
+    freezeFile(join(stage, manifest), data)
+    freezeFile(join(stage, signature), sig)
     chmodSync(stage, 0o500)
     validate(stage, domain, true)
     inner(stage)

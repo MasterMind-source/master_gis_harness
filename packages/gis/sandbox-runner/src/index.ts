@@ -1,16 +1,17 @@
 /** Host transactions own admission, sandbox exit, readback and one exclusive commit. */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
   ResourceBroker, SHARED_RAM_LIMIT_MIB, allowsScientificMemory, resolveSandboxBudget,
   type SandboxBudget, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
 } from './resource-broker.ts'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+import { extensionPython } from './extension-files.ts'
 import { nvidiaDeviceUuids } from './gpu-telemetry.ts'
 
 export * from './resource-broker.ts'
@@ -244,6 +245,76 @@ function phase(timing: Timing, name: WorkerPhase | 'prepare_lease' | 'input_snap
 }
 
 const helper = join(import.meta.dirname, '../host/runner.py')
+
+function hostPython() {
+  try { return extensionPython() }
+  catch (error) { throw new SandboxError('CHECK_GIS_HOST_PYTHON', undefined, error) }
+}
+
+type WorkerClaim = {
+  folder: string
+  device: string
+  inode: string
+  scratch?: { device: string; inode: string }
+  ociEngine: { name: OciProbeResult['engine']; path: string; endpoint: string | null; identity: string | null } | null
+}
+
+function runnerEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'XDG_RUNTIME_DIR', 'LOCALAPPDATA', 'APPDATA']) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  return env
+}
+
+function instanceOciWorkspace() {
+  const { GIS_WORKSPACE_ROOT: workspace, GIS_DOCTOR_SNAPSHOT: snapshot } = process.env
+  if (snapshot === undefined) return
+  if (!workspace || !isAbsolute(workspace) || dirname(snapshot) !== dirname(workspace)) throw new SandboxError('OCI_BINDING')
+  return workspace
+}
+
+/** Observed local OCI readiness. Null fields represent checks that could not run. */
+export interface OciProbeResult {
+  engine: 'docker' | 'podman'
+  enginePath: string | null
+  daemonReady: boolean
+  image: string
+  imagePresent: boolean | null
+  gdalProjReady: boolean | null
+  reason: string | null
+}
+
+/** Check the selected local OCI engine and a staged GIS image using the worker's host helper.
+ * @param image - Sandbox image profile to inspect and smoke-test.
+ * @returns Readiness and a fixed failure code, with no CLI output or connection details.
+ * @throws SandboxError when the helper fails or returns an invalid report.
+ */
+export function probeOci(image: NonNullable<SandboxSpec['image']> = 'gis-oci-cpu'): OciProbeResult {
+  const engine = process.env.GIS_OCI_ENGINE ?? 'docker'
+  if (engine !== 'docker' && engine !== 'podman') throw new SandboxError('CONFIG')
+  const workspace = instanceOciWorkspace()
+  const result = spawnSync(hostPython(), ['-I', '-B', helper, '--oci-check', engine, image, ...(workspace ? [workspace] : [])], {
+    env: runnerEnv(), windowsHide: true, timeout: 45_000, killSignal: 'SIGKILL', maxBuffer: 16_384,
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (result.status !== 0) throw new SandboxError('OCI_PROBE_FAILED')
+  let probe: unknown
+  try {
+    probe = JSON.parse(result.stdout)
+  } catch (_error) {
+    throw new SandboxError('OCI_PROBE_FAILED')
+  }
+  if (!probe || typeof probe !== 'object' || Array.isArray(probe)) throw new SandboxError('OCI_PROBE_FAILED')
+  const { engine: observedEngine, enginePath, daemonReady, image: tag, imagePresent, gdalProjReady, reason } =
+    probe as Record<string, unknown>
+  if (observedEngine !== engine || (enginePath !== null && typeof enginePath !== 'string') || typeof daemonReady !== 'boolean'
+    || typeof tag !== 'string' || (imagePresent !== null && typeof imagePresent !== 'boolean')
+    || (gdalProjReady !== null && typeof gdalProjReady !== 'boolean') || (reason !== null && typeof reason !== 'string')) {
+    throw new SandboxError('OCI_PROBE_FAILED')
+  }
+  return { engine, enginePath, daemonReady, image: tag, imagePresent, gdalProjReady, reason }
+}
 
 /**
  * Reject paths replaced since authorization.
@@ -515,11 +586,8 @@ async function transaction<T>(
     return { ...input, sha256: pin.sha256, sizeBytes: pin.sizeBytes,
       ...(pin.kind === 'zarr' && { members: pin.members }) }
   })
-  const env: NodeJS.ProcessEnv = {}
-  for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'XDG_RUNTIME_DIR', 'LOCALAPPDATA', 'APPDATA']) {
-    if (process.env[key]) env[key] = process.env[key]
-  }
-  const host = process.env.GIS_HOST_PYTHON ?? (process.platform === 'win32' ? 'python.exe' : '/usr/bin/python3')
+  const env = { ...runnerEnv(), GIS_OCI_WORKSPACE: instanceOciWorkspace() }
+  const host = hostPython()
   const child = spawn(host, ['-I', '-B', '-u', helper], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   const closed = new Promise<number | null>(resolve => child.once('close', resolve))
@@ -530,7 +598,7 @@ async function transaction<T>(
     if (!child.stdin.writableEnded) child.stdin.end()
   }
   signal.addEventListener('abort', stop, { once: true })
-  let claim: { folder: string; device: string; inode: string } | undefined
+  let claim: WorkerClaim | undefined
   async function receive<R>(): Promise<R> {
     const response = await lines.next()
     if (failed || response.done) throw new SandboxError('OUTCOME_UNKNOWN')
@@ -735,7 +803,7 @@ export function evaluateStatic(request: { root: string; model: StaticArtifactRef
   return governed({ workload: 'geoai_eval', cpuThreads: 1 }, {}, signal, async (active, grant) => {
     active.throwIfAborted()
     const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py'), '--static-eval'], {
-      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, DOCKER_HOST: 'unix:///var/run/docker.sock' },
+      env: gpuEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const exit = new Promise<number | null>(resolve => child.once('close', resolve))
@@ -843,10 +911,15 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
     }, { trainer })
 }
 
+function gpuEnv() {
+  return { PATH: '/usr/bin:/bin', HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+    GIS_OCI_ENGINE: process.env.GIS_OCI_ENGINE, GIS_OCI_WORKSPACE: instanceOciWorkspace() }
+}
+
 async function runSupervisor(request: object, signal: AbortSignal, observe: (event: unknown) => void,
   uuid: string, baselineMiB: number): Promise<void> {
   const child = spawn('/usr/bin/python3', ['-IBu', join(import.meta.dirname, '../host/gpu.py')], {
-    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, CUDA_VISIBLE_DEVICES: uuid,
+    env: { ...gpuEnv(), CUDA_VISIBLE_DEVICES: uuid,
       GIS_GPU_BASELINE_MIB: baselineMiB.toString() }, stdio: ['pipe', 'pipe', 'ignore'],
   })
   const exit = new Promise<number | null>(resolve => child.once('close', resolve))

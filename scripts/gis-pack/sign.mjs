@@ -2,15 +2,129 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { hostEnv } from '../../packages/gis/launcher-core/src/common.ts'
+  realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { parseArgs } from 'node:util'
+import { hostEnv, record } from '../../packages/gis/launcher-core/src/common.ts'
 import { publisher } from '../../packages/gis/launcher-core/src/release-pin.ts'
 import { installRelease, signingPayload, verifyRelease } from '../../packages/gis/launcher-core/src/release.ts'
 
 const anchor = 'packages/gis/sandbox-runner/hardware/release-spki.txt'
 const developer = 'gis-pack-geoai-dev'
 const hash = data => createHash('sha256').update(data).digest('hex')
+const closure = 'gis-runtime-closure.json'
+const helpers = [
+  'scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
+  'packages/gis/sandbox-runner/hardware/index.mjs',
+  ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py'),
+]
+
+function safePath(name) {
+  if (typeof name !== 'string' || name.split('/').some(part => !part || /[\\:<>"|?*\x00-\x1f]|[. ]$/u.test(part)
+    || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part))) throw new Error('Unsafe closure path')
+}
+
+// Node lstat exposes junctions but not every Windows reparse tag.
+function inspectTree(directory, options) {
+  const root = resolve(directory)
+  if (directory.split(/[\\/]/u).includes('..') || root !== realpathSync(root) || !lstatSync(root).isDirectory()) {
+    throw new Error('Unsafe closure root')
+  }
+  const python = options['build-python']
+  if (python && isAbsolute(python)) {
+    const path = relative(root, python)
+    if (!isAbsolute(path) && !path.startsWith('..' + sep)) throw new Error('Select a build Python outside the input tree')
+  }
+  if (process.platform === 'win32') runPython(python, windowsAttributes, root)
+  const files = []
+  function visit(dir, prefix) {
+    const seen = new Set()
+    for (const child of readdirSync(dir).sort()) {
+      safePath(child)
+      const key = child.normalize('NFC').toLowerCase()
+      if (seen.has(key)) throw new Error('Ambiguous closure path')
+      seen.add(key)
+      const file = join(dir, child)
+      const stat = lstatSync(file)
+      if (stat.isSymbolicLink()) throw new Error('Symlink in closure')
+      if (stat.isDirectory()) visit(file, prefix + child + '/')
+      else if (stat.isFile() && stat.nlink === 1) files.push(prefix + child)
+      else throw new Error('Unsafe closure entry')
+    }
+  }
+  visit(root, '')
+  return files
+}
+
+function checkTarget(spec, target) {
+  if (!['linux', 'darwin', 'win32'].includes(spec.platform) || !['x64', 'arm64'].includes(spec.arch)
+    || spec.platform + '-' + spec.arch !== target) throw new Error('Closure platform or architecture mismatch')
+}
+
+// The target builder supplies exact package coordinates and SHA-256 for every runtime file except this
+// descriptor and the publisher-owned release key. Never resolve dependencies or run target code here.
+function validateClosure(root, spec, paths, target, digest) {
+  if (spec.format !== 'gis-runtime-closure.v1') throw new Error('Expected a materialized runtime closure')
+  checkTarget(spec, target)
+  if (spec.nodeVersion !== process.versions.node || spec.nodeAbi !== process.versions.modules) {
+    throw new Error('Node version or ABI mismatch')
+  }
+  const files = record(spec.files)
+  const packages = record(spec.packages)
+  const names = new Set(paths)
+  for (const name of [...Object.keys(files), ...Object.keys(packages)]) safePath(name)
+  for (const name of ['package.json', 'apps/cli/package.json', 'packages/core/agent-loop/package.json',
+    'packages/gis/launcher-core/package.json', 'packages/gis/bundle-manifest/package.json',
+    'packages/bundle/gis-core/package.json', ...helpers, ...Object.keys(files)]) {
+    if (!names.has(name)) throw new Error('Missing runtime file ' + name)
+  }
+  const pending = new Set(Object.keys(packages))
+  for (const name of paths) {
+    if (name === closure || name === anchor) continue
+    const actual = digest(name)
+    if (name === 'package.json' || name.endsWith('/package.json')) {
+      const bytes = readFileSync(join(root, name))
+      if (actual !== hash(bytes)) throw new Error('Package changed during validation ' + name)
+      const pkg = record(JSON.parse(bytes))
+      // Nested module scopes can declare only the module type.
+      if (pkg.name !== undefined || pkg.version !== undefined || name === 'package.json'
+        || /^(?:apps\/[^/]+|packages\/[^/]+\/[^/]+)\/package\.json$/u.test(name)
+        || /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(name)) {
+        validatePackage(name, pkg, packages[name], spec)
+        pending.delete(name)
+      }
+    }
+    if (!Object.hasOwn(files, name) || files[name] !== actual) throw new Error('Runtime digest mismatch ' + name)
+  }
+  if (pending.size || Object.hasOwn(files, closure) || Object.hasOwn(files, anchor)) throw new Error('Invalid closure inventory')
+}
+
+function validVersion(value) {
+  if (typeof value !== 'string') return false
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([a-z0-9-]+(?:\.[a-z0-9-]+)*))?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/iu.exec(value)
+  if (!match) return false
+  const identifiers = match.slice(1, 4).concat(match[4]?.split('.') ?? [])
+  return !identifiers.some(id => /^0\d+$/u.test(id))
+}
+
+function validatePackage(name, pkg, pin, spec) {
+  if (typeof pkg.name !== 'string' || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(pkg.name)
+    || !validVersion(pkg.version) || pin?.name !== pkg.name || pin.version !== pkg.version) {
+    throw new Error('Package version or name mismatch ' + name)
+  }
+  if (pkg.main !== undefined) {
+    if (typeof pkg.main !== 'string') throw new Error('Invalid package entry ' + name)
+    safePath(pkg.main.replace(/^\.\//u, '').replace(/\/$/u, ''))
+  }
+  for (const [key, value] of [['os', spec.platform], ['cpu', spec.arch]]) {
+    if (pkg[key] === undefined) continue
+    const list = Array.isArray(pkg[key]) ? pkg[key] : [pkg[key]]
+    if (!list.length || list.some(item => typeof item !== 'string') || list.includes('!' + value)
+      || (list.some(item => !item.startsWith('!')) && !list.includes(value))) {
+      throw new Error('Package target mismatch ' + name)
+    }
+  }
+}
 
 // Public, reproducible test material. Test builds never accept a caller-supplied signing key.
 function testKey() {
@@ -19,14 +133,111 @@ function testKey() {
     format: 'der', type: 'pkcs8' })
 }
 
-function seal(root, key, domain, checkRuntime) {
+function runPython(python, script, ...args) {
+  if (!python || !isAbsolute(python) || realpathSync(python) !== python || !lstatSync(python).isFile()) {
+    throw new Error('Supply --build-python with the canonical absolute path to a trusted Python executable')
+  }
+  const result = spawnSync(python, ['-I', '-B', '-S', '-c', script + '\nprint("gis-check-ok")', ...args], {
+    env: hostEnv(), cwd: import.meta.dirname, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  })
+  if (result.error) throw new Error('Could not run build Python', { cause: result.error })
+  if (result.status !== 0) throw new Error('Build Python check failed. ' + result.stderr.trim())
+  const output = result.stdout.trimEnd()
+  if (!output.endsWith('gis-check-ok')) throw new Error('Build Python did not complete the check')
+  return output.slice(0, -'gis-check-ok'.length)
+}
+
+const windowsAttributes = `
+import ctypes, os, sys
+from ctypes import wintypes
+attributes = ctypes.WinDLL('kernel32').GetFileAttributesW
+attributes.argtypes = [wintypes.LPCWSTR]
+attributes.restype = wintypes.DWORD
+pending = [sys.argv[1]]
+while pending:
+    path = pending.pop()
+    flags = attributes(path)
+    if flags == 0xffffffff or flags & 0x400:
+        sys.exit('Unreadable entry or reparse point in closure')
+    if flags & 0x10:
+        pending.extend(os.path.join(path, name) for name in os.listdir(path))
+`
+
+// python-manifest <python-root> <relative-executable> --build-python <absolute-executable> runs on the
+// target build host. verify-python <python-root> <sha256> [--target <platform>-<arch>] reads only target bytes.
+// The printed SHA-256 pins the exact sibling python-runtime.json bytes independently of launcher.json.
+function pythonRuntime(root, argument, options, verify) {
+  const paths = inspectTree(root, options)
+  const manifest = join(dirname(resolve(root)), 'python-runtime.json')
+  let spec
+  if (verify) {
+    if (!lstatSync(manifest).isFile()) throw new Error('Unsafe Python runtime manifest')
+    const bytes = readFileSync(manifest)
+    if (hash(bytes) !== argument) throw new Error('Python manifest pin mismatch')
+    spec = JSON.parse(bytes)
+  } else {
+    const python = options['build-python']
+    const info = JSON.parse(runPython(python, `
+import ctypes, json, platform, sqlite3, sys
+machine = {'x86_64': 'x64', 'amd64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}[platform.machine().lower()]
+print(json.dumps(dict(platform=sys.platform, arch=machine, version=platform.python_version())))
+`))
+    spec = { format: 'gis-python-runtime.v1', ...info, interpreter: argument, sha256: hash(readFileSync(python)) }
+  }
+  checkTarget(spec, options.target)
+  safePath(spec.interpreter)
+  const version = /^3\.(1[3-9]|[2-9]\d)\.(?:0|[1-9]\d*)$/u.exec(spec.version)
+  if (spec.format !== 'gis-python-runtime.v1' || typeof spec.version !== 'string' || !version) {
+    throw new Error('Expected Python 3.13 or newer')
+  }
+  const files = Object.create(null)
+  for (const name of paths) files[name] = hash(readFileSync(join(root, name)))
+  if (!Object.hasOwn(files, spec.interpreter) || files[spec.interpreter] !== spec.sha256) {
+    throw new Error('Python interpreter missing or digest mismatch')
+  }
+  const minor = version[1]
+  const win = spec.platform === 'win32'
+  if (win ? !spec.interpreter.toLowerCase().endsWith('.exe')
+    : process.platform !== 'win32' && !(lstatSync(join(root, spec.interpreter)).mode & 0o111)) {
+    throw new Error('Python interpreter is not executable')
+  }
+  const libraries = win ? ['Lib'] : ['lib', 'lib64'].map(dir => dir + '/python3.' + minor)
+  const modules = ['encodings', 'ctypes', 'sqlite3']
+  if (!libraries.some(dir => modules.every(name => Object.hasOwn(files, dir + '/' + name + '/__init__.py')))
+    && !(win && Object.hasOwn(files, 'python3' + minor + '.zip'))) {
+    throw new Error('Missing Python standard library')
+  }
+  if (verify) {
+    const expected = record(spec.files)
+    if (spec.fileCount !== paths.length || Object.keys(expected).length !== paths.length
+      || paths.some(name => expected[name] !== files[name])) throw new Error('Python closure digest mismatch')
+    return argument
+  }
+  const bytes = JSON.stringify({ ...spec, fileCount: paths.length, files }) + '\n'
+  writeFileSync(manifest, bytes, { flag: 'wx', mode: 0o400 })
+  return hash(bytes)
+}
+
+function seal(root, key, domain, options) {
+  const paths = inspectTree(root, options)
   const der = createPublicKey(key).export({ type: 'spki', format: 'der' })
   const data = signingPayload(root, domain)
-  if (key.asymmetricKeyType !== 'ed25519' || createHash('sha256').update(der).digest('hex') !== JSON.parse(data).keyId) {
-    throw new Error('SIGNATURE_INVALID')
+  const { keyId, files } = JSON.parse(data)
+  if (key.asymmetricKeyType !== 'ed25519' || hash(der) !== keyId) throw new Error('SIGNATURE_INVALID')
+  if (Object.values(files).some(value => value.startsWith('link:'))) throw new Error('UNSAFE_RELEASE')
+  const runtime = join(root, 'runtime')
+  const digest = name => files['runtime/' + name]?.replace(/^x:/u, '')
+  const descriptor = readFileSync(join(runtime, closure))
+  if (hash(descriptor) !== digest(closure) || paths.length !== Object.keys(files).length) throw new Error('Closure changed')
+  const spec = record(JSON.parse(descriptor))
+  const materialized = domain === 'release' || spec.format !== 'gis-checkout.v1' || Object.keys(spec).length !== 1
+  if (materialized) {
+    const names = paths.filter(name => name.startsWith('runtime/')).map(name => name.slice(8))
+    validateClosure(runtime, spec, names, options.target, digest)
+    checkDeveloper(runtime, names, Object.hasOwn(files, 'balanced/' + developer + '.dspack'))
   }
-  if (checkRuntime) {
-    const result = spawnSync(process.platform === 'win32' ? 'python.exe' : 'python3', ['-I', '-B', '-S', '-c', `
+  if (materialized || options['check-runtime']) {
+    runPython(options['build-python'], `
 import sys
 from pathlib import Path
 from tarfile import TarError
@@ -36,19 +247,30 @@ try:
     check_staged_runtime(Path(sys.argv[2]))
 except (ValueError, KeyError, TypeError, OSError, TarError) as error:
     sys.exit(str(error))
-`, import.meta.dirname, resolve(root)], {
-      env: hostEnv(), cwd: import.meta.dirname, encoding: 'utf8', timeout: 60_000, windowsHide: true,
-    })
-    if (result.error) throw new Error('Could not run the staged runtime check', { cause: result.error })
-    if (result.status !== 0) throw new Error('Staged runtime check failed. ' + result.stderr.trim())
+`, import.meta.dirname, resolve(root))
   }
   const file = join(root, 'gis-release-manifest.v2.json')
   writeFileSync(file, data, { flag: 'wx' })
   writeFileSync(file + '.sig', sign(null, data, key), { flag: 'wx' })
 }
 
-// Resolve package metadata without importing the checkout. Recreate only production dependency links.
-function stage(checkout, balanced, destination, includeDeveloper) {
+function checkDeveloper(root, paths, selected) {
+  const runner = 'scripts/gis-authoring/runner.bundle.mjs'
+  const devOnly = ['scripts/gis-authoring/', 'skills/skill-geoai-', 'packages/bundle/gis-dev-authoring/',
+    'packages/gis/agent-plugin-creation/', 'packages/gis/geoai-lab/',
+    'node_modules/@deepseek-ai/dsh-gis-agent-plugin-creation/', 'node_modules/@deepseek-ai/dsh-gis-geoai-lab/']
+  if (selected ? !paths.includes(runner) || !lstatSync(join(root, runner)).size
+    : paths.some(name => devOnly.some(prefix => name.startsWith(prefix)))) {
+    throw new Error('Developer closure must match --include-dev and the selected pack')
+  }
+}
+
+// stage <runtime> <balanced> <output> --materialized [--target <platform>-<arch>] copies an already
+// deployed tree. Checkout selection remains available for local dev-test fixtures only.
+function stage(checkout, balanced, destination, options) {
+  const includeDeveloper = options['include-dev']
+  const paths = options.materialized && inspectTree(checkout, options)
+  if (paths) inspectTree(balanced, options)
   const root = realpathSync(checkout)
   const runtime = join(destination, 'runtime')
   const runner = join(root, 'scripts/gis-authoring/runner.bundle.mjs')
@@ -57,7 +279,11 @@ function stage(checkout, balanced, destination, includeDeveloper) {
   const indexBytes = readFileSync(sourceIndex)
   const packs = JSON.parse(indexBytes)
   const developerSelected = includeDeveloper && Object.hasOwn(packs, developer)
-  if (developerSelected) {
+  if (paths) {
+    const spec = JSON.parse(readFileSync(join(root, closure)))
+    validateClosure(root, spec, paths, options.target, name => hash(readFileSync(join(root, name))))
+    checkDeveloper(root, paths, developerSelected)
+  } else if (developerSelected) {
     const artifact = lstatSync(runner, { throwIfNoEntry: false })
     if (!artifact?.isFile() || !artifact.size || realpathSync(runner) !== runner) {
       throw new Error('Missing or unsafe runner.bundle.mjs. Run pnpm run build before staging the developer pack.')
@@ -77,6 +303,22 @@ function stage(checkout, balanced, destination, includeDeveloper) {
     delete packs[developer]
     writeFileSync(index, JSON.stringify(packs, Object.keys(packs).sort()) + '\n')
   } else writeFileSync(index, indexBytes)
+  if (paths) {
+    for (const name of paths) {
+      if (name === anchor) continue
+      const file = join(runtime, name)
+      mkdirSync(dirname(file), { recursive: true })
+      copyFileSync(join(root, name), file)
+    }
+  } else {
+    stageCheckout(root, runtime, packs, developerSelected, runner)
+    writeFileSync(join(runtime, closure), JSON.stringify({ format: 'gis-checkout.v1' }) + '\n', { flag: 'wx' })
+  }
+  mkdirSync(dirname(join(runtime, anchor)), { recursive: true })
+  writeFileSync(join(runtime, anchor), publisher + '\n')
+}
+
+function stageCheckout(root, runtime, packs, developerSelected, runner) {
   const selected = new Set()
   for (const file of globSync('packages/gis/bundle-manifest/packs/*.pack.json', { cwd: root })) {
     const pack = JSON.parse(readFileSync(join(root, file)))
@@ -119,22 +361,13 @@ function stage(checkout, balanced, destination, includeDeveloper) {
     for (const [, name] of source.matchAll(sibling)) includeModule(join(dirname(path), name))
   }
   const seen = new Set()
-  const virtualStore = join(root, 'node_modules/.pnpm')
-  const links = new Map()
   function dependency(pkg, name, optional) {
     if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(name)) throw new Error('Invalid package name')
     for (let dir = pkg; ; dir = dirname(dir)) {
       const candidate = join(dir, 'node_modules', name)
       if (existsSync(join(candidate, 'package.json'))) {
-        const target = realpathSync(candidate)
-        const actual = local(target)
-        const link = candidate.startsWith(virtualStore + sep) ? candidate : join(pkg, 'node_modules', name)
-        links.set(local(link), actual)
-        // Shared loaders resolve the caller's optional packages through pnpm's private hoist.
-        // Preserve only the version pnpm exposed there and only if it belongs to this closure.
-        const hoisted = join(virtualStore, 'node_modules', name)
-        if (existsSync(hoisted) && realpathSync(hoisted) === target) links.set(local(hoisted), actual)
-        collect(target)
+        if (realpathSync(candidate) !== candidate) throw new Error('Linked dependency. Supply a --materialized closure')
+        collect(candidate)
         return
       }
       if (dir === root) break
@@ -198,20 +431,12 @@ function stage(checkout, balanced, destination, includeDeveloper) {
     for (const name of ['zod', 'js-yaml', 'typescript']) dependency(root, name, false)
     include(runner)
   }
-  mkdirSync(dirname(join(runtime, anchor)), { recursive: true })
-  writeFileSync(join(runtime, anchor), publisher + '\n')
-  for (const [link, actual] of links) {
-    if (link === actual) continue
-    mkdirSync(dirname(link), { recursive: true })
-    symlinkSync(relative(dirname(link), actual), link, 'dir')
-  }
 }
 
 // Build the trusted launcher from this tool's own sources. A new publisher key is created offline,
 // never imported from the payload, caller policy or the local extension store.
 function populate(destination, privateFile) {
   const src = new URL('../../packages/gis/launcher-core/src/', import.meta.url)
-  const hardware = new URL('../../packages/gis/sandbox-runner/hardware/index.mjs', import.meta.url)
   let spki = publisher
   const target = join(destination, 'packages/gis/launcher-core/src')
   const signer = join(destination, 'scripts/gis-pack')
@@ -219,9 +444,12 @@ function populate(destination, privateFile) {
   mkdirSync(target, { recursive: true })
   const pkg = join(destination, 'node_modules/@deepseek-ai/dsh-gis-sandbox-runner')
   mkdirSync(pkg, { recursive: true })
-  copyFileSync(hardware, join(pkg, 'hardware.mjs'))
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ type: 'module', exports: { './hardware': './hardware.mjs' } }))
-  writeFileSync(join(destination, 'package.json'), '{"type":"module"}\n')
+  // The desktop v1 verifier still pins this entry. Self-reference resolves hardware and its sibling host scripts in place.
+  const hardware = 'packages/gis/sandbox-runner/hardware/index.mjs'
+  writeFileSync(join(pkg, 'hardware.mjs'), `export * from '../../../${hardware}'\n`)
+  writeFileSync(join(destination, 'package.json'), JSON.stringify({
+    type: 'module', name: '@deepseek-ai/dsh-gis-sandbox-runner', exports: { './hardware': './' + hardware },
+  }) + '\n')
   for (const name of readdirSync(src).filter(name => name.endsWith('.ts'))) {
     const file = !privateFile && name === 'index.ts' ? 'test-launcher.ts' : name
     copyFileSync(new URL(name, src), join(target, file))
@@ -241,9 +469,10 @@ function populate(destination, privateFile) {
   writeFileSync(join(destination, anchor), spki + '\n')
   copyFileSync(new URL(import.meta.url), join(signer, 'sign.mjs'))
   for (const name of ['business.py', 'probe.py']) copyFileSync(new URL(name, import.meta.url), join(signer, name))
-  const profiles = 'packages/gis/bundle-manifest/profiles.json'
-  mkdirSync(dirname(join(destination, profiles)), { recursive: true })
-  copyFileSync(new URL('../../' + profiles, import.meta.url), join(destination, profiles))
+  for (const path of ['packages/gis/bundle-manifest/profiles.json', ...helpers]) {
+    mkdirSync(dirname(join(destination, path)), { recursive: true })
+    copyFileSync(new URL('../../' + path, import.meta.url), join(destination, path))
+  }
 }
 
 // Publish the key and all trusted entry files as one frozen generation. Pin the printed digest in the desktop build.
@@ -268,6 +497,7 @@ function build(destination, privateFile) {
     }
     inventory(stage)
     const descriptor = JSON.stringify({ format: 'gis-launcher.v1', domain: privateFile ? 'release' : 'dev-test', files }) + '\n'
+    if (Buffer.byteLength(descriptor) >= 64 * 1024) throw new Error('Launcher manifest exceeds desktop limit')
     const seal = join(stage, 'launcher.json')
     writeFileSync(seal, descriptor, { flag: 'wx' })
     chmodSync(seal, 0o400)
@@ -284,19 +514,25 @@ function build(destination, privateFile) {
 }
 
 const [action, ...args] = process.argv.slice(2)
-const checkRuntime = (action === 'sign' || action === 'test-sign') && args.at(-1) === '--check-runtime'
-if (checkRuntime) args.pop()
-const [directory, arg, out, ...extra] = args
-const includeDeveloper = action === 'stage' && extra.length === 1 && extra[0] === '--include-dev'
-if (!directory || (extra.length && !includeDeveloper)) throw new Error('Expected a release directory and action-specific arguments')
-if (action === 'stage' && arg && out) stage(directory, arg, resolve(out), includeDeveloper)
-else if (action === 'test-build' && !arg) build(directory)
+const { positionals, values: options } = parseArgs({ args, allowPositionals: true, options: {
+  ...(['stage', 'sign', 'test-sign', 'python-manifest', 'verify-python'].includes(action) && {
+    'build-python': { type: 'string' }, target: { type: 'string', default: process.platform + '-' + process.arch },
+  }),
+  ...(action === 'stage' && { materialized: { type: 'boolean' }, 'include-dev': { type: 'boolean', default: false } }),
+  ...(['sign', 'test-sign'].includes(action) && { 'check-runtime': { type: 'boolean' } }),
+} })
+const [directory, arg, out, ...extra] = positionals
+if (!directory || extra.length) throw new Error('Expected a release directory and action-specific arguments')
+if (action === 'stage' && arg && out) stage(directory, arg, resolve(out), options)
+else if ((action === 'python-manifest' || action === 'verify-python') && arg && !out) {
+  console.log(pythonRuntime(directory, arg, options, action === 'verify-python'))
+} else if (action === 'test-build' && !arg) build(directory)
 else if (action === 'release-build' && arg && !out) build(directory, arg)
 else if (action === 'sign' && arg && !out) {
   const key = realpathSync(arg)
   if (key.startsWith(realpathSync(directory) + sep)) throw new Error('UNSAFE_RELEASE')
-  seal(directory, createPrivateKey(readFileSync(key)), 'release', checkRuntime)
-} else if (action === 'test-sign' && !arg) seal(directory, testKey(), 'dev-test', checkRuntime)
+  seal(directory, createPrivateKey(readFileSync(key)), 'release', options)
+} else if (action === 'test-sign' && !arg) seal(directory, testKey(), 'dev-test', options)
 else if ((action === 'verify' || action === 'test-verify') && !arg) {
   console.log(verifyRelease(directory, action === 'verify' ? 'release' : 'dev-test'))
 } else if ((action === 'install' || action === 'test-install') && arg && !out) {

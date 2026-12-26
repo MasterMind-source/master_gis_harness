@@ -1,17 +1,27 @@
 """Host verification of a signed v1 extension and its task-local payload."""
 from base64 import b64decode
 from contextlib import ExitStack
+import ctypes as c
 from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import stat
+import sys
 from tempfile import TemporaryDirectory
+from types import ModuleType
 
-from files import Directory, Refusal, parts, public_bytes, public_path, require, stream, version
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).parent))
+
+from files import (
+    WINDOWS, Directory, Refusal, _DWORD, _FILE_CREATE, _PTR, _RenameInfo,
+    _WindowsStorage, _private_path, leaf, parts, public_bytes, public_path, require, stream, version,
+)
 
 METADATA_NAMES = ('manifest.json', 'signature.json')
 METADATA_LIMIT = 16 * 1024 * 1024
@@ -26,6 +36,217 @@ HASH = re.compile('[0-9a-f]{64}')
 SIGNATURE = re.compile('[0-9a-f]{128}')
 EXTENSION_ID = re.compile('[a-z][a-z0-9_-]{0,95}')
 REVOCATION_INVALID = 'EXTENSION_REVOCATION_INVALID'
+STORAGE_LIMIT = 64 * 1024 * 1024
+
+
+def storage_parent(storage, path, private=True, missing=False):
+    drive, names = _private_path(str(path))
+    parent = storage.root(drive)
+    for index, name in enumerate(names[:-1]):
+        parent, _ = storage.child(parent, name, True, missing=missing,
+                                  private=private and index == len(names) - 2)
+        if parent is None:
+            break
+    require(not private or len(names) > 1)
+    return parent, names[-1]
+
+
+def private_directory(stack, path, code):
+    if not WINDOWS:
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_mode & 0o077 == 0, code)
+        return
+    try:
+        storage = _WindowsStorage(stack)
+        parent, name = storage_parent(storage, path, private=False)
+        storage.child(parent, name, True)
+    except (Refusal, OSError, AttributeError) as error:
+        raise Refusal(code) from error
+
+
+def storage_read(storage, path, limit, *, private=True, optional=False):
+    require(type(limit) is int and 0 <= limit <= STORAGE_LIMIT)
+    parent, name = storage_parent(storage, path, private, optional)
+    if parent is None:
+        return None
+    handle, length = storage.child(parent, name, False, private=private, missing=optional, read=True)
+    if handle is None:
+        return None
+    require(length <= limit)
+    if limit <= METADATA_LIMIT and private:
+        return storage.read(handle, length, limit)
+    data, count = c.create_string_buffer(length), _DWORD()
+    if length:
+        require(storage.kernel.ReadFile(handle, data, length, c.byref(count), None) and count.value == length)
+    require(storage.inspect(handle, False, private) == length)
+    return data.raw
+
+
+def rename_handle(storage, handle, parent, target, replace):
+    encoded = target.encode('utf-16-le')
+    record = c.create_string_buffer(c.sizeof(_RenameInfo) + len(encoded))
+    rename = _RenameInfo.from_buffer(record)
+    rename.flags = 3 if replace else 0
+    rename.root, rename.length = parent, len(encoded)
+    c.memmove(c.addressof(record) + _RenameInfo.name.offset, encoded, len(encoded))
+    status = storage.nt.NtSetInformationFile(handle, (_PTR * 2)(), record, len(record), 65)
+    if status == c.c_int32(0xC0000035).value:  # STATUS_OBJECT_NAME_COLLISION
+        raise FileExistsError
+    require(status == 0)
+
+
+def storage_write(storage, parent, name, data, replace):
+    existing = storage.child(parent, name, False, missing=True, read=True)[0] if replace else None
+    handle, _ = storage.child(parent, os.urandom(16).hex() + '.tmp', False, _FILE_CREATE, staging=True)
+    published = False
+    try:
+        count = _DWORD()
+        require(storage.kernel.WriteFile(handle, data, len(data), c.byref(count), None) and count.value == len(data))
+        require(storage.kernel.FlushFileBuffers(handle) and storage.inspect(handle, False) == len(data))
+        rename_handle(storage, handle, parent, name, existing is not None)
+        published = True
+    finally:
+        if not published:
+            require(storage.kernel.SetFileInformationByHandle(handle, 4, c.byref(_DWORD(1)), 4))
+
+
+def storage_remove(storage, parent, name, path, directory, recursive=False, missing=True):
+    if directory and recursive:
+        with ExitStack() as children:
+            pinned = _WindowsStorage(children)
+            handle, _ = pinned.child(parent, name, True, missing=missing)
+            if handle is None:
+                return
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    storage_remove(pinned, handle, leaf(entry.name), entry.path,
+                                   entry.is_dir(follow_symlinks=False), True)
+    with ExitStack() as removal:
+        pinned = _WindowsStorage(removal)
+        handle, _ = pinned.child(parent, name, directory, missing=missing, staging=True)
+        if handle is not None:
+            # Delete the opened entry, including a read-only file, without traversing a link.
+            require(pinned.kernel.SetFileInformationByHandle(handle, 21, c.byref(_DWORD(17)), 4))
+
+
+def storage_command(request, data):
+    require(WINDOWS)
+    op, path = request['op'], request['path']
+    with ExitStack() as stack:
+        storage = _WindowsStorage(stack)
+        if op == 'read':
+            return storage_read(storage, path, request['maxBytes'], private=request['private'],
+                                optional=request['optional'])
+        private_parent = op not in ('move', 'remove') or not request['directory']
+        parent, name = storage_parent(storage, path, private=private_parent)
+        if op == 'write':
+            storage_write(storage, parent, name, data, request['replace'])
+        elif op == 'append':
+            handle, size = storage.child(parent, name, False, staging=True)
+            require(size + len(data) <= request['maxBytes'] <= REVOCATION_LIMIT)
+            seek = storage.kernel.SetFilePointerEx
+            seek.argtypes = [_PTR, c.c_int64, _PTR, _DWORD]
+            seek.restype = _DWORD
+            require(seek(handle, size, None, 0))
+            count = _DWORD()
+            require(storage.kernel.WriteFile(handle, data, len(data), c.byref(count), None) and count.value == len(data))
+            require(storage.kernel.FlushFileBuffers(handle) and storage.inspect(handle, False) == size + len(data))
+        elif op == 'move':
+            target = leaf(request['target'])
+            existing = storage.child(parent, target, request['directory'], missing=True)[0]
+            if existing is not None and not request['replace']:
+                raise FileExistsError
+            require(not request['directory'] or not request['replace'])
+            handle, _ = storage.child(parent, name, request['directory'], staging=True)
+            rename_handle(storage, handle, parent, target, existing is not None)
+        elif op == 'remove':
+            storage_remove(storage, parent, name, path, request['directory'], request['recursive'], request['optional'])
+        else:
+            raise Refusal('PATH_DENIED')
+    return b''
+
+
+def storage_main():
+    require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
+    if sys.argv[1:2] == ['--audit']:
+        require(WINDOWS and len(sys.argv) == 7)
+        audit_on_windows(*sys.argv[2:])
+        return
+    require(len(sys.argv) == 1)
+    header = sys.stdin.buffer.readline(65537)
+    require(len(header) <= 65536 and header.endswith(b'\n'))
+    request = json.loads(header)
+    data = sys.stdin.buffer.read(STORAGE_LIMIT + 1)
+    require(type(request['size']) is int and len(data) == request['size'] <= STORAGE_LIMIT
+            and (request['op'] in ('write', 'append') or not data))
+    result = storage_command(request, data)
+    if result is None:
+        sys.exit(4)
+    sys.stdout.buffer.write(result)
+
+
+class JobLimits(c.Structure):
+    _fields_ = [
+        ('process_time', c.c_int64), ('job_time', c.c_int64), ('flags', _DWORD),
+        ('min_working_set', c.c_size_t), ('max_working_set', c.c_size_t),
+        ('active_processes', _DWORD), ('affinity', c.c_size_t), ('priority', _DWORD),
+        ('scheduling_class', _DWORD),
+    ]
+
+
+class JobMemoryLimits(c.Structure):
+    _fields_ = [
+        ('basic', JobLimits), ('io_counters', c.c_uint64 * 6),
+        ('process_memory', c.c_size_t), ('job_memory', c.c_size_t),
+        ('peak_process_memory', c.c_size_t), ('peak_job_memory', c.c_size_t),
+    ]
+
+
+def limit_audit_memory(storage, resource, limits):
+    require(resource == 0 and limits == (256 << 20, 256 << 20))
+    kernel = storage.kernel
+    create = kernel.CreateJobObjectW
+    create.argtypes, create.restype = [_PTR, c.c_wchar_p], _PTR
+    assign = kernel.AssignProcessToJobObject
+    assign.argtypes, assign.restype = [_PTR, _PTR], _DWORD
+    configure = kernel.SetInformationJobObject
+    configure.argtypes, configure.restype = [_PTR, _DWORD, _PTR, _DWORD], _DWORD
+    job = create(None, None)
+    require(job)
+    storage.stack.callback(kernel.CloseHandle, job)
+    config = JobMemoryLimits()
+    config.basic.flags = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    config.process_memory = limits[0]
+    require(configure(job, 9, c.byref(config), c.sizeof(config)))  # JobObjectExtendedLimitInformation
+    require(assign(job, kernel.GetCurrentProcess()))
+
+
+def audit_on_windows(script, root, entry, callable_name, digest):
+    with ExitStack() as stack:
+        storage = _WindowsStorage(stack)
+        manifest = storage_read(storage, Path(root) / 'manifest.json', METADATA_LIMIT)
+        require(sha256(manifest).hexdigest() == digest, 'INVALID_MANIFEST')
+        parent, name = storage_parent(storage, root)
+        snapshot, _ = storage.child(parent, name, True)
+        payload, _ = storage.child(snapshot, 'payload', True)
+        directories = {(): payload}
+        for record in json.loads(manifest)['files']:
+            names = payload_parts(record['path'])
+            if not names[-1].lower().endswith('.py'):
+                continue
+            for length in range(1, len(names)):
+                prefix = tuple(names[:length])
+                if prefix not in directories:
+                    directories[prefix], _ = storage.child(directories[prefix[:-1]], prefix[-1], True)
+            storage.child(directories[tuple(names[:-1])], names[-1], False, read=True)
+        # The same scanner requests its memory budget through the Win32 job on Windows.
+        resource = ModuleType('resource')
+        resource.RLIMIT_AS = 0
+        resource.setrlimit = lambda kind, limits: limit_audit_memory(storage, kind, limits)
+        sys.modules['resource'] = resource
+        sys.argv = [script, root, entry, callable_name]
+        runpy.run_path(script, run_name='__main__')
 
 
 def payload_parts(path):
@@ -89,6 +310,8 @@ def unique_object(pairs):
 
 
 def metadata(directory, name, limit=METADATA_LIMIT, private=False):
+    if private and WINDOWS:
+        return private_metadata(directory.path / leaf(name), limit)
     file, before = directory.open(name)
     with file:
         require(before.st_size <= limit, 'BUDGET_EXCEEDED')
@@ -98,6 +321,16 @@ def metadata(directory, name, limit=METADATA_LIMIT, private=False):
         check_file_version(directory, name, file, before)
         public_bytes(raw)
         return raw
+
+
+def private_metadata(path, limit):
+    try:
+        with ExitStack() as stack:
+            data = storage_read(_WindowsStorage(stack), path, limit)
+            public_bytes(data)
+            return data
+    except AttributeError as error:
+        raise Refusal('PATH_DENIED') from error
 
 
 def load_key(pem, code):
@@ -191,7 +424,9 @@ def check_revocations(store, trust, identity, check):
             checkpoint = metadata(directory, log + '.checkpoint', 4096, private=True)
             floor = metadata(directory, log + '.floor', REVOCATION_LIMIT, private=True)
             pins = Directory(stack, store.parent / '.gis-revocation-pins')
-            if os.name == 'posix':
+            if WINDOWS:
+                private_directory(stack, pins.path, REVOCATION_INVALID)
+            else:
                 require(pins.identity.st_mode & 0o077 == 0 and pins.identity.st_uid == os.getuid(), REVOCATION_INVALID)
             require(metadata(pins, sha256(log.encode()).hexdigest(), REVOCATION_LIMIT, private=True)
                     == floor, REVOCATION_INVALID)
@@ -227,9 +462,12 @@ def check_revocations(store, trust, identity, check):
 
 def check_active(store, extension_id, snapshot_id):
     try:
-        with ExitStack() as stack:
-            directory = Directory(stack, store)
-            raw = metadata(directory, 'active.json')
+        if WINDOWS:
+            raw = private_metadata(store / 'active.json', METADATA_LIMIT)
+        else:
+            with ExitStack() as stack:
+                directory = Directory(stack, store)
+                raw = metadata(directory, 'active.json')
         active = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
         require(set(active) == {'format', 'extensions'} and active['format'] == 'gis.extension.active.v1'
                 and isinstance(active['extensions'], dict), 'INVALID_ACTIVE')
@@ -340,14 +578,14 @@ def stage_extension(config, target, reserve, check):
                     and config.get('inputs') == [] and not any(config.get(option) for option in (
                         'sourceRoot', 'destination', 'workspace', 'deployment', 'postgis', 'artifactsOnly',
                     )), 'CONFIG')
-            stage = root.parent.lstat()
-            require(stat.S_ISDIR(stage.st_mode) and stage.st_uid == os.getuid()
-                    and stage.st_mode & 0o077 == 0, 'CONFIG')
             store = root
         else:
             require(root.parent.name == 'snapshots', 'CONFIG')
             store = root.parent.parent
-        with TemporaryDirectory(dir=target.parent) as temporary:
+        with ExitStack() as trial_handles:
+            if trial:
+                private_directory(trial_handles, root.parent, 'CONFIG')
+            temporary = trial_handles.enter_context(TemporaryDirectory(dir=target.parent))
             staged = Path(temporary)
             copy_snapshot(root, staged, reserve, check)
             local = staged.resolve(strict=True)
@@ -367,3 +605,12 @@ def stage_extension(config, target, reserve, check):
         raise Refusal('INVALID_MANIFEST') from error
     except OSError as error:
         raise Refusal('INVALID_PAYLOAD') from error
+
+
+if __name__ == '__main__':
+    try:
+        storage_main()
+    except FileExistsError:
+        sys.exit(3)
+    except (Refusal, OSError, KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        sys.exit(1)

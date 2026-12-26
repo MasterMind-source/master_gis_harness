@@ -6,6 +6,7 @@ import { FiberState, type Context } from '@deepseek-ai/cordis'
 import { DiscoveryError, installDiscoveryTool } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import { isModelInvocable } from '@deepseek-ai/dsh-skill'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { LiveSource } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import { z } from 'zod'
 import { installActivation, type ThematicActivationConfig } from './activation.ts'
 import { installContext, type ContextConfig } from './context.ts'
@@ -34,15 +35,48 @@ export interface Config extends ContextConfig {
   thematicActivation?: ThematicActivationConfig
 }
 
-const report = z.object({
-  schemaVersion: z.literal(1),
-  observedAt: z.number().int().nonnegative().optional(),
-  profiles: z.array(z.object({ name: z.string(), ready: z.boolean() })).max(32),
+const profiles = z.array(z.object({ name: z.string(), ready: z.boolean() })).max(32)
+const observedAt = z.int().nonnegative()
+const packIds = z.enum([
+  'gis-pack-foundation', 'gis-pack-vector-data', 'gis-pack-cartography', 'gis-pack-cartography-pro',
+  'gis-pack-qgis', 'gis-pack-workbench-all', 'gis-pack-scenario-parcel-map', 'gis-pack-scenario-watershed-map',
+  'gis-pack-geoai-dev',
+])
+const reasonCode = z.enum([
+  'READY', 'PACK_NOT_SELECTED', 'CORE_RUNTIME_UNAVAILABLE', 'SANDBOX_UNAVAILABLE',
+  'QGIS_VIEWER_UNAVAILABLE', 'QGIS_RUNTIME_UNAVAILABLE', 'CPU_WORKER_UNAVAILABLE', 'GPU_WORKER_UNAVAILABLE',
+  'DEV_AUTHORIZATION_REQUIRED', 'OCI_NOT_PROBED', 'OCI_PROBE_FAILED', 'OCI_ENGINE_MISSING', 'OCI_ENDPOINT_NOT_LOCAL',
+  'OCI_ENDPOINT_UNAVAILABLE', 'OCI_BINDING', 'OCI_DAEMON_UNAVAILABLE', 'OCI_IMAGE_UNAVAILABLE', 'OCI_IMAGE_MISMATCH',
+  'OCI_GDAL_PROJ_FAILED', 'OCI_PROBE_TIMEOUT', 'OCI_PROBE_CLEANUP_FAILED', 'UNKNOWN',
+])
+const tier = z.object({
+  status: z.enum(['ready', 'degraded', 'blocked']),
+  affectedPacks: z.array(z.string()),
+  reason: z.object({ code: reasonCode.catch('UNKNOWN') }),
+}).transform(({ status, affectedPacks, reason }) => ({
+  status, affectedPacks: packIds.options.filter(pack => affectedPacks.includes(pack)), reasonCode: reason.code,
+}))
+const capabilities = z.object({
+  core_vector_table: tier, qgis_cartography: tier, geoai_cpu: tier, geoai_gpu: tier, oci_sandbox: tier, dev_authoring: tier,
 })
+const report = z.discriminatedUnion('schemaVersion', [
+  z.object({ schemaVersion: z.literal(1), observedAt: observedAt.optional(), profiles }),
+  z.object({
+    schemaVersion: z.literal(2), observedAt, profiles, mode: z.enum(['native', 'oci']), capabilities,
+  }),
+])
 const doctorLimit = 64 * 1024
 const maxDoctorTtl = 15 * 60_000
 
-async function readDoctor(config: Config, signal: AbortSignal) {
+/** Bounded report data selected for the active profile and stripped of diagnostic text. */
+export type DoctorObservation = LiveSource<{
+  profile: string
+  ready: boolean
+  mode?: 'native' | 'oci'
+  capabilities?: z.infer<typeof capabilities>
+}>
+
+async function readDoctor(config: Config, signal: AbortSignal): Promise<DoctorObservation | undefined> {
   signal.throwIfAborted()
   if (!config.doctorSnapshot || !isAbsolute(config.doctorSnapshot)) return undefined
   try {
@@ -75,10 +109,14 @@ async function readDoctor(config: Config, signal: AbortSignal) {
     const now = Date.now()
     if (modified > now || checked > now) return undefined
     // The catalog retains expired source metadata and discards its readiness value.
+    const ttlMs = Math.min(config.doctorTtlMs ?? 60_000, maxDoctorTtl)
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) return undefined
     return {
       observedAt: Math.min(checked, modified),
-      ttlMs: Math.min(config.doctorTtlMs ?? 60_000, maxDoctorTtl),
-      value: { profile: profile.name, ready: profile.ready },
+      ttlMs,
+      value: { profile: profile.name, ready: profile.ready, ...(result.data.schemaVersion === 2 && {
+        mode: result.data.mode, capabilities: result.data.capabilities,
+      }) },
     }
   } catch {
     signal.throwIfAborted()
@@ -107,12 +145,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return catalog.complete ? catalog.skills.filter(skill => skillNames.has(skill.name) && isModelInvocable(skill))
       .map(skill => skill.name).sort() : undefined
   }
+  const readReadiness = (signal: AbortSignal) => readDoctor(config, signal)
   await installContext(ctx, config, readSkills, () =>
-    installActivation(ctx, config.deferredTools ?? [], config.thematicActivation))
+    installActivation(ctx, config.deferredTools ?? [], config.thematicActivation), readReadiness)
   installDiscoveryTool(ctx, config.profile, async (agent, signal) => {
     const [skillRead, doctorRead] = await Promise.allSettled([
       readSkills(agent, signal),
-      readDoctor(config, signal),
+      readReadiness(signal),
     ])
     assertActive(signal)
     if (skillRead.status === 'rejected') throw skillRead.reason

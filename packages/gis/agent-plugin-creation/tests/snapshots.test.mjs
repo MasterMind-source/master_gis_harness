@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
-import { extensionFiles, revocationFormat } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { extensionFiles, readExtensionActive, revocationFormat } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import {
   chmod, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile,
 } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { withRegistryLock } from '../../asset-registry/src/storage.ts'
 import {
   ExtensionSnapshotStore, initializeExtensionSigningKey, inspectExtensionPayload, verifyExtensionSnapshot,
 } from '../src/lifecycle.ts'
@@ -21,6 +24,45 @@ import { ensurePrivateDirectory, readMetadata, snapshotIO } from '../src/snapsho
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const snapshotId = snapshot => snapshot.manifest.descriptor.snapshot_id
 const windowsPrivate = { code: 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED', message: /native Windows ACL verification is deferred/iu }
+const windowsPython = 'C:\\Trusted Runtime\\python.exe'
+const windowsSid = 'S-1-5-21-42'
+
+function setHostPython(t, python) {
+  const previous = process.env.GIS_HOST_PYTHON
+  process.env.GIS_HOST_PYTHON = python
+  t.after(() => {
+    if (previous === undefined) delete process.env.GIS_HOST_PYTHON
+    else process.env.GIS_HOST_PYTHON = previous
+  })
+}
+
+function mockWindowsStorage(t, respond) {
+  t.mock.property(process, 'platform', 'win32')
+  t.mock.property(process, 'getuid', undefined)
+  t.mock.property(process, 'geteuid', undefined)
+  setHostPython(t, windowsPython)
+  const child = t.mock.method(childProcess, 'spawnSync', (python, args, options) => {
+    assert.equal(python, windowsPython)
+    assert.deepEqual(args.slice(0, 3), ['-I', '-B', '-S'])
+    assert.equal(options.shell, false)
+    assert.deepEqual(Object.keys(options.env), ['SystemRoot'])
+    const end = options.input.indexOf(10)
+    const request = JSON.parse(options.input.subarray(0, end))
+    const data = options.input.subarray(end + 1)
+    assert.equal(data.length, request.size)
+    const { status = 0, bytes = Buffer.alloc(0), sid = windowsSid } = respond(request, data)
+    if (status !== 0 || args.at(-1) !== '--private')
+      return { status, stdout: bytes, stderr: Buffer.alloc(0) }
+    const header = Buffer.from(JSON.stringify({ sid, present: true, size: bytes.length }) + '\n')
+    return { status, stdout: Buffer.concat([header, bytes]), stderr: Buffer.alloc(0) }
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    child.mock.restore()
+    syncBuiltinESMExports()
+  })
+  return child.mock
+}
 
 async function removeFixture(path) {
   const stat = await lstat(path)
@@ -98,6 +140,7 @@ test('private storage callers refuse Windows before accessing or creating entrie
     revocationCheckpointPath: revocationPath + '.checkpoint',
     extensions: { storeRoot, publicKeyPath, revocationPublicKeyPath: publicKeyPath, trustDomain: 'local-authoring' } } }
   t.mock.property(process, 'platform', 'win32')
+  setHostPython(t, 'python.exe')
   assert.equal(devAuthority({}), undefined)
   assert.throws(() => devAuthority(config), windowsPrivate)
   await assert.rejects(initializeExtensionSigningKey(keys, storeRoot), windowsPrivate)
@@ -106,7 +149,120 @@ test('private storage callers refuse Windows before accessing or creating entrie
   await assert.rejects(readMetadata(publicKeyPath, { mode: 0o600 }), windowsPrivate)
   assert.throws(() => revocationFormat.checkHostDirectory(revocationPath), windowsPrivate)
   assert.throws(() => RevocationReader.open(revocationPath, publicKey), windowsPrivate)
+  await assert.rejects(withRegistryLock(join(root, '.registry.lock'), () => assert.fail('unverified lock')),
+    { code: 'LOCK_UNAVAILABLE' })
   assert.deepEqual(await readdir(root), [])
+})
+
+test('Windows authority pins the token SID and reads private data in the helper', async t => {
+  const root = join(tmpdir(), 'mock-extension-storage')
+  const keyDirectory = join(root, 'keys')
+  const storeRoot = join(root, 'store')
+  const publicKeyPath = join(root, 'ed25519-public.pem')
+  const revocationPath = extensionRevocationPath(storeRoot)
+  const config = { devExtensions: { root, keyDirectory, keyFingerprint: sha('key'), revocationPath,
+    revocationCheckpointPath: revocationPath + '.checkpoint',
+    extensions: { storeRoot, publicKeyPath, revocationPublicKeyPath: publicKeyPath, trustDomain: 'local-authoring' } } }
+  let sid = windowsSid
+  let status = 0
+  const calls = mockWindowsStorage(t, ({ op, path, kind }) => {
+    if (op === 'verify') assert.deepEqual({ path, kind }, { path: root, kind: 'directory' })
+    if (op === 'read') assert.equal(path, publicKeyPath)
+    return { status, sid, ...(op === 'read' && status === 0 && { bytes: Buffer.from('private') }) }
+  })
+  const authorization = devAuthority(config)
+  const workspace = join(tmpdir(), 'mock-extension-workspace')
+  assert.equal(authorization.approvedBy, 'local-sid:' + windowsSid)
+  assert.doesNotThrow(() => authorization.authorize(workspace))
+  assert.deepEqual(await readMetadata(publicKeyPath, { mode: 0o600 }), Buffer.from('private'))
+  sid = 'S-1-5-21-43'
+  assert.throws(() => authorization.authorize(workspace), { code: 'APPROVAL_REQUIRED' })
+  status = 1
+  assert.throws(() => authorization.authorize(workspace), windowsPrivate)
+  assert.equal(calls.callCount(), 5)
+})
+
+test('Windows active state treats only confirmed absence as empty', async t => {
+  const root = await realpath(tmpdir())
+  let status = 4
+  const bytes = Buffer.from(canonical({ format: 'gis.extension.active.v1', extensions: {} }))
+  mockWindowsStorage(t, request => {
+    assert.deepEqual(request, { op: 'read', path: join(root, 'active.json'), private: true,
+      optional: true, maxBytes: 16 * 2 ** 20, size: 0 })
+    return status === 0 ? { bytes } : { status }
+  })
+  assert.deepEqual((await readExtensionActive(root)).extensions, {})
+  status = 0
+  assert.deepEqual((await readExtensionActive(root)).extensions, {})
+  status = 1
+  await assert.rejects(readExtensionActive(root), windowsPrivate)
+})
+
+test('Windows revocations append to the private journals before replacing the checkpoint', t => {
+  const path = join(tmpdir(), 'mock-store.revocations.jsonl')
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const files = new Map()
+  const changes = []
+  mockWindowsStorage(t, ({ op, path: file, target }, bytes) => {
+    switch (op) {
+      case 'ensure':
+      case 'verify':
+        return {}
+      case 'read':
+        return files.has(file) ? { bytes: files.get(file) } : { status: 1 }
+      case 'write':
+        assert(!files.has(file))
+        files.set(file, bytes)
+        break
+      case 'append':
+        files.set(file, Buffer.concat([files.get(file), bytes]))
+        break
+      case 'move':
+        files.set(join(dirname(file), target), files.get(file))
+        files.delete(file)
+        break
+      default:
+        assert.fail(op)
+    }
+    changes.push([op, file])
+    return {}
+  })
+  const before = RevocationStore.initialize(path, publicKey)
+  const writer = RevocationStore.open(path, publicKey)
+  assert.deepEqual(writer.checkpoint, before)
+  changes.length = 0
+  const { checkpoint } = writer.revoke({ by: 'trustDomain', value: 'local-authoring' }, privateKey)
+  assert.equal(checkpoint.sequence, 1)
+  assert.deepEqual(changes, [
+    ['append', path], ['write', path + '.checkpoint.next'], ['append', revocationFormat.hostFloor(path)],
+    ['append', path + '.floor'], ['move', path + '.checkpoint.next'],
+  ])
+  assert.deepEqual(RevocationReader.open(path, publicKey).checkpoint, checkpoint)
+})
+
+test('Windows registry lock excludes a second writer and releases after a failed operation', async t => {
+  const lock = join(tmpdir(), '.registry.lock')
+  let held = false
+  mockWindowsStorage(t, request => {
+    assert.equal(request.path, lock)
+    if (request.op === 'write') {
+      assert.equal(request.replace, false)
+      if (held) return { status: 3 }
+      held = true
+    } else {
+      assert.deepEqual(request, { op: 'remove', path: lock, directory: false, recursive: false, optional: false, size: 0 })
+      assert(held)
+      held = false
+    }
+    return {}
+  })
+  const failure = new Error('operation failed')
+  await assert.rejects(withRegistryLock(lock, async () => {
+    await assert.rejects(withRegistryLock(lock, () => assert.fail('second writer')), { code: 'LOCK_UNAVAILABLE' })
+    throw failure
+  }), failure)
+  assert.equal(held, false)
+  assert.equal(await withRegistryLock(lock, async () => 42), 42)
 })
 
 test('an existing private store directory rejects group access and symbolic links', {
@@ -454,8 +610,10 @@ test('Python verifies the exact v2 log, checkpoint, scoped ban and signed snapsh
   log.revoke({ by: 'trustDomain', value: 'dev-test' }, key)
   log.revoke({ by: 'snapshotId', value: snapshotId(snapshot), trustDomain: 'local-authoring' }, key)
   execFileSync('/usr/bin/python3', ['-B', '-c', `
-import hashlib, json, sys
+import ctypes, hashlib, io, json, os, sys
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from cryptography.hazmat.primitives import serialization as ser
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -483,5 +641,60 @@ manifest = (root/'manifest.json').read_bytes()
 key.verify(bytes.fromhex(json.loads((root/'signature.json').read_bytes())['signature']), manifest)
 descriptor = json.loads(manifest)['descriptor']
 assert record['target'] == dict(by='snapshotId', value=descriptor['snapshot_id'], trustDomain=descriptor['trustDomain'])
-`, path, snapshot.snapshotDirectory], { input: trust.pem })
+
+sys.path.insert(0, sys.argv[3])
+import extension
+extension.WINDOWS = True
+if hasattr(os, 'getuid'):
+    del os.getuid
+calls = []
+class Storage:
+    def __init__(self, stack):
+        stack.callback(calls.append, 'closed')
+    def child(self, parent, name, directory):
+        calls.append((parent, name, directory))
+        raise extension.Refusal('PATH_DENIED')
+extension._WindowsStorage = Storage
+extension.storage_parent = lambda storage, path, private: ('pinned-parent', path.name)
+try:
+    with ExitStack() as stack:
+        extension.private_directory(stack, Path('private-stage'), 'CONFIG')
+except extension.Refusal as error:
+    assert str(error) == 'CONFIG'
+else:
+    raise AssertionError('unsafe Windows stage was admitted')
+assert calls == [('pinned-parent', 'private-stage', True), 'closed']
+
+def create_job(attributes, name):
+    return 'job'
+def configure_job(job, mode, config, size):
+    limits = ctypes.cast(config, ctypes.POINTER(extension.JobMemoryLimits)).contents
+    assert (job, mode, size) == ('job', 9, ctypes.sizeof(extension.JobMemoryLimits))
+    assert (limits.basic.flags, limits.process_memory) == (0x100, 256 << 20)
+    calls.append('limited')
+    return True
+def assign_job(job, process):
+    assert (job, process) == ('job', 'process')
+    calls.append('assigned')
+    return True
+kernel = SimpleNamespace(CreateJobObjectW=create_job, SetInformationJobObject=configure_job,
+                         AssignProcessToJobObject=assign_job, GetCurrentProcess=lambda: 'process',
+                         CloseHandle=lambda job: calls.append('job-closed'))
+class AuditStorage:
+    def __init__(self, stack):
+        self.stack, self.kernel = stack, kernel
+    def child(self, parent, name, directory, read=False):
+        calls.append((name, directory, read))
+        return name, 0
+extension._WindowsStorage = AuditStorage
+extension.storage_parent = lambda storage, path: ('pinned-parent', Path(path).name)
+extension.storage_read = lambda *args: manifest
+with redirect_stdout(io.StringIO()) as output:
+    extension.audit_on_windows(sys.argv[4], str(root), 'gis/worker.py', 'run', sha(manifest))
+assert json.loads(output.getvalue())['findings'][0]['rule'] == 'ENTRYPOINT'
+assert ('worker.py', False, True) in calls
+assert calls[-3:] == ['limited', 'assigned', 'job-closed']
+`, path, snapshot.snapshotDirectory, fileURLToPath(new URL('../../sandbox-runner/host', import.meta.url)),
+    fileURLToPath(new URL('../host/audit.py', import.meta.url))],
+  { input: trust.pem })
 })

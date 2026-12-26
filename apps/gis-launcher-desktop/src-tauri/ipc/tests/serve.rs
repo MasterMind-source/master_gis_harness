@@ -155,6 +155,14 @@ fn private_session_retains_selection_and_closes_wal() {
         data(&mut core, json!({"action":"gis-doctor","mode":"oci"}))["mode"],
         "oci"
     );
+    let packs = json!(["gis-pack-terrain-hydro", "gis-pack-remote-sensing"]);
+    let report = data(
+        &mut core,
+        json!({"action":"gis-doctor","mode":"oci","engine":"podman","packs":packs}),
+    );
+    assert_eq!(report["engine"], "podman");
+    assert_eq!(report["packs"], packs);
+    assert!(report["capabilities"]["geoai_gpu"]["affectedTools"].is_array());
     assert_eq!(
         error(&mut core, json!({"action":"stop","id":"north"})),
         "NOT_RUNNING"

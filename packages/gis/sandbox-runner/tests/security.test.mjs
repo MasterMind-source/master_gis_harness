@@ -153,6 +153,10 @@ for (const action of ['oom', 'kill', 'cancel']) {
 from pathlib import Path
 import sys, os, signal, time
 marker = Path(__file__).with_name('container')
+if sys.argv[1:3] == ['context', 'inspect']:
+    print('unix:///run/gis-test-engine.sock')
+    sys.exit(0)
+assert sys.argv.pop(1) == '--host=unix:///run/gis-test-engine.sock'
 command = sys.argv[1]
 if command == 'create':
     marker.write_text(sys.argv[sys.argv.index('--name') + 1])

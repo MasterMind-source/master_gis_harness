@@ -1,10 +1,8 @@
 /** Host custody for one instance's local extension signing key and public trust files. */
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
-  readdirSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { lstatSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { assertPrivatePermissions, WindowsPrivatePermissionError } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
-import { Refusal } from './common.ts'
+import { createPrivateFile, privateDir, privatePrincipal, readPrivate, Refusal } from './common.ts'
 import { isPackSigningKey } from './release.ts'
 
 const privateFile = 'ed25519-private.pem'
@@ -29,43 +27,31 @@ function unsafeStorage() {
   return new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
 }
 
-function checkDirectory(path: string) {
-  assertPrivatePermissions({ stat: lstatSync(path), kind: 'directory', mode: 0o700, mask: 0o7777,
-    owner: 'current', invalid: unsafeStorage })
+function check(path: string, kind: 'directory' | 'file') {
+  privatePrincipal(path, kind, 'UNSAFE_DEV_EXTENSION_STORAGE')
   if (realpathSync(path) !== path) throw unsafeStorage()
 }
 
-function checkFile(path: string, info: Stats) {
-  assertPrivatePermissions({ stat: info, kind: 'file', mode: 0o600, mask: 0o7777,
-    owner: 'current', invalid: unsafeStorage })
-  if (info.nlink !== 1 || realpathSync(path) !== path) throw unsafeStorage()
-}
-
 function readKey(path: string) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    const info = fstatSync(fd)
-    checkFile(path, info)
-    if (info.size > 4096) throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
-    return readFileSync(fd, 'utf8')
-  } finally { closeSync(fd) }
+  const pem = readPrivate(path, 'UNSAFE_DEV_EXTENSION_STORAGE', 4096)
+  if (realpathSync(path) !== path) throw unsafeStorage()
+  return pem
 }
 
 function provision(instanceRoot: string, root: string) {
-  const stage = mkdtempSync(join(instanceRoot, '.dev-extensions-'))
+  const stage = join(instanceRoot, '.dev-extensions-' + randomUUID())
+  privateDir(stage, true)
   try {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519')
     const keys = join(stage, 'keys')
     const store = join(stage, 'store')
     const privatePath = join(keys, privateFile)
     const publicPath = join(stage, publicFile)
-    mkdirSync(keys, { mode: 0o700 })
-    mkdirSync(store, { mode: 0o700 })
-    for (const path of [stage, keys, store]) checkDirectory(path)
-    const options = { mode: 0o600, flag: 'wx', flush: true } as const
-    writeFileSync(privatePath, privateKey.export({ format: 'pem', type: 'pkcs8' }), options)
-    writeFileSync(publicPath, publicKey.export({ format: 'pem', type: 'spki' }), options)
-    for (const path of [privatePath, publicPath]) checkFile(path, lstatSync(path))
+    privateDir(keys, true)
+    privateDir(store, true)
+    createPrivateFile(privatePath, privateKey.export({ format: 'pem', type: 'pkcs8' }))
+    createPrivateFile(publicPath, publicKey.export({ format: 'pem', type: 'spki' }))
+    for (const path of [privatePath, publicPath]) check(path, 'file')
     try { renameSync(stage, root) }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code
@@ -80,7 +66,7 @@ function provision(instanceRoot: string, root: string) {
  * @param packs - Selections verified against the installed pack index.
  * @param authorized - Explicit developer grant for this launch.
  * @returns Host paths and public consumer settings, or undefined without an authorized developer selection.
- * @throws WINDOWS_PRIVATE_PERMISSION_UNVERIFIED before storage access on Windows.
+ * @throws CHECK_LAUNCHER_PYTHON or WINDOWS_PRIVATE_PERMISSION_UNVERIFIED if Windows custody cannot be established.
  * Unsafe or incomplete storage raises UNSAFE_DEV_EXTENSION_STORAGE.
  */
 export function initializeDevExtensionStorage(instanceRoot: string, packs: readonly string[],
@@ -93,10 +79,9 @@ export function initializeDevExtensionStorage(instanceRoot: string, packs: reado
   const revocationPath = storeRoot + '.revocations.jsonl'
   const revocationCheckpointPath = revocationPath + '.checkpoint'
   try {
-    assertPrivatePermissions()
-    checkDirectory(instanceRoot)
+    check(instanceRoot, 'directory')
     if (!lstatSync(root, { throwIfNoEntry: false })) provision(instanceRoot, root)
-    for (const path of [root, keyDirectory, storeRoot]) checkDirectory(path)
+    for (const path of [root, keyDirectory, storeRoot]) check(path, 'directory')
     const entries = readdirSync(keyDirectory)
     if (entries.length !== 1 || entries[0] !== privateFile) throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
     const pem = readKey(join(keyDirectory, privateFile))
@@ -110,8 +95,8 @@ export function initializeDevExtensionStorage(instanceRoot: string, packs: reado
     const log = lstatSync(revocationPath, { throwIfNoEntry: false })
     const checkpoint = lstatSync(revocationCheckpointPath, { throwIfNoEntry: false })
     if (log && checkpoint) {
-      checkFile(revocationPath, log)
-      checkFile(revocationCheckpointPath, checkpoint)
+      check(revocationPath, 'file')
+      check(revocationCheckpointPath, 'file')
     } else if (log || checkpoint) {
       throw new Refusal('UNSAFE_DEV_EXTENSION_STORAGE')
     }
@@ -120,7 +105,6 @@ export function initializeDevExtensionStorage(instanceRoot: string, packs: reado
       extensions: { storeRoot, publicKeyPath, trustDomain: 'local-authoring', revocationPublicKeyPath: publicKeyPath } }
   } catch (error) {
     if (error instanceof Refusal) throw error
-    if (error instanceof WindowsPrivatePermissionError) throw new Refusal(error.code)
     throw unsafeStorage()
   }
 }

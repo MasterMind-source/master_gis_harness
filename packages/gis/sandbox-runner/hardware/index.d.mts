@@ -1,7 +1,7 @@
 /** Host inventory, sandbox verification and workload placement. */
 import type { Stats } from 'node:fs'
 
-/** Windows cannot establish private ownership and ACLs with Node filesystem metadata. */
+/** Windows private access failed or the caller supplied only Node metadata. */
 export class WindowsPrivatePermissionError extends Error {
   /** Stable refusal for an operation requiring private filesystem access. */
   readonly code: 'WINDOWS_PRIVATE_PERMISSION_UNVERIFIED'
@@ -23,6 +23,41 @@ type PrivateEntry = {
  * @throws WindowsPrivatePermissionError on Windows, or the supplied refusal for invalid POSIX metadata.
  */
 export function assertPrivatePermissions(entry?: PrivateEntry, platform?: NodeJS.Platform): void
+
+/** Local drive path. File operations require a private parent. Byte transfers are limited to 16 MiB. */
+export type WindowsPrivateRequest = { path: string } & (
+  | { op: 'verify' | 'ensure'; kind: 'file' | 'directory' }
+  | { op: 'mkdir' }
+  | { op: 'read'; maxBytes: number }
+  | { op: 'write'; data: Uint8Array; replace?: boolean }
+  | { op: 'sqlite'; create?: boolean }
+)
+
+/**
+ * Verify or create one entry under an existing directory. Ensure preserves existing entries.
+ * Mkdir and atomic writes are exclusive unless write replacement is explicitly requested.
+ * SQLite checks the database and existing WAL, SHM and journal together. Only the database
+ * can be created. Verification is a snapshot and grants no authority to reopen a path.
+ * @param trustedPython - Absolute Windows executable already authenticated by the launcher.
+ * @param request - Operation performed entirely on pinned handles in the helper.
+ * @returns Token user SID, database presence (otherwise true), and bytes for reads (otherwise empty).
+ * @throws WindowsPrivatePermissionError on refusal or unknown outcome. Inspect state before retrying writes.
+ */
+export function windowsPrivateStorage(trustedPython: string, request: WindowsPrivateRequest): {
+  sid: string
+  present: boolean
+  data: Buffer
+}
+
+/** Retain verified NTFS handles through the consumer's close.
+ * @param python - Authenticated host interpreter.
+ * @param request - Name, principal and access mode.
+ * @returns Synchronous check and release. Before switching to WAL, check('wal') pins a private
+ * rollback journal with delete sharing. The next check pins any surviving name without delete sharing.
+ */
+export function pinPrivatePath(python: string, request: {
+  path: string; sid: string; kind: 'sqlite' | 'config' | 'release'
+}): { check(mode?: 'wal'): void; release(): void }
 
 export type GpuBackend = 'cuda' | 'rocm' | 'mps'
 export type HardwareBackend = GpuBackend | 'cpu'
@@ -66,11 +101,28 @@ export type GpuLeaseStatus = {
 export function gpuLeaseStatus(leases: readonly { gpuDeviceUuid: string | null; state: string }[],
   devices?: HardwareCapability['runnableDevices']): GpuLeaseStatus
 
-/** @returns Absolute ledger path. The default is private to one user across workspaces and profiles. */
-export function resourceBrokerPath(): string
+/** Resolve the private per-user path across workspaces and profiles.
+ * @param python - Trusted Windows interpreter, defaulting to GIS_HOST_PYTHON.
+ * @returns Absolute ledger path.
+ */
+export function resourceBrokerPath(python?: string): string
 
-/** @returns Current configured broker occupancy, or undefined without an initialized broker. */
-export function readGpuLeases(): GpuLeaseStatus | undefined
+type ResourceConnection = { db: import('node:sqlite').DatabaseSync; check(mode?: 'wal'): void; close(): void }
+
+/** Open a broker database with live Windows ACL checks.
+ * @param path - Absolute database path.
+ * @param readOnly - A reader may observe an absent database.
+ * @param python - Launcher-authenticated interpreter, defaulting to GIS_HOST_PYTHON.
+ * @returns Owned connection or undefined for a missing read-only database.
+ */
+export function openResourceDatabase(path: string, readOnly: false): ResourceConnection
+export function openResourceDatabase(path: string, readOnly: true, python?: string): ResourceConnection | undefined
+
+/** Read broker occupancy under the same private storage checks as the writer.
+ * @param python - Trusted Windows interpreter, defaulting to GIS_HOST_PYTHON.
+ * @returns Current occupancy, or undefined without an initialized broker.
+ */
+export function readGpuLeases(python?: string): GpuLeaseStatus | undefined
 
 /** Point-in-time host observations and verified readiness for the selected sandbox mode. */
 export type HardwareProfile = {
@@ -123,6 +175,9 @@ export interface HardwareProbeOptions {
 
 /** Synchronous host operations, replaceable by Doctor and deterministic tests. */
 export interface HardwareProbeHost {
+  hostPython?: string
+  /** Private host-validated CLI and connection arguments. Null disables OCI probing. */
+  ociCommand?: readonly string[] | null
   os: NodeJS.Platform
   arch: NodeJS.Architecture
   run(command: string, ...args: string[]): string | null

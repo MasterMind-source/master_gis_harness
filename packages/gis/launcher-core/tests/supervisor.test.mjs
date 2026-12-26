@@ -85,8 +85,13 @@ test('signed children use private sibling roots and a fresh doctor result for ea
     if (process.platform !== 'win32') assert.equal(info.mode & 0o777, 0o600)
     const report = JSON.parse(readFileSync(snapshot, 'utf8'))
     assert.ok(report.observedAt >= started && report.observedAt <= Date.now())
-    const { ready } = doctor('native', join(root, 'first'), 2 ** 30)
-    assert.deepEqual(report, { schemaVersion: 1, observedAt: report.observedAt, profiles: [{ name: row.profile, ready }] })
+    const { capabilities, ready, degraded } = doctor('native', join(root, 'first'), 2 ** 30, undefined, false, {
+      engine: 'docker', packs: ['gis-pack-vector-data'], authoringAuthorized: false,
+    })
+    assert.deepEqual(report, {
+      schemaVersion: 2, observedAt: report.observedAt, profiles: [{ name: row.profile, ready, degraded }],
+      capabilities, ready, degraded, mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'],
+    })
 
     const second = launch('second')
     try {

@@ -1,9 +1,8 @@
 /** Admission and fenced lease transitions shared by callers of one SQLite file, per user by default. */
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import {
-  adviseHardware, gpuLeaseStatus, probeHostResources, type GpuBackend, type HardwareProfile,
+  adviseHardware, gpuLeaseStatus, openResourceDatabase, probeHostResources, type GpuBackend, type HardwareProfile,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { probeGpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
 
@@ -290,6 +289,7 @@ function gpuEvidence(lease: ActiveLease, probe: GpuDeviceTelemetryProbe) {
 /** One connection per owner. Exclusion covers only the same ledger, private to the current user by default. */
 export class ResourceBroker {
   private readonly db: DatabaseSync
+  private readonly connection: NonNullable<ReturnType<typeof openResourceDatabase>>
 
   /**
    * @param path - Absolute file path in an existing private state directory.
@@ -299,12 +299,16 @@ export class ResourceBroker {
    */
   constructor(path: string, private readonly sample: (exclusive?: boolean) => Host = probeHostResources,
     private readonly probe: GpuDeviceTelemetryProbe = probeGpuDeviceTelemetry) {
-    if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
-    const db = this.db = new DatabaseSync(path)
+    this.connection = openResourceDatabase(path, false)
+    const db = this.db = this.connection.db
     try {
+      db.exec('PRAGMA busy_timeout=250')
+      if (process.platform === 'win32' && db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') {
+        this.connection.check('wal')
+      }
+      if (db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode !== 'wal') throw new Error('Resource WAL unavailable')
+      this.connection.check()
       db.exec(`
-        PRAGMA busy_timeout=250;
-        PRAGMA journal_mode=WAL;
         PRAGMA synchronous=FULL;
         PRAGMA foreign_keys=ON;
         CREATE TABLE IF NOT EXISTS resource_leases (
@@ -327,23 +331,26 @@ export class ResourceBroker {
           WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled';
         CREATE INDEX IF NOT EXISTS active_leases ON resource_leases(state) WHERE state <> 'settled';
       `)
-      if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') throw new Error('Resource WAL unavailable')
+      this.connection.check()
     } catch (error) {
-      db.close()
+      this.connection.close()
       throw error
     }
   }
 
   /** Close this connection. Durable leases remain charged until settled. */
   close(): void {
-    this.db.close()
+    this.connection.close()
   }
 
   private write<T>(operation: () => T): T {
+    this.connection.check()
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const result = operation()
+      this.connection.check()
       this.db.exec('COMMIT')
+      this.connection.check()
       return result
     } catch (error) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK')
@@ -532,6 +539,7 @@ export class ResourceBroker {
   }
 
   private active(cutoff: number): ActiveLease[] {
+    this.connection.check()
     const rows = this.db.prepare(`SELECT lease_id AS leaseId, lease_generation AS leaseGeneration, state, workload,
       cpu_threads AS cpuThreads, ram_mib AS ramMiB, gdal_cache_mib AS gdalCacheMiB,
       owner_pid AS ownerPid, run_id AS runId, heartbeat_at AS heartbeatAt, observed_json AS observedJson,
@@ -539,6 +547,7 @@ export class ResourceBroker {
       gpu_reserved_vram_mib AS gpuReservedVramMiB, quarantine_reason AS quarantineReason,
       quarantine_details_json AS detailsJson, reconcile_state AS reconcileState, reconcile_evidence_json AS evidenceJson
       FROM resource_leases WHERE state <> 'settled' ORDER BY lease_generation`).all()
+    this.connection.check()
     type Stored = Omit<ActiveLease, 'health' | 'observed' | 'quarantineDetails' | 'reconcileEvidence'>
     return rows.map((record) => {
       const { observedJson, detailsJson, evidenceJson, ...row } = { ...record } as Stored & {

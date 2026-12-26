@@ -1,6 +1,6 @@
 /** Local instance, IPC, platform adapter, shutdown and redaction checks. */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { test } from 'node:test'
 import { reap } from '../src/containers.ts'
+import { credentials } from '../src/credentials.ts'
 import { doctor } from '../src/doctor.ts'
 import { instances, instanceId, settings } from '../src/instances.ts'
 import { launcher } from '../src/index.ts'
@@ -20,6 +21,19 @@ function temp(t) {
   return path
 }
 const config = { mode: 'native', packs: ['gis-pack-vector-data'] }
+
+test('launcher Doctor forwards the explicit OCI engine and pack selection and rejects invalid settings', async t => {
+  const app = await launcher(temp(t))
+  t.after(() => app.close())
+  const request = { action: 'gis-doctor', mode: 'oci', engine: 'podman', packs: ['gis-pack-terrain-hydro', 'gis-pack-remote-sensing'] }
+  const report = await app.dispatch(request)
+  assert.equal(report.engine, 'podman')
+  assert.deepEqual(report.packs, request.packs)
+  assert.ok(report.capabilities.core_vector_table.affectedTools.includes('vector.reproject'))
+  for (const invalid of [{ engine: 'other' }, { packs: [42] }, { packs: ['../secret'] }]) {
+    await assert.rejects(app.dispatch({ ...request, ...invalid }), { code: 'INVALID_SETTINGS' })
+  }
+})
 
 test('portable IDs, independent homes, selected config replacement and deletion', async t => {
   const root = temp(t)
@@ -90,6 +104,7 @@ function probes(os, answers = {}) {
   const calls = []
   return {
     calls, os, node: '24.18.0', arch: os === 'darwin' ? 'arm64' : 'x64', free: () => 2048,
+    python: () => '/signed/python3',
     run(cmd, ...args) {
       if (args.at(-1)?.includes('import sqlite3,sys') && Object.hasOwn(answers, 'sqlite3')) return answers.sqlite3
       if (args.at(-1)?.includes('from osgeo import gdal')) {
@@ -98,7 +113,25 @@ function probes(os, answers = {}) {
       }
       calls.push(cmd)
       if (Object.hasOwn(answers, cmd)) return answers[cmd]
-      return args[0] === 'info' ? 'linux' : 'ok'
+      if (cmd === '/usr/bin/bwrap' && args.includes('--unshare-all')) {
+        return args.includes('/usr/bin/qgis_process') ? 'QGIS 3.44' : 'gis-hardware-ok'
+      }
+      return 'ok'
+    },
+  }
+}
+
+function ociProbe(reason = null) {
+  return {
+    engine: 'docker',
+    probe(engine, image) {
+      assert.equal(engine, 'docker')
+      assert.equal(image, 'gis-oci-cpu')
+      return {
+        engine, enginePath: reason === 'OCI_ENGINE_MISSING' ? null : '/signed/docker',
+        daemonReady: reason === null, image: image + ':v7',
+        imagePresent: reason === null ? true : null, gdalProjReady: reason === null ? true : null, reason,
+      }
     },
   }
 }
@@ -106,17 +139,29 @@ function probes(os, answers = {}) {
 test('Windows OCI lists missing engine and WSL2 remediation, with a working VM alternative', () => {
   const host = probes('win32', { docker: null, podman: null, 'wsl.exe': 'Ubuntu Stopped 1', 'powershell.exe': null,
     'cmdkey.exe': 'Currently stored credentials for gis-launcher-core/deepseek:\n* NONE *' })
-  const result = doctor('oci', 'D:\\GIS', 1000, host)
+  const result = doctor('oci', 'D:\\GIS', 1000, host, false, ociProbe('OCI_ENGINE_MISSING'))
   assert.equal(result.ready, false)
-  for (const text of ['Docker Desktop', 'Podman', 'wsl --install', 'DPAPI', 'Credential Manager']) {
+  assert.equal(result.capabilities.oci_sandbox.reason.code, 'OCI_ENGINE_MISSING')
+  assert.ok(result.checks.find(row => row.name === 'engine').remediation.some(fix => fix.label === 'Docker Desktop'))
+  for (const text of ['Docker or Podman', 'wsl --install', 'DPAPI', 'Credential Manager']) {
     assert.ok(result.checks.some(row => !row.ok && row.action.includes(text)))
   }
   assert.ok(!host.calls.includes('osgeo.gdal'))
-  const healthy = doctor('oci', 'D:\\GIS', 1, probes('win32', { 'wsl.exe': 'Ubuntu Running 2', docker: null }))
+  const configured = { ...ociProbe(), credential: { backend: 'credential-manager', status: 'configured' } }
+  const healthy = doctor('oci', 'D:\\GIS', 1, probes('win32', { 'wsl.exe': 'Ubuntu Running 2', docker: null }), false, configured)
   assert.equal(healthy.wsl2, true)
   assert.ok(healthy.ready)
-  const generic = probes('win32', { 'powershell.exe': null, 'cmdkey.exe': 'LegacyGeneric:target=gis-launcher-core/deepseek' })
-  assert.ok(doctor('oci', 'D:\\GIS', 1, generic).ready)
+  const legacy = probes('win32', { 'powershell.exe': 'ok', 'cmdkey.exe': 'LegacyGeneric:target=gis-launcher-core/deepseek' })
+  for (const status of ['missing', 'backend-unavailable', 'verification-failed']) {
+    const report = doctor('oci', 'D:\\GIS', 1, legacy, false, {
+      ...ociProbe(), credential: { backend: 'credential-manager', status },
+    })
+    assert.equal(report.ready, false)
+    assert.equal(report.credential.status, status)
+    assert.match(report.checks.find(row => row.name === 'keyring').action, /DPAPI XML.*re-enter/u)
+  }
+  assert.equal(doctor('oci', 'D:\\GIS', 1, legacy, false, ociProbe()).ready, false)
+  assert.ok(!legacy.calls.some(command => ['powershell.exe', 'cmdkey.exe'].includes(command)))
   assert.equal(doctor('native', 'D:\\GIS', 1, probes('win32')).ready, false)
 })
 
@@ -157,7 +202,8 @@ test('host extras degrade diagnostics without blocking native or OCI launch', ()
   assert.equal(blocked.ready, false)
   assert.ok(blocked.checks.find(check => check.name === 'gdal').required)
   for (const [os, expected] of [['darwin', 'brew install'], ['win32', 'winget install']]) {
-    const report = doctor('oci', '/', 10, probes(os, { docker: null, podman: null, gdal_translate: null }))
+    const report = doctor('oci', '/', 10, probes(os, { docker: null, podman: null, gdal_translate: null }),
+      false, ociProbe('OCI_ENGINE_MISSING'))
     assert.equal(report.ready, false)
     assert.equal(report.degraded, true)
     const engine = report.checks.find(check => check.name === 'engine')
@@ -177,7 +223,7 @@ test('native raster clipping reports the worker path independently of the host C
   assert.equal(worker.ok, false)
   assert.equal(worker.required, false)
   assert.match(worker.action, /worker PATH \(\/usr\/bin:\/bin\).*gdal:cliprasterbyextent/u)
-  const oci = doctor('oci', '/', 10, probes('linux', { gdal_translate: null }))
+  const oci = doctor('oci', '/', 10, probes('linux', { gdal_translate: null }), false, ociProbe())
   assert.equal(oci.checks.some(row => row.name === 'worker.gdal_translate'), false)
   assert.match(oci.checks.find(row => row.name === 'gdal_translate').action, /host PATH.*worker PATH/u)
 })
@@ -194,26 +240,29 @@ test('macOS checks Apple Keychain and rejects a stopped Linux VM', () => {
     if (command === 'security') assert.deepEqual(args, ['default-keychain'])
     return probe(command, ...args)
   }
-  assert.ok(doctor('oci', volume, 20, ok).ready)
+  assert.ok(doctor('oci', volume, 20, ok, false, ociProbe()).ready)
   assert.ok(ok.calls.includes('security') && !ok.calls.includes('wsl.exe'))
-  const bad = doctor('oci', '/', 20, probes('darwin', { security: null, docker: 'windows', podman: null }))
-  assert.deepEqual(bad.checks.filter(row => !row.ok).map(row => row.name), ['keyring', 'vm'])
+  const bad = doctor('oci', '/', 20, probes('darwin', { security: null, podman: null }), false, ociProbe('OCI_DAEMON_UNAVAILABLE'))
+  assert.deepEqual(bad.checks.filter(row => !row.ok).map(row => row.name), ['keyring', 'vm', 'oci-worker'])
+  assert.equal(bad.capabilities.oci_sandbox.reason.code, 'OCI_DAEMON_UNAVAILABLE')
   assert.equal(doctor('native', volume, 20, ok).ready, false)
 })
 
-test('macOS credential lookup uses the GIS service and account with a space-containing Keychain helper path',
-  { skip: process.platform === 'win32' }, t => {
+test('macOS credential lookup invokes the isolated Keychain helper by its space-containing Python path',
+  { skip: process.platform === 'win32' }, async t => {
     const root = temp(t)
-    const helper = join(root, 'security')
-    writeFileSync(helper, '#!/bin/sh\n[ "$*" = "find-generic-password -s gis-launcher-core -a deepseek -w" ] || exit 1\necho fixture\n')
+    const helper = join(root, 'trusted python')
+    writeFileSync(helper, `#!/bin/sh
+[ "$#" -eq 8 ] && [ "$1 $2 $3 $4" = "-I -B -S -c" ] || exit 1
+case "$5" in
+  */System/Library/Frameworks/Security.framework/Security*) ;;
+  *) exit 1 ;;
+esac
+[ "$6 $7 $8" = "read gis-launcher-core deepseek" ] || exit 1
+printf '%s' fixture
+`)
     chmodSync(helper, 0o700)
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      import { credentials } from '${new URL('../src/credentials.ts', import.meta.url).href}'
-      Object.defineProperty(process, 'platform', {value:'darwin'})
-      if (await credentials(false)('flash') !== 'fixture') process.exit(1)
-    `], { env: { PATH: root }, timeout: 10000 })
-    assert.equal(child.status, 0)
-    assert.equal(child.stdout.length, 0)
+    assert.equal(await credentials(false, { platform: 'darwin', python: () => helper, spawn })('flash'), 'fixture')
   })
 
 test('Linux memory credentials load the configured env file', { skip: process.platform !== 'linux' }, t => {
@@ -247,7 +296,7 @@ test('Linux native probes Python, GDAL, bwrap, keyring, version and disk indepen
   broken.node = '24.8.0'
   assert.deepEqual(doctor('native', '/', 4096, broken).checks.filter(row => !row.ok).map(row => row.name),
     ['node', 'disk', 'keyring', 'python', 'bwrap', 'gdal'])
-  assert.equal(doctor('oci', '/', 10, probes('linux', { 'osgeo.gdal': null, '/usr/bin/bwrap': null })).ready, true)
+  assert.equal(doctor('oci', '/', 10, probes('linux', { 'osgeo.gdal': null, '/usr/bin/bwrap': null }), false, ociProbe()).ready, true)
 })
 
 test('memory authorization waives only the Linux keyring prerequisite', () => {
@@ -260,7 +309,7 @@ test('memory authorization waives only the Linux keyring prerequisite', () => {
   assert.ok(!linux.calls.includes('gdbus'))
   assert.equal(doctor('native', '/', 4096, linux, true).ready, false)
   const mac = probes('darwin', { security: null })
-  assert.ok(doctor('oci', '/', 10, mac, true).checks.some(row => row.name === 'keyring' && row.required && !row.ok))
+  assert.ok(doctor('oci', '/', 10, mac, true, ociProbe()).checks.some(row => row.name === 'keyring' && row.required && !row.ok))
 })
 
 for (const prefix of ['/run/desktop/mnt/host/d/', '/mnt/d/']) {

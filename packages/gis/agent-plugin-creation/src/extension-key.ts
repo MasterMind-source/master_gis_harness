@@ -5,7 +5,10 @@ import { dirname, join, resolve } from 'node:path'
 import type { ExtensionPublicKey } from './extension-manifest.ts'
 import { assertExtensionKeyDomain, extensionFiles } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { fingerprint, ReleaseError } from './integrity.ts'
-import { checkedDirectory, errno, overlaps, publishEntry, readMetadata, snapshotIO, syncDirectory, withStage, writeNew } from './snapshot-fs.ts'
+import {
+  checkedDirectory, errno, extensionPython, overlaps, publishEntry, readMetadata, snapshotIO, syncDirectory,
+  windowsStorage, withStage, writeNew,
+} from './snapshot-fs.ts'
 
 export { assertExtensionKeyDomain }
 
@@ -17,14 +20,17 @@ const { assertPrivatePermissions, WindowsPrivatePermissionError } = extensionFil
  * @throws WindowsPrivatePermissionError when private key storage cannot be verified on Windows.
  */
 export async function readExtensionSigningKey(directory: string): Promise<KeyObject> {
-  assertPrivatePermissions()
   try {
-    const root = await checkedDirectory(directory)
-    assertPrivatePermissions({ stat: await lstat(root), kind: 'directory', mode: 0o700,
+    const windows = process.platform === 'win32'
+    const root = windows ? resolve(directory) : await checkedDirectory(directory)
+    if (windows) windowsStorage({ op: 'verify', path: root, kind: 'directory' })
+    else assertPrivatePermissions({ stat: await lstat(root), kind: 'directory', mode: 0o700,
       invalid: () => new ReleaseError('KEY_INVALID') })
     const entries = await readdir(root)
     if (entries.length !== 1 || entries[0] !== privateFile) throw new ReleaseError('KEY_INVALID')
-    const key = createPrivateKey(await readMetadata(join(root, privateFile), { mode: 0o600 }))
+    const key = createPrivateKey(await readMetadata(join(root, privateFile), {
+      mode: 0o600, ...(windows && { maxBytes: 4096 }),
+    }))
     assertExtensionKeyDomain(fingerprint(key, 'private'), 'local-authoring')
     return key
   } catch (error) {
@@ -45,7 +51,7 @@ function publicIdentity(privateKey: KeyObject): ExtensionPublicKey {
  * @throws WindowsPrivatePermissionError before provisioning when private storage cannot be verified on Windows.
  */
 export async function initializeExtensionSigningKey(directory: string, storeRoot: string): Promise<ExtensionPublicKey> {
-  assertPrivatePermissions()
+  if (process.platform === 'win32') extensionPython()
   const root = resolve(directory)
   if (overlaps(root, resolve(storeRoot))) throw new ReleaseError('KEY_INVALID')
   const parent = dirname(root)

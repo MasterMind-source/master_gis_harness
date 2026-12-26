@@ -19,7 +19,7 @@ from scratch import Scratch, check_limits, remove_private
 from thread_env import thread_env
 from extension import check_payload, stage_extension
 from files import (Directory, Refusal, Snapshot, WINDOWS, leaf, parts, public_bytes, public_path,
-                   regular, require, stream, version)
+                   regular, require, stream, version, windows_private_storage)
 
 ENV = dict(CUDA_VISIBLE_DEVICES='', NVIDIA_VISIBLE_DEVICES='void', PATH='/usr/bin:/bin', LANG='C.UTF-8', LC_ALL='C.UTF-8', HOME='/tmp', TMPDIR='/tmp',
            PROJ_NETWORK='OFF', PROJ_DATA='/usr/share/proj', QT_QPA_PLATFORM='offscreen',
@@ -30,6 +30,221 @@ ENV = dict(CUDA_VISIBLE_DEVICES='', NVIDIA_VISIBLE_DEVICES='void', PATH='/usr/bi
 OCI_IMAGES = {'gis-oci-cpu': 'gis-oci-cpu:v7', 'gis-oci-saga': 'gis-oci-saga:v7',
               'gis-oci-gpu': 'gis-oci-gpu', 'sci': 'gis-oci-sci:v9'}
 SCI_ID = 'sha256:00c655ee33eeac46d7e244388c80e5fee235b00d99c585e4e11d214f8c325f1e'
+ENGINE_NAMES = ('docker', 'podman')
+PROBE_SECONDS = 5
+ENGINE_RECORD = '.oci-engine.json'
+LOCAL_ENDPOINT = r'(?:unix:///[^\r\n\0]+|npipe:////\./pipe/[\w.-]+)'
+MACHINE_ENDPOINT = r'ssh://[\w.-]+@(?:localhost|127\.0\.0\.1):[0-9]{1,5}/[^\s?#]+'
+IMAGE_ID = r'(?:sha256:)?[a-f0-9]{64}'
+
+
+class EndpointRefusal(Refusal):
+    def __init__(self, code, binary):
+        super().__init__(code)
+        self.binary = binary
+
+
+def engine_command(binding, name):
+    """Validate a captured engine before using it after worker or launcher failure."""
+    require(isinstance(binding, dict) and name in ENGINE_NAMES and binding.get('name') == name, 'OCI_BINDING')
+    binary, endpoint, identity = (binding.get(key) for key in ('path', 'endpoint', 'identity'))
+    require(isinstance(binary, str) and Path(binary).is_absolute(), 'OCI_BINDING')
+    if name == 'podman' and sys.platform == 'linux':
+        require(endpoint is None and identity is None, 'OCI_BINDING')
+        return [binary, '--remote=false']
+    require(isinstance(endpoint, str), 'OCI_BINDING')
+    if re.fullmatch(LOCAL_ENDPOINT, endpoint):
+        require(identity is None, 'OCI_BINDING')
+        return [binary, ('--host=' if name == 'docker' else '--url=') + endpoint]
+    require(name == 'podman' and re.fullmatch(MACHINE_ENDPOINT, endpoint) and
+            isinstance(identity, str) and Path(identity).is_absolute(), 'OCI_BINDING')
+    return [binary, '--url=' + endpoint, '--identity=' + identity]
+
+
+def engine_binary(name):
+    require(name in ENGINE_NAMES, 'OCI_BINDING')
+    # Relative search entries would resolve differently in the launcher and its workspace child.
+    for part in os.get_exec_path():
+        if Path(part).is_absolute():
+            binary = Path(part) / (name + '.exe' if WINDOWS else name)
+            if binary.is_file() and os.access(binary, os.X_OK):
+                return str(binary.resolve(strict=True))
+    raise Refusal('OCI_ENGINE_MISSING')
+
+
+def probe_call(argv, *, capture=True):
+    return subprocess.run(argv, env=launcher_env(), stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE if capture else subprocess.DEVNULL, timeout=PROBE_SECONDS)
+
+
+def resolve_engine(name, binary):
+    endpoint = identity = None
+    try:
+        if name == 'docker':
+            observed = probe_call([binary, 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
+            if observed.returncode:
+                raise EndpointRefusal('OCI_ENDPOINT_UNAVAILABLE', binary)
+            endpoint = observed.stdout.decode().strip()
+        elif sys.platform != 'linux':
+            observed = probe_call([binary, 'system', 'connection', 'list', '--format', 'json'])
+            if observed.returncode:
+                raise EndpointRefusal('OCI_ENDPOINT_UNAVAILABLE', binary)
+            connection, = [item for item in json.loads(observed.stdout) if item.get('Default') is True]
+            endpoint, identity = connection.get('URI'), connection.get('Identity') or None
+    except subprocess.TimeoutExpired as error:
+        raise EndpointRefusal('OCI_PROBE_TIMEOUT', binary) from error
+    except (AttributeError, OSError, TypeError, ValueError) as error:
+        raise EndpointRefusal('OCI_ENDPOINT_UNAVAILABLE', binary) from error
+    binding = dict(name=name, path=binary, endpoint=endpoint, identity=identity)
+    try:
+        engine_command(binding, name)
+    except Refusal as error:
+        raise EndpointRefusal('OCI_ENDPOINT_NOT_LOCAL', binary) from error
+    return binding
+
+
+def instance_engine(name, workspace, *, create):
+    """Read or exclusively publish the engine in the launcher's private instance directory."""
+    if workspace is None:
+        require(create, 'OCI_BINDING')
+        return resolve_engine(name, engine_binary(name))
+    workspace = Path(workspace)
+    require(workspace.name == 'workspace' and workspace.is_absolute(), 'OCI_BINDING')
+    path = workspace.parent / ENGINE_RECORD
+    with ExitStack() as stack:
+        parent = Directory(stack, path.parent)
+        if WINDOWS:
+            windows_private_storage(dict(op='verify', kind='directory', path=str(path.parent)))
+        else:
+            info = parent.identity
+            require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700, 'OCI_BINDING')
+
+        def read():
+            if WINDOWS:
+                path.lstat()  # Distinguish an absent name from refused access in the private reader.
+                _, _, data = windows_private_storage(dict(op='read', path=str(path), maxBytes=8192))
+            else:
+                file, info = parent.open(path.name)
+                require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600, 'OCI_BINDING')
+                data = file.read(8193)
+            require(len(data) <= 8192, 'OCI_BINDING')
+            binding = json.loads(data)
+            engine_command(binding, name)
+            return binding
+
+        try:
+            return read()
+        except FileNotFoundError:
+            if not create:
+                return None
+        binding = resolve_engine(name, engine_binary(name))
+        data = json.dumps(binding).encode()
+        if WINDOWS:
+            try:
+                windows_private_storage(dict(op='write', path=str(path)), data)
+            except Refusal:
+                return read()  # Only a verified concurrent publication can settle this attempt.
+        else:
+            staging = parent.held / ('.oci-engine-' + uuid.uuid4().hex)
+            try:
+                fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, 'wb') as file:
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())
+                try:
+                    parent.commit(staging, path.name)
+                except FileExistsError:
+                    pass  # A concurrent owner published the binding. Use the verified winner below.
+            finally:
+                staging.unlink(missing_ok=True)
+        return read()
+
+
+def worker_engine(name):
+    """Only standalone workers resolve the current default connection."""
+    workspace = os.environ.get('GIS_OCI_WORKSPACE')
+    binding = instance_engine(name, workspace, create=workspace is None)
+    require(binding is not None, 'OCI_BINDING')
+    return binding
+
+
+def probe_oci(name, image, workspace, *, create=True):
+    """Include the validated argv prefix for host probes only. Never publish it in readiness reports."""
+    result = dict(engine=name, enginePath=None, daemonReady=False, image=OCI_IMAGES[image],
+                  imagePresent=None, gdalProjReady=None, reason=None)
+    reason = 'OCI_BINDING'
+    try:
+        binding = instance_engine(name, workspace, create=create or workspace is None)
+        require(binding is not None, 'OCI_BINDING')
+        result['enginePath'] = binding['path']
+        engine = engine_command(binding, name)
+        result['engineArgs'] = engine[1:]
+        reason = 'OCI_DAEMON_UNAVAILABLE'
+        os_format = '{{.OSType}}' if name == 'docker' else '{{.Host.Os}}'
+        info = probe_call([*engine, 'info', '--format', os_format])
+        require(info.returncode == 0 and info.stdout.strip() == b'linux', reason)
+        result['daemonReady'] = True
+        reason = 'OCI_IMAGE_UNAVAILABLE'
+        entry = probe_call([*engine, 'image', 'inspect', '--format', '{{.Id}}', result['image']])
+        result['imagePresent'] = entry.returncode == 0
+        image_id = entry.stdout.decode().strip()
+        require(result['imagePresent'] and re.fullmatch(IMAGE_ID, image_id), reason)
+        image_id = 'sha256:' + image_id.removeprefix('sha256:')
+        require(image != 'sci' or image_id == SCI_ID, 'OCI_IMAGE_MISMATCH')
+        reason = 'OCI_GDAL_PROJ_FAILED'
+        result['gdalProjReady'] = False
+        smoke_oci(engine, image, image_id, name)
+        result['gdalProjReady'] = True
+    except EndpointRefusal as error:
+        result.update(enginePath=error.binary, reason=str(error))
+    except Refusal as error:
+        result['reason'] = str(error) if str(error).startswith('OCI_') else reason
+    except subprocess.TimeoutExpired:
+        result['reason'] = 'OCI_PROBE_TIMEOUT'
+    except (OSError, ValueError, subprocess.SubprocessError):
+        result['reason'] = reason
+    return result
+
+
+def smoke_oci(engine, image, image_id, name):
+    container = 'gis-oci-probe-' + uuid.uuid4().hex
+    if image == 'sci':
+        python = '/usr/local/bin/python3'
+        smoke = ("from rasterio.io import MemoryFile; from pyproj import Transformer;\n"
+                 "with MemoryFile() as m, m.open(driver='GTiff', width=1, height=1, count=1, dtype='uint8') as ds:\n"
+                 " assert ds.read(1).shape == (1, 1)\n"
+                 "assert abs(Transformer.from_crs(4326,3857,always_xy=True).transform(1,0)[0]-111319.49)<0.01")
+    else:
+        python = 'python3'
+        smoke = ("from osgeo import gdal, osr; gdal.UseExceptions(); osr.UseExceptions();\n"
+                 "image=gdal.GetDriverByName('MEM').Create('',1,1); image.GetRasterBand(1).Fill(7)\n"
+                 "assert image.ReadRaster() == b'\\x07'\n"
+                 "src=osr.SpatialReference(); src.ImportFromEPSG(4326); src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)\n"
+                 "dst=osr.SpatialReference(); dst.ImportFromEPSG(3857)\n"
+                 "assert abs(osr.CoordinateTransformation(src,dst).TransformPoint(1,0)[0]-111319.49)<0.01")
+    identity = ['--userns=keep-id'] if name == 'podman' else []
+    try:
+        created = probe_call([*engine, 'create', '--pull=never', '--name', container, '--network=none', '--read-only',
+                              '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=32', '--memory=256m',
+                              '--user=1000:1000', '--env=PROJ_NETWORK=OFF', *identity, '--entrypoint=' + python,
+                              image_id, '-IB', '-c', smoke], capture=False)
+        require(created.returncode == 0, 'OCI_GDAL_PROJ_FAILED')
+        started = probe_call([*engine, 'start', '--attach', container], capture=False)
+        require(started.returncode == 0, 'OCI_GDAL_PROJ_FAILED')
+        inspected = probe_call([*engine, 'inspect', '--format={{json .State}}', container])
+        require(inspected.returncode == 0, 'OCI_GDAL_PROJ_FAILED')
+        state = json.loads(inspected.stdout)
+        require(isinstance(state, dict) and state.get('ExitCode') == 0 and state.get('Running') is False
+                and state.get('OOMKilled') is False, 'OCI_GDAL_PROJ_FAILED')
+    finally:
+        try:
+            removed = probe_call([*engine, 'rm', '-f', '-v', container], capture=False)
+            if removed.returncode:
+                remaining = probe_call([*engine, 'ps', '-aq', '--filter', 'name=' + container])
+                require(remaining.returncode == 0 and not remaining.stdout.strip(), 'OCI_PROBE_CLEANUP_FAILED')
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Refusal('OCI_PROBE_CLEANUP_FAILED') from error
 
 
 def image_reference(engine, image):
@@ -139,7 +354,7 @@ def pin_bytecode_cache(config, stack):
     return directory.fd
 
 
-def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None, scratch_path=None):
+def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None, scratch_path=None, engine=None):
     check_options(config)
     env = ENV | thread_env(config.get('memoryBytes', 2 ** 31), config.get('cpuThreads', 1), config.get('gdalCacheMiB'))
     mounts = [(folder / 'app', '/app', True), (folder / 'input', '/input', True),
@@ -225,7 +440,8 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
     require(type(memory) is int and memory > 0, 'CONFIG')
     uid, gid = (os.getuid(), os.getgid()) if hasattr(os, 'getuid') else (1000, 1000)
     require(uid > 0 and gid > 0, 'OCI_NON_ROOT_REQUIRED')
-    argv = [config['engine'], 'create', '--pull=never', '--name', name, '-i', '--network=none',
+    engine = config['engine'] if engine is None else engine
+    argv = [*(engine if isinstance(engine, list) else [engine]), 'create', '--pull=never', '--name', name, '-i', '--network=none',
             '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
             f'--memory={memory}', f'--memory-swap={memory}', '--user', f'{uid}:{gid}', '--workdir=/tmp',
             '--entrypoint=' + python]
@@ -233,7 +449,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         argv.append('--userns=keep-id')
     if peer:
         require(config['image'] == 'gis-oci-cpu', 'CONFIG')
-        volume = peer_volume(config['engine'], peer['socket'], peer['port'], str(uid))
+        volume = peer_volume(engine, peer['socket'], peer['port'], str(uid))
         argv.append(f'--mount=type=volume,src={volume},dst=/pg,readonly,volume-nocopy')
     for path, target, readonly in mounts:
         require(not any(c in str(path) for c in ',"\r\n') and 'docker.sock' not in str(path))
@@ -244,7 +460,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         else:
             argv.append(f'--mount=type=bind,src={path},dst={target}' + (',readonly' if readonly else ''))
     argv.extend(f'--env={key}={value}' for key, value in env.items())
-    return [*argv, image_reference(config['engine'], config['image']), *options, *worker]
+    return [*argv, image_reference(engine, config['image']), *options, *worker]
 
 
 def launcher_env():
@@ -253,7 +469,8 @@ def launcher_env():
 
 
 def control(engine, *args):
-    result = subprocess.run([engine, *args], env=launcher_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    require(isinstance(engine, list) and engine and Path(engine[0]).is_absolute(), 'OCI_BINDING')
+    result = subprocess.run([*engine, *args], env=launcher_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=15, check=True)
     return result.stdout.strip()
 
@@ -377,6 +594,12 @@ class Transaction:
     def __init__(self, config, stack, check):
         self.address, self.quota = check_options(config)
         self.config, self.check = config, check
+        self.binding = None
+        self.engine = None
+        if config['mode'] == 'L1_OCI':
+            require(not hasattr(os, 'getuid') or (os.getuid() > 0 and os.getgid() > 0), 'OCI_NON_ROOT_REQUIRED')
+            self.binding = worker_engine(config['engine'])
+            self.engine = engine_command(self.binding, config['engine'])
         self.cache_fd = pin_bytecode_cache(config, stack)
         root = Path(config['root'])
         self.dest = config.get('destination')
@@ -408,7 +631,8 @@ class Transaction:
         stack.callback(self.cleanup)
         self.stage = Directory(stack, self.folder)
         require(os.path.samestat(self.identity, self.stage.identity), 'PATH_CHANGED')
-        claim = dict(folder=str(self.folder), device=str(self.identity.st_dev), inode=str(self.identity.st_ino))
+        claim = dict(folder=str(self.folder), device=str(self.identity.st_dev), inode=str(self.identity.st_ino),
+                     ociEngine=self.binding)
         if not config.get('artifactsOnly'):
             self.scratch = Scratch(stack, self.stage, self.quota)
             if self.scratch.parent is not self.stage:
@@ -503,13 +727,13 @@ class Transaction:
         name = self.folder.name[1:]
         with self.scratch.invocation(self.output, cfg['outputBytes'], self.check, cfg.get('workspace')) as (scratch_path, monitor):
             argv = command(cfg, self.folder, name, qc, message['args'], hashlib.sha256(frozen).hexdigest(),
-                           profile, self.cache_fd, scratch_path)
-            engine = cfg['engine']
+                           profile, self.cache_fd, scratch_path, self.engine)
+            engine = self.engine
             require(shutil.disk_usage(self.pinned).free >= self.reserve, 'DISK_FULL')
             try:
                 if oci:
-                    control(*argv)
-                    argv = [engine, 'start', '-a', '-i', name]
+                    control(engine, *argv[len(engine):])
+                    argv = [*engine, 'start', '-a', '-i', name]
                 self.check()
                 stdout = execute(argv, message['request'], cfg['stdoutBytes'], monitor, timings, start, self.cache_fd)
                 settle = time.monotonic_ns() if profile else None
@@ -580,8 +804,7 @@ def recover():
     folder = Path(claim['folder'])
     require(re.fullmatch(r'\.gis-task-[0-9a-f]{32}', folder.name))
     if claim['mode'] == 'L1_OCI':
-        require(claim['engine'] in ('docker', 'podman'))
-        remove_container(claim['engine'], folder.name[1:])
+        remove_container(engine_command(claim['ociEngine'], claim['engine']), folder.name[1:])
     with ExitStack() as stack:
         if 'scratch' in claim:
             scratch = Directory(stack, Path('/var/tmp')).held / (folder.name + '-scratch')
@@ -650,6 +873,23 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) in (4, 5) and sys.argv[1] in ('--oci-probe', '--oci-check', '--oci-refresh'):
+        _, _, name, image, *workspace = sys.argv
+        if name not in ENGINE_NAMES or image not in OCI_IMAGES:
+            sys.exit(2)
+        report = probe_oci(name, image, next(iter(workspace), None), create=sys.argv[1] == '--oci-probe')
+        if sys.argv[1] == '--oci-check':
+            report.pop('engineArgs', None)
+        print(json.dumps(report))
+        sys.exit(0)
+    if sys.argv[1:2] == ['--oci-binding'] and len(sys.argv) in (3, 4):
+        try:
+            name, *workspace = sys.argv[2:]
+            binding = instance_engine(name, next(iter(workspace), None), create=not workspace)
+            print(json.dumps(None if binding is None else engine_command(binding, name)))
+        except (OSError, ValueError, Refusal):
+            sys.exit(1)
+        sys.exit(0)
     if sys.argv[1:] == ['--recover']:
         recover()
         sys.exit(0)

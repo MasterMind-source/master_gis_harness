@@ -183,6 +183,7 @@ class BuildTest(unittest.TestCase):
             shutil.copyfile(self.build, script)
             (script.parent / "build-locks").mkdir()
             shutil.copyfile(self.build.parent / "build-locks/amd64.json", script.parent / "build-locks/amd64.json")
+            self.assertFalse((script.parent / "build-locks/arm64.json").exists())
             result = subprocess.run(
                 [sys.executable, "-IB", str(script), "gis-oci-sci", str(output), "--target-arch", "arm64"],
                 capture_output=True, text=True, timeout=10,
@@ -190,6 +191,81 @@ class BuildTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Missing or invalid arm64 build lock arm64.json", result.stderr)
             self.assertFalse(output.exists())
+
+    def test_generator_writes_deterministic_locks_accepted_by_build(self):
+        generator = runpy.run_path(str(self.build.with_name("generate-lock.py")))
+        load_lock = runpy.run_path(str(self.build))["load_lock"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            gpu = self.lock_fixture(root)
+            for arch, name in (("amd64", "requirements.lock"), ("arm64", "requirements.arm64.lock")):
+                with self.subTest(arch=arch):
+                    requirements = root / "gis-oci-sci" / name
+                    requirements.write_text(f"example==1.2.3 --hash=sha256:{'1' * 64}\n")
+                    result = subprocess.CompletedProcess([], 0, stdout=f"linux {arch} sha256:{'2' * 64}\n")
+                    args = ["--target-arch", arch]
+                    lock_file = root / "build-locks" / f"{arch}.json"
+                    with patch.object(generator["subprocess"], "run", return_value=result) as inspect:
+                        generator["main"](args, root=root)
+                        first = lock_file.read_bytes()
+                        generator["main"](args, root=root)
+                        self.assertEqual(lock_file.read_bytes(), first)
+                        generator["main"]([*args, "--check"], root=root)
+                        self.assertEqual(inspect.call_args.args[0], ["docker", "image", "inspect", "--format",
+                                                                    "{{.Os}} {{.Architecture}} {{.Id}}", "gis-oci-cpu:v7"])
+                        self.assertEqual(inspect.call_args.kwargs["timeout"], 15)
+                    with patch.dict(load_lock.__globals__, HERE=root):
+                        lock, parsed_requirements, _ = load_lock(arch, True, True)
+                    self.assertEqual(parsed_requirements, requirements.read_bytes())
+                    self.assertEqual(lock, dict(targetArch=arch,
+                                               scientificRequirementsSha256=sha256(parsed_requirements).hexdigest(),
+                                               gpuWheelsSha256=sha256((gpu / "wheels.txt").read_bytes()).hexdigest(),
+                                               gpuBaseId="sha256:" + "2" * 64))
+
+    def lock_fixture(self, root):
+        (root / "build-locks").mkdir()
+        (root / "gis-oci-sci").mkdir()
+        gpu = root / "gis-oci-gpu"
+        gpu.mkdir()
+        for name in ("wheel_lock.py", "wheels.txt"):
+            shutil.copyfile(self.build.parent / "gis-oci-gpu" / name, gpu / name)
+        return gpu
+
+    def test_generator_fails_closed_for_unlocked_inputs_and_wrong_base(self):
+        generator = runpy.run_path(str(self.build.with_name("generate-lock.py")))
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            gpu = self.lock_fixture(root)
+            lock_file = root / "build-locks/arm64.json"
+            lock_file.write_text("{}\n")
+            args = ["--target-arch", "arm64"]
+            requirements = root / "gis-oci-sci/requirements.arm64.lock"
+            (requirements.parent / "requirements.lock").write_text(f"example==1 --hash=sha256:{'1' * 64}\n")
+            with patch.object(generator["subprocess"], "run") as inspect:
+                for input_text, message in ((None, requirements.name), ("example==1\n", "requires exact package pins")):
+                    if input_text:
+                        requirements.write_text(input_text)
+                    with patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit):
+                        generator["main"](args, root=root)
+                    self.assertIn(message, err.getvalue())
+                inspect.assert_not_called()
+                requirements.write_text(f"example==1 --hash=sha256:{'1' * 64}\n")
+                for stdout in (f"linux amd64 sha256:{'2' * 64}", "linux arm64 sha256:bad"):
+                    inspect.return_value = subprocess.CompletedProcess([], 0, stdout=stdout)
+                    with patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit):
+                        generator["main"](args, root=root)
+                    self.assertIn("valid image ID for linux/arm64", err.getvalue())
+                inspect.return_value = subprocess.CompletedProcess([], 0, stdout=f"linux arm64 sha256:{'2' * 64}")
+                with patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit):
+                    generator["main"]([*args, "--check"], root=root)
+                self.assertIn("differs from the inspected image or lock inputs", err.getvalue())
+                inspect.reset_mock()
+                (gpu / "wheels.txt").write_text("fake-1-py3-none-any.whl no-hash\n")
+                with patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit):
+                    generator["main"](args, root=root)
+                self.assertIn("Invalid GPU wheel lock syntax", err.getvalue())
+                inspect.assert_not_called()
+            self.assertEqual(lock_file.read_text(), "{}\n")
 
     def test_rejects_lock_with_wrong_arch_or_changed_requirements(self):
         build = runpy.run_path(str(self.build))

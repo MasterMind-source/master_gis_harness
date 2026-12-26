@@ -9,7 +9,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { routeAllowed } from './activation.ts'
 import { metadataFor, type MetadataCache } from './resources.ts'
-import type { Config } from './index.ts'
+import type { Config, DoctorObservation } from './index.ts'
 import { gisContextBudgetSchema, type GisContextBudgetConfig } from './budget.ts'
 import { readWorkflowState, renderRequestState, selectionVersionOf, type GisSelectionState, type GisWorkflowState } from './request-state.ts'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
@@ -92,11 +92,13 @@ function supersede(session: Session, positions: readonly number[]): void {
  * @param config - Approved workspace and context sources.
  * @param readSkills - Profile-filtered skills from the current catalog.
  * @param activate - Installs the thematic selector and returns its live admission reader.
+ * @param readDoctor - Bounded Doctor observation for the selected profile, if configured.
  * @returns Completion of projection registration and hook installation.
  */
 export async function installContext(ctx: Context, config: Config,
   readSkills: (agent: Agent, signal: AbortSignal) => Promise<string[] | undefined>,
-  activate: () => (agent: Agent, toolSet: ResolvedToolSet) => string[]): Promise<void> {
+  activate: () => (agent: Agent, toolSet: ResolvedToolSet) => string[],
+  readDoctor?: (signal: AbortSignal) => Promise<DoctorObservation | undefined>): Promise<void> {
   const budget = gisContextBudgetSchema.parse(config)
   const { maxBytes, maxItems, selectionTurnBytes } = budget
   const selectionContent = (snapshots: readonly string[]) =>
@@ -150,6 +152,7 @@ export async function installContext(ctx: Context, config: Config,
     selectionBytes: number
     activatedTools: string[]
     candidates: readonly ContextCandidate[]
+    doctor: DoctorObservation | undefined
   }>()
   const previousTools = new WeakMap<Agent, { names: string[]; changed: boolean; turn: number; step: number }>()
   const active = () => ctx.fiber.state === FiberState.ACTIVE
@@ -196,12 +199,16 @@ export async function installContext(ctx: Context, config: Config,
         } catch {
           ctx.logger.warn('Current GIS workflow evidence is unavailable.')
         }
+        const { doctor } = current
+        const now = Date.now()
+        const capabilities = doctor && doctor.observedAt <= now && now - doctor.observedAt <= doctor.ttlMs
+          ? doctor.value.capabilities : undefined
         previousTools.set(agent, { names, changed: switched, turn, step })
         return [...sections, renderRequestState({
           workspace: createHash('sha256').update(current.workspaceRoot).digest('hex'), profile: config.profile,
           packs: config.enabledPacks ?? [], packRevision: config.packRevision, bundleVersion: config.bundleVersion,
           activatedTools: names, switched, selectionVersion, workflow, omitted: current.omitted,
-          maxReferences: budget.maxReferences,
+          maxReferences: budget.maxReferences, capabilities,
         }, maxBytes)]
       }
     } catch {
@@ -244,6 +251,7 @@ export async function installContext(ctx: Context, config: Config,
     let omitted = 0
     let selections: string[] = []
     let admitted: ContextCandidate[] = []
+    let doctor: DoctorObservation | undefined
     const previous = prepared.get(agent)
     let selectionVersion = previous?.turn === turn ? previous.selectionVersion : undefined
     const selectionBytes = previous?.turn === turn ? previous.selectionBytes : 0
@@ -302,6 +310,7 @@ export async function installContext(ctx: Context, config: Config,
           selections = []
           if (!visible.length) refusal = snapshot.omitted.unauthorized
         }
+        if (!refusal) doctor = await readDoctor?.(signal)
       } else {
         refusal = Math.max(1, counts.get(session) ?? 0)
       }
@@ -357,7 +366,7 @@ export async function installContext(ctx: Context, config: Config,
       if (!config.readSelectionState && complete.length) selectionVersion = selections.length ? digest(selections) : undefined
       if (snapshot?.omitted.unauthorized) selectionVersion = undefined
       prepared.set(agent, {
-        workspaceRoot, turn, toolSet: admission, selectionVersion, candidates: admitted, omitted: omitted + omittedSelections,
+        workspaceRoot, turn, toolSet: admission, selectionVersion, candidates: admitted, doctor, omitted: omitted + omittedSelections,
         selectionBytes: selectionBytes + (selections.length ? serializedBytes(selections) : 0),
         activatedTools: admission ? readActivated(agent, admission) : [],
       })

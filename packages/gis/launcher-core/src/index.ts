@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { linkSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { record, Refusal, units } from './common.ts'
-import { credentials, requireCredential } from './credentials.ts'
+import { credentials, credentialStatus, requireCredential } from './credentials.ts'
 import { discoverReleases, type ReleaseLocations } from './discovery.ts'
 import { doctor } from './doctor.ts'
-import { instanceId, instances, modeOf } from './instances.ts'
+import { doctorSelection, instanceId, instances, modeOf } from './instances.ts'
 import { Ledger, reservation, type Rate } from './ledger.ts'
 import { compose, packOptions } from './packs.ts'
 import { inspectRelease, type Domain } from './release.ts'
@@ -243,11 +243,13 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
       }
       case 'probe': return probe(msg.model, msg.live === true)
       case 'gis-doctor': {
-        const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes, undefined, memory)
+        const selection = doctorSelection(msg)
+        const native = process.platform === 'win32' ? await credentialStatus() : undefined
+        const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes, undefined, memory, { ...selection, credential: native })
         let refreshFailed = false
         for (const [id, host] of running) {
           if (stopping.has(id)) continue
-          try { host.refreshDoctor() }
+          try { host.refreshDoctor(native) }
           catch { refreshFailed = true }
         }
         if (refreshFailed) throw new Refusal('CHECK_INSTANCE_DOCTOR_SNAPSHOT')
@@ -285,6 +287,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         const session = proxy.issue(id)
         try {
           const host = supervise({
+            credential: process.platform === 'win32' ? await credentialStatus() : undefined,
             dir, release, authorize, domain, packConfigPath, memory, config: settings, defaultModel, minBytes: config.minBytes,
             url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
           })

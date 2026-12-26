@@ -454,7 +454,8 @@ function showSetup() {
 async function diagnose() {
   diagnosis = undefined
   cards()
-  diagnosis = await send({ action: 'gis-doctor', mode: draft().mode })
+  const selection = draft()
+  diagnosis = await send({ action: 'gis-doctor', mode: selection.mode, engine: selection.engine, packs: selection.packs })
   cards()
 }
 

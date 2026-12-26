@@ -16,7 +16,7 @@ import {
 import { canonical, digest, fingerprint, ReleaseError } from './integrity.ts'
 import {
   checkedDirectory, ensurePrivateDirectory, errno, overlaps, publishEntry, replaceMetadata,
-  scanPayload, snapshotIO, syncDirectory, withStage, writeNew,
+  scanPayload, snapshotIO, syncDirectory, windowsEntry, withStage, writeNew,
 } from './snapshot-fs.ts'
 
 export { extensionRevocationPath }
@@ -152,8 +152,10 @@ export class ExtensionSnapshotStore {
           await recheck?.()
           this.#log().assertNotRevoked(identity(manifest, this.#fingerprint))
           await writeNew(join(stage, 'signature.json'), canonical(signExtensionManifest(bytes, key)))
-          await chmod(stage, 0o500)
-          await syncDirectory(stage)
+          if (process.platform !== 'win32') {
+            await chmod(stage, 0o500)
+            await syncDirectory(stage)
+          }
           await recheck?.()
           this.#log().assertNotRevoked(identity(manifest, this.#fingerprint))
           try {
@@ -346,7 +348,9 @@ export class ExtensionSnapshotStore {
       await ensurePrivateDirectory(this.#root)
       const lock = join(this.#root, '.active.lock')
       try {
-        await mkdir(lock, { mode: 0o700 })
+        if (process.platform === 'win32')
+          windowsEntry({ op: 'write', path: lock, data: Buffer.alloc(0), replace: false })
+        else await mkdir(lock, { mode: 0o700 })
       } catch (error) {
         if (errno(error) === 'EEXIST') throw new ReleaseError('ACTIVE_BUSY', error)
         throw error
@@ -377,7 +381,9 @@ export class ExtensionSnapshotStore {
         return next
       } finally {
         try {
-          await rmdir(lock)
+          if (process.platform === 'win32')
+            windowsEntry({ op: 'remove', path: lock, directory: false, recursive: false, optional: false })
+          else await rmdir(lock)
         } catch (error) {
           throw new ReleaseError('PUBLICATION_UNKNOWN', error)
         }

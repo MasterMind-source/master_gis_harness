@@ -1,10 +1,15 @@
 /** Stage untrusted build output with the independently distributed tool and no subprocess permission. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { addAuthoringFixture, fixture, run, signer } from '../../packages/gis/launcher-core/tests/release-fixture.mjs'
+
+const windowsPython = process.platform === 'win32'
+  ? ['--build-python', realpathSync(process.env.GIS_BUILD_PYTHON ?? join(process.env.pythonLocation, 'python.exe'))] : []
 
 test('developer staging requires a regular prebuilt runner and signs only the imported catalog chunks', t => {
   const { root, checkout, marker } = fixture(t)
@@ -39,10 +44,76 @@ test('developer staging requires a regular prebuilt runner and signs only the im
   run('--permission', '--allow-fs-read=*', '--allow-fs-write=*', tool,
     'stage', checkout, archives, output, '--include-dev')
   assert.equal(existsSync(marker), false)
-  run(tool, 'test-sign', output)
+  run(tool, 'test-sign', output, ...windowsPython)
   run(tool, 'test-verify', output)
   const { files } = JSON.parse(readFileSync(join(output, 'gis-release-manifest.v2.json')))
   assert.equal(files['runtime/scripts/gis-authoring/runner.bundle.mjs'], createHash('sha256').update(bytes).digest('hex'))
   assert.deepEqual(Object.keys(files).filter(file => file.startsWith('runtime/packages/gis/plugin-catalog/lib/')),
     ['catalog.generated-current.js', 'contracts.js', 'index.js'].map(name => 'runtime/packages/gis/plugin-catalog/lib/' + name))
+})
+
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+test('trusted desktop descriptor pins the doctor and the resolved hardware and host helpers', async t => {
+  const { root } = fixture(t)
+  for (const action of ['release-build', 'test-build']) {
+    const trusted = join(root, action)
+    const digest = run(signer, action, trusted, ...action === 'release-build' ? [join(root, 'publisher.key')] : [])
+    const descriptor = readFileSync(join(trusted, 'launcher.json'))
+    t.diagnostic(action + ' launcher.json bytes ' + descriptor.length)
+    assert.ok(descriptor.length < 16 * 1024)
+    assert.equal(sha(descriptor), digest)
+    const { files } = JSON.parse(descriptor)
+    assert.ok(!Object.keys(files).some(name => name.startsWith('python/') || name === 'python-runtime.json'))
+    for (const name of ['scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
+      'packages/gis/sandbox-runner/hardware/index.mjs',
+      ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py')]) {
+      const bytes = readFileSync(join(trusted, name))
+      assert.equal(files[name], sha(bytes))
+      assert.deepEqual(bytes, readFileSync(new URL('../../' + name, import.meta.url)))
+    }
+    const require = createRequire(join(trusted, 'packages/gis/launcher-core/src/common.ts'))
+    const hardware = require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware')
+    assert.equal(hardware, join(trusted, 'packages/gis/sandbox-runner/hardware/index.mjs'))
+    assert.equal(typeof (await import(pathToFileURL(hardware))).windowsPrivateStorage, 'function')
+    for (const helper of ['files', 'runner']) {
+      const file = join(dirname(hardware), '../host', helper + '.py')
+      assert.equal(sha(readFileSync(file)), files['packages/gis/sandbox-runner/host/' + helper + '.py'])
+    }
+    assert.equal(typeof require(join(trusted, 'scripts/gis-doctor/matrix.mjs')).ociReady, 'function')
+  }
+})
+
+test('staging and signing refuse nested links, including a valid internal dependency link', t => {
+  const { source, root } = fixture(t)
+  const runtime = join(source, 'runtime')
+  const modules = join(runtime, 'node_modules/engine/node_modules')
+  mkdirSync(modules)
+  const link = join(modules, 'helper')
+  const attempts = [
+    ['../../helper', 'dir'], ['../../helper/index.js', 'file'], ['missing', 'file'], [root, 'junction'],
+  ]
+  for (const [target, type] of attempts) {
+    symlinkSync(target, link, type)
+    assert.throws(() => run(signer, 'stage', runtime, join(source, 'balanced'), join(root, 'out'), '--materialized', ...windowsPython),
+      /Symlink in closure|reparse point/u)
+    assert.throws(() => run(signer, 'test-sign', source, ...windowsPython), /Symlink in closure|reparse point/u)
+    rmSync(link)
+  }
+  linkSync(join(runtime, 'package.json'), link)
+  assert.throws(() => run(signer, 'test-sign', source, ...windowsPython), /Unsafe closure entry/u)
+  assert.equal(existsSync(join(source, 'gis-release-manifest.v2.json')), false)
+  assert.equal(existsSync(join(source, 'gis-release-manifest.v2.json.sig')), false)
+})
+
+test('publisher signing cannot bypass the materialized inventory by selecting checkout staging', t => {
+  const { root, source, checkout } = fixture(t)
+  const trusted = join(root, 'trusted')
+  const key = join(root, 'publisher.key')
+  run(signer, 'release-build', trusted, key)
+  const tool = join(trusted, 'scripts/gis-pack/sign.mjs')
+  const stage = join(root, 'release')
+  run(tool, 'stage', checkout, join(source, 'balanced'), stage)
+  assert.throws(() => run(tool, 'sign', stage, key, ...windowsPython), /Expected a materialized runtime closure/u)
+  assert.equal(existsSync(join(stage, 'gis-release-manifest.v2.json.sig')), false)
 })

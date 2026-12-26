@@ -17,17 +17,24 @@ try {
       json = flag === '--json'
       continue
     }
-    if (!['--profile', '--config', '--env-spec'].includes(flag)) throw new Error('Unknown option ' + flag)
+    if (!['--profile', '--config', '--env-spec'].includes(flag)) throw new Error('Unknown Doctor option')
     const value = args.shift()
     if (!value || value.startsWith('--')) throw new Error('Missing value for ' + flag)
     if (flag === '--profile') options.profile = value
-    if (flag === '--config') options.config = JSON.parse(value.trimStart().startsWith('{') ? value : await readFile(value, 'utf8'))
-    if (flag === '--env-spec') options.spec = await loadEnvSpec(value)
+    if (flag === '--config') {
+      try { options.config = JSON.parse(value.trimStart().startsWith('{') ? value : await readFile(value, 'utf8')) }
+      catch { throw new Error('Could not read the Doctor JSON config') }
+    }
+    if (flag === '--env-spec') {
+      try { options.spec = await loadEnvSpec(value) }
+      catch { throw new Error('Could not read the Doctor environment specification') }
+    }
   }
   const report = await diagnose(options)
-  console.log(json ? JSON.stringify(report, null, 2) : formatHuman(report))
+  console.log(json ? JSON.stringify(report) : formatHuman(report))
   process.exitCode = report.profiles.every(profile => profile.ready) ? 0 : 1
-} catch (error) {
-  console.error(error.message)
+} catch {
+  console.error(stop.signal.aborted ? 'Doctor interrupted.'
+    : 'Doctor could not produce a report. Check the command options, JSON config and environment specification.')
   process.exitCode = stop.signal.aborted ? 130 : 2
 }

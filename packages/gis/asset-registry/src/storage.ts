@@ -1,13 +1,61 @@
 /** Filesystem primitives for private registry trees and durable publication. */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, open, opendir, readdir, rename, rm, rmdir } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
+import { basename, dirname, join, win32 } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AssetRegistryError } from './errors.ts'
 import { encode, indexLimit, isDigest, isPathSegment, parseSnapshot } from './validation.ts'
 import { hostPython } from './sanitize.ts'
 import type { AssetSnapshot } from './types.ts'
+
+type DirectoryRequest = { path: string } & (
+  | { op: 'verify' | 'ensure'; kind: 'directory' }
+  | { op: 'mkdir' }
+)
+type WindowsEntry = { path: string } & (
+  | { op: 'read'; maxBytes: number; private: boolean; optional: false }
+  | { op: 'write'; data: Uint8Array; replace: boolean }
+  | { op: 'move'; target: string; directory: true; replace: false }
+  | { op: 'remove'; directory: boolean; recursive: boolean; optional: boolean }
+)
+
+function windowsPython(): string {
+  const python = process.env.GIS_HOST_PYTHON
+  if (!python || !/^[a-z]:\\[^:\0]+\.exe$/iu.test(python) || win32.normalize(python) !== python)
+    throw new AssetRegistryError('IO_ERROR', 'Windows registry storage requires the trusted launcher Python.')
+  return python
+}
+
+function hardwareEntry(): URL {
+  // The private registry ships with the catalog, which declares and installs the runner.
+  const require = createRequire(import.meta.resolve('@deepseek-ai/dsh-gis-plugin-catalog/package.json'))
+  return pathToFileURL(require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware'))
+}
+
+async function windowsDirectory(request: DirectoryRequest): Promise<void> {
+  const python = windowsPython()
+  const hardware = await import(hardwareEntry().href) as { windowsPrivateStorage(python: string, request: DirectoryRequest): void }
+  hardware.windowsPrivateStorage(python, request)
+}
+
+function windowsEntry(request: WindowsEntry): Buffer {
+  const denied = new AssetRegistryError('IO_ERROR', 'Cannot complete the operation on verified Windows storage.')
+  const python = windowsPython()
+  const helper = fileURLToPath(new URL('../host/extension.py', hardwareEntry()))
+  const { data = Buffer.alloc(0), ...fields } = 'data' in request ? request : { ...request, data: undefined }
+  const maxBytes = request.op === 'read' ? request.maxBytes : 0
+  const header = Buffer.from(JSON.stringify({ ...fields, size: data.byteLength }) + '\n')
+  if (header.length > 65536 || data.byteLength > indexLimit || maxBytes > indexLimit) throw denied
+  const result = spawnSync(python, ['-I', '-B', '-S', helper], {
+    env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, shell: false,
+    input: Buffer.concat([header, data]), timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: maxBytes + 1024,
+  })
+  if (result.error || result.signal || result.stderr.length || result.status !== 0 || result.stdout.length > maxBytes) throw denied
+  return result.stdout
+}
 
 /** Inspect a path without following its final component as a link.
  * @param path - Filesystem entry to inspect.
@@ -36,7 +84,9 @@ export async function requireDirectory(path: string): Promise<void> {
  */
 export async function readCanonical<T extends object>(path: string, limit: number, parse: (value: unknown) => T): Promise<T> {
   try {
-    const bytes = await readBytes(path, limit)
+    const bytes = process.platform === 'win32'
+      ? windowsEntry({ op: 'read', path, maxBytes: limit, private: true, optional: false })
+      : await readBytes(path, limit)
     const value = parse(JSON.parse(bytes.toString('utf8')))
     if (!bytes.equals(encode(value))) throw new Error('Metadata differs from canonical encoding.')
     return value
@@ -58,6 +108,7 @@ export async function readSnapshot(root: string, digest: string): Promise<AssetS
     const stat = await entry(path)
     if (!stat) throw new AssetRegistryError('NOT_FOUND', 'Snapshot was not found.')
     if (!stat.isDirectory()) throw new AssetRegistryError('INTEGRITY_ERROR', 'Invalid snapshot directory.')
+    if (process.platform === 'win32') await windowsDirectory({ op: 'verify', path, kind: 'directory' })
   }
   if (!(await entry(join(directory, 'assets')))?.isDirectory()) {
     throw new AssetRegistryError('INTEGRITY_ERROR', 'Missing or invalid snapshot assets directory.')
@@ -78,6 +129,10 @@ export async function readBytes(path: string, limit: number, label?: string): Pr
   const initial = await lstat(path)
   if (!initial.isFile() || initial.nlink !== 1) {
     throw new AssetRegistryError('INVALID_PATH', 'Expected a regular file without links.', label)
+  }
+  if (process.platform === 'win32') {
+    if (initial.size > limit) throw new AssetRegistryError('PACK_LIMIT', 'File exceeds its byte limit.', label)
+    return windowsEntry({ op: 'read', path, maxBytes: limit, private: false, optional: false })
   }
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -140,10 +195,11 @@ export async function walkTree(root: string, paths: readonly string[], visit: (p
   if (expected.size) throw new AssetRegistryError('INVALID_PACK', 'A declared asset file is missing.', [...expected][0])
 }
 
-/** Sync a directory after changing its entries.
+/** Flush directory entries on POSIX. Windows mutations use the native storage helper.
  * @param path - Directory path.
  */
 export async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === 'win32') return
   const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
   try {
     await handle.sync()
@@ -156,6 +212,7 @@ export async function syncDirectory(path: string): Promise<void> {
  * @param path - Directory path with existing parent.
  */
 export async function ensureDirectory(path: string): Promise<void> {
+  if (process.platform === 'win32') return windowsDirectory({ op: 'ensure', path, kind: 'directory' })
   try {
     await mkdir(path, { mode: 0o700 })
   } catch (error) {
@@ -165,11 +222,15 @@ export async function ensureDirectory(path: string): Promise<void> {
   await syncDirectory(dirname(path))
 }
 
-/** Write a new read-only file and flush its bytes.
+/** Write and flush a new private file. POSIX publishes it with read-only mode.
  * @param path - New file path.
  * @param bytes - File content.
  */
 export async function writeSealed(path: string, bytes: Uint8Array): Promise<void> {
+  if (process.platform === 'win32') {
+    windowsEntry({ op: 'write', path, data: bytes, replace: false })
+    return
+  }
   const handle = await open(path, 'wx', 0o400)
   try {
     await handle.writeFile(bytes)
@@ -184,6 +245,16 @@ export async function writeSealed(path: string, bytes: Uint8Array): Promise<void
  * @param target - Destination path.
  */
 export async function publish(source: string, target: string): Promise<void> {
+  if (process.platform === 'win32') {
+    if (dirname(source) !== dirname(target)) throw new AssetRegistryError('INVALID_PATH', 'Registry publication requires one parent directory.')
+    try {
+      windowsEntry({ op: 'move', path: source, target: basename(target), directory: true, replace: false })
+    } catch (cause) {
+      throw new AssetRegistryError('PUBLICATION_UNKNOWN', 'Windows directory publication failed. Re-read registry state.',
+        undefined, { cause })
+    }
+    return
+  }
   await rename(source, target)
   try {
     await syncDirectory(dirname(target))
@@ -199,6 +270,15 @@ export async function publish(source: string, target: string): Promise<void> {
  * @param value - Schema-ordered metadata.
  */
 export async function writeAtomic(target: string, value: object): Promise<void> {
+  if (process.platform === 'win32') {
+    try {
+      windowsEntry({ op: 'write', path: target, data: encode(value), replace: true })
+    } catch (cause) {
+      throw new AssetRegistryError('PUBLICATION_UNKNOWN', 'Windows metadata publication failed. Re-read registry state.',
+        undefined, { cause })
+    }
+    return
+  }
   const temp = join(dirname(target), `.tmp-${randomUUID()}`)
   try {
     await writeSealed(temp, encode(value))
@@ -214,6 +294,10 @@ export async function writeAtomic(target: string, value: object): Promise<void> 
 export async function removeTree(path: string): Promise<void> {
   const stat = await entry(path)
   if (!stat) return
+  if (process.platform === 'win32') {
+    windowsEntry({ op: 'remove', path, directory: stat.isDirectory(), recursive: stat.isDirectory(), optional: true })
+    return
+  }
   if (stat.isDirectory()) {
     await chmod(path, 0o700)
     for (const child of await readdir(path)) await removeTree(join(path, child))
@@ -236,22 +320,44 @@ async function sealTree(path: string): Promise<void> {
  * @param materialize - Writer operating inside an exclusive staging directory.
  */
 export async function stageTree(target: string, materialize: (stage: string) => Promise<void>): Promise<void> {
-  const stage = await mkdtemp(join(dirname(target), '.stage-'))
+  const prefix = join(dirname(target), '.stage-')
+  const windows = process.platform === 'win32'
+  const stage = windows ? prefix + randomUUID() : await mkdtemp(prefix)
+  if (windows) await windowsDirectory({ op: 'mkdir', path: stage })
   try {
     await materialize(stage)
-    await sealTree(stage)
+    if (!windows) await sealTree(stage)
     await publish(stage, target)
   } finally {
     await removeTree(stage)
   }
 }
 
-/** Run a registry operation with a kernel lock on a stable file descriptor.
+/** Serialize registry operations. On Windows an interrupted owner can leave a private lock file that requires reconciliation.
  * @param path - Permanent registry lock file path.
  * @param operation - Work completed while the lock is held.
  * @returns The operation result.
  */
 export async function withRegistryLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
+  if (process.platform === 'win32') {
+    try {
+      windowsEntry({ op: 'write', path, data: Buffer.alloc(0), replace: false })
+    } catch (cause) {
+      throw new AssetRegistryError('LOCK_UNAVAILABLE',
+        'Cannot acquire the private Windows registry lock. Check for another writer or reconcile an interrupted operation.',
+        undefined, { cause })
+    }
+    try {
+      return await operation()
+    } finally {
+      try {
+        windowsEntry({ op: 'remove', path, directory: false, recursive: false, optional: false })
+      } catch (cause) {
+        throw new AssetRegistryError('PUBLICATION_UNKNOWN', 'Cannot release the registry lock. Re-read registry state.',
+          undefined, { cause })
+      }
+    }
+  }
   const handle = await open(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
   try {
     const stat = await handle.stat()

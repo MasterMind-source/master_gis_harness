@@ -1,7 +1,7 @@
 /** A small built workspace with a transitive dependency and inert archive validator for signature tests. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { installRelease } from '../src/release.ts'
@@ -30,7 +30,7 @@ export function addAuthoringFixture(checkout) {
 }
 
 export function fixture(t, bin = '', withDeveloper = false) {
-  const root = mkdtempSync(join(tmpdir(), 'gis-signed-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gis-signed-')))
   const checkout = join(root, 'checkout')
   const source = join(root, 'source')
   const store = join(root, 'store')

@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync,
+  symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { test } from 'node:test'
 import { launcher, testLauncher } from '../src/index.ts'
 import { compose, packOptions } from '../src/packs.ts'
@@ -14,6 +15,60 @@ import { addAuthoringFixture, fixture, run, signer } from './release-fixture.mjs
 const manifest = 'gis-release-manifest.v2.json'
 const id = 'gis-pack-vector-data'
 const sha = data => createHash('sha256').update(data).digest('hex')
+const runner = 'packages/gis/sandbox-runner'
+const closure = 'gis-runtime-closure.json'
+const buildPython = () => realpathSync(process.env.GIS_BUILD_PYTHON ?? (process.platform === 'win32'
+  ? join(process.env.pythonLocation, 'python.exe') : '/usr/bin/python3'))
+
+function writeArchives(archives, ...ids) {
+  execFileSync(buildPython(), ['-I', '-B', '-S', '-c', `
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from probe import digest, document, write_archive
+directory = Path(sys.argv[2])
+index = {}
+for pack_id in sys.argv[3:]:
+    archive = directory / (pack_id + '.dspack')
+    manifest = dict(formatVersion=3, manifestVersion=5, type='gis-composition', id=pack_id, version='1.0.0',
+                    composition={}, packages=[], profiles=[], skills=[], payload={})
+    write_archive(archive, {'manifest.json': document(manifest)})
+    index[pack_id] = digest(archive.read_bytes())
+(directory / 'sha256.json').write_bytes(document(index))
+`, dirname(signer), archives, ...ids], { timeout: 10_000 })
+}
+
+function writeClosure(runtime) {
+  for (const name of ['scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
+    runner + '/hardware/index.mjs',
+    ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => `${runner}/host/${name}.py`)]) {
+    mkdirSync(dirname(join(runtime, name)), { recursive: true })
+    cpSync(new URL('../../../../' + name, import.meta.url), join(runtime, name))
+  }
+  const packages = {}
+  const files = {}
+  for (const path of readdirSync(runtime, { recursive: true }).sort()) {
+    const name = path.split(sep).join('/')
+    const file = join(runtime, path)
+    if (!lstatSync(file).isFile() || name === closure) continue
+    if (name === 'package.json' || name.endsWith('/package.json')) {
+      const metadata = JSON.parse(readFileSync(file))
+      metadata.name ??= 'gis-fixture-' + Object.keys(packages).length
+      metadata.version ??= '1.0.0'
+      packages[name] = { name: metadata.name, version: metadata.version }
+      writeFileSync(file, JSON.stringify(metadata))
+    }
+    files[name] = sha(readFileSync(file))
+  }
+  writeFileSync(join(runtime, closure), JSON.stringify({
+    format: 'gis-runtime-closure.v1', platform: process.platform, arch: process.arch,
+    nodeVersion: process.versions.node, nodeAbi: process.versions.modules, packages, files,
+  }))
+}
+
+function stageMaterialized(tool, runtime, archives, output, ...flags) {
+  run(tool, 'stage', runtime, archives, output, '--materialized', '--build-python', buildPython(), ...flags)
+}
 
 test('a signed installed GIS package loads split runtime chunks with plain Node', t => {
   const { root, checkout, store } = fixture(t)
@@ -52,22 +107,18 @@ test('a fresh publisher is trusted by the launcher and both staged extension ver
   const tool = join(trusted, 'scripts/gis-pack/sign.mjs')
   assert.throws(() => run(tool, 'sign', source, key), /HASH_INVALID/)
   rmSync(source, { recursive: true })
-  const runner = 'packages/gis/sandbox-runner'
   const target = join(checkout, runner)
   mkdirSync(join(target, 'lib'), { recursive: true })
   writeFileSync(join(target, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-gis-sandbox-runner',
-    type: 'module', files: ['host/*.py'], dependencies: { zod: '*' } }))
-  writeFileSync(join(checkout, 'packages/gis/launcher-core/package.json'),
-    JSON.stringify({ dependencies: { '@deepseek-ai/dsh-gis-sandbox-runner': '*' } }))
-  mkdirSync(join(checkout, 'node_modules/@deepseek-ai'))
-  symlinkSync('../../' + runner, join(checkout, 'node_modules/@deepseek-ai/dsh-gis-sandbox-runner'), 'dir')
+    type: 'module', dependencies: { zod: '*' } }))
   cpSync(new URL('../../sandbox-runner/src/extension-integrity.ts', import.meta.url), join(target, 'lib/extension-integrity.ts'))
-  for (const file of ['files.py', 'extension.py'])
-    cpSync(new URL('../../sandbox-runner/host/' + file, import.meta.url), join(target, 'host', file))
   cpSync(new URL('../../sandbox-runner/node_modules/zod/', import.meta.url), join(checkout, 'node_modules/zod'),
     { recursive: true, dereference: true })
-  run(tool, 'stage', checkout, join(root, 'archives'), source)
-  run(tool, 'sign', source, key)
+  const archives = join(root, 'archives')
+  writeArchives(archives, id)
+  writeClosure(checkout)
+  stageMaterialized(tool, checkout, archives, source)
+  run(tool, 'sign', source, key, '--build-python', buildPython())
   const data = readFileSync(join(source, manifest))
   const payload = JSON.parse(data)
   assert.equal(payload.format, 'gis-release-manifest.v2')
@@ -125,8 +176,8 @@ test('only explicit test entries accept the fixture and reuse a read-only versio
   assert.throws(() => packOptions({ directory }, 'dev-test'), /UNSAFE_RELEASE/)
 })
 
-test('default staging excludes the developer archive and optional authoring peer even when installed', t => {
-  const { root, checkout, source } = fixture(t)
+test('default staging omits the developer archive and rejects a developer runtime without opt-in', t => {
+  const { root, checkout } = fixture(t)
   const archives = join(root, 'archives')
   const dev = 'gis-pack-geoai-dev'
   const plugin = 'gis-agent-plugin-creation'
@@ -135,21 +186,26 @@ test('default staging excludes the developer archive and optional authoring peer
   mkdirSync(join(author, 'lib'), { recursive: true })
   writeFileSync(join(author, 'package.json'), JSON.stringify({ name }))
   writeFileSync(join(author, 'lib/index.js'), 'throw Error()')
-  mkdirSync(join(checkout, 'node_modules/@deepseek-ai'))
-  symlinkSync('../../packages/gis/agent-plugin-creation', join(checkout, 'node_modules', name), 'dir')
   writeFileSync(join(checkout, 'packages/gis/launcher-core/package.json'), JSON.stringify({
     peerDependencies: { [name]: '*' }, peerDependenciesMeta: { [name]: { optional: true } },
   }))
   writeFileSync(join(checkout, 'packages/gis/bundle-manifest/packs', dev + '.pack.json'),
     JSON.stringify({ id: dev, plugins: [plugin] }))
-  writeFileSync(join(archives, dev + '.dspack'), 'developer')
-  writeFileSync(join(archives, 'sha256.json'), JSON.stringify({ [id]: sha('archive'), [dev]: sha('developer') }))
   addAuthoringFixture(checkout)
-  for (const selected of [false, true]) {
-    rmSync(source, { recursive: true })
-    run(signer, 'stage', checkout, archives, source, ...selected ? ['--include-dev'] : [])
-    run(signer, 'test-sign', source)
-    const { files } = JSON.parse(readFileSync(join(source, manifest)))
+  writeArchives(archives, id, dev)
+  writeClosure(checkout)
+  const base = join(root, 'base')
+  assert.throws(() => stageMaterialized(signer, checkout, archives, base), /Developer closure must match/)
+  const stagedDev = join(root, 'developer')
+  stageMaterialized(signer, checkout, archives, stagedDev, '--include-dev')
+  for (const path of ['packages/gis/agent-plugin-creation', 'packages/bundle/gis-dev-authoring', 'scripts/gis-authoring']) {
+    rmSync(join(checkout, path), { recursive: true })
+  }
+  writeClosure(checkout)
+  stageMaterialized(signer, checkout, archives, base)
+  for (const [stage, selected] of [[base, false], [stagedDev, true]]) {
+    run(signer, 'test-sign', stage, '--build-python', buildPython())
+    const { files } = JSON.parse(readFileSync(join(stage, manifest)))
     assert.equal(Object.keys(files).some(path => path.includes('agent-plugin-creation')), selected)
     assert.equal(Object.hasOwn(files, 'balanced/' + dev + '.dspack'), selected)
     assert.equal(Object.hasOwn(files, 'runtime/scripts/gis-authoring/runner.bundle.mjs'), selected)
@@ -157,41 +213,34 @@ test('default staging excludes the developer archive and optional authoring peer
   }
 })
 
-test('a shared pnpm loader resolves the caller’s optional binding and its own peer after relocation', t => {
+test('a materialized loader resolves its optional binding and nested peer after relocation', t => {
   const { root, checkout, source, store } = fixture(t)
   const modules = join(checkout, 'node_modules')
-  const pnpm = join(modules, '.pnpm')
-  function pkg(name, version, deps, code) {
-    const path = join(pnpm, name + '@' + version, 'node_modules', name)
+  function pkg(dir, name, version, deps, code) {
+    const path = join(dir, name)
     mkdirSync(path, { recursive: true })
     writeFileSync(join(path, 'package.json'), JSON.stringify({ name, version, ...deps }))
     writeFileSync(join(path, 'index.js'), code)
-    return path
   }
-  function link(path, target) {
-    mkdirSync(dirname(path), { recursive: true })
-    symlinkSync(relative(dirname(path), target), path, 'dir')
-  }
-  const loader = pkg('loader', '1', { peerDependencies: { codec: '2' } },
+  pkg(modules, 'loader', '1.0.0', { peerDependencies: { codec: '2.0.0' }, optionalDependencies: { binding: '1.0.0' } },
     "module.exports = [require('binding'), require('codec')]")
-  const binding = pkg('binding', '1', {}, 'module.exports = 1')
-  link(join(dirname(loader), 'codec'), pkg('codec', '2', {}, 'module.exports = 2'))
-  link(join(pnpm, 'node_modules/codec'), pkg('codec', '1', {}, 'module.exports = 0'))
-  link(join(pnpm, 'node_modules/binding'), binding)
-  const engine = join(modules, 'engine')
-  writeFileSync(join(engine, 'package.json'), JSON.stringify({ dependencies: { loader: '1' }, optionalDependencies: { binding: '1' } }))
-  writeFileSync(join(engine, 'index.js'), "module.exports = require('loader')")
-  link(join(engine, 'node_modules/loader'), loader)
-  link(join(engine, 'node_modules/binding'), binding)
+  pkg(modules, 'binding', '1.0.0', {}, 'module.exports = 1')
+  pkg(join(modules, 'loader/node_modules'), 'codec', '2.0.0', {}, 'module.exports = 2')
+  pkg(modules, 'codec', '1.0.0', {}, 'module.exports = 0')
+  pkg(modules, 'engine', '1.0.0', { dependencies: { loader: '1.0.0' } }, "module.exports = require('loader')")
   rmSync(source, { recursive: true })
-  run(signer, 'stage', checkout, join(root, 'archives'), source)
-  run(signer, 'test-sign', source)
+  const archives = join(root, 'archives')
+  writeArchives(archives, id)
+  writeClosure(checkout)
+  stageMaterialized(signer, checkout, archives, source)
+  run(signer, 'test-sign', source, '--build-python', buildPython())
   const directory = installRelease(source, store, 'dev-test')
   rmSync(checkout, { recursive: true })
   rmSync(source, { recursive: true })
   const { files } = JSON.parse(readFileSync(join(directory, manifest)))
-  assert.match(files['runtime/node_modules/.pnpm/node_modules/binding'], /^link:/u)
-  assert.equal(Object.hasOwn(files, 'runtime/node_modules/.pnpm/node_modules/codec'), false)
+  assert.equal(files['runtime/node_modules/binding/index.js'], sha('module.exports = 1'))
+  assert.equal(files['runtime/node_modules/loader/node_modules/codec/index.js'], sha('module.exports = 2'))
+  assert.ok(Object.values(files).every(value => !value.startsWith('link:')))
   assert.deepEqual(createRequire(join(directory, 'runtime/apps/cli/lib/bin.js'))('engine'), [1, 2])
 })
 
@@ -226,28 +275,28 @@ test('renamed test keys and local authoring signatures cannot impersonate a publ
 })
 
 test('all staged files, including transitive modules, archives, compiler inputs and both lib trees, are authenticated', t => {
-  const { source, store } = fixture(t)
-  run(signer, 'test-sign', source)
+  const { root, checkout, source, store } = fixture(t)
+  const archives = join(root, 'archives')
+  rmSync(source, { recursive: true })
+  writeArchives(archives, id)
+  writeClosure(checkout)
+  stageMaterialized(signer, checkout, archives, source)
+  run(signer, 'test-sign', source, '--build-python', buildPython())
   const data = readFileSync(join(source, manifest))
   const { files } = JSON.parse(data)
   for (const name of ['runtime/node_modules/helper/index.js', 'runtime/lib/recipes/example.json',
     'runtime/packages/gis/launcher-core/lib/bridge.js', 'runtime/packages/core/agent-loop/lib/index.js',
     'runtime/apps/cli/lib/bin.js', 'runtime/scripts/gis-pack/business.py', 'runtime/packages/gis/bundle-manifest/compile.mjs',
     'balanced/sha256.json', 'balanced/' + id + '.dspack']) assert.ok(Object.hasOwn(files, name), name)
-  for (const [name, value] of Object.entries(files)) {
-    if (value.startsWith('link:')) continue
+  assert.ok(Object.hasOwn(files, 'runtime/' + closure))
+  assert.ok(Object.values(files).every(value => !value.startsWith('link:')))
+  for (const name of Object.keys(files)) {
     const path = join(source, name)
     const original = readFileSync(path)
     writeFileSync(path, Buffer.concat([original, Buffer.from(' ')]))
     assert.throws(() => verifyRelease(source, 'dev-test'), /HASH_INVALID/, name)
     writeFileSync(path, original)
   }
-  const link = join(source, 'runtime/node_modules/engine/node_modules/helper')
-  rmSync(link)
-  symlinkSync('../../js-yaml', link, 'dir')
-  assert.throws(() => verifyRelease(source, 'dev-test'), /HASH_INVALID/)
-  rmSync(link)
-  symlinkSync('../../helper', link, 'dir')
   writeFileSync(join(source, 'runtime/injected.js'), '')
   assert.throws(() => installRelease(source, store, 'dev-test'), /HASH_INVALID/)
   assert.deepEqual(readdirSync(store), [])

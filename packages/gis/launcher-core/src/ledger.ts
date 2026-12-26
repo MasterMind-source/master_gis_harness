@@ -1,8 +1,8 @@
 /** A single SQLite owner admits requests across all instances. Amounts are integer billionths of a currency unit. */
-import { chmodSync, lstatSync, writeFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { privateDir, Refusal, units } from './common.ts'
+import { createPrivateFile, pinWindowsPath, privateDir, privatePrincipal, Refusal, trustedPython, units, windowsStorage } from './common.ts'
 import { offlinePricing, reservation, type PricingTable, type Rate } from './pricing.ts'
 
 export { reservation, type Rate } from './pricing.ts'
@@ -20,39 +20,104 @@ export type RequestMetadata = Readonly<{
   inlineImageBytes: number
 }>
 
-function ledgerFile(directory: string, create: boolean) {
-  if (create) privateDir(directory)
-  else {
-    const dir = lstatSync(directory, { throwIfNoEntry: false })
-    if (!dir) return
-    if (!dir.isDirectory() || (process.getuid && dir.uid !== process.getuid())) throw new Refusal('UNSAFE_LEDGER')
-  }
-  const file = join(directory, 'usage.sqlite')
-  for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    const path = file + suffix
-    let info = lstatSync(path, { throwIfNoEntry: false })
-    if (!info) {
-      if (suffix) continue
-      if (!create) return
-      writeFileSync(path, '', { flag: 'wx', mode: 0o600 })
-      info = lstatSync(path)
-    }
-    if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid())) {
-      throw new Refusal('UNSAFE_LEDGER')
-    }
-    if (create && process.platform !== 'win32') chmodSync(path, 0o600)
-  }
-  return file
+function unsafeLedger() {
+  return new Refusal('UNSAFE_LEDGER', 503)
 }
 
-function readLedger<T>(directory: string, read: (db?: DatabaseSync) => T): T {
-  const file = ledgerFile(directory, false)
-  if (!file) return read()
-  const db = new DatabaseSync(file, { readOnly: true })
+const siblings = ['-wal', '-shm', '-journal']
+
+function openLedger(directory: string, create: boolean) {
+  if (create) privateDir(directory)
+  else if (!lstatSync(directory, { throwIfNoEntry: false })) {
+    if (process.platform === 'win32') trustedPython()
+    return
+  }
+  const principal = privatePrincipal(directory, 'directory', 'UNSAFE_LEDGER')
+  const file = join(directory, 'usage.sqlite')
+  const windows = 'sid' in principal
+  function inspect(provision: boolean) {
+    if (windows) {
+      const result = windowsStorage({ op: 'sqlite', path: file, create: provision })
+      if (result.sid !== principal.sid) throw unsafeLedger()
+      return result.present
+    }
+    const current = privatePrincipal(directory, 'directory', 'UNSAFE_LEDGER')
+    if (!('uid' in current) || current.uid !== principal.uid) throw unsafeLedger()
+    const present = lstatSync(file, { throwIfNoEntry: false })
+    for (const suffix of siblings) {
+      if (!lstatSync(file + suffix, { throwIfNoEntry: false })) continue
+      if (!present) throw unsafeLedger()
+      privatePrincipal(file + suffix, 'file', 'UNSAFE_LEDGER')
+    }
+    if (!present) {
+      if (!provision) return false
+      createPrivateFile(file, '')
+    }
+    privatePrincipal(file, 'file', 'UNSAFE_LEDGER')
+    return true
+  }
+  if (!inspect(create)) return
+
+  // Each live check retains new SQLite siblings on the original private parent until close.
+  const pin = windows ? pinWindowsPath({ path: file, sid: principal.sid, kind: 'sqlite' }) : undefined
+  const identities = new Map<string, { ino: bigint; dev: bigint }>()
+  function verify(phase: 'open' | 'wal' | 'active' | 'closed' = 'open') {
+    pin?.check()
+    if (!inspect(false)) throw unsafeLedger()
+    for (const path of [directory, file, ...siblings.map(suffix => file + suffix)]) {
+      const info = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+      const prior = identities.get(path)
+      const required = path === directory || path === file || (phase === 'active' && path === file + '-wal')
+      // Only the rollback journal may disappear during the WAL switch.
+      if (!info && phase === 'wal' && path === file + '-journal') {
+        identities.delete(path)
+        continue
+      }
+      if (!info && !required && !(windows && prior && phase !== 'closed')) continue
+      if (!info || (prior && (info.ino !== prior.ino || info.dev !== prior.dev))) throw unsafeLedger()
+      if (path !== directory && (!info.isFile() || info.nlink !== 1n)) throw unsafeLedger()
+      if (windows || required) identities.set(path, info)
+    }
+    pin?.check()
+  }
   try {
-    db.prepare('PRAGMA trusted_schema=OFF').run()
-    return read(db)
-  } finally { db.close() }
+    verify()
+    const db = new DatabaseSync(file, { readOnly: !create })
+    try {
+      verify()
+      db.prepare('PRAGMA trusted_schema=OFF').run()
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    return {
+      db, verify,
+      enableWal() {
+        if (pin && db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') pin.check('wal')
+        if (db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode !== 'wal') throw new Refusal('WAL_REQUIRED')
+        verify('wal')
+      },
+      close() {
+        try {
+          try { verify() }
+          finally {
+            db.close()
+            verify('closed')
+          }
+        } finally { pin?.release() }
+      },
+    }
+  } catch (error) {
+    pin?.release()
+    throw error
+  }
+}
+
+function readLedger<T>(directory: string, read: (db?: DatabaseSync, verify?: () => void) => T): T {
+  const connection = openLedger(directory, false)
+  if (!connection) return read()
+  try { return read(connection.db, connection.verify) }
+  finally { connection.close() }
 }
 
 /** The engine releases EXCLUSIVE locking on process death. Outstanding debits survive it. */
@@ -60,16 +125,17 @@ export class Ledger {
   #db: DatabaseSync
   #cap: number | null
   #failed = false
-  #files: { path: string; ino: bigint; dev: bigint }[]
+  #connection: NonNullable<ReturnType<typeof openLedger>>
 
   constructor(directory: string, budgetCap?: number | null) {
     this.#cap = budgetCap == null ? null : units(budgetCap)
-    const file = ledgerFile(directory, true)
-    if (!file) throw new Refusal('LEDGER_UNAVAILABLE', 503)
-    this.#db = new DatabaseSync(file)
+    const connection = openLedger(directory, true)
+    if (!connection) throw new Refusal('LEDGER_UNAVAILABLE', 503)
+    this.#connection = connection
+    this.#db = connection.db
     try {
-      this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF')
-      if (this.#db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode !== 'wal') throw new Refusal('WAL_REQUIRED')
+      this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL')
+      connection.enableWal()
       this.#db.exec(`BEGIN EXCLUSIVE;
         CREATE TABLE IF NOT EXISTS requests (
           requestId TEXT PRIMARY KEY, instanceId TEXT NOT NULL, model TEXT NOT NULL,
@@ -84,35 +150,40 @@ export class Ledger {
           ALTER TABLE requests ADD COLUMN inlineImageCount INTEGER;
           ALTER TABLE requests ADD COLUMN inlineImageBytes INTEGER;`)
       }
+      connection.verify()
       this.#db.exec('COMMIT')
-      this.#files = [file, file + '-wal'].map((path) => {
-        const { ino, dev } = lstatSync(path, { bigint: true })
-        return { path, ino, dev }
-      })
+      connection.verify('active')
     } catch (error) {
-      this.#db.close()
+      connection.close()
       throw error
+    }
+  }
+
+  #verify() {
+    try { this.#connection.verify('active') }
+    catch (error) {
+      this.#failed = true
+      if (error instanceof Refusal) throw new Refusal(error.code, 503)
+      throw unsafeLedger()
     }
   }
 
   #write(action: () => void) {
     if (this.#failed) throw new Refusal('LEDGER_UNAVAILABLE', 503)
+    this.#verify()
     try {
-      // A still-open descriptor can accept writes after unlink or chmod on POSIX.
-      for (const file of this.#files) {
-        const stat = lstatSync(file.path, { bigint: true })
-        if (!stat.isFile() || file.ino !== stat.ino || file.dev !== stat.dev || stat.nlink !== 1n
-          || (process.platform !== 'win32' && (stat.mode & 0o777n) !== 0o600n)) throw new Error('Unsafe ledger file')
-      }
       this.#db.exec('BEGIN IMMEDIATE')
       action()
+      this.#verify()
       this.#db.exec('COMMIT')
     } catch (error) {
+      const rejected = error instanceof Refusal && !this.#failed
       this.#failed = true
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
-      if (error instanceof Refusal) this.#failed = false
+      if (rejected) this.#failed = false
       throw error
     }
+    this.#verify()
   }
 
   /** Commit a worst-case debit before transport. Caller-supplied token estimates have no authority.
@@ -127,7 +198,7 @@ export class Ledger {
     this.#write(() => {
       if (this.#db.prepare('SELECT 1 FROM requests WHERE requestId=?').get(id)) throw new Refusal('DUPLICATE', 409)
       if (this.#cap !== null) {
-        const totals = this.summary()
+        const totals = Ledger.#totals(this.#db, this.#cap, this.#failed)
         if (totals.overruns) throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
         if (amount > this.#cap - totals.committed) throw new Refusal('BUDGET', 402)
       }
@@ -171,11 +242,12 @@ export class Ledger {
    * @returns The edit result while an existing database is held for reading.
    */
   static whileIdle<T>(directory: string, edit: () => T): T {
-    return readLedger(directory, (db) => {
+    return readLedger(directory, (db, verify) => {
       try {
         db?.prepare('BEGIN').run()
         db?.prepare('SELECT 1 FROM requests LIMIT 1').get()
       } catch { throw new Refusal('LEDGER_UNAVAILABLE', 503) }
+      verify?.()
       return edit()
     })
   }
@@ -195,6 +267,7 @@ export class Ledger {
     failed: boolean
     offlinePricing: PricingTable
   } {
+    this.#verify()
     return Ledger.#totals(this.#db, this.#cap, this.#failed)
   }
 
@@ -212,6 +285,12 @@ export class Ledger {
       requests: units(row.requests), overruns: units(row.overruns), failed, offlinePricing }
   }
 
-  /** Release ownership after all requests have drained. */
-  close(): void { this.#db.close() }
+  /** Checkpoint after requests drain. Always close and release the pin, even on verification failure. */
+  close(): void {
+    try {
+      this.#verify()
+      if (this.#db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) throw new Refusal('LEDGER_UNAVAILABLE', 503)
+      this.#verify()
+    } finally { this.#connection.close() }
+  }
 }
