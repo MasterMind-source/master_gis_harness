@@ -1,13 +1,14 @@
 /** Instance isolation at the signed DSH process boundary. */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { doctor } from '../src/doctor.ts'
 import { prepare } from '../src/packs.ts'
 import { supervise } from '../src/supervisor.ts'
-import { installed } from './release-fixture.mjs'
+import { installed, switchHost } from './release-fixture.mjs'
 
 function environment(t, values) {
   for (const [name, value] of Object.entries(values)) {
@@ -29,7 +30,7 @@ function setup(t, bin = '', withDeveloper = false) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     return supervise({ dir, ...release, authorize, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
       config: { mode: 'native', engine: 'docker', packs },
-      session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 200, readyMs: 5000 })
+      session: { token: 'a'.repeat(43), revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 200, readyMs: 5000 })
   }
   return { root, launch, ...release }
 }
@@ -99,12 +100,29 @@ test('signed children use private sibling roots and a fresh doctor result for ea
       await second.exit
       assert.equal(existsSync(receipt('second').snapshot), false)
       assert.equal(statSync(snapshot).mtimeMs, info.mtimeMs)
-    } finally { await second.stop() }
+    } finally {
+      if (process.platform === 'win32') await assert.rejects(second.stop(), { code: 'CHECK_CLEANUP_LOG' })
+      else await second.stop()
+    }
   } finally { await first.stop() }
   assert.equal(existsSync(snapshot), false)
   assert.equal(existsSync(join(root, 'first', 'dev-extensions')), false)
   assert.throws(() => launch('missing-dev', ['gis-pack-geoai-dev'], true), { code: 'PACK_SET_INVALID' })
   assert.equal(existsSync(join(root, 'missing-dev', 'dev-extensions')), false)
+})
+
+test('Windows cleanup cannot confirm the tree after the Host exits before readiness', async t => {
+  const { launch } = setup(t, 'process.exit(1)')
+  const host = launch('early')
+  await assert.rejects(host.ready, { code: 'DSH_EXITED' })
+  await host.exit
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    await assert.rejects(host.stop(), { code: 'CHECK_CLEANUP_LOG' })
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+  }
 })
 
 test('only launch of an installed developer pack with a fresh grant supplies Host extension storage', {
@@ -154,4 +172,36 @@ test('supervisor refuses aliased roots, ambiguous read paths and invalid deploym
   process.env.GIS_QGIS_PROCESSING_SHA256 = 'a'.repeat(64)
   environment(t, { GIS_SCIENTIFIC_MEMORY_TIER_GIB: '12' })
   assert.throws(() => launch('bad'), /INVALID_SCIENTIFIC_MEMORY_TIER/)
+})
+
+test('the launch generation and authenticated busy reply keep admission open; a forged reply cannot freeze', async t => {
+  const { root, launch } = setup(t, switchHost)
+  const host = launch('signed')
+  try {
+    const { url } = await host.ready
+    const workspace = join(root, 'signed', 'workspace')
+    writeFileSync(join(workspace, 'busy'), '')
+    assert.equal(await host.freeze(randomUUID(), 1000), 'busy')
+    assert.equal(await (await fetch(url)).text(), 'open')
+    rmSync(join(workspace, 'busy'))
+    writeFileSync(join(workspace, 'forge'), '')
+    await assert.rejects(host.freeze(randomUUID(), 150), { code: 'FREEZE_UNCONFIRMED' })
+  } finally { await host.stop() }
+})
+
+test('failed session revocation still terminates the child and prevents a verified stop', async t => {
+  const { root, release, domain } = setup(t, switchHost)
+  let attempts = 0
+  const host = supervise({
+    dir: root, release, domain, authorize: false, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
+    config: { mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'] },
+    session: { token: 'b'.repeat(43), async revoke() { attempts++; throw new Error('revocation unavailable') } },
+    url: 'http://127.0.0.1:1', graceMs: 200, readyMs: 5000,
+  })
+  const { url } = await host.ready
+  await assert.rejects(host.stop(), { code: 'CHECK_CLEANUP_LOG' })
+  await assert.rejects(host.stop(), { code: 'CHECK_CLEANUP_LOG' })
+  await host.exit
+  assert.equal(attempts, 1)
+  await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1000) }))
 })

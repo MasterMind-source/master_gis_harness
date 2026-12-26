@@ -11,6 +11,7 @@
   <aside>
     <div class="brand">GIS <span>Launcher</span></div>
     <div class="row"><h2>本地实例</h2><button id="new">＋ 新建</button></div>
+    <button id="refresh">刷新安装与整合包</button>
     <nav aria-label="本地实例" id="instances"></nav>
     <p>每个实例使用独立的工作区和主目录。退出启动器会停止全部实例。</p>
   </aside>
@@ -26,6 +27,18 @@
     </header>
     <div role="alert" id="error"></div>
     <div role="status" id="progress"></div>
+    <section id="onboarding" aria-labelledby="onboarding-title" hidden>
+      <h2 id="onboarding-title">首次运行检查</h2>
+      <div class="setup-status">
+        <div><h3>私有安装</h3><p id="install-status" role="status"></p></div>
+        <div><h3>运行环境</h3><p><a id="doctor-status" href="#health">查看环境体检</a></p></div>
+        <div>
+          <h3>系统凭据</h3>
+          <p id="credential-status" role="status"></p>
+          <button id="credential-init" type="button">设置系统凭据</button>
+        </div>
+      </div>
+    </section>
     <fieldset id="settings" disabled>
       <label id="idField">实例 ID<input id="id" maxlength="63" placeholder="例如 city-map" autocomplete="off" spellcheck="false"></label>
       <label>运行模式<select id="mode"><option value="native">Native · Linux</option><option value="oci">OCI</option></select></label>
@@ -33,21 +46,55 @@
     </fieldset>
     <div class="cards">
       <section>
-        <div class="row"><h2>环境体检</h2><button id="doctor">重新检查</button></div>
-        <div id="health" aria-live="polite"></div>
+        <div class="row"><h2>环境体检 · Doctor v2</h2><button id="doctor">重新检查</button></div>
+        <div id="health" aria-live="polite" tabindex="-1"></div>
       </section>
       <section>
         <div class="row"><h2>代理用量</h2><small>全部实例 · WAL</small></div>
         <div id="usage"></div>
       </section>
     </div>
+    <section id="policy-editor" hidden>
+      <details>
+        <summary>启动器策略 <span id="policy-badge" class="badge warn" hidden>launcher-restart · 重启启动器</span></summary>
+        <form id="policy-form" novalidate>
+          <fieldset id="policy-fields" class="field-grid" disabled></fieldset>
+          <p>保存后须退出并重新打开启动器。现有模型费率和共享预算随策略保留。</p>
+          <details id="saved-rates" hidden>
+            <summary>已保存的模型费率</summary>
+            <ul id="policy-models"></ul>
+          </details>
+          <p id="policy-feedback" role="status"></p>
+          <div class="row actions">
+            <button id="policy-reload" type="button">重新载入策略</button>
+            <button id="policy-save" class="primary" type="submit" disabled>保存策略</button>
+          </div>
+        </form>
+      </details>
+    </section>
     <section>
       <div class="row">
-        <h2>均衡整合包 <small id="count"></small></h2>
+        <h2>场景与整合包 <small id="count"></small></h2>
         <button id="verify">保存并验签</button>
       </div>
       <p id="verification" role="status"></p>
-      <fieldset id="packs" disabled></fieldset>
+      <label class="scenario">场景预设<select id="scenario" disabled></select></label>
+      <p id="scenario-detail"></p>
+      <details id="advanced-packs">
+        <summary>高级整合包组合</summary>
+        <fieldset id="packs" disabled></fieldset>
+      </details>
+      <div id="switch-actions" class="row actions" hidden>
+        <button id="preview-switch" type="button">预览切换</button>
+      </div>
+      <div id="switch-preview" class="subpanel" hidden>
+        <h3>整合包切换预览</h3>
+        <div id="preview-details" aria-live="polite"></div>
+        <div class="row actions">
+          <button id="confirm-switch" class="primary" type="button">确认切换</button>
+        </div>
+      </div>
+      <div id="switch-operation" class="subpanel" role="status" hidden></div>
     </section>
   </main>
   <dialog aria-labelledby="question">

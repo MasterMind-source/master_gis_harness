@@ -1,18 +1,19 @@
 /// <reference lib="es2025.promise" />
 /** One serial command owner for instance settings, host processes and the shared budget. */
-import { randomUUID } from 'node:crypto'
-import { linkSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { record, Refusal, units } from './common.ts'
-import { credentials, credentialStatus, requireCredential } from './credentials.ts'
+import { isPipe, record, Refusal } from './common.ts'
+import { credentials, credentialStatus, initializeCredential, requireCredential } from './credentials.ts'
 import { discoverReleases, type ReleaseLocations } from './discovery.ts'
 import { doctor } from './doctor.ts'
 import { doctorSelection, instanceId, instances, modeOf } from './instances.ts'
-import { Ledger, reservation, type Rate } from './ledger.ts'
+import { Ledger } from './ledger.ts'
 import { compose, packOptions } from './packs.ts'
-import { inspectRelease, type Domain } from './release.ts'
+import { packSwitches, previewSwitch, selection } from './pack-switch.ts'
+import { parsePolicy, policySettings, policyStore } from './policy-store.ts'
 import { listen, probeModel } from './proxy.ts'
-import { supervise } from './supervisor.ts'
+import { inspectRelease, type Domain } from './release.ts'
+import { supervise, superviseReplacement } from './supervisor.ts'
 
 export { discoverReleases, type ReleaseLocations, type ReleaseCandidate } from './discovery.ts'
 export type { Release } from './packs.ts'
@@ -35,41 +36,10 @@ function location(value: unknown) {
   return value
 }
 
-function readPolicy(path: string) {
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) return undefined
-  if (!info.isFile()) throw new Refusal('INVALID_POLICY')
-  return readFileSync(path, 'utf8')
-}
-
-function parsePolicy(source: string | undefined) {
-  try { return record(JSON.parse(source ?? '{}')) }
-  catch { throw new Refusal('INVALID_POLICY') }
-}
-
-function timeoutMs(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1_000 || value > 600_000) {
-    throw new Refusal('INVALID_TIMEOUT')
-  }
-  return value
-}
-
 function policy(input: Record<string, unknown>, environment?: string) {
-  const rates: Record<string, Rate> = Object.create(null) as Record<string, Rate>
-  for (const [model, value] of Object.entries(record(input.rates ?? {}))) {
-    if (!/^[a-z0-9.-]{1,80}$/u.test(model)) throw new Refusal('INVALID_MODEL')
-    const row = record(value)
-    const rate = { context: units(row.context, 1), input: units(row.input, 1), output: units(row.output, 1) }
-    reservation(rate)
-    rates[model] = rate
-  }
+  const { budgetCap, ...settings } = policySettings(input)
   return {
-    rates, concurrency: units(input.concurrency ?? 4, 1),
-    cap: input.budgetCap == null ? null : units(input.budgetCap),
-    minBytes: units(input.minBytes ?? 2 ** 30),
-    probeTimeoutMs: timeoutMs(input.probeTimeoutMs, 30_000),
-    startupTimeoutMs: timeoutMs(input.startupTimeoutMs, 60_000),
+    ...settings, cap: budgetCap,
     configured: environment !== undefined || ['directory', 'digest', 'checkout', 'publicKey', 'trustDomain'].some(key => key in input),
     release: () => {
       if ('checkout' in input || 'publicKey' in input || 'trustDomain' in input) throw new Refusal('CHECK_RELEASE_PATHS')
@@ -89,29 +59,31 @@ async function checkModels(config: ReturnType<typeof policy>, credential: Return
   return models.includes('deepseek-flash') ? 'deepseek-flash' : first
 }
 
-function publishPolicy(path: string, config: ReturnType<typeof policy>) {
-  const source = JSON.stringify({
-    ...(config.configured ? config.release() : {}), rates: config.rates,
-    budgetCap: config.cap, concurrency: config.concurrency, minBytes: config.minBytes,
-    probeTimeoutMs: config.probeTimeoutMs, startupTimeoutMs: config.startupTimeoutMs,
-  }) + '\n'
-  const temp = path + '.' + randomUUID()
-  try {
-    writeFileSync(temp, source, { flag: 'wx', mode: 0o600, flush: true })
-    // Publish only a complete file and never replace a concurrent first configuration.
-    linkSync(temp, path)
-  } finally { rmSync(temp, { force: true }) }
-  return source
-}
-
 type TestProvider = Required<Pick<Parameters<typeof listen>[1], 'credential' | 'transport'>>
 const restartMessage = 'Restart the entire launcher to apply policy.json. '
   + 'Restarting one instance leaves the proxy and ledger budget unchanged.'
 
+function requireNativePipe() {
+  if (process.argv[3] !== 'serve' || process.env.GIS_LAUNCHER_NATIVE_PIPE !== '1' || !isPipe(0) || !isPipe(1)) {
+    throw new Refusal('PRIVATE_PIPES_REQUIRED')
+  }
+}
+
 /** Serve serialized local IPC. Call close on signals, EOF and application exit.
  * Use `configure` with a first-run `policy` object and an existing host credential.
+ * `credential-status` checks the native store. `init-credential` accepts a key only over the CLI's private serve pipe.
  * Before setup, `list.releaseCandidates` contains verified versions. Submit the selected directory and digest
  * together in `configure.policy`. The persisted binding is checked before every verify and start.
+ * `get-policy` returns saved settings with defaults and their SHA-256 revision. Send `update-policy`
+ * with `expectedRevision` and a `policy` patch for the two timeouts, concurrency or minimum disk bytes.
+ * A stale revision returns `POLICY_REVISION_MISMATCH`. Read the current policy before retrying.
+ * `status` returns instances and usage. Use `list` to refresh verified release candidates and pack options.
+ * `preview-pack-switch` compares saved and requested `packs` without provisioning authoring storage.
+ * `switch-packs` reserves a running instance and returns a pending operationId. Poll `operation-status`
+ * with that UUID. A busy Host stays open. Unverified shutdown or interrupted recovery requires inspection
+ * of the private pack-switch.json and instance logs before another launch. Shutdown waits for switches.
+ * The desktop's private serve pipe can take the replacement Host's workbench grant once by operationId
+ * after completion or rollback. Status replies carry only progress.
  * `probe` checks the requested model offline unless `live: true` requests one metered call.
  * A null `connected` means no call was made. Check `usage` for pending debits after a failed live probe.
  * Only start and live probes open the writer and listener. Later edits require a full launcher restart.
@@ -144,15 +116,16 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
   if (memory && process.platform !== 'linux') throw new Refusal('MEMORY_REQUIRES_LINUX')
   const credential = provider?.credential ?? credentials(memory)
   const store = instances(root)
-  const path = join(root, 'policy.json')
+  const switches = packSwitches(store)
+  const policies = policyStore(root)
   const directory = join(root, 'host')
-  let source = readPolicy(path)
+  let source = policies.readSource()
   const locations = hostLocations(root)
   let config = policy(parsePolicy(source), source === undefined ? undefined : locations.environment)
   let runtime: { ledger: Ledger; proxy: Awaited<ReturnType<typeof listen>> } | undefined
 
   function restartWarning() {
-    try { return readPolicy(path) === source ? undefined : restartMessage }
+    try { return policies.readSource() === source ? undefined : restartMessage }
     catch { return restartMessage }
   }
   function requireCurrent() {
@@ -187,9 +160,18 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
     else requireCurrent()
     return { credential: true, rate: true, connected: live ? true : null }
   }
-  const running = new Map<string, ReturnType<typeof supervise> & { token: string }>()
+  type Settings = ReturnType<typeof store.get>
+  const running = new Map<string, ReturnType<typeof supervise> & {
+    token: string
+    settings: Settings
+    switchOperationId?: string
+  }>()
   const failed = new Set<string>()
   const stopping = new Set<string>()
+  function status() {
+    return { selected: store.selected(), instances: store.list(), running: [...running.keys()],
+      cleanupFailed: [...failed], usage: usage() }
+  }
   function edit<T>(change: () => T) {
     return runtime ? change() : Ledger.whileIdle(directory, change)
   }
@@ -207,9 +189,72 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
     }
     return id
   }
+  function deploymentFile(dir: string) {
+    const deployment = join(dir, 'pack-config.json')
+    return lstatSync(deployment, { throwIfNoEntry: false }) ? deployment : undefined
+  }
+  async function start(id: string, authorize: boolean, replacement?: { settings: Settings; operationId: string }) {
+    requireCurrent()
+    const settings = store.get(id)
+    if (replacement && JSON.stringify(settings) !== JSON.stringify(replacement.settings)) throw new Refusal('DEPLOYMENT_CHANGED')
+    const dir = store.path(id)
+    const release = config.release()
+    if (settings.mode === 'native' && process.platform !== 'linux') throw new Refusal('USE_OCI')
+    const defaultModel = await checkModels(config, credential)
+    const proxy = await startProxy()
+    if (!replacement) switches.guard(id, authorize)
+    const session = proxy.issue(id)
+    let host: ReturnType<typeof supervise> | undefined
+    try {
+      const launch = {
+        credential: process.platform === 'win32' ? await credentialStatus() : undefined,
+        dir, release, authorize, domain, packConfigPath: deploymentFile(dir), memory, config: settings,
+        defaultModel, minBytes: config.minBytes, url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
+      }
+      host = replacement ? await superviseReplacement(launch) : supervise(launch)
+      const ready = await host.ready
+      if (replacement) await host.checkHealth(config.probeTimeoutMs)
+      const live = { ...host, token: session.token, settings, ...(replacement && { switchOperationId: replacement.operationId }) }
+      running.set(id, live)
+      void host.exit.then(async () => {
+        if (running.get(id) !== live || stopping.has(id)) return
+        try { await stop(id) }
+        catch { process.stderr.write('DSH cleanup failed. Check the instance log.\n') }
+      })
+      return { id, ...ready }
+    } catch (error) {
+      try {
+        if (host) await host.stop()
+        else await session.revoke()
+      } catch {
+        failed.add(id)
+        throw new Refusal('CHECK_CLEANUP_LOG')
+      }
+      if (error instanceof Refusal && error.code === 'CHECK_CLEANUP_LOG') failed.add(id)
+      throw error
+    }
+  }
+  function takeWorkbenchReload(operationId: unknown) {
+    requireNativePipe()
+    const result = switches.status(operationId)
+    if (result.state !== 'completed' && result.state !== 'rolled-back') return null
+    for (const [id, host] of running) {
+      if (host.switchOperationId !== result.operationId || stopping.has(id) || switches.busy(id)) continue
+      const grant = host.takeWorkbenchGrant()
+      if (grant) return { id, ...grant }
+    }
+    return null
+  }
   async function dispatch(input: unknown) {
     const msg = record(input)
     switch (msg.action) {
+      case 'credential-status': return credentialStatus()
+      case 'init-credential': {
+        const key = msg.key
+        delete msg.key
+        requireNativePipe()
+        return initializeCredential(typeof key === 'string' ? key : '')
+      }
       case 'configure': {
         requireCurrent()
         if (source !== undefined) throw new Refusal('POLICY_ALREADY_CONFIGURED')
@@ -237,9 +282,21 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         }
         await checkModels(initial, credential)
         requireCurrent()
-        source = publishPolicy(path, initial)
+        const { configured, release, cap, ...settings } = initial
+        source = policies.configure({ ...(configured ? release() : {}), ...settings, budgetCap: cap })
         config = initial
         return { configured: true }
+      }
+      case 'get-policy': return policies.get()
+      case 'operation-status': return switches.status(msg.operationId)
+      case 'take-workbench-reload': return takeWorkbenchReload(msg.operationId)
+      case 'update-policy': {
+        if (switches.switching) throw new Refusal('INSTANCE_BUSY')
+        // The standalone CLI supplies both flags to every action.
+        if (Object.keys(msg).some(key => !['action', 'expectedRevision', 'policy', 'live', 'authorizeGeoaiDev'].includes(key))) {
+          throw new Refusal('INVALID_POLICY')
+        }
+        return policies.update(msg.expectedRevision, msg.policy)
       }
       case 'probe': return probe(msg.model, msg.live === true)
       case 'gis-doctor': {
@@ -248,64 +305,68 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes, undefined, memory, { ...selection, credential: native })
         let refreshFailed = false
         for (const [id, host] of running) {
-          if (stopping.has(id)) continue
+          if (stopping.has(id) || switches.busy(id)) continue
           try { host.refreshDoctor(native) }
           catch { refreshFailed = true }
         }
         if (refreshFailed) throw new Refusal('CHECK_INSTANCE_DOCTOR_SNAPSHOT')
         return diagnosis
       }
-      case 'list': return { selected: store.selected(), instances: store.list(), running: [...running.keys()],
-        cleanupFailed: [...failed], usage: usage(),
+      case 'status': return status()
+      case 'list': return { ...status(),
         releaseCandidates: config.configured ? [] : discoverReleases(locations, domain),
         packOptions: config.configured ? packOptions(config.release(), domain) : [] }
       case 'usage': return usage()
     }
     if (msg.action === 'start') requireCurrent()
     const id = instanceId(msg.id ?? store.selected())
+    if (switches.busy(id)) throw new Refusal('INSTANCE_BUSY')
     if (msg.action === 'stop') return stop(id)
+    if (msg.action === 'preview-pack-switch' || msg.action === 'switch-packs') {
+      requireCurrent()
+      const previous = store.get(id)
+      const request = selection(previous, msg)
+      const release = config.release()
+      const host = running.get(id)
+      if (host && (host.releaseDigest !== release.digest || JSON.stringify(previous) !== JSON.stringify(host.settings))) {
+        throw new Refusal('DEPLOYMENT_CHANGED')
+      }
+      if (msg.action === 'preview-pack-switch') {
+        const dir = store.path(id)
+        return previewSwitch(release, domain, dir, deploymentFile(dir), previous, request)
+      }
+      if (!host || stopping.has(id)) throw new Refusal('NOT_RUNNING')
+      switches.guard(id, host.settings.packs.includes('gis-pack-geoai-dev'))
+      if (request.target.packs.some(pack => !host.installedPacks.includes(pack))) throw new Refusal('PACK_SET_INVALID')
+      const receipt = switches.reserve(id, host.releaseDigest, previous, request, {
+        freeze: operation => host.freeze(operation, config.probeTimeoutMs),
+        stop: () => stop(id),
+        async start(settings, authorize): Promise<void> {
+          await start(id, authorize, { settings, operationId: receipt.operationId })
+        },
+        cleanupFailed: () => failed.has(id),
+      })
+      return receipt
+    }
     if (msg.action === 'select') return edit(() => store.select(id))
     if (running.has(id) || failed.has(id)) throw new Refusal('INSTANCE_BUSY')
     switch (msg.action) {
       case 'create': return edit(() => store.create(id, msg))
-      case 'update': return edit(() => store.update(id, msg))
+      case 'update': return edit(() => {
+        switches.guard(id)
+        return store.update(id, msg)
+      })
       case 'delete':
         if (msg.id !== id) throw new Refusal('EXPLICIT_ID_REQUIRED')
-        return edit(() => store.delete(id))
-      case 'verify':
-      case 'start': {
-        const settings = store.get(id)
+        return edit(() => {
+          switches.guard(id)
+          return store.delete(id)
+        })
+      case 'verify': {
         const dir = store.path(id)
-        const deployment = join(dir, 'pack-config.json')
-        const packConfigPath = lstatSync(deployment, { throwIfNoEntry: false }) ? deployment : undefined
-        const release = config.release()
-        const authorize = msg.authorizeGeoaiDev === true
-        if (msg.action === 'verify') return compose(release, settings.packs, authorize, domain, packConfigPath, dir)
-        if (settings.mode === 'native' && process.platform !== 'linux') throw new Refusal('USE_OCI')
-        const defaultModel = await checkModels(config, credential)
-        const proxy = await startProxy()
-        const session = proxy.issue(id)
-        try {
-          const host = supervise({
-            credential: process.platform === 'win32' ? await credentialStatus() : undefined,
-            dir, release, authorize, domain, packConfigPath, memory, config: settings, defaultModel, minBytes: config.minBytes,
-            url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
-          })
-          const live = { ...host, token: session.token }
-          running.set(id, live)
-          const ready = await host.ready
-          void host.exit.then(async () => {
-            if (running.get(id) !== live || stopping.has(id)) return
-            try { await stop(id) }
-            catch { process.stderr.write('DSH cleanup failed. Check the instance log.\n') }
-          })
-          return { id, ...ready }
-        } catch (error) {
-          await session.revoke()
-          if (running.has(id)) await stop(id)
-          throw error
-        }
+        return compose(config.release(), store.get(id).packs, msg.authorizeGeoaiDev === true, domain, deploymentFile(dir), dir)
       }
+      case 'start': return start(id, msg.authorizeGeoaiDev === true)
       default: throw new Refusal('UNKNOWN_ACTION')
     }
   }
@@ -323,7 +384,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
     restartWarning,
     async messages(id, requestId, body, signal) {
       const host = running.get(id)
-      if (!host || !runtime || stopping.has(id)) throw new Refusal('NOT_RUNNING')
+      if (!host || !runtime || stopping.has(id) || switches.busy(id)) throw new Refusal('NOT_RUNNING')
       await host.ready
       return fetch(runtime.proxy.url + '/v1/messages', {
         method: 'POST', redirect: 'error', signal, body,
@@ -335,6 +396,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
       const pending = commands
       commands = undefined
       await pending
+      await switches.drain()
       const stops = await Promise.allSettled([...running.keys()].map(stop))
       try { await runtime?.proxy.close() }
       finally { runtime?.ledger.close() }

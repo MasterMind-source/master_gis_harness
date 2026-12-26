@@ -52,6 +52,11 @@ const privateCalls = new Map([
 // The installed release verifier and compiler use verified paths and a controlled environment.
 const packCompilerEnv = '{ ...hostEnv(), GIS_PACK_CONFIG: configPath, '
   + 'GIS_TRUSTED_DEV_EXTENSIONS: devExtensions && JSON.stringify(devExtensions) }'
+const packSwitchFile = 'launcher-core/src/pack-switch.ts'
+const packSwitchCall = "execFileSync(process.execPath, ['--no-global-search-paths', "
+  + "join(runtime, 'packages/gis/bundle-manifest/compile.mjs'), '--compose', ...packs, "
+  + "...packs.includes(developer) ? ['--authorize-geoai-dev'] : []], "
+  + "{ cwd: runtime, env: hostEnv(), encoding: 'utf8', stdio: 'pipe', windowsHide: true, timeout: 30_000, })"
 const launcherReleaseCalls = new Map([
   ['launcher-core/src/packs.ts', [
     "execFileSync(process.execPath, ['--no-global-search-paths', join(runtime, compiler), '--pack-options'], "
@@ -61,6 +66,7 @@ const launcherReleaseCalls = new Map([
       + "...devExtensions ? ['--trusted-dev-extensions'] : []], "
       + '{ ...opts, cwd: runtime, env: ' + packCompilerEnv + ' })',
   ]],
+  [packSwitchFile, [packSwitchCall]],
   ['launcher-core/src/release.ts', [
     'execFileSync(trustedPython(), '
       + "['-I', '-B', '-S', '-c', inspect, join(runtime, 'scripts/gis-pack'), join(root, 'balanced')], "
@@ -75,6 +81,10 @@ const containerCalls: [string, string] = [
     + "maxBuffer: 2 ** 20, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })",
 ]
 const doctorFile = 'launcher-core/src/doctor.ts'
+const supervisorFile = 'launcher-core/src/supervisor.ts'
+const taskkillCall = "promisify(execFile)('taskkill.exe', ['/PID', String(pid), '/T', '/F'], "
+  + '{ env: hostEnv(), windowsHide: true, timeout: 10_000 })'
+const brokerFile = 'sandbox-runner/src/resource-broker.ts'
 const qgisProbe = "host.run('/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--cap-drop', 'ALL', "
   + "'--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', "
   + "'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', "
@@ -99,7 +109,7 @@ const hostCalls = new Map([
   ['sandbox-runner/src/gpu-telemetry.ts', ["execFileSync('nvidia-smi', args,"]],
   [containersFile, containerCalls],
   [doctorFile, ['spawnSync(command, args,']],
-  ['launcher-core/src/supervisor.ts', ["execFileSync('taskkill.exe',", 'spawn(process.execPath, args,']],
+  [supervisorFile, [taskkillCall, 'spawn(process.execPath, args,']],
   ['qgis-studio/src/assets.ts', ["execFile(process.env.GIS_HOST_PYTHON ?? '/usr/bin/python3', "
     + "['-IB', helper, root, join(registry, '../host')], "
     + "{ signal: options.signal, timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 24 * 1024 * 1024 },"]],
@@ -118,10 +128,36 @@ function reviewedImport(file: string, node: ts.Node): boolean {
   if (!names || !ts.isNamedImports(names)) return false
   return names.elements.every(item => !item.propertyName && (item.isTypeOnly
     || hostCalls.get(file)?.some(site => site.startsWith(item.name.text + '('))
-    || (file === extensionAuditFile && item.name.text === 'execFile')
+    || ((file === extensionAuditFile || file === supervisorFile) && item.name.text === 'execFile')
     || (file === credentialFile && item.name.text === 'spawn')))
 }
 const packages: { name: string; domain: string; adopted: boolean }[] = []
+
+function brokerSqliteExec(access: ts.PropertyAccessExpression): boolean {
+  const call = access.parent
+  if (!ts.isCallExpression(call) || call.expression !== access || call.arguments.length !== 1) return false
+  const [sql] = call.arguments
+  if (!sql) return false
+  if (access.getText() === 'this.db.exec') {
+    return ts.isStringLiteral(sql) && ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(sql.text)
+  }
+  if (access.getText() !== 'db.exec') return false
+  const statement = call.parent
+  if (!ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false
+  const block = statement.parent
+  const attempt = block.parent
+  if (!ts.isTryStatement(attempt) || attempt.tryBlock !== block || !ts.isBlock(attempt.parent)) return false
+  const body = attempt.parent
+  const constructor = body.parent
+  if (!ts.isConstructorDeclaration(constructor) || !ts.isClassDeclaration(constructor.parent)
+    || constructor.parent.name?.text !== 'ResourceBroker') return false
+  const index = body.statements.indexOf(attempt)
+  if (body.statements[index - 2]?.getText() !== 'this.connection = openResourceDatabase(path, false)'
+    || body.statements[index - 1]?.getText() !== 'const db = this.db = this.connection.db') return false
+  const schema = /^PRAGMA synchronous=FULL;\s+PRAGMA foreign_keys=ON;\s+CREATE TABLE IF NOT EXISTS resource_leases \(/u
+  return (ts.isStringLiteral(sql) && sql.text === 'PRAGMA busy_timeout=250')
+    || (ts.isTemplateExpression(sql) && schema.test(sql.head.text.trimStart()))
+}
 
 function scan(file: string, source: string, violations: Issue[]) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
@@ -211,11 +247,17 @@ function scan(file: string, source: string, violations: Issue[]) {
       && !(ts.isTypeQueryNode(node.parent) && node.parent.parent.getText() === 'ReturnType<typeof spawn>')
       && !(ts.isShorthandPropertyAssignment(node.parent) && node.parent.parent.parent.getText()
         === 'local: CredentialHost = { platform: process.platform, python: trustedPython, spawn }')) deny('process')
-    if (ts.isCallExpression(node) && (ts.isIdentifier(node.expression) || file === credentialFile)) {
+    if (file === supervisorFile && ts.isIdentifier(node) && node.text === 'execFile' && !ts.isImportSpecifier(node.parent)
+      && !(ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && matched.has(node.parent.parent))) deny('process')
+    if (ts.isCallExpression(node) && (ts.isIdentifier(node.expression) || file === credentialFile
+      || (file === supervisorFile && ts.isCallExpression(node.expression)))) {
       const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
       const requireExact = file === containersFile || launcherReleaseCalls.has(file)
-      const site = [...remaining].find(site =>
-        requireExact || privateCalls.get(file)?.includes(site) ? call === site : call.startsWith(site))
+      const site = [...remaining].find((site) => {
+        if (site === taskkillCall) return call === site && ts.isAwaitExpression(node.parent)
+        if (requireExact || privateCalls.get(file)?.includes(site)) return call === site
+        return call.startsWith(site)
+      })
       if (site) {
         remaining.delete(site)
         matched.add(node)
@@ -226,12 +268,8 @@ function scan(file: string, source: string, violations: Issue[]) {
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal(node.argumentExpression)
       if (['spawn', 'spawnSync', 'subprocess', 'execFile', 'execFileSync', 'execSync', 'fork'].includes(key)
         && !(matched.has(node.parent) && ts.isCallExpression(node.parent) && node.parent.expression === node)) deny('process')
-      const database = node.expression.getText()
-      const sql = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments[0] : undefined
-      const brokerSql = sql && ((database === 'db' && ts.isTemplateExpression(sql) && sql.head.text.trimStart().startsWith('PRAGMA busy_timeout=250;'))
-        || (database === 'this.db' && ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(literal(sql))))
-      const sqlite = (file === 'launcher-core/src/ledger.ts' && database === 'this.#db')
-        || (file === 'sandbox-runner/src/resource-broker.ts' && brokerSql)
+      const sqlite = (file === 'launcher-core/src/ledger.ts' && node.expression.getText() === 'this.#db')
+        || (file === brokerFile && ts.isPropertyAccessExpression(node) && brokerSqliteExec(node))
       if (key === 'exec' && !sqlite && !ts.isRegularExpressionLiteral(node.expression) && !patterns.has(node.expression.getText())) deny('process')
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
@@ -360,6 +398,7 @@ for (const env of ['process.env', '{ ...hostEnv(), GIS_PACK_CONFIG: process.env.
   assert.deepEqual(findings.map(issue => issue.kind), ['process', 'missing host site ' + patchCall])
 }
 for (const [file, command, replacement] of [
+  [packSwitchFile, "'packages/gis/bundle-manifest/compile.mjs'", "'compile-other.mjs'"],
   ['launcher-core/src/release.ts', 'execFileSync(trustedPython(),', "execFileSync('python3',"],
   ['ext-qgis-processing/src/custom.ts', "'-S', audit,", "'-S', otherHelper,"],
   ['qgis-studio/src/assets.ts', "['-IB', helper,", "['-IB', otherHelper,"],
@@ -369,6 +408,32 @@ for (const [file, command, replacement] of [
   scan(file, read(file).replace(command, replacement), unexpectedCalls)
   assert.ok(unexpectedCalls.some(issue => issue.kind === 'process'))
 }
+const supervisorSource = read(supervisorFile)
+for (const source of [
+  supervisorSource.replace("'taskkill.exe'", "'other.exe'"),
+  supervisorSource.replace("'/T', '/F'", "'/F'"),
+  supervisorSource.replace('import { execFile, spawn,', 'import { exec, execFile, spawn,'),
+  supervisorSource.replace('await promisify(execFile)', 'void promisify(execFile)'),
+  supervisorSource + '\nawait ' + taskkillCall,
+  supervisorSource + '\nconst other = promisify(execFile)',
+]) {
+  const findings: Issue[] = []
+  scan(supervisorFile, source, findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'))
+}
+const brokerSource = read(brokerFile)
+for (const source of [
+  brokerSource.replace("db.exec('PRAGMA busy_timeout=250')", "db.exec('hostname')"),
+  brokerSource.replace('const db = this.db = this.connection.db', 'const db = childProcess'),
+  brokerSource.replace('PRAGMA foreign_keys=ON;', 'PRAGMA foreign_keys=OFF;'),
+]) {
+  const findings: Issue[] = []
+  scan(brokerFile, source, findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'))
+}
+const brokerProcessIssues: Issue[] = []
+scan(brokerFile, "import * as db from 'node:child_process'\ndb.exec('PRAGMA busy_timeout=250')", brokerProcessIssues)
+assert.deepEqual(brokerProcessIssues.map(issue => issue.kind), ['process', 'process'])
 
 // The installed registry checker validates XML from stdin. Match its complete call at the Python scanner's AST location.
 const xmlResolver = 'qgis-studio/workers/resolve_assets.py'

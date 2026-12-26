@@ -37,6 +37,8 @@ Startup and `gis-doctor` use the same policy threshold, `minBytes`. A check thro
 
 On Linux, `--authorize-memory` skips the desktop keyring prerequisite in both reports. Startup and forwarding still require a valid host credential for the model.
 
+Only the native desktop’s private `serve` pipes accept `init-credential` and `take-workbench-reload`. On Windows, a Host that exits before tree termination leaves cleanup unconfirmed. Pack switching then requires manual recovery.
+
 Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage. With a release configured, `list` loads `packOptions` from the verified installation.
 
 ## Host policy

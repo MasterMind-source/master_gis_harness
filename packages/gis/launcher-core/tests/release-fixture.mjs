@@ -29,7 +29,7 @@ export function addAuthoringFixture(checkout) {
   for (const name of ['zod', 'typescript']) put('node_modules/' + name + '/package.json', '{}')
 }
 
-export function fixture(t, bin = '', withDeveloper = false) {
+export function fixture(t, bin = '', withDeveloper = false, switchable = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gis-signed-')))
   const checkout = join(root, 'checkout')
   const source = join(root, 'source')
@@ -58,6 +58,12 @@ export function fixture(t, bin = '', withDeveloper = false) {
     index[dev] = createHash('sha256').update('developer').digest('hex')
     addAuthoringFixture(checkout)
   }
+  if (switchable) {
+    for (const pack of ['gis-pack-terrain-hydro', 'gis-pack-workbench-all', 'gis-pack-scenario-watershed-map']) {
+      put(join(archives, pack + '.dspack'), pack)
+      index[pack] = createHash('sha256').update(pack).digest('hex')
+    }
+  }
   put(join(archives, 'sha256.json'), JSON.stringify(index))
   for (const [path, text] of Object.entries({
     'package.json': '{"type":"module"}',
@@ -75,7 +81,21 @@ export function fixture(t, bin = '', withDeveloper = false) {
     'packages/gis/bundle-manifest/package.json': '{}',
     'packages/gis/bundle-manifest/compile.mjs': `
       import { readFileSync } from 'node:fs'
-      if (process.argv[2] === '--pack-options') console.log(JSON.stringify([
+      import { createHash } from 'node:crypto'
+      const choices = process.argv.slice(3).filter(value => value.startsWith('gis-pack-'))
+      if (choices.includes('${dev}') && (!process.argv.includes('--authorize-geoai-dev')
+        || choices.includes('gis-pack-workbench-all'))) process.exit(2)
+      if (process.argv[2] === '--compose') {
+        const enabledPacks = [...new Set(['gis-pack-foundation', ...choices.flatMap(pack =>
+          pack === 'gis-pack-scenario-watershed-map' ? ['gis-pack-terrain-hydro'] :
+          pack === 'gis-pack-workbench-all' ? ['${id}', 'gis-pack-terrain-hydro'] : [pack])])].sort()
+        const revision = createHash('sha256').update(JSON.stringify(enabledPacks)).digest('hex')
+        const tools = ['shared.inspect']
+        if (enabledPacks.includes('${id}')) tools.push('vector.buffer')
+        if (enabledPacks.includes('gis-pack-terrain-hydro')) tools.push('terrain.flow')
+        const deferredTools = enabledPacks.includes('${dev}') ? ['geoai.run_python'] : []
+        console.log(JSON.stringify({ enabledPacks, revision, tools, deferredTools }))
+      } else if (process.argv[2] === '--pack-options') console.log(JSON.stringify([
         { id: '${id}', kind: 'core', requiresSeparateAuthorization: false }
       ]))
       else {
@@ -92,7 +112,7 @@ export function fixture(t, bin = '', withDeveloper = false) {
       }`,
     'packages/gis/bundle-manifest/packs.mjs': '',
     'packages/gis/bundle-manifest/packs/fixture.json': '{}',
-    'packages/gis/bundle-manifest/profiles.json': '{}',
+    'packages/gis/bundle-manifest/profiles.json': '{"version":"1.2.3"}',
     'packages/gis/plugin-catalog/src/catalog.generated.ts': '',
     'packages/gis/plugin-catalog/v8-extensions.json': '{}',
     'packages/bundle/gis-core/cordis.patch.yml': '[]',
@@ -106,8 +126,51 @@ export function fixture(t, bin = '', withDeveloper = false) {
   return { root, checkout, source, store, marker }
 }
 
-export function installed(t, bin, withDeveloper) {
-  const { source, store } = fixture(t, bin, withDeveloper)
+export function installed(t, bin, withDeveloper, switchable) {
+  const { source, store } = fixture(t, bin, withDeveloper, switchable)
   run(signer, 'test-sign', source)
   return { release: { directory: installRelease(source, store, 'dev-test') }, domain: 'dev-test', authorize: false }
 }
+
+/** Signed test Host. The private workspace controls failures and the loopback listener releases a held reply. */
+export const switchHost = `
+  import { createHmac } from 'node:crypto'
+  import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+  import { createServer } from 'node:http'
+  import { basename, dirname, join } from 'node:path'
+  import { createInterface } from 'node:readline'
+  const snapshot = process.env.GIS_DOCTOR_SNAPSHOT
+  const generation = basename(snapshot, '.doctor.json')
+  const { packs } = JSON.parse(readFileSync(snapshot))
+  const terrain = packs.includes('gis-pack-terrain-hydro')
+  appendFileSync('launches', packs.join(',') + '\\n')
+  if (existsSync('dirty-all') || (terrain && existsSync('dirty-target'))) {
+    writeFileSync(join(dirname(snapshot), 'logs', generation + '.json'), 'occupied')
+  }
+  if (terrain && existsSync('exit-target')) process.exit(1)
+  const sign = body => createHmac('sha256', process.env.GIS_SESSION_TOKEN).update(body).digest('hex')
+  let frozen = false
+  let held
+  const lines = createInterface({ input: process.stdin })
+  lines.on('line', line => {
+    const [prefix, counter, action, operation, target, tag] = line.split(' ')
+    const body = [prefix, counter, action, operation, target].join(' ')
+    if (prefix !== 'gis-admission-v1' || target !== generation || action !== 'freeze' || tag !== sign(body)) return
+    const status = existsSync('busy') ? 'busy' : 'frozen'
+    frozen = status === 'frozen'
+    const reply = 'gis-admission-reply-v1 ' + status
+    const signature = existsSync('forge') ? '0'.repeat(64) : sign(reply + ' ' + body)
+    const send = () => console.log(reply + ' ' + signature)
+    if (existsSync('hold')) held = send
+    else send()
+  })
+  const web = createServer((req, res) => {
+    if (req.url === '/release') held?.()
+    if (terrain && existsSync('exit-health')) process.exit(1)
+    if (terrain && existsSync('bad-health')) res.statusCode = 503
+    else if (req.url === '/?token=private-web') res.writeHead(303, { location: './', 'set-cookie': 'session=fixture; HttpOnly' })
+    res.end(held ? 'held' : frozen ? 'closed' : 'open')
+  })
+  process.on('SIGTERM', () => { lines.close(); web.close() })
+  web.listen(0, '127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + web.address().port + '/?token=private-web'))
+`

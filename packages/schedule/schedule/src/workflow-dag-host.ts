@@ -1,8 +1,10 @@
 /** Session-owned workflow RPC and asynchronous dispatch through the guarded Node runner. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
-import { isAbsolute } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { readFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
@@ -30,7 +32,10 @@ import { workflowComparisonCsv, workflowComparisonJson, type WorkflowComparison 
 import { readReceipt, WorkflowReceiptError, type WorkflowReceiptBundle } from './workflow-receipts.ts'
 import { WorkflowRevMonitor, type WorkflowRevDecision, type WorkflowRevObservation } from './workflow-rev-monitor.ts'
 import { GisWorkflowRunner } from './workflow-runner.ts'
-import { MAX_AI_PROPOSALS, GisWorkflowStore, matchesWorkflowApproval, WorkflowRunError, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
+import {
+  MAX_AI_PROPOSALS, GisWorkflowStore, matchesWorkflowApproval, WorkflowRunError,
+  type ReadWorkflowDeployment, type WorkflowRunId, type WorkflowSnapshot,
+} from './workflow-store.ts'
 import { readRunSummary } from './workflow-store-summary.ts'
 
 import type {
@@ -42,10 +47,55 @@ import type {
 /** Deployment-owned workflow database configuration. */
 export interface Config {
   readonly databasePath: string
+  /** Artifact SHA-256 for custom launches. Must match a recognized release or source checkout. */
+  readonly releaseDigest?: string
   readonly content?: { maxBytes: number; allowLargeFiles: boolean; timeoutMs: number }
   readonly maxMonitorProposals: number
   readonly refreshIntervalMs: number
   readonly skipBusinessErrors?: WorkflowBusinessErrorCode[]
+}
+
+function activeDeployment(ctx: Context, configuredReleaseDigest: string | undefined): ReadWorkflowDeployment | undefined {
+  const cli = process.argv[1]
+  const runtime = cli && resolve(cli, '../../../..')
+  let releaseDigest = configuredReleaseDigest
+  if (runtime && basename(runtime) === 'runtime' && cli === join(runtime, 'apps', 'cli', 'lib', 'bin.js')) {
+    // The launcher verifies the signed manifest and launches this CLI from its content-addressed release.
+    const release = dirname(runtime)
+    try {
+      releaseDigest = createHash('sha256').update(readFileSync(join(release, 'gis-release-manifest.v2.json'))).digest('hex')
+    } catch (_unavailable) {
+      throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+    }
+    if (releaseDigest !== basename(release)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+  } else if (runtime && runtime === resolve(import.meta.dirname, '../../../..')
+    && cli === join(runtime, 'apps', 'cli', 'src', 'bin.ts')) {
+    // Bind the source CLI to this workspace's dependencies and workflow implementation at boot.
+    const digest = createHash('sha256').update('gis-workflow-source-v1')
+    try {
+      for (const file of ['apps/cli/src/bin.ts', 'package.json', 'pnpm-lock.yaml',
+        'packages/schedule/schedule/src/workflow-dag-host.ts', 'packages/schedule/schedule/src/workflow-runner.ts',
+        'packages/schedule/schedule/src/workflow-store.ts', 'packages/gis/agent-planning/src/workflow-execution.ts']) {
+        digest.update(createHash('sha256').update(readFileSync(join(runtime, file))).digest())
+      }
+    } catch (_unavailable) {
+      throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+    }
+    releaseDigest = digest.digest('hex')
+  }
+  if (configuredReleaseDigest !== undefined && configuredReleaseDigest !== releaseDigest) {
+    throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+  }
+  if (!ctx.get('loader') && releaseDigest === undefined) return undefined
+  const profileIdentity = z.object({ packRevision: z.string(), bundleVersion: z.string() })
+  return () => {
+    if (releaseDigest === undefined) return
+    const entries = [...ctx.get('loader')?.entries() ?? []].filter(entry => entry.options.id === 'gis-context-bridge')
+    const fiber = entries.length === 1 ? entries[0]?.fiber : undefined
+    if (fiber?.state !== FiberState.ACTIVE) return
+    const profile = profileIdentity.safeParse(fiber.effectiveConfig)
+    if (profile.success) return { ...profile.data, releaseDigest }
+  }
 }
 
 type Run = WorkflowRunRequest
@@ -152,6 +202,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   static inject = ['agents', 'gisAgentPlanning']
   static Config: Schema<Config> = Schema.object({
     databasePath: Schema.string().required(),
+    releaseDigest: Schema.string().pattern(/^[0-9a-f]{64}$/u),
     content: Schema.object({
       maxBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 2 ** 20),
       allowLargeFiles: Schema.boolean().default(false),
@@ -163,6 +214,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   })
 
   private readonly store: WorkflowHostStore
+  private readonly readDeployment: ReadWorkflowDeployment | undefined
   private readonly broker: ResourceBroker
   private readonly owner = `host:${process.pid}:${randomUUID()}`
   private readonly jobs = new Map<SessionId, Job>()
@@ -176,9 +228,10 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'gisWorkflowDag')
     if (!isAbsolute(config.databasePath)) throw new Error('Workflow databasePath must be absolute')
+    this.readDeployment = activeDeployment(ctx, config.releaseDigest)
     this.broker = new ResourceBroker(resourceBrokerPath())
     try {
-      this.store = new WorkflowHostStore(config.databasePath, ctx.gisAgentPlanning.extensions)
+      this.store = new WorkflowHostStore(config.databasePath, ctx.gisAgentPlanning.extensions, this.readDeployment)
     } catch (error) {
       this.broker.close()
       throw error
@@ -245,7 +298,8 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     const { runId, state, approvalId } = snapshot.run
     if (snapshot.fence.expectedRevision !== input.expectedRevision ||
       snapshot.fence.expectedLeaseGeneration !== input.expectedLeaseGeneration) throw new WorkflowRunError('STALE_REVISION_OR_LEASE')
-    if (!approvalId) throw new WorkflowRunError('APPROVAL_REQUIRED')
+    if (approvalId === null) throw new WorkflowRunError('APPROVAL_REQUIRED')
+    if (!this.store.hasDeploymentApproval(approvalId)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
     if (this.jobs.has(sessionId)) throw new WorkflowRunError('INVALID_STATE')
     const recovering = mode === 'resume' && (state === 'running' ||
       (state === 'paused' && snapshot.nodes.some(node => node.state === 'running')))
@@ -272,7 +326,8 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       if (cancel.signal.aborted) return
       if (this.ctx.agents.get(sessionId) !== agent) throw new WorkflowExecutionError('SESSION_UNAVAILABLE')
       const runner = job.runner = new GisWorkflowRunner(this.config.databasePath, agent,
-        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args), this.ctx.gisAgentPlanning.extensions, this.config)
+        (...args) => this.ctx.gisAgentPlanning.executeWorkflowNode(...args),
+        this.ctx.gisAgentPlanning.extensions, this.config, this.readDeployment)
       using _abort = addAbortListener(cancel.signal, () => { runner.abortDispatch(runId) })
       try {
         const fence = runner.acquireLease(runId, this.owner, input, { requireIdle: !recovering })
@@ -465,7 +520,8 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
       return this.withContent(sessionId, workflow, (prepared) => {
         if (this.jobs.get(sessionId)?.runId === fence.runId) throw new WorkflowRunError('INVALID_STATE')
         const compiled = compileGisWorkflowV2(prepared, { extensions: this.ctx.gisAgentPlanning.extensions })
-        if (matchesWorkflowApproval(compiled.approvalDigests, prior.run)) throw new WorkflowRunError('INVALID_STATE')
+        const staleApproval = prior.run.approvalId !== null && !this.store.hasDeploymentApproval(prior.run.approvalId)
+        if (!staleApproval && matchesWorkflowApproval(compiled.approvalDigests, prior.run)) throw new WorkflowRunError('INVALID_STATE')
         return this.store.updateWorkflowRevision(prior.run.runId, prepared, { ...fence, requireInactive: true })
       })
     })
@@ -645,7 +701,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   }
 
   /**
-   * Record human approval only when all four digests and both counters match.
+   * Record human approval for the active deployment when all four digests and both counters match.
    * @param sessionId - Reviewed run's owning Session.
    * @param input - Human confirmation of the exact four digests and observed counters.
    * @returns Approved run. Grant this Remote method only to human-approval callers.
@@ -738,9 +794,11 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
     return { ...preview, dirtyNodes: dirtyNodes.map(change => ({ ...change })) }
   }
 
-  private approve(sessionId: SessionId, input: WorkflowDagInput<'approve'>, approvedBy: string) {
+  private approve(sessionId: SessionId, input: WorkflowDagInput<'approve'>, approvedBy: string,
+    expectedDeploymentDigest = this.store.deploymentApprovalDigest()) {
+    if (expectedDeploymentDigest === undefined) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
     const { runId } = this.access(sessionId, input.runId).run
-    this.store.approveRun(runId, { ...input, approvedBy })
+    this.store.approveRun(runId, { ...input, approvedBy, expectedDeploymentDigest })
     return this.store.getRunSnapshot(runId)
   }
 
@@ -785,6 +843,11 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
         const input = { ...submitted }
         const snapshot = this.reviewedRun(session, input)
         if (!matchesWorkflowApproval(input, snapshot.run)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+        const expectedDeploymentDigest = this.store.deploymentApprovalDigest()
+        if (expectedDeploymentDigest === undefined ||
+          (snapshot.run.approvalId !== null && !this.store.hasDeploymentApproval(snapshot.run.approvalId))) {
+          throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+        }
         if (snapshot.run.state !== 'awaiting_approval') throw new WorkflowRunError('INVALID_STATE')
         const approval = this.ctx.get('approval')
         if (!agent || !approval) throw new WorkflowExecutionError('POLICY_DENIED')
@@ -793,7 +856,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
           throw new WorkflowExecutionError('POLICY_DENIED')
         }
         signal.throwIfAborted()
-        return summary(this.approve(session, input, 'session-operator'))
+        return summary(this.approve(session, input, 'session-operator', expectedDeploymentDigest))
       }),
       run: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'run')),
       run_node: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'single', input.nodeId)),

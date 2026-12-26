@@ -1,6 +1,7 @@
 /** Offline onboarding, policy lifetime and billable probes through the real launcher listener. */
 import assert from 'node:assert/strict'
 import childProcess, { spawnSync } from 'node:child_process'
+import crypto, { createHash } from 'node:crypto'
 import fs, { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync,
   writeFileSync } from 'node:fs'
 import { Server } from 'node:http'
@@ -109,6 +110,159 @@ test('first-run policy applies bounded probe and startup timeouts and persists t
   }
 })
 
+test('get-policy returns defaults and a content revision before setup and for an older policy', async t => {
+  const { root, provider, path } = setup(t)
+  const app = await testLauncher(root, false, provider)
+  t.after(() => app.close())
+  const get = () => app.dispatch({ action: 'get-policy' })
+  const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
+  const first = await get()
+  assert.deepEqual(first, { revision: createHash('sha256').digest('hex'), policy: { ...defaults, rates: {}, budgetCap: null } })
+  assert.deepEqual(await get(), first)
+  await assert.rejects(app.dispatch({ action: 'update-policy', expectedRevision: first.revision, policy: { concurrency: 1 } }),
+    { code: 'POLICY_NOT_CONFIGURED' })
+  assert.equal(existsSync(path), false)
+
+  const legacy = JSON.stringify(policy, null, 2) + '\n'
+  writeFileSync(path, legacy, { mode: 0o600 })
+  if (process.platform !== 'win32') chmodSync(path, 0o644)
+  assert.deepEqual(await get(), {
+    revision: createHash('sha256').update(legacy).digest('hex'), policy: { ...defaults, ...policy },
+  })
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    chmodSync(path, 0o666)
+    await assert.rejects(get(), { code: 'INVALID_POLICY' })
+    assert.equal(statSync(path).mode & 0o777, 0o666)
+  }
+})
+
+test('update-policy rejects invalid controls and trust fields without rewriting the saved policy', async t => {
+  const { root, provider, path } = setup(t)
+  const app = await testLauncher(root, false, provider)
+  t.after(() => app.close())
+  await app.dispatch({ action: 'configure', policy })
+  const { revision } = await app.dispatch({ action: 'get-policy' })
+  const saved = readFileSync(path, 'utf8')
+  const update = (policy, expectedRevision = revision) => app.dispatch({ action: 'update-policy', expectedRevision, policy })
+  const timeouts = [999, 600_001, 1_500.5, '30000', null]
+  for (const [field, code, values] of [
+    ['probeTimeoutMs', 'INVALID_TIMEOUT', timeouts], ['startupTimeoutMs', 'INVALID_TIMEOUT', timeouts],
+    ['concurrency', 'INVALID_UNITS', [0, 1.5, '4', null, Number.MAX_SAFE_INTEGER + 1]],
+    ['minBytes', 'INVALID_UNITS', [-1, 1.5, '0', null, Number.MAX_SAFE_INTEGER + 1]],
+  ]) {
+    for (const value of values) await assert.rejects(update({ [field]: value }), { code })
+  }
+  for (const field of ['directory', 'digest', 'checkout', 'publicKey', 'trustDomain', 'signingKey', 'pythonSha256']) {
+    await assert.rejects(update({ [field]: 'override', concurrency: 1 }), { code: 'INVALID_POLICY' })
+    await assert.rejects(app.dispatch({ action: 'update-policy', expectedRevision: revision,
+      policy: { concurrency: 1 }, [field]: 'override' }), { code: 'INVALID_POLICY' })
+  }
+  for (const missing of [undefined, null, 'invalid']) {
+    await assert.rejects(app.dispatch({ action: 'update-policy', expectedRevision: missing, policy: { minBytes: 0 } }),
+      { code: 'INVALID_POLICY_REVISION' })
+  }
+  assert.equal(readFileSync(path, 'utf8'), saved)
+
+  const lower = { probeTimeoutMs: 1_000, startupTimeoutMs: 1_000, concurrency: 1, minBytes: 0 }
+  const upper = { probeTimeoutMs: 600_000, startupTimeoutMs: 600_000, concurrency: 8, minBytes: 4096 }
+  const changed = await update(lower)
+  assert.deepEqual(changed.policy, { ...policy, ...lower })
+  assert.deepEqual((await update(upper, changed.revision)).policy, { ...policy, ...upper })
+})
+
+test('cross-process policy CAS preserves every rate and requires a launcher restart',
+  { skip: process.platform === 'win32' }, async t => {
+    const { root, provider, path } = setup(t)
+    const rates = { flash: rate, 'deepseek-v4-pro': offlinePricing.rates['deepseek-v4-pro'], 'custom-model': { ...rate, input: 8 } }
+    const binding = { directory: join(root, 'release'), digest: 'a'.repeat(64) }
+    const legacy = { ...binding, rates, budgetCap: 500 }
+    writeFileSync(path, JSON.stringify(legacy), { mode: 0o600 })
+    const app = await testLauncher(root, false, provider)
+    t.after(() => app.close())
+    const cli = (action, fields = {}) => spawnSync(process.execPath,
+      ['--import', 'tsx/esm', join(import.meta.dirname, '../src/cli.ts'), root, action, JSON.stringify(fields)],
+      { env: { TSX_DISABLE_CACHE: '1' }, encoding: 'utf8', timeout: 5000 })
+    const get = cli('get-policy')
+    assert.equal(get.status, 0, get.stderr)
+    const { revision: expectedRevision } = JSON.parse(get.stdout)
+    const otherEdit = { expectedRevision, policy: { concurrency: 2 } }
+    const rename = fs.renameSync
+    const inCommit = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (to === path) {
+        assert.equal(statSync(path + '.lock').mode & 0o777, 0o600)
+        const busy = cli('update-policy', otherEdit)
+        assert.equal(busy.status, 1, busy.stderr)
+        assert.deepEqual(JSON.parse(busy.stderr), { error: 'POLICY_LOCK_UNAVAILABLE' })
+        assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), legacy)
+      }
+      return rename(from, to)
+    })
+    syncBuiltinESMExports()
+    let changed
+    try {
+      changed = await app.dispatch({ action: 'update-policy', expectedRevision, policy: { minBytes: 0 } })
+      assert.equal(inCommit.mock.callCount(), 1)
+    } finally {
+      inCommit.mock.restore()
+      syncBuiltinESMExports()
+    }
+    const source = readFileSync(path, 'utf8')
+    assert.deepEqual(JSON.parse(source), { ...legacy, minBytes: 0 })
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.equal(existsSync(path + '.lock'), false)
+    assert.notEqual(changed.revision, expectedRevision)
+    assert.equal(changed.revision, createHash('sha256').update(source).digest('hex'))
+    assert.deepEqual(changed.policy.rates, rates)
+    assert.equal(changed.effectScope, 'launcher-restart')
+    assert.equal((await app.dispatch({ action: 'status' })).usage.fullLauncherRestartRequired, true)
+    await assert.rejects(app.dispatch(probe), { code: 'FULL_LAUNCHER_RESTART_REQUIRED' })
+
+    const stale = cli('update-policy', otherEdit)
+    assert.equal(stale.status, 1, stale.stderr)
+    assert.deepEqual(JSON.parse(stale.stderr), { error: 'POLICY_REVISION_MISMATCH' })
+    assert.equal(readFileSync(path, 'utf8'), source)
+    const updated = cli('update-policy', { ...otherEdit, expectedRevision: changed.revision })
+    assert.equal(updated.status, 0, updated.stderr)
+    const latest = await app.dispatch({ action: 'get-policy' })
+    assert.deepEqual(JSON.parse(updated.stdout), { ...latest, effectScope: 'launcher-restart' })
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { ...legacy, minBytes: 0, concurrency: 2 })
+
+    const restarted = await testLauncher(root, false, provider)
+    try {
+      assert.equal((await restarted.dispatch({ action: 'status' })).usage.fullLauncherRestartRequired, false)
+    } finally { await restarted.close() }
+  })
+
+test('status skips signature verification while each list loads fresh pack options',
+  { skip: process.platform !== 'linux' }, async t => {
+    const { root, provider } = setup(t)
+    const { release } = installed(t)
+    const app = await testLauncher(root, false, provider)
+    t.after(() => app.close())
+    await app.dispatch({ action: 'configure', policy: { ...policy, ...release } })
+    const id = 'map'
+    await app.dispatch({ action: 'create', id, mode: 'native', packs: ['gis-pack-vector-data'] })
+    await app.dispatch({ action: 'select', id })
+    const verification = t.mock.method(crypto, 'verify')
+    syncBuiltinESMExports()
+    try {
+      const { packOptions, releaseCandidates, ...initial } = await app.dispatch({ action: 'list' })
+      assert.equal(initial.selected, id)
+      assert.equal(packOptions[0].id, 'gis-pack-vector-data')
+      assert.deepEqual(releaseCandidates, [])
+      const calls = verification.mock.callCount()
+      assert.ok(calls > 0)
+      for (let poll = 0; poll < 3; poll++) assert.deepEqual(await app.dispatch({ action: 'status' }), initial)
+      assert.equal(verification.mock.callCount(), calls)
+      assert.deepEqual((await app.dispatch({ action: 'list' })).packOptions, packOptions)
+      assert.ok(verification.mock.callCount() > calls)
+    } finally {
+      verification.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+
 test('first configuration validates credentials before publishing policy and starting the writer or listener', async t => {
   const { root, provider, calls, path, host } = setup(t)
   const listen = t.mock.method(Server.prototype, 'listen')
@@ -163,7 +317,7 @@ test('invalid tariffs, private lookup errors and policy drift during validation 
     await assert.rejects(app.dispatch({ action: 'configure', policy }), { message: 'CREDENTIAL_UNAVAILABLE' })
     assert.equal(existsSync(path), false)
   } finally { await app.close() }
-  writeFileSync(path, JSON.stringify(policy))
+  writeFileSync(path, JSON.stringify(policy), { mode: 0o600 })
   provider.credential = async () => {
     writeFileSync(path, JSON.stringify({ ...policy, budgetCap: 0 }))
     return key
@@ -189,7 +343,7 @@ test('an invalid release path leaves the first-run policy available for correcti
 
 test('policy edits require a complete restart and a lower cap includes settled and uncertain probes', async t => {
   const { root, provider, path, calls } = setup(t)
-  writeFileSync(path, JSON.stringify(policy))
+  writeFileSync(path, JSON.stringify(policy), { mode: 0o600 })
   const send = provider.transport
   let attempts = 0
   provider.transport = async (...args) => {

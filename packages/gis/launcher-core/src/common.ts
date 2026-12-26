@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync,
   realpathSync, writeFileSync, type Stats } from 'node:fs'
+import { Socket } from 'node:net'
 import { basename, dirname, isAbsolute, win32 } from 'node:path'
 import { assertPrivatePermissions, pinPrivatePath, windowsPrivateStorage, WindowsPrivatePermissionError,
   type WindowsPrivateRequest } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
@@ -17,6 +18,17 @@ export class Refusal extends Error {
     this.code = code
     this.status = status
   }
+}
+
+/** @param fd - Standard input or output descriptor.
+ * @returns Whether the descriptor supports pipe IPC on this platform.
+ */
+export function isPipe(fd: 0 | 1) {
+  const info = fstatSync(fd)
+  return info.isFIFO() || info.isSocket()
+    // libuv reports the FIFO mode for Windows pipes.
+    || (process.platform === 'win32' && (info.mode & 0o170000) === 0o010000
+      && (fd === 0 ? process.stdin : process.stdout) instanceof Socket)
 }
 
 /** Reject malformed JSON records.

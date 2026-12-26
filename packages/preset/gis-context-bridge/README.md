@@ -20,6 +20,8 @@ GIS workbench context and capability discovery composition.
 
 ## Usage
 
+During a supervised pack switch, active Agent maintenance, including manual context compaction, returns `busy` and leaves admission open. A frozen Host refuses new maintenance until release.
+
 For authorized Sessions, the pre-step hook adds verified RPC selection snapshots as data in a logged context message. User text and attachment names cannot supply these snapshots.
 
 Before the first model request, the bridge logs a workspace manifest with the active profile, packs, tool tiers, invocable skills and authorized files. The default source checks the workspace root and direct files in `assets/` and `inputs/`. The preview service supplies available first-layer geometry, CRS, raster band count and bounds. Missing fields are unknown. Deployments can supply Session-specific candidates, observations and grants.

@@ -3,13 +3,15 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import { compileGisWorkflowV2, WorkflowExecutionError } from '@deepseek-ai/dsh-gis-agent-planning'
 import { verifyDagReceiptBundle } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { externalIdentity } from '../../../gis/delivery-export/src/research-source.ts'
 import { workflowFanOutProgress } from '../src/workflow-batch-summary.ts'
+import GisWorkflowDagHost from '../src/workflow-dag-host.ts'
 import { GisWorkflowRunner } from '../src/workflow-runner.ts'
 import { GisWorkflowStore } from '../src/workflow-store.ts'
 import { claimReceipt, persistReceipt, verifyStepReceipt } from '../src/workflow-receipts.ts'
@@ -169,6 +171,188 @@ const positional = {
   ],
   edges: workflow.edges.slice(0, 1),
 }
+
+const deployment = { packRevision: 'a'.repeat(64), bundleVersion: '15.0.0', releaseDigest: 'b'.repeat(64) }
+const deploymentRefusal = { code: 'APPROVAL_DIGEST_MISMATCH', message: 'APPROVAL_DIGEST_MISMATCH' }
+
+test('approval records the exact deployment in the v4 row and retains it for a safe revision', t => {
+  const { path, peer } = setup(t)
+  const store = new GisWorkflowStore(path, undefined, () => {
+    assert.equal(store.db.isTransaction, true)
+    return deployment
+  })
+  t.after(() => store.close())
+  const id = store.createRun(positional)
+  const { run, fence } = store.getRunSnapshot(id)
+  const digest = sha(JSON.stringify(deployment))
+  const approvalId = store.approveRun(id, { ...run, ...fence, approvedBy: 'reviewer', expectedDeploymentDigest: digest })
+  const row = peer.prepare('SELECT approval_id,approved_by,approved_at FROM workflow_runs WHERE run_id=?').get(id)
+  assert.match(approvalId, new RegExp(`^deployment-v1:${digest}:[0-9a-f-]{36}$`, 'u'))
+  assert.equal(row.approval_id, approvalId)
+  assert.equal(row.approved_by, 'reviewer')
+  assert.ok(row.approved_at > 0)
+  assert.equal(peer.prepare('PRAGMA user_version').get().user_version, 4)
+
+  const lease = store.acquireLease(id, 'owner', fence)
+  const next = store.updateWorkflowRevision(id, positional, { ...lease, preserveApprovalIfSafe: true })
+  const updated = store.getRunSnapshot(id)
+  assert.equal(updated.fence.expectedRevision, 2)
+  assert.equal(updated.run.approvalId, approvalId)
+  assert.equal(updated.run.approvedAt, row.approved_at)
+  assert.equal(updated.run.state, 'ready')
+  assert.deepEqual(store.acquireLease(id, 'successor', next), { ...next, expectedLeaseGeneration: 2 })
+})
+
+for (const [field, value] of [
+  ['packRevision', 'c'.repeat(64)],
+  ['bundleVersion', '15.0.1'],
+  ['releaseDigest', 'd'.repeat(64)],
+  ['legacy', 'ca64d700-a610-4617-89da-e850d184e1a3'],
+]) {
+  test(`${field} cannot authorize recording, lease recovery, execution or revision inheritance`, async t => {
+    const { path, peer } = setup(t)
+    let active = deployment
+    const runner = new GisWorkflowRunner(path, {}, () => assert.fail('Unexpected dispatch'), undefined, undefined, () => active)
+    t.after(() => runner.close())
+    const pending = runner.createRun(positional)
+    const id = runner.createRun(positional)
+    const monitored = runner.createRun(positional)
+    const { run, fence } = runner.getRunSnapshot(pending)
+    const reviewed = { ...run, ...fence, approvedBy: 'reviewer', expectedDeploymentDigest: runner.deploymentApprovalDigest() }
+    const leased = approve(runner, id)
+    const monitorFence = approve(runner, monitored)
+    if (field === 'legacy') {
+      for (const runId of [pending, id, monitored]) {
+        peer.prepare('UPDATE workflow_runs SET approval_id=? WHERE run_id=?').run(value, runId)
+      }
+    } else {
+      active = { ...active, [field]: value }
+    }
+
+    const before = runner.getRunSnapshot(id)
+    const pendingBefore = runner.getRunSnapshot(pending)
+    assert.throws(() => runner.approveRun(pending, reviewed), deploymentRefusal)
+    assert.deepEqual(runner.getRunSnapshot(pending), pendingBefore)
+    assert.throws(() => runner.approveRun(id, { ...before.run, ...leased, approvedBy: 'reviewer' }), deploymentRefusal)
+    assert.throws(() => runner.acquireLease(id, 'successor', leased), deploymentRefusal)
+    await assert.rejects(runner.startRun(id, leased), deploymentRefusal)
+    await assert.rejects(runner.resumeRun(id, leased), deploymentRefusal)
+    await assert.rejects(runner.runSingleNode(id, 'source', leased), deploymentRefusal)
+    assert.deepEqual(runner.getRunSnapshot(id), before)
+
+    assert.throws(() => runner.updateWorkflowRevision(monitored, positional, {
+      ...monitorFence, preserveApprovalIfSafe: true, monitor: { rationale: 'Same plan', maxProposals: 1 },
+    }), deploymentRefusal)
+    const stopped = runner.getRunSnapshot(monitored)
+    assert.deepEqual(stopped.fence, monitorFence)
+    assert.deepEqual(stopped.run.error, { kind: 'hard_fault', code: deploymentRefusal.code })
+    assert.deepEqual(stopped.revisionAudit, [])
+
+    const next = runner.updateWorkflowRevision(id, positional, { ...leased, preserveApprovalIfSafe: true })
+    const revised = runner.getRunSnapshot(id).run
+    assert.equal(revised.state, 'awaiting_approval')
+    assert.equal(revised.approvalId, null)
+    assert.equal(revised.approvedBy, null)
+    assert.equal(revised.approvedAt, null)
+    runner.approveRun(id, { ...revised, ...next, approvedBy: 'reviewer' })
+    assert.equal((await runner.resumeRun(id, runner.acquireLease(id, 'successor', next))).run.state, 'completed')
+  })
+}
+
+test('a managed ledger with no deployment identity refuses approval', t => {
+  const { path } = setup(t)
+  const store = new GisWorkflowStore(path, undefined, () => undefined)
+  t.after(() => store.close())
+  const id = store.createRun(positional)
+  const before = store.getRunSnapshot(id)
+  assert.throws(() => store.approveRun(id, { ...before.run, ...before.fence, approvedBy: 'reviewer' }), deploymentRefusal)
+  assert.deepEqual(store.getRunSnapshot(id), before)
+})
+
+async function approvalHost(t, entry) {
+  const { path, peer } = setup(t)
+  const ctx = new Context()
+  const agent = { id: 'owner', session: { id: 'owner' } }
+  const config = { ...deployment }
+  ctx.provide('loader', {
+    entries: () => [{ options: { id: 'gis-context-bridge' }, fiber: { state: FiberState.ACTIVE, effectiveConfig: config } }],
+  })
+  ctx.provide('agents', { get: () => agent })
+  ctx.provide('gisAgentPlanning', { executeWorkflowNode() { assert.fail('Unexpected dispatch') } })
+  ctx.provide('approval', {
+    async request() {
+      config.packRevision = 'f'.repeat(64)
+      return 'allowed-once'
+    },
+  })
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = path + '.broker'
+  t.after(async () => {
+    await ctx.fiber.dispose()
+    if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+    else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+  })
+  const cli = process.argv[1]
+  try {
+    process.argv[1] = entry(dirname(path))
+    await ctx.plugin(GisWorkflowDagHost, { databasePath: path })
+  } finally {
+    process.argv[1] = cli
+  }
+  const host = ctx.gisWorkflowDag
+  const { run, fence } = await host.createRun('owner', { workflow: positional })
+  const { runId, graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = run
+  const input = { runId, graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest, ...fence }
+  return { ctx, config, agent, peer, host, runId, fence, input }
+}
+
+test('source CLI approvals bind deterministically to this checkout and the active GIS profile', async t => {
+  const entry = () => join(import.meta.dirname, '../../../../apps/cli/src/bin.ts')
+  const bindings = []
+  for (let i = 0; i < 2; i++) {
+    await t.test('source launch ' + i, async child => {
+      const { host, peer, runId, input, config, fence } = await approvalHost(child, entry)
+      assert.equal(host.approveRun('owner', input).run.state, 'ready')
+      const id = peer.prepare('SELECT approval_id FROM workflow_runs WHERE run_id=?').get(runId).approval_id
+      assert.match(id, /^deployment-v1:[0-9a-f]{64}:/u)
+      bindings.push(id.split(':')[1])
+      config.packRevision = 'c'.repeat(64)
+      assert.throws(() => host.startRun('owner', { runId, ...fence }), error => error.details.code === deploymentRefusal.code)
+    })
+  }
+  assert.equal(bindings[0], bindings[1])
+  const { host, input } = await approvalHost(t, root => join(root, 'apps/cli/src/bin.ts'))
+  assert.throws(() => host.approveRun('owner', input), error => error.details.code === deploymentRefusal.code)
+})
+
+test('Host approval checks the deployment reviewed by the operator and queues only current approvals', async t => {
+  const manifest = '{"format":"gis-release-manifest.v2"}\n'
+  const releaseDigest = sha(manifest)
+  const { ctx, config, agent, peer, host, runId, fence, input } = await approvalHost(t, root => {
+    const release = join(root, releaseDigest)
+    mkdirSync(release)
+    writeFileSync(join(release, 'gis-release-manifest.v2.json'), manifest)
+    return join(release, 'runtime', 'apps', 'cli', 'lib', 'bin.js')
+  })
+  const result = await ctx.gisWorkflowDagTools.approve(input, {
+    agent, callId: 'approval', name: 'gis.workflow.approve', signal: new AbortController().signal,
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.readback.diagnostic.code, deploymentRefusal.code)
+  assert.equal(peer.prepare('SELECT approval_id FROM workflow_runs WHERE run_id=?').get(runId).approval_id, null)
+
+  assert.equal(host.approveRun('owner', input).run.state, 'ready')
+  const bindingDigest = sha(JSON.stringify({ ...config, releaseDigest }))
+  assert.ok(peer.prepare('SELECT approval_id FROM workflow_runs WHERE run_id=?').get(runId).approval_id
+    .startsWith(`deployment-v1:${bindingDigest}:`))
+  config.bundleVersion = '15.0.1'
+  const remoteRefusal = error => error.code === 'gis-workflow/refused' && error.details.code === deploymentRefusal.code
+  assert.throws(() => host.startRun('owner', { runId, ...fence }), remoteRefusal)
+  assert.throws(() => host.controlRun('owner', { runId, ...fence, action: 'resume' }), remoteRefusal)
+  assert.throws(() => host.runSingleNode('owner', { runId, ...fence, nodeId: 'source' }), remoteRefusal)
+  const fresh = await host.saveRevision('owner', { runId, ...fence, workflow: positional })
+  assert.equal(host.approveRun('owner', { ...input, ...fresh }).run.state, 'ready')
+})
 
 test('read projections require the owning Session and leave an existing version 4 schema intact', async t => {
   const { runner, peer, path } = setup(t)

@@ -1,7 +1,9 @@
 /** Single-window instance editor. Live snapshots refresh runtime state without overwriting drafts. */
-import { authorize, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep, packDetails,
-  pollDelay, rateDefaults, releaseValue, restartNotice, send, usageCard,
-  type Doctor, type Instance, type Mode, type PackOption, type ReleaseCandidate, type Setup, type Snapshot } from './model.ts'
+import { authorize, credentialCard, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep,
+  operationCard, packDetails, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
+  refreshSnapshot, releaseOption, restartNotice, samePacks, send, startPlan, statusPollMs, usageCard,
+  type Credential, type Doctor, type Instance, type Mode, type PackOption, type SavedPolicy, type Setup, type Snapshot,
+  type SwitchOperation, type SwitchPreview } from './model.ts'
 
 function el(id: string) {
   const element = document.getElementById(id)
@@ -14,6 +16,10 @@ const mode = el('mode') as HTMLSelectElement
 const engine = el('engine') as HTMLSelectElement
 const settings = el('settings') as HTMLFieldSetElement
 const editor = el('packs') as HTMLFieldSetElement
+const scenario = el('scenario') as HTMLSelectElement
+const advanced = el('advanced-packs') as HTMLDetailsElement
+const policyForm = el('policy-form') as HTMLFormElement
+const policyInputs = el('policy-fields') as HTMLFieldSetElement
 const wizard = document.createElement('section')
 const wizardFields = document.createElement('fieldset')
 const restart = document.createElement('section')
@@ -22,7 +28,7 @@ restart.className = 'warn'
 restart.setAttribute('role', 'alert')
 wizard.append(wizardFields)
 el('error').before(restart)
-el('progress').after(wizard)
+el('onboarding').after(wizard)
 const boxes = new Map<string, HTMLInputElement>()
 let state: Snapshot | undefined
 let setup: Setup | undefined
@@ -32,6 +38,15 @@ let shownSetup: Setup | undefined
 let updateReleaseOptions: (() => void) | undefined
 let current: string | null = null
 let diagnosis: Doctor | undefined
+let diagnosisError = ''
+let credential: Credential | undefined
+let credentialFeedback = ''
+let savedPolicy: SavedPolicy | undefined
+let policyConflict = false
+let preview: SwitchPreview | undefined
+type TrackedSwitch = { operation: SwitchOperation; feedback: string; windowWarning?: string }
+const switches = new Map<string, TrackedSwitch>()
+const uncertainSwitches = new Set<string>()
 let busy = false
 let stale = false
 let verified = ''
@@ -77,6 +92,8 @@ function load(id: string | null) {
   const first = options.find(pack => pack.id === 'gis-pack-vector-data') ?? options.find(pack => pack.kind === 'core') ?? options.at(0)
   const choices = row?.packs ?? (first ? [first.id] : [])
   for (const [key, box] of boxes) box.checked = choices.includes(key)
+  preview = undefined
+  advanced.open = !options.some(option => option.kind === 'scenario')
   verified = ''
 }
 
@@ -85,56 +102,84 @@ function controls() {
   if (restart.textContent !== notice) restart.textContent = notice
   restart.hidden = !notice
   showSetup()
-  const locked = busy || stale || !state || !wizard.hidden
+  const switching = [...switches.values()].some(({ operation }) => operationCard(operation).active)
+  const locked = busy || stale || switching || !state || !wizard.hidden
   wizardFields.disabled = busy || stale || Boolean(notice)
   const running = current !== null && state?.running.includes(current)
   const failed = current !== null && state?.cleanupFailed.includes(current)
   const saved = state?.instances.find(item => item.id === current)
   const unknown = saved?.packs.filter(id => !boxes.has(id)) ?? []
-  const frozen = Boolean(locked || running || failed || unknown.length)
+  const tracked = current ? switches.get(current) : undefined
+  const recovery = Boolean(tracked && operationCard(tracked.operation).recovery)
+  const uncertain = current !== null && uncertainSwitches.has(current)
+  const blocked = Boolean(locked || failed || uncertain || unknown.length)
+  const frozen = blocked || recovery
   const row = draft()
   const { packs } = row
-  const dirty = saved && (row.mode !== saved.mode || row.engine !== saved.engine
-    || packs.length !== saved.packs.length || packs.some(id => !saved.packs.includes(id)))
+  const changedPacks = Boolean(saved && !samePacks(packs, saved.packs))
+  const start = startPlan(saved, row, tracked?.operation)
   el('name').textContent = current ?? '新建实例'
   el('idField').hidden = current !== null
   el('engineField').hidden = mode.value !== 'oci'
-  settings.disabled = frozen
+  settings.disabled = frozen || Boolean(running)
   editor.disabled = frozen
+  scenario.disabled = frozen || scenario.options.length < 2
   const options = state?.packOptions ?? []
-  const selectedOptions = options.filter(pack => packs.includes(pack.id))
-  for (const pack of options) {
-    const box = boxes.get(pack.id)
-    if (!box) continue
-    box.disabled = !box.checked && selectedOptions.some(other => (pack.kind === 'flagship' && other.requiresSeparateAuthorization)
-      || (pack.requiresSeparateAuthorization && other.kind === 'flagship'))
-  }
+  const selectedScenario = packs.length === 1 ? options.find(pack => pack.kind === 'scenario' && pack.id === packs[0]) : undefined
+  scenario.value = selectedScenario?.id ?? ''
+  const details = selectedScenario && packDetails(selectedScenario)
+  el('scenario-detail').textContent = [details?.task, details?.library].filter(Boolean).join(' ')
+  const problem = invalid(packs, options)
   el('count').textContent = '已选 ' + String(packs.length)
   el('verification').textContent = failed ? launcherMessage('CHECK_CLEANUP_LOG')
     : unknown.length ? '存在无法编辑的整合包，请在核心中核对 · ' + unknown.join('、')
-      : verified || '共享底层自动包含。启动时重新验签，开发权限仅当次有效。'
+      : problem === 'DEVELOPER_GRANT_REQUIRED' ? launcherMessage('PACKS_MUTUALLY_EXCLUSIVE')
+        : verified || '共享底层自动包含。启动时重新验签，开发权限仅当次有效。'
   button('new').disabled = locked
+  button('refresh').disabled = busy
   button('doctor').disabled = busy
   button('save').textContent = current ? '保存' : '创建实例'
   button('save').hidden = Boolean(running)
-  button('save').disabled = frozen || !packs.length
+  button('save').disabled = frozen || Boolean(problem)
   button('delete').hidden = !current || Boolean(running)
-  button('delete').disabled = locked || Boolean(failed)
+  button('delete').disabled = locked || Boolean(failed) || recovery || uncertain
   button('verify').hidden = !current || Boolean(running)
   button('start').hidden = !current || Boolean(running)
-  button('start').textContent = dirty ? '保存并启动' : '启动工作台'
-  button('verify').disabled = frozen || Boolean(invalid(packs, options))
-  button('start').disabled = button('verify').disabled || Boolean(notice)
+  button('start').textContent = start?.recovery ? '重新授权并启动原开发包' : start?.save ? '保存并启动' : '启动工作台'
+  button('verify').disabled = frozen || Boolean(problem)
+  button('start').disabled = blocked || Boolean(notice) || !start || Boolean(invalid(start.row.packs, options))
   button('stop').hidden = !running
-  button('stop').disabled = locked
+  button('stop').disabled = locked || recovery || uncertain
+  el('switch-actions').hidden = !running || recovery || uncertain
+  button('preview-switch').disabled = frozen || !changedPacks || problem === 'INVALID_SETTINGS' || Boolean(notice)
+  el('switch-preview').hidden = !preview || !running
+  button('confirm-switch').disabled = button('preview-switch').disabled || !preview?.allowed || Boolean(problem)
+  button('policy-reload').disabled = busy
+  policyInputs.disabled = busy || switching || !savedPolicy
+  button('policy-save').disabled = stale || policyInputs.disabled || policyConflict
+  el('policy-editor').hidden = !state?.packOptions.length || !wizard.hidden
+  el('policy-badge').hidden = savedPolicy?.effectScope !== 'launcher-restart' && !notice
+  renderOnboarding()
+  renderOperation(tracked, uncertain)
   for (const item of el('instances').querySelectorAll('button')) item.disabled = locked
 }
 
-function cards() {
-  if (diagnosis && diagnosis.mode === mode.value) {
+const readinessText = { ready: '就绪', degraded: '功能受限', blocked: '未就绪' }
+
+function renderHealth() {
+  if (diagnosis) {
     const card = doctorCard(diagnosis, draft().engine)
-    const health = card.ready ? card.degraded ? '环境就绪 · 可选功能受限' : '环境就绪' : '必需依赖未就绪'
-    el('health').replaceChildren(part('strong', health, card.ready && !card.degraded ? 'ok' : 'warn'),
+    const summary = card.status + ' · ' + readinessText[card.status]
+    el('doctor-status').textContent = summary + ' · 查看环境体检'
+    const capabilities = part('ul', '', 'capabilities')
+    for (const tier of card.capabilities) {
+      const item = part('li', '')
+      item.append(part('span', tier.label), part('span', tier.status + ' · ' + readinessText[tier.status],
+        'badge ' + (tier.status === 'ready' ? 'ok' : 'warn')))
+      if (tier.status !== 'ready') item.append(part('p', tier.reason + ' ' + tier.remediation))
+      capabilities.append(item)
+    }
+    el('health').replaceChildren(part('strong', summary, card.status === 'ready' ? 'ok' : 'warn'),
       part('p', card.detail), ...card.issues.map((issue) => {
         const entry = part('div', '', 'hint')
         entry.append(part('p', (issue.required ? '必需' : '可选') + ' · ' + issue.name + ' · ' + issue.hint))
@@ -161,8 +206,14 @@ function cards() {
           entry.append(line)
         }
         return entry
-      }))
-  } else el('health').textContent = '等待体检结果'
+      }), capabilities)
+  } else {
+    el('doctor-status').textContent = diagnosisError ? '体检失败 · 查看处理方法' : '查看环境体检'
+    el('health').textContent = diagnosisError || '等待体检结果'
+  }
+}
+
+function renderUsage() {
   if (!state) return
   const card = usageCard(state.usage)
   const metrics = part('div', '', 'metrics')
@@ -178,10 +229,19 @@ function render(next: Snapshot) {
   if (stale) el('error').textContent = ''
   stale = false
   const previous = state
+  const before = previous?.instances.find(row => row.id === current)
+  const after = next.instances.find(row => row.id === current)
+  if (before && (!after || !samePacks(before.packs, after.packs) || before.mode !== after.mode || before.engine !== after.engine
+    || previous?.running.includes(before.id) !== next.running.includes(before.id))) {
+    preview = undefined
+  }
   state = next
-  if (!previous || !previous.packOptions.length && next.packOptions.length) {
+  if (next.packOptions !== previous?.packOptions) {
+    const choices = draft().packs
     renderPackOptions(next.packOptions)
-    load(next.selected)
+    if (!previous?.packOptions.length) load(next.selected)
+    else for (const [id, box] of boxes) box.checked = choices.includes(id)
+    preview = undefined
   } else if (!setup && !wizard.hidden) load(next.selected)
   if (current && !next.instances.some(row => row.id === current)) load(null)
   const nav = el('instances')
@@ -202,7 +262,7 @@ function render(next: Snapshot) {
   else if (nav.children.length !== items.length || items.some((item, i) => !item.isEqualNode(nav.children[i]))) {
     nav.replaceChildren(...items)
   }
-  cards()
+  renderUsage()
   controls()
 }
 
@@ -246,35 +306,27 @@ function setupButton(actions: HTMLElement, title: string, click: () => void) {
   actions.prepend(control)
 }
 
-const releaseSources: Record<ReleaseCandidate['source'], string> = {
-  directory: '指定目录', environment: '环境配置', resources: '应用资源', sibling: '应用同级目录', systemData: '系统数据目录',
-}
-
 function setupRelease(fields: HTMLElement, submit: HTMLButtonElement) {
   const label = part('label', '已验签的发行版')
   const select = document.createElement('select')
-  const empty = part('p', '请先安装签名发行版。若安装在自定义目录，请设置 GIS_LAUNCHER_RELEASE_DIR 后重启启动器', 'warn')
   label.style.gridColumn = '1 / -1'
   label.style.flexWrap = 'wrap'
-  empty.style.gridColumn = '1 / -1'
   select.style.width = '100%'
   select.required = true
   label.append(select)
-  fields.append(label, empty)
-  let lastOptions = ''
+  fields.append(label)
+  let lastOptions: Snapshot['releaseCandidates'] | undefined
   updateReleaseOptions = () => {
     const candidates = state?.releaseCandidates ?? []
-    const nextOptions = JSON.stringify(candidates)
-    if (lastOptions === nextOptions) return
-    lastOptions = nextOptions
-    const selected = select.value || (select.options.length === 0 && policyDraft ? releaseValue(policyDraft.fields) : '')
-    const options = candidates.map(candidate => new Option(
-      (candidate.version ?? '版本未标注') + ' · ' + releaseSources[candidate.source] + ' · ' + candidate.directory,
-      releaseValue(candidate),
-    ))
+    if (lastOptions === candidates) return
+    lastOptions = candidates
+    const selected = select.value || policyDraft?.fields.candidateId || ''
+    const options = candidates.map((candidate) => {
+      const { value, label } = releaseOption(candidate)
+      return new Option(label, value)
+    })
     select.replaceChildren(new Option(candidates.length ? '请选择发行版' : '未找到已验签的发行版', ''), ...options)
     select.value = options.some(option => option.value === selected) ? selected : ''
-    empty.hidden = candidates.length > 0
     submit.disabled = candidates.length === 0
   }
   updateReleaseOptions()
@@ -286,7 +338,7 @@ function showSetup() {
   const step = onboardingStep(state, setup)
   const wasHidden = wizard.hidden
   wizard.hidden = !step
-  for (const element of [document.querySelector('main > header'), settings, editor.parentElement]) {
+  for (const element of [document.querySelector('main > header'), settings, editor.closest('section')]) {
     if (element instanceof HTMLElement) element.hidden = Boolean(step)
   }
   if (!step) return
@@ -300,7 +352,7 @@ function showSetup() {
   updateReleaseOptions = undefined
   const { fields, actions, heading } = (() => {
     if (step === 'policy') {
-      const form = setupForm('首次设置 · 策略与预算', '继续到模型凭据', () => {
+      const form = setupForm('首次设置 · 策略与预算', '继续到凭据检查', () => {
         if (!state) return
         try {
           const fields = initialPolicy(state, { release: release.value, model: model.value,
@@ -357,35 +409,34 @@ function showSetup() {
     if (step === 'model' && setup?.policy) {
       const progress = setup
       const { model, fields: policy } = setup.policy
-      const form = setupForm('首次设置 · 模型凭据', progress.probe ? '继续到工作区' : '保存策略并离线检查', () => {
-        if (progress.probe) {
+      const checked = progress.probe?.credential && progress.probe.rate
+      const form = setupForm('首次设置 · 模型凭据', checked ? '继续到工作区' : '保存策略并离线检查', () => {
+        if (checked) {
           setup = { ...progress, modelComplete: true }
           controls()
           return
         }
+        if (credential?.status !== 'configured') return
         void run('核对模型', async () => {
           if (!progress.configured) {
             await send({ action: 'configure', policy })
             setup = { ...progress, configured: true }
           }
+          if (!state?.packOptions.length) {
+            await loadInventory()
+            if (!state?.packOptions.length) return
+            await readPolicy()
+          }
           const probe = await send({ action: 'probe', model, live: false })
           setup = { ...progress, configured: true, probe }
-        })
+        }, false)
       })
-      const provision = /Win/.test(navigator.platform) ? '打开 Windows 凭据管理器。'
-        : /Mac/.test(navigator.platform) ? '打开 macOS 钥匙串访问。' : '打开系统密钥环管理器（libsecret）。'
-      const target = /Win/.test(navigator.platform) ? '添加名为 gis-launcher-core/deepseek 的通用凭据。'
-        : '保存服务 gis-launcher-core、账户 deepseek 的凭据。'
-      const keyring = part('p', provision + target + ' 启动器从系统密钥库读取凭据，离线检查同时核对模型费率。')
-      if (/Linux/.test(navigator.platform)) {
-        keyring.append(document.createElement('br'), part('code',
-          "secret-tool store --label='DeepSeek for GIS Launcher' service gis-launcher-core account deepseek"))
-      }
-      form.fields.append(keyring)
-      if (progress.probe) {
-        form.fields.append(part('p', progress.probe.connected ? '模型连通检查通过，费用已计入代理用量。'
+      form.fields.append(part('p', '请通过上方的系统弹窗设置凭据，再离线检查凭据与模型费率。'))
+      form.next.id = 'check-model'
+      if (checked) {
+        form.fields.append(part('p', progress.probe?.connected ? '模型连通检查通过，费用已计入代理用量。'
           : '凭据和费率已通过离线检查。可选的连通探测会发出一笔计费请求，并占用预算。', 'ok'))
-        if (!progress.probe.connected) setupButton(form.actions, '探测连接（计费）', () => void run('探测连接', async () => {
+        if (!progress.probe?.connected) setupButton(form.actions, '探测连接（计费）', () => void run('探测连接', async () => {
           setup = { ...progress, probe: await send({ action: 'probe', model, live: true }) }
         }))
       } else if (!progress.configured) setupButton(form.actions, '返回策略', () => { setup = {}; controls() })
@@ -401,20 +452,28 @@ function showSetup() {
           engine: runtime.value as Instance['engine'] } }
         controls()
       })
-      form.fields.append(part('p', '输入实例 ID 来选择新工作区。启动器会使用 instances/<ID>/workspace 作为此实例的隔离数据目录。'))
+      form.fields.append(part('p', '输入实例 ID，启动器会为此实例创建独立工作区。'))
       const id = setupInput(form.fields, '实例 ID', 'first-map')
       id.pattern = '(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$)[a-z0-9][a-z0-9_\\-]{0,62}'
       const platform = mode.cloneNode(true) as HTMLSelectElement
       platform.removeAttribute('id')
-      platform.value = defaultMode()
+      platform.value = mode.value
       const runtime = engine.cloneNode(true) as HTMLSelectElement
       runtime.removeAttribute('id')
+      runtime.value = engine.value
       const platformLabel = part('label', '运行模式')
       const runtimeLabel = part('label', '容器引擎')
       platformLabel.append(platform)
       runtimeLabel.append(runtime)
       runtimeLabel.hidden = platform.value !== 'oci'
-      platform.onchange = () => { runtimeLabel.hidden = platform.value !== 'oci' }
+      const checkWorkspace = () => {
+        mode.value = platform.value
+        engine.value = runtime.value
+        runtimeLabel.hidden = platform.value !== 'oci'
+        void run('体检', diagnose, false)
+      }
+      platform.onchange = checkWorkspace
+      runtime.onchange = checkWorkspace
       form.fields.append(platformLabel, runtimeLabel)
       return form
     }
@@ -451,12 +510,48 @@ function showSetup() {
   if (changedStep) heading.focus()
 }
 
+function renderOnboarding() {
+  const configured = Boolean(state?.packOptions.length)
+  el('onboarding').hidden = configured && wizard.hidden && credential?.status === 'configured' && !credentialFeedback
+  el('onboarding-title').textContent = wizard.hidden && configured ? '启动检查' : '首次运行检查'
+  const installed = Boolean(configured || state?.releaseCandidates.length)
+  const install = el('install-status')
+  install.className = installed ? 'ok' : 'warn'
+  install.textContent = stale && !state ? '未能核对安装。请按错误提示处理后重新刷新。'
+    : installed ? '签名发行版已就绪。' : !state ? '等待安装检查。'
+      : '尚未发现可用发行版。请核对发布方提供的摘要，使用归档自带的 Node 运行 install.mjs install'
+      + ' --manifest-sha256 <发布方摘要>，安装到默认用户专用位置，然后刷新安装与整合包。'
+  const status = el('credential-status')
+  const card = credential && credentialCard(credential)
+  status.className = card?.configured && !credentialFeedback ? 'ok' : 'warn'
+  status.textContent = [card && card.store + ' · ' + card.status, card?.remediation, credentialFeedback]
+    .filter(Boolean).join(' ') || '等待系统凭据检查。'
+  button('credential-init').textContent = card?.configured ? '更新系统凭据' : '设置系统凭据'
+  button('credential-init').disabled = busy
+  const modelCheck = document.querySelector<HTMLButtonElement>('#check-model')
+  if (modelCheck) modelCheck.disabled = !card?.configured
+}
+
+async function readCredential() {
+  credentialFeedback = ''
+  try { credential = await send({ action: 'credential-status' }) }
+  catch (error) {
+    credential = undefined
+    credentialFeedback = launcherMessage(error)
+  }
+}
+
 async function diagnose() {
   diagnosis = undefined
-  cards()
+  diagnosisError = ''
+  renderHealth()
   const selection = draft()
-  diagnosis = await send({ action: 'gis-doctor', mode: selection.mode, engine: selection.engine, packs: selection.packs })
-  cards()
+  try {
+    diagnosis = await send({ action: 'gis-doctor', mode: selection.mode, engine: selection.engine, packs: selection.packs })
+  } catch (error) {
+    diagnosisError = launcherMessage(error)
+  }
+  renderHealth()
 }
 
 function report(action: string, error: unknown) {
@@ -469,7 +564,7 @@ function refreshFailed(error: unknown) {
   controls()
 }
 
-async function run(action: string, task: () => Promise<void>) {
+async function run(action: string, task: () => Promise<void>, refreshStatus = true) {
   if (busy) return
   busy = true
   generation++
@@ -481,12 +576,17 @@ async function run(action: string, task: () => Promise<void>) {
   } catch (error) {
     report(action, error)
   } finally {
-    try { render(await send({ action: 'list' })) }
+    try { if (refreshStatus && state) render(await pollSnapshot(state)) }
     catch (error) { refreshFailed(error) }
     busy = false
     el('progress').textContent = ''
     controls()
   }
+}
+
+async function loadInventory() {
+  try { render(await refreshSnapshot()) }
+  catch (error) { refreshFailed(error) }
 }
 
 async function save(row: Instance) {
@@ -511,31 +611,202 @@ function packLabel(option: PackOption & { label: string }) {
 }
 
 function renderPackOptions(options: readonly PackOption[]) {
+  const custom = new Option('自定义组合', '')
+  custom.disabled = true
+  scenario.replaceChildren(custom, ...groups(options).flatMap(({ packs }) =>
+    packs.filter(option => option.kind === 'scenario').map(option => new Option(option.label, option.id))))
   boxes.clear()
   editor.replaceChildren()
   for (const { title, packs } of groups(options)) {
     const group = part('div', '', 'group')
     group.append(part('h3', title))
     for (const option of packs) {
-      const { id, label, requiresSeparateAuthorization } = option
+      const { id } = option
       const choice = document.createElement('label')
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.value = id
       boxes.set(id, box)
-      box.onchange = async () => {
-        if (requiresSeparateAuthorization && box.checked) {
-          box.checked = await confirmOnce('选择 ' + label + '？', '此包允许开发功能。验签和启动时需分别确认，勾选不会授予执行权。')
-        }
-        verified = ''
-        controls()
-      }
+      box.onchange = changePacks
       choice.append(box, packLabel(option))
       group.append(choice)
     }
     editor.append(group)
   }
 }
+
+function changePacks() {
+  preview = undefined
+  verified = ''
+  controls()
+}
+
+scenario.onchange = () => {
+  for (const [id, box] of boxes) box.checked = id === scenario.value
+  changePacks()
+}
+
+function policyEditor(key: keyof typeof policyFields) {
+  const { label, default: fallback, min, max } = policyFields[key]
+  const field = setupInput(policyInputs, label, '', 'number')
+  field.placeholder = String(fallback)
+  field.min = String(min)
+  field.max = String(max)
+  field.step = '1'
+  return field
+}
+
+const policyEditors = {
+  probeTimeoutMs: policyEditor('probeTimeoutMs'),
+  startupTimeoutMs: policyEditor('startupTimeoutMs'),
+  concurrency: policyEditor('concurrency'),
+  minBytes: policyEditor('minBytes'),
+} satisfies Record<keyof typeof policyFields, HTMLInputElement>
+const policyKeys = Object.keys(policyEditors) as (keyof typeof policyEditors)[]
+
+function showPolicy(report: SavedPolicy) {
+  savedPolicy = report
+  policyConflict = false
+  for (const key of policyKeys) policyEditors[key].value = String(report.policy[key])
+  const card = policyCard(report)
+  el('saved-rates').hidden = !card.models.length
+  el('policy-models').replaceChildren(...card.models.map(model => part('li', model)))
+}
+
+async function readPolicy() {
+  try {
+    showPolicy(await send({ action: 'get-policy' }))
+    el('policy-feedback').textContent = '已载入当前保存的策略。'
+  } catch (error) {
+    el('policy-feedback').textContent = launcherMessage(error)
+  }
+}
+
+button('policy-reload').onclick = () => run('载入策略', readPolicy, false)
+policyForm.onsubmit = (event) => {
+  event.preventDefault()
+  const policy = savedPolicy
+  if (!policy || policyConflict || button('policy-save').disabled) return
+  void run('保存策略', async () => {
+    const values = {
+      probeTimeoutMs: policyEditors.probeTimeoutMs.valueAsNumber,
+      startupTimeoutMs: policyEditors.startupTimeoutMs.valueAsNumber,
+      concurrency: policyEditors.concurrency.valueAsNumber,
+      minBytes: policyEditors.minBytes.valueAsNumber,
+    }
+    try {
+      showPolicy(await send(policyUpdate(policy, values)))
+      el('policy-feedback').textContent = '策略已保存。请退出并重新打开启动器以应用更改。'
+    } catch (error) {
+      policyConflict = error === 'POLICY_REVISION_MISMATCH' || error === 'POLICY_WRITE_STATE_UNKNOWN'
+      el('policy-feedback').textContent = launcherMessage(error)
+    }
+  })
+}
+
+function showPreview(result: SwitchPreview) {
+  preview = result
+  const card = previewCard(result)
+  const parts: HTMLElement[] = []
+  for (const pair of card.exclusions) parts.push(part('p', '互斥组合 · ' + pair))
+  for (const warning of card.warnings) parts.push(part('p', warning, 'warn'))
+  if (card.runtime) parts.push(part('p', '运行要求 · ' + card.runtime.join(' · ')))
+  if (card.allowed) {
+    const grid = part('div', '', 'preview-grid')
+    for (const { label, added, removed } of card.differences) {
+      for (const [direction, values] of [['新增', added], ['移除', removed]] as const) {
+        const group = document.createElement('details')
+        group.open = values.length > 0 && label === '整合包'
+        group.append(part('summary', direction + label + '（' + String(values.length) + '）'))
+        if (values.length) {
+          const list = document.createElement('ul')
+          list.append(...values.map(id => part('li', id)))
+          group.append(list)
+        }
+        grid.append(group)
+      }
+    }
+    parts.push(grid)
+  }
+  el('preview-details').replaceChildren(...parts)
+}
+
+function renderOperation(tracked: TrackedSwitch | undefined, uncertain: boolean) {
+  const panel = el('switch-operation')
+  panel.hidden = !tracked && !uncertain
+  if (panel.hidden) return
+  const content = part('div', '')
+  if (uncertain) {
+    content.append(part('p', '无法确认切换结果。请检查实例日志、切换记录及残留进程，确认当前部署后再重新启动。', 'warn'))
+  } else if (tracked) {
+    const card = operationCard(tracked.operation)
+    content.append(part('strong', card.message, tracked.operation.state === 'completed' ? 'ok' : ''))
+    if (tracked.windowWarning) content.append(part('p', tracked.windowWarning, 'warn'))
+    if (tracked.feedback) content.append(part('p', tracked.feedback, 'warn'))
+    if (card.recovery) {
+      content.append(part('p', '操作 ID · ' + tracked.operation.operationId), part('p', card.reason, 'warn'))
+      const list = document.createElement('ol')
+      list.append(...card.checklist.map(step => part('li', step)))
+      content.append(list)
+    }
+  }
+  if (!content.isEqualNode(panel.firstChild)) panel.replaceChildren(content)
+}
+
+async function watchSwitch(id: string, tracked: TrackedSwitch) {
+  if (!busy) {
+    try {
+      tracked.operation = await pollOperation(tracked.operation)
+      tracked.feedback = ''
+    } catch (error) {
+      if (error === 'OPERATION_NOT_FOUND') {
+        switches.delete(id)
+        uncertainSwitches.add(id)
+        controls()
+        return
+      }
+      if (error === 'WORKBENCH_RELOAD_FAILED') tracked.windowWarning = launcherMessage(error)
+      else tracked.feedback = '暂时无法读取切换进度，将继续查询。' + launcherMessage(error)
+    }
+    controls()
+  }
+  if (operationCard(tracked.operation).active) {
+    setTimeout(() => void watchSwitch(id, tracked), 1_000)
+  } else if (!busy) {
+    await run('刷新实例', async () => {
+      if (!state) return
+      try { render(await pollSnapshot(state)) }
+      catch (error) { refreshFailed(error); return }
+      if (current === id && (tracked.operation.state === 'completed'
+        || tracked.operation.reason === 'DEVELOPER_GRANT_REQUIRED')) load(id)
+    }, false)
+  }
+}
+
+button('preview-switch').onclick = () => run('预览切换', async () => {
+  preview = undefined
+  const { id, packs } = draft()
+  const dev = packs.includes('gis-pack-geoai-dev') && !packs.includes('gis-pack-workbench-all')
+  if (dev && !await confirmOnce('授权本次预览？', '只校验并预览 GeoAI 开发包。确认切换时需再次授权。')) return
+  showPreview(await send({ action: 'preview-pack-switch', id, packs, authorizeGeoaiDev: dev }))
+}, false)
+
+button('confirm-switch').onclick = () => run('提交切换', async () => {
+  if (!preview?.allowed) return
+  const { id, packs } = draft()
+  const dev = packs.includes('gis-pack-geoai-dev')
+  if (dev && !await confirmOnce('授权本次 GeoAI 部署？', '此授权仅用于本次切换中的目标部署。')) return
+  preview = undefined
+  try {
+    const operation = await send({ action: 'switch-packs', id, packs, authorizeGeoaiDev: dev })
+    const tracked = { operation, feedback: '' }
+    switches.set(id, tracked)
+    setTimeout(() => void watchSwitch(id, tracked), 0)
+  } catch (error) {
+    if (error === 'IPC_UNAVAILABLE' || typeof error !== 'string') uncertainSwitches.add(id)
+    throw error
+  }
+}, false)
 
 button('new').onclick = () => run('新建实例', async () => { load(null); await diagnose() })
 button('save').onclick = () => run('保存实例', () => save(draft()))
@@ -549,46 +820,59 @@ button('delete').onclick = () => run('删除实例', async () => {
 for (const action of ['verify', 'start'] as const) {
   const verb = action === 'verify' ? '验签' : '启动'
   button(action).onclick = () => run(verb, async () => {
-    const row = draft()
+    const plan = action === 'start'
+      ? startPlan(state?.instances.find(item => item.id === current), draft(), current ? switches.get(current)?.operation : undefined)
+      : { row: draft(), save: true, recovery: false }
+    if (!plan) return
+    const { row } = plan
     const request = await authorize(action, row, state?.packOptions ?? [], () => confirmOnce('授权本次' + verb + '？',
       row.id + ' 将使用 GeoAI 开发包。授权只对本次操作有效，不随实例保存。'))
     if (!request) return
     verified = ''
-    await save(row)
+    if (plan.save) await save(row)
     const result = await send(request)
+    if (plan.recovery) switches.delete(row.id)
     verified = result.digest ? '已验签 · SHA-256 ' + result.digest : '本次启动已通过验签'
   })
 }
 button('stop').onclick = () => run('停止', async () => {
   if (current) await send({ action: 'stop', id: current })
 })
-mode.onchange = () => { verified = ''; void run('体检', diagnose) }
-engine.onchange = () => { verified = ''; cards(); controls() }
-button('doctor').onclick = () => run('体检', diagnose)
+mode.onchange = engine.onchange = () => { changePacks(); void run('体检', diagnose, false) }
+button('doctor').onclick = () => run('体检', diagnose, false)
+button('credential-init').onclick = () => run('系统凭据设置', async () => {
+  credentialFeedback = ''
+  try {
+    credential = await send({ action: 'init-credential' })
+    if (credential.status === 'configured') await diagnose()
+  } catch (error) {
+    credentialFeedback = launcherMessage(error)
+  }
+}, false)
 
-void run('初始化', async () => {
-  render(await send({ action: 'list' }))
-  if (wizard.hidden) await diagnose()
-})
+async function refresh() {
+  await loadInventory()
+  await readCredential()
+  if (!savedPolicy && state?.packOptions.length) await readPolicy()
+  await diagnose()
+}
+
+button('refresh').onclick = () => run('刷新安装与整合包', refresh, false)
+mode.value = defaultMode()
+void run('初始化', refresh, false)
 
 async function poll() {
   const epoch = generation
   try {
-    if (!busy) {
-      const next = await send({ action: 'list' })
+    if (!busy && state) {
+      const next = await pollSnapshot(state)
       if (epoch === generation) render(next)
     }
   } catch (error) {
     if (epoch === generation) refreshFailed(error)
   } finally {
-    setTimeout(poll, pollMs)
+    setTimeout(poll, statusPollMs)
   }
 }
 
-function pollPreference() {
-  try { return window.localStorage.getItem('gis-launcher.poll-ms') }
-  catch (_error) { return null /* The WebView may disable local preferences. */ }
-}
-
-const pollMs = pollDelay(pollPreference())
-setTimeout(poll, pollMs)
+setTimeout(poll, statusPollMs)

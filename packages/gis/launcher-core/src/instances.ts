@@ -71,6 +71,8 @@ export function replaceJson(path: string, value: unknown): void {
 export function instances(root: string): {
   path: (id: string) => string
   get: (id: string) => Settings
+  journal: (id: string) => Record<string, unknown> | undefined
+  saveJournal: (id: string, entry: object) => void
   selected: () => string | null
   update: (id: string, input: unknown) => Settings
   list: () => (Settings & { id: string })[]
@@ -110,6 +112,15 @@ export function instances(root: string): {
   }
   return {
     path, get, selected, update,
+    journal(id) {
+      const file = join(path(id), 'pack-switch.json')
+      if (!lstatSync(file, { throwIfNoEntry: false })) return
+      try { return record(JSON.parse(readPrivate(file, 'CHECK_SWITCH_JOURNAL'))) }
+      catch { throw new Refusal('CHECK_SWITCH_JOURNAL') }
+    },
+    saveJournal(id, entry) {
+      replaceJson(join(path(id), 'pack-switch.json'), entry)
+    },
     list: () => readdirSync(base).sort().map(id => ({ id, ...get(id) })),
     create(id: string, input: unknown) {
       const config = settings(input)

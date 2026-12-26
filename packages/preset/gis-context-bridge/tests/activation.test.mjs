@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
 import Activation from '@deepseek-ai/dsh-gis-plugin-activation'
@@ -17,8 +18,11 @@ import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
 import Tools from '@deepseek-ai/dsh-tools'
 import { capabilityMatrix } from '../../../../scripts/gis-doctor/matrix.mjs'
+import { ReactLoopAgent } from '../../../core/agent-loop/src/agent.ts'
 import { commitRequestState } from '../../../core/agent-loop/src/runtime-context.ts'
 import { installActivation } from '../src/activation.ts'
+import { FreezeClient } from '../../../gis/launcher-core/src/bridge.ts'
+import { attachFreezeControl, createFreezeControl } from '../src/freeze-control.ts'
 import * as bridgePlugin from '../src/index.ts'
 
 const catalog = ['gis-3d-analysis', 'gis-3d-modeling', 'gis-geoai-tabular-ml', 'gis-agent-plugin-creation'].map(getGisCatalogEntry)
@@ -40,7 +44,7 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
   const executor = new NativeToolExecutor(ctx)
 
   async function addAgent(id) {
-    const agent = { id, session: { id } }
+    const agent = { id, session: { id }, runMaintenance: assert.fail, whenIdle: async () => {} }
     const scope = createScope(ctx, agent)
     agent.ctx = scope.ctx
     const detach = ctx.agents.enter(agent)
@@ -357,4 +361,228 @@ test('request state keeps a bounded, deduplicated projection and clears expired 
   f.age(60_001)
   assert.equal(JSON.parse(f.project().text.split('\n')[1]).capabilities, undefined)
   assert.ok(f.session.surface.contentGeneration > applied)
+})
+
+const generation = '7be221fc-8e7c-45a7-81b5-272a59ab23c9'
+const operation = '11111111-1111-4111-8111-111111111111'
+const other = '22222222-2222-4222-8222-222222222222'
+const grant = 'a'.repeat(43)
+
+function controlFixture(busy = () => false) {
+  const gate = createFreezeControl(grant, generation, busy)
+  const client = new FreezeClient(grant)
+  const exchange = request => request.readReply(gate.receive(request.line.trimEnd()))
+  return { gate, client, exchange, freeze: () => exchange(client.freeze(operation, generation)) }
+}
+
+test('idle freeze belongs to one operation until a matching release', async () => {
+  const { gate, client, exchange, freeze } = controlFixture()
+  assert.equal(freeze(), 'frozen')
+  assert.equal(freeze(), 'frozen')
+  assert.equal(exchange(client.freeze(other, generation)), 'rejected')
+  assert.equal(exchange(client.unfreeze(other, generation)), 'rejected')
+  assert.equal(exchange(client.unfreeze(operation, other)), 'rejected')
+  assert.throws(() => gate.acquire(), /admission is frozen/u)
+  await assert.rejects(gate.run(() => assert.fail('entered while frozen')), /admission is frozen/u)
+  assert.equal(exchange(client.unfreeze(operation, generation)), 'released')
+  assert.equal(exchange(client.unfreeze(operation, generation)), 'rejected')
+  assert.equal(await gate.run(async () => 42), 42)
+  assert.equal(exchange(client.freeze(other, generation)), 'frozen')
+})
+
+test('busy refusal reopens synchronously and each task releases at most one lease', async () => {
+  const { gate, freeze } = controlFixture()
+  const pending = Promise.withResolvers()
+  const work = gate.run(() => pending.promise)
+  assert.equal(freeze(), 'busy')
+  const second = gate.acquire()
+  second[Symbol.dispose]()
+  second[Symbol.dispose]()
+  assert.equal(freeze(), 'busy')
+  pending.reject(new Error('task failed'))
+  await assert.rejects(work, /task failed/u)
+  await assert.rejects(gate.run(() => { throw new Error('sync failure') }), /sync failure/u)
+  assert.equal(freeze(), 'frozen')
+})
+
+test('admission is closed during inspection and a failed inspection cannot leak or strand a hold', () => {
+  let inspect = true
+  const { gate, freeze } = controlFixture(() => {
+    assert.throws(() => gate.acquire(), /admission is frozen/u)
+    if (inspect) throw new Error(privateValue + grant)
+    return false
+  })
+  assert.equal(freeze(), 'rejected')
+  gate.acquire()[Symbol.dispose]()
+  inspect = false
+  assert.equal(freeze(), 'frozen')
+})
+
+test('control frames authenticate both directions and reject stale launches, tampering and replay', () => {
+  const { gate, client, exchange } = controlFixture()
+  assert.equal(JSON.stringify(client), '{}')
+  assert.throws(() => new FreezeClient(privateValue), { message: 'Invalid Host control credential' })
+  assert.equal(exchange(client.freeze(operation, other)), 'rejected')
+  const request = client.freeze(operation, generation)
+  const line = request.line.trimEnd()
+  for (const invalid of [
+    '', privateValue, line.replace(operation, ''), line.replace(operation, other),
+    line.replace('freeze', 'unfreeze'), line.slice(0, -64), line + ' ' + grant,
+    new FreezeClient('b'.repeat(43)).freeze(operation, generation).line.trimEnd(),
+  ]) assert.equal(gate.receive(invalid), undefined)
+  assert.equal(gate.frozen, false)
+  for (const id of [undefined, '', privateValue, grant]) {
+    assert.throws(() => client.freeze(id, generation), { message: 'Invalid Host control identity' })
+    assert.throws(() => client.unfreeze(operation, id), { message: 'Invalid Host control identity' })
+  }
+  const reply = gate.receive(line)
+  assert.equal(request.readReply(reply), 'frozen')
+  assert.equal(request.readReply(reply.replace('frozen', 'busy')), undefined)
+  assert.equal(request.readReply(privateValue + grant), undefined)
+  const release = client.unfreeze(operation, generation)
+  assert.equal(release.readReply(reply), undefined)
+  assert.equal(gate.receive(release.line.trimEnd().replace(operation, other)), undefined)
+  assert.equal(gate.frozen, true)
+  assert.equal(exchange(release), 'released')
+  assert.equal(exchange(request), 'rejected')
+  assert.equal(gate.frozen, false)
+  assert.equal(exchange(client.freeze(other, generation)), 'frozen')
+  assert.equal(exchange(release), 'rejected')
+  assert.equal(gate.frozen, true)
+  for (const frame of [line, reply, release.line, gate.receive(line)]) {
+    assert.ok(!frame.includes(grant) && !frame.includes(privateValue))
+  }
+})
+
+test('Host freeze tracks maintenance through settlement and blocks new compaction while frozen', async t => {
+  const { ctx } = await fixture(t)
+  const agent = new ReactLoopAgent(ctx, 'maintenance', {}, {
+    id: 'maintenance', surface: { nodes: [] }, snapshotEvents: () => [],
+  }, {}, 0)
+  const detach = ctx.agents.enter(agent)
+  t.after(async () => { await agent.scope.dispose(); detach() })
+  const initial = Promise.withResolvers()
+  const pending = agent.runMaintenance(() => initial.promise)
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const client = new FreezeClient(grant)
+  function command(action = 'freeze') {
+    const request = client[action](operation, generation)
+    input.write(request.line)
+    return request.readReply(output.read().toString().trimEnd())
+  }
+  const binding = ctx.plugin({ inject: ['agents', 'tools'], apply(scope) {
+    attachFreezeControl(scope, grant, generation, input, output)
+  } })
+  await binding
+  assert.equal(command(), 'busy')
+  initial.resolve()
+  await pending
+  await agent.whenIdle()
+  const done = Promise.withResolvers()
+  const compact = agent.runMaintenance(() => done.promise)
+  assert.equal(agent.status, 'idle')
+  assert.equal(command(), 'busy')
+  assert.throws(() => agent.runMaintenance(assert.fail), /already has active work/u)
+  done.reject(new Error('compaction failed'))
+  await assert.rejects(compact, /compaction failed/u)
+  assert.equal(command(), 'frozen')
+  assert.throws(() => agent.runMaintenance(assert.fail), /admission is frozen/u)
+  assert.equal(command('unfreeze'), 'released')
+  assert.equal(await agent.runMaintenance(async () => 'done'), 'done')
+  await binding.dispose()
+  assert.equal(agent.runMaintenance, ReactLoopAgent.prototype.runMaintenance)
+})
+
+test('Host pipe covers running turns, latched wakes, workflow jobs and the native tool pipeline', async t => {
+  const entered = Promise.withResolvers()
+  const done = Promise.withResolvers()
+  const { ctx, agent, step, run, select } = await fixture(t, { async execute() {
+    entered.resolve()
+    await done.promise
+    throw new Error('tool failed')
+  } })
+  t.after(() => done.resolve())
+  const idle = Promise.withResolvers()
+  let deliveries = 0
+  agent.send = message => {
+    if (message.fault) throw new Error('delivery failed')
+    deliveries++
+  }
+  agent.whenIdle = () => idle.promise
+  const send = agent.send
+  class Workflow extends Service {
+    jobs = new Map()
+    constructor(scope) { super(scope, 'gisWorkflowDag') }
+    queue(id) { this.jobs.set(id, {}) }
+    startRun(id) { this.queue(id) }
+  }
+  const workflow = new Workflow(ctx)
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const client = new FreezeClient(grant)
+  const binding = ctx.plugin({ inject: ['agents', 'tools'], apply(scope) {
+    attachFreezeControl(scope, grant, generation, input, output)
+  } })
+  await binding
+  input.write(new FreezeClient('b'.repeat(43)).freeze(operation, generation).line)
+  assert.equal(output.read(), null)
+  function command(action = 'freeze') {
+    const request = client[action](operation, generation)
+    input.write(request.line.slice(0, 15))
+    input.write(request.line.slice(15))
+    return request.readReply(output.read().toString().trimEnd())
+  }
+  agent.status = 'running'
+  assert.equal(command(), 'busy')
+  agent.status = 'idle'
+  assert.throws(() => agent.send({ fault: true }, 'next-turn', true), /delivery failed/u)
+  agent.send({}, 'next-turn', true)
+  assert.equal(command(), 'busy')
+  idle.resolve()
+  await idle.promise
+  ctx.get('gisWorkflowDag').startRun('queued')
+  assert.equal(command(), 'busy')
+  workflow.jobs.clear()
+  const resolving = Promise.withResolvers()
+  const waking = ctx.waterfall('schedule/resolve-agent', agent.id, () => resolving.promise)
+  assert.equal(command(), 'busy')
+  resolving.resolve(agent)
+  await waking
+  await select([name], await step())
+  const active = await step()
+  const running = run(name, active)
+  await entered.promise
+  assert.equal(command(), 'busy')
+  done.resolve()
+  assert.equal((await running).isError, true)
+  assert.equal(command(), 'frozen')
+  const late = { id: 'late', session: { id: 'late' }, send, whenIdle: agent.whenIdle, runMaintenance: assert.fail }
+  const scope = createScope(ctx, late)
+  late.ctx = scope.ctx
+  const detach = ctx.agents.enter(late)
+  await ctx.agents.announce(late, 'startup')
+  assert.throws(() => late.send({}, 'next-turn', true), /admission is frozen/u)
+  assert.throws(() => late.runMaintenance(assert.fail), /admission is frozen/u)
+  await scope.dispose()
+  detach()
+  assert.equal(late.send, send)
+  assert.throws(() => agent.send({}, 'next-turn', true), /admission is frozen/u)
+  assert.equal(deliveries, 1)
+  await assert.rejects(ctx.waterfall('schedule/resolve-agent', agent.id, async () => agent), /admission is frozen/u)
+  assert.deepEqual(await ctx.waterfall('agent/pre-step', { agent }, () => assert.fail()), { kind: 'reject' })
+  assert.throws(() => ctx.get('gisWorkflowDag').startRun('blocked'), /admission is frozen/u)
+  assert.equal(workflow.jobs.size, 0)
+  assert.match((await run(name, active)).content[0].text, /admission is frozen/u)
+  assert.equal(command('unfreeze'), 'released')
+  agent.send({}, 'next-turn', true)
+  assert.equal(deliveries, 2)
+  await idle.promise
+  assert.equal(command(), 'frozen')
+  input.end()
+  assert.throws(() => agent.send({}, 'next-turn', true), /admission is frozen/u)
+  await binding.dispose()
+  assert.equal(agent.send, send)
+  assert.equal(Object.hasOwn(workflow, 'queue'), false)
+  assert.equal(input.listenerCount('data'), 0)
 })

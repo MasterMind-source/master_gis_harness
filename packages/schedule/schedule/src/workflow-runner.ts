@@ -22,13 +22,21 @@ import {
   type WorkflowBatchPolicy, type WorkflowBusinessErrorCode,
 } from './workflow-batch-errors.ts'
 import { WorkflowRevMonitor } from './workflow-rev-monitor.ts'
-import { GisWorkflowStore, WorkflowRunError, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot } from './workflow-store.ts'
+import {
+  GisWorkflowStore, WorkflowRunError, type ReadWorkflowDeployment, type WorkflowFence, type WorkflowRunId, type WorkflowSnapshot,
+} from './workflow-store.ts'
 
 type Value = WorkflowNodeResult['value']
 type Ports = Record<string, Value>
 type Sample = { index: number; last: boolean } & ({ item: Value; batch?: never } | { itemKey: string; batch: BatchSample })
 type Task = { plan: CompiledWorkflowNode; sample?: Sample; outputTargets?: Record<string, string> }
-type Claim = { bindings: Ports; sampleId: string | null; receipt: ReceiptClaim; reduction?: Collection['reduction'] }
+type Claim = {
+  bindings: Ports
+  sampleId: string | null
+  receipt: ReceiptClaim
+  reduction?: Collection['reduction']
+  admission: { checkDeploymentApproval: () => boolean }
+}
 type KeyedSample = Extract<Sample, { batch: BatchSample }>
 const skipCode = z.object({ code: z.string().refine(isWorkflowBusinessError) })
 
@@ -148,13 +156,14 @@ export class GisWorkflowRunner extends GisWorkflowStore {
    * @param executeWorkflowNode - Bound planning service method.
    * @param extensions - Trusted store and signing key settings shared with the executor.
    * @param batchPolicy - Content read limits and business skip allowlist. Omission stops on any tool failure.
+   * @param readDeployment - Active Host deployment. Omission uses the standalone ledger domain.
    */
   constructor(path: string, private readonly agent: Agent,
     private readonly executeWorkflowNode: GisAgentPlanning['executeWorkflowNode'], extensions?: WorkflowExtensionConfig,
-    private readonly batchPolicy?: WorkflowBatchPolicy) {
+    private readonly batchPolicy?: WorkflowBatchPolicy, readDeployment?: ReadWorkflowDeployment) {
     const codes = batchPolicy?.skipBusinessErrors ?? []
     if (codes.some(code => !isWorkflowBusinessError(code))) throw new Error('Invalid workflow business skip code')
-    super(path, extensions)
+    super(path, extensions, readDeployment)
     this.businessSkips = new Set(codes)
   }
 
@@ -425,7 +434,16 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           .run(sampleId, runId, nodeId, sample.index, itemKey, sample.batch?.inputDigest ?? receipt.inputDigest,
             JSON.stringify(sample.batch ? { batch: sample.batch, bindings, outputTargets } : { item: sample.item, bindings }), now)
       }
-      return { bindings, sampleId, receipt, reduction }
+      const { approvalId } = run
+      const admission = {
+        checkDeploymentApproval: () => {
+          const current = this.readRun(runId)
+          return current.revision === fence.expectedRevision && current.leaseGeneration === fence.expectedLeaseGeneration &&
+            (current.state === 'running' || current.state === 'paused') && current.approvalId === approvalId &&
+            this.hasDeploymentApproval(approvalId)
+        },
+      }
+      return { bindings, sampleId, receipt, reduction, admission }
     })
   }
 
@@ -608,6 +626,7 @@ export class GisWorkflowRunner extends GisWorkflowStore {
           try {
             result = await this.executeWorkflowNode(this.agent, {
               compiled, runId, nodeId: node.nodeId, bindings: claim.bindings,
+              ...claim.admission,
               ...(sample?.batch && { batch: { itemKey: sample.itemKey, outputTargets: outputTargets ?? {}, expectedInputs } }),
               ...(plan.extensionBinding && { extensionSnapshot: plan.extensionBinding }),
               onInputSnapshot(path, sha256, sizeBytes) {

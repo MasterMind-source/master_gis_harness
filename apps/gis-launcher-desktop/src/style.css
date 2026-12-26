@@ -88,6 +88,23 @@ input[type=checkbox] { margin: 0; accent-color: var(--accent); height: 16px; wid
 dialog { color: inherit; width: min(390px, 90vw); }
 dialog::backdrop { background: #0b192980; }
 dialog .row { justify-content: flex-end; margin-top: 20px; }
+.actions { justify-content: flex-end; margin-top: 12px; }
+.setup-status, .field-grid, .preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px var(--gap); margin-top: 12px; }
+.setup-status a { color: var(--accent); }
+.setup-status button { margin-top: 8px; }
+.field-grid label, .scenario { display: grid; gap: 4px; min-width: 0; }
+.field-grid input { width: 100%; }
+.scenario { margin-top: 12px; max-width: 360px; }
+summary { cursor: pointer; }
+details:is(#advanced-packs, #saved-rates) { margin-top: 12px; }
+.badge { display: inline-block; padding: 1px 7px; border: 1px solid var(--line); border-radius: 7px; font-size: 13px; }
+.subpanel { margin-top: var(--gap); padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.subpanel ul, .subpanel ol, #policy-models { margin-block: 8px; padding-inline-start: 22px; }
+.preview-grid ul { max-height: 200px; overflow: auto; }
+.capabilities { display: grid; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.capabilities li { border-top: 1px solid var(--line); padding-top: 8px; }
+.capabilities .badge { margin-inline-start: 8px; }
+.capabilities p { margin-top: 4px; }
 @media (max-width: 970px) {
   body { grid-template-columns: 185px minmax(0, 1fr); }
   .cards { grid-template-columns: minmax(0, 1fr); }
@@ -101,7 +118,7 @@ dialog .row { justify-content: flex-end; margin-top: 20px; }
   main { padding: var(--gap); }
 }
 @media (max-width: 480px) {
-  .group { grid-template-columns: minmax(0, 1fr); }
+  .group, .setup-status, .field-grid, .preview-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
   input, select, #settings input { font-size: 16px; }

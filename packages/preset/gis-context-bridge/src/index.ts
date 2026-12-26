@@ -10,6 +10,7 @@ import type { LiveSource } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import { z } from 'zod'
 import { installActivation, type ThematicActivationConfig } from './activation.ts'
 import { installContext, type ContextConfig } from './context.ts'
+import { installFreezeControl } from './freeze-control.ts'
 
 export { gisContextBudgetSchema, type GisContextBudgetConfig } from './budget.ts'
 export { type GisSelectionState, type GisWorkflowState } from './request-state.ts'
@@ -130,6 +131,7 @@ async function readDoctor(config: Config, signal: AbortSignal): Promise<DoctorOb
  * @param config - Trusted deployment policy.
  * @returns Completion of projection registration and contribution setup. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
+  installFreezeControl(ctx)
   const skillNames = new Set(config.modelSkillAllowlist)
   const mcpNames = new Set(config.mcpToolAllowlist ?? [])
   const assertActive = (signal: AbortSignal) => {

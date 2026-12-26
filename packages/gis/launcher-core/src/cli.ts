@@ -1,11 +1,10 @@
 /** JSON commands and private newline-delimited IPC. Use configure with {"policy":{...}} and probe with
  * {"model":"..."} plus --live for a billable check. Credentials come only from the host.
  */
-import { fstatSync, unwatchFile, watchFile } from 'node:fs'
-import { Socket } from 'node:net'
+import { unwatchFile, watchFile } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { record, Refusal } from './common.ts'
+import { isPipe, record, Refusal } from './common.ts'
 import { launcher } from './index.ts'
 
 function failure(error: unknown) {
@@ -15,11 +14,12 @@ function failure(error: unknown) {
 async function main() {
   const [root, action, ...args] = process.argv.slice(2)
   if (!root || !action) throw new Refusal('EXPECTED_ROOT_AND_ACTION')
-  const output = fstatSync(1)
-  // libuv reports S_IFIFO on Windows, where Node's Stats.isFIFO() always returns false.
-  const pipe = output.isFIFO() || output.isSocket()
-    || (process.platform === 'win32' && (output.mode & 0o170000) === 0o010000 && process.stdout instanceof Socket)
-  if (action === 'serve' && (process.stdin.isTTY || !pipe)) throw new Refusal('PRIVATE_PIPES_REQUIRED')
+  const pipe = isPipe(1)
+  if (action === 'init-credential' || (action === 'serve' && (!isPipe(0) || !pipe))) {
+    throw new Refusal('PRIVATE_PIPES_REQUIRED')
+  }
+  // Only the long-lived pipe owner has the active child's freeze channel.
+  if (action === 'switch-packs') throw new Refusal('SWITCH_REQUIRES_SERVE')
   const app = await launcher(root, args.includes('--authorize-memory'))
   const lines = action === 'serve' ? createInterface({ input: process.stdin, crlfDelay: Infinity }) : undefined
   const done = Promise.withResolvers<void>()

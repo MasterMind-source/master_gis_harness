@@ -1,5 +1,5 @@
 /** Host-owned SQLite workflow state. Every existing-run write compares both counters under the writer lock. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { SandboxPublication } from '@deepseek-ai/dsh-gis-sandbox-runner'
@@ -50,8 +50,26 @@ export const MAX_AI_PROPOSALS = 5
 export type WorkflowApproval = WorkflowApprovalDigests & {
   expectedRevision: number
   expectedLeaseGeneration?: number
+  /** Deployment sampled by the Host before asking for a decision. Omit for a synchronous review. */
+  expectedDeploymentDigest?: string
   approvedBy: string
 }
+
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/u)
+const deploymentIdentity = z.object({
+  packRevision: sha256,
+  bundleVersion: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$/u),
+  releaseDigest: sha256,
+})
+
+/** Host-owned identity of the selected packs, profile bundle and release. */
+export type WorkflowDeploymentIdentity = Readonly<z.infer<typeof deploymentIdentity>>
+
+/** Read the active deployment. An unavailable identity disallows approval and dispatch. */
+export type ReadWorkflowDeployment = () => WorkflowDeploymentIdentity | undefined
+
+const approvalBinding = /^deployment-v1:([0-9a-f]{64}):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+const standaloneDigest = createHash('sha256').update('gis-workflow-standalone').digest('hex')
 
 /** Compare all four approval identities before requesting or recording a decision.
  * @param a - Submitted or persisted identities.
@@ -85,8 +103,10 @@ export class GisWorkflowStore {
 
   /** @param path - Private database file in an existing Host-owned directory.
    * @param extensions - Trusted store and signing key settings shared with the executor.
+   * @param readDeployment - Live identity for a managed deployment. Omission uses the standalone ledger domain.
    */
-  constructor(path: string, private readonly extensions?: WorkflowExtensionConfig) {
+  constructor(path: string, private readonly extensions?: WorkflowExtensionConfig,
+    private readonly readDeployment?: ReadWorkflowDeployment) {
     this.db = openWorkflowDb(path)
   }
 
@@ -105,7 +125,11 @@ export class GisWorkflowStore {
     }
   }
 
-  private readRun(runId: WorkflowRunId) {
+  /**
+   * @param runId - Durable run ID.
+   * @returns The current row from this connection.
+   */
+  protected readRun(runId: WorkflowRunId) {
     const row = this.db.prepare('SELECT * FROM workflow_runs WHERE run_id=?').get(runId)
     if (!row) throw new WorkflowRunError('RUN_NOT_FOUND')
     return rows.run.parse(decodeRow(row))
@@ -140,12 +164,41 @@ export class GisWorkflowStore {
       compiled.workflow.workflowId !== run.workflowId) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
   }
 
-  protected approved<T>(runId: WorkflowRunId, fence: WorkflowFence, change: (run: Run, compiled: CompiledGisWorkflowV2) => T): T {
+  /**
+   * Hash the deployment-v1 JSON fields in pack revision, bundle version and release digest order.
+   * @returns The deployment-v1 binding digest, or undefined when a managed deployment has no valid identity.
+   */
+  deploymentApprovalDigest(): string | undefined {
+    if (!this.readDeployment) return standaloneDigest
+    const identity = deploymentIdentity.safeParse(this.readDeployment())
+    if (!identity.success) return undefined
+    const { packRevision, bundleVersion, releaseDigest } = identity.data
+    return createHash('sha256').update(JSON.stringify({ packRevision, bundleVersion, releaseDigest })).digest('hex')
+  }
+
+  /**
+   * Check whether an approval can be used by the active deployment.
+   * @param id - Persisted approval ID.
+   * @returns Whether the versioned binding matches the active deployment.
+   */
+  hasDeploymentApproval(id: string | null): boolean {
+    const binding = id === null ? null : approvalBinding.exec(id)
+    return binding !== null && binding[1] === this.deploymentApprovalDigest()
+  }
+
+  private requireDeploymentApproval(id: string | null) {
+    if (id === null) throw new WorkflowRunError('APPROVAL_REQUIRED')
+    if (!this.hasDeploymentApproval(id)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+    return id
+  }
+
+  protected approved<T>(runId: WorkflowRunId, fence: WorkflowFence,
+    change: (run: Run & { approvalId: string }, compiled: CompiledGisWorkflowV2) => T): T {
     const plan = this.planBeforeWrite(runId)
     const result = this.write(runId, fence, (run) => {
       if (run.state === 'cancelled') throw new WorkflowRunError('INVALID_STATE')
       if (run.error?.kind === 'hard_fault') throw new WorkflowRunError('INVALID_STATE')
-      if (!run.approvalId) return { refusal: 'APPROVAL_REQUIRED' as const }
+      const approvalId = this.requireDeploymentApproval(run.approvalId)
       let compiled: CompiledGisWorkflowV2
       try {
         compiled = plan(run)
@@ -158,7 +211,7 @@ export class GisWorkflowStore {
         return { refusal } as const
       }
       if (!run.ownerId) throw new WorkflowRunError('INVALID_STATE')
-      return { value: change(run, compiled) }
+      return { value: change({ ...run, approvalId }, compiled) }
     })
     if (result.refusal) throw new WorkflowRunError(result.refusal)
     return result.value
@@ -423,22 +476,29 @@ export class GisWorkflowStore {
   }
 
   /**
-   * Verify frozen snapshots and record approval only for the matching revision and digests.
+   * Bind approval to the active deployment in the same transaction as the revision and digest checks.
    * @param runId - Run awaiting review.
-   * @param approval - Four reviewed identities and actor. Omitted generation is sampled before locking.
-   * @returns Durable approval ID for the exact revision.
+   * @param approval - Four reviewed digests, actor and optional deployment reviewed by the operator.
+   * Omitted generation is sampled before locking.
+   * @returns Durable approval ID with a deployment-v1 digest and a unique approval nonce.
    */
   approveRun(runId: WorkflowRunId, approval: WorkflowApproval): string {
     const expectedLeaseGeneration = approval.expectedLeaseGeneration ?? this.readRun(runId).leaseGeneration
     const plan = this.planBeforeWrite(runId)
     return this.write(runId, { ...approval, expectedLeaseGeneration }, (run) => {
+      if (run.approvalId !== null) this.requireDeploymentApproval(run.approvalId)
+      const deploymentDigest = this.deploymentApprovalDigest()
+      if (deploymentDigest === undefined ||
+        (approval.expectedDeploymentDigest !== undefined && approval.expectedDeploymentDigest !== deploymentDigest)) {
+        throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+      }
       const { approvalDigests, nodePlans } = plan(run)
       if (nodePlans.some(({ batch }) => batch && !batch.content && batchPaths(batch).length)) {
         throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       }
       if (!matchesWorkflowApproval(approval, approvalDigests)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
       if (run.state !== 'awaiting_approval' || !approval.approvedBy.trim()) throw new WorkflowRunError('INVALID_STATE')
-      const id = randomUUID()
+      const id = `deployment-v1:${deploymentDigest}:${randomUUID()}`
       this.db.prepare("UPDATE workflow_runs SET approval_id=?,approved_by=?,approved_at=?,state='ready',error_json=NULL WHERE run_id=?")
         .run(id, approval.approvedBy, Date.now(), runId)
       return id
@@ -460,11 +520,12 @@ export class GisWorkflowStore {
     this.db.prepare("UPDATE workflow_samples SET state='pending' WHERE run_id=? AND state='running'").run(runId)
   }
 
-  /** Explicit takeover fences late commits. Interrupted non-idempotent work stops with UNVERIFIED_RESULT.
+  /** Explicit takeover fences late commits. Approval refusal leaves the lease and pending publication intact.
+   * Interrupted non-idempotent work stops with UNVERIFIED_RESULT.
    * @param runId - Durable run.
    * @param ownerId - New Host identity.
    * @param fence - Last observed counters.
-   * @param options - Require idle state for ordinary Host dispatch. Explicit recovery retains takeover.
+   * @param options - Require idle state for ordinary Host dispatch. Takeover also checks the current deployment.
    * @returns Updated counters for subsequent writes.
    */
   acquireLease(runId: WorkflowRunId, ownerId: string, fence: WorkflowFence, options?: { requireIdle: boolean }): WorkflowFence {
@@ -475,6 +536,7 @@ export class GisWorkflowStore {
       if (options?.requireIdle && (active || (run.state !== 'ready' && run.state !== 'paused'))) {
         throw new WorkflowRunError('INVALID_STATE')
       }
+      this.requireDeploymentApproval(run.approvalId)
       if (active && !run.publicationIntent) {
         this.settleInterrupted(runId, plan(run))
       }
@@ -557,6 +619,11 @@ export class GisWorkflowStore {
       if (options.monitor && this.db.prepare("SELECT 1 FROM workflow_nodes WHERE run_id=? AND state='running'").get(runId)) {
         throw new WorkflowRunError('INVALID_STATE')
       }
+      const reusableDeployment = (options.monitor || options.preserveApprovalIfSafe) && this.hasDeploymentApproval(run.approvalId)
+      if (options.monitor && run.approvalId !== null && !reusableDeployment) {
+        this.recordFailure(runId, 'APPROVAL_DIGEST_MISMATCH', true)
+        return { fault: 'APPROVAL_DIGEST_MISMATCH' as const }
+      }
       let prior: CompiledGisWorkflowV2 | undefined
       if (priorPlan) {
         try {
@@ -588,7 +655,7 @@ export class GisWorkflowStore {
       this.requirePrepared(nextWorkflowV2, next)
       const hasBudget = run.executionMs < previous.budget.maxWallClockSec * 1_000
       const keep = Boolean(prior && options.preserveApprovalIfSafe && run.error?.kind !== 'hard_fault' &&
-        run.approvalId && matchesWorkflowApproval(run, prior.approvalDigests)
+        reusableDeployment && matchesWorkflowApproval(run, prior.approvalDigests)
         && (!options.monitor || hasBudget) && safeRevision(prior, next))
       const gateReason = keep ? null : hasBudget ? 'REVIEW_REQUIRED' : 'BUDGET_EXCEEDED'
       if (options.monitor && prior) {

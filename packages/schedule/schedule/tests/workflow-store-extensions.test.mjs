@@ -12,6 +12,7 @@ import { GisWorkflowRunner } from '../src/workflow-runner.ts'
 const operator = 'gis_extension_run_operator'
 const codec = 'gis_format_decode'
 const draft = extensionWorkflow(operator, { capability_tag: 'measure', params: { scale: 1 } }, 'a-operator')
+const deployment = { packRevision: 'a'.repeat(64), bundleVersion: '15.0.0', releaseDigest: 'b'.repeat(64) }
 
 function setup(t) {
   const root = mkdtempSync(join(import.meta.dirname, '.workflow-extensions-'))
@@ -42,10 +43,11 @@ test('stored pins survive a Host restart and remain exportable after extension r
     assert.deepEqual(invocation.extensionBinding, selected.binding)
     return extensionReceipt(selected.binding)
   })
+  const readDeployment = () => deployment
   let runner = new GisWorkflowRunner(path, agent, (owner, request, signal) => {
     runner.pauseRun(request.runId, runner.getRunSnapshot(request.runId).fence)
     return runWorkflowNode(ctx, owner, request, signal, extensions)
-  }, extensions)
+  }, extensions, undefined, readDeployment)
   let id
   let fence
   try {
@@ -61,7 +63,7 @@ test('stored pins survive a Host restart and remain exportable after extension r
     runner.close()
   }
   runner = new GisWorkflowRunner(path, agent,
-    (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal, extensions), extensions)
+    (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal, extensions), extensions, undefined, readDeployment)
   try {
     const finished = await runner.resumeRun(id, runner.acquireLease(id, 'second Host', fence))
     assert.equal(finished.run.state, 'completed')
@@ -133,11 +135,53 @@ for (const [name, approvalCode, corrupt] of mutations) {
   })
 }
 
+for (const [field, value] of [
+  ['packRevision', 'c'.repeat(64)],
+  ['bundleVersion', '15.0.1'],
+  ['releaseDigest', 'd'.repeat(64)],
+  ['legacy', 'ca64d700-a610-4617-89da-e850d184e1a3'],
+]) {
+  test(`node admission rejects ${field} drift after the durable claim`, async t => {
+    const { install, activate, extensions, path } = setup(t)
+    activate(install())
+    let identity = deployment
+    const { ctx, agent } = inspectingDispatch(() => assert.fail('Unexpected tool body'))
+    const runner = new GisWorkflowRunner(path, agent,
+      (owner, request, signal) => runWorkflowNode(ctx, owner, request, signal, extensions),
+      extensions, undefined, () => identity)
+    t.after(() => runner.close())
+    const id = runner.createRun(draft)
+    const accepted = review(runner, id)
+    runner.approveRun(id, accepted)
+    const fence = runner.acquireLease(id, 'owner', accepted)
+    const execute = ctx.tools.execute
+    let admissionPasses = 0
+    ctx.tools.execute = async (request) => {
+      admissionPasses++
+      assert.equal(runner.getRunSnapshot(id).nodes[0].state, 'running')
+      if (field === 'legacy') {
+        runner.db.prepare('UPDATE workflow_runs SET approval_id=? WHERE run_id=?').run(value, id)
+      } else {
+        identity = { ...identity, [field]: value }
+      }
+      return execute(request)
+    }
+    await assert.rejects(runner.startRun(id, fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
+    assert.equal(admissionPasses, 1)
+    const failed = runner.getRunSnapshot(id)
+    assert.equal(failed.run.state, 'failed')
+    assert.equal(failed.run.approvalId, null)
+    assert.equal(failed.nodes[0].verified, false)
+    assert.equal(failed.artifacts.length, 0)
+  })
+}
+
 test('a pending publication stays recoverable after restoring the frozen snapshot', (t) => {
   const { install, activate, path, extensions, root } = setup(t)
   const first = install()
   activate(first)
-  const runner = new GisWorkflowRunner(path, {}, async () => assert.fail('Unexpected dispatch'), extensions)
+  let identity = deployment
+  const runner = new GisWorkflowRunner(path, {}, async () => assert.fail('Unexpected dispatch'), extensions, undefined, () => identity)
   t.after(() => runner.close())
   const id = runner.createRun(draft)
   const accepted = review(runner, id)
@@ -148,6 +192,13 @@ test('a pending publication stays recoverable after restoring the frozen snapsho
   writeFileSync(stagedPath, 'result')
   const artifact = runner.recordPublicationIntent(id, { ...fence, nodeId: 'a-operator', stagedPath, targetPath })
   runner.db.prepare("UPDATE workflow_nodes SET state='running' WHERE run_id=?").run(id)
+  const beforeRecovery = runner.getRunSnapshot(id)
+  identity = { ...deployment, releaseDigest: 'e'.repeat(64) }
+  assert.throws(() => runner.acquireLease(id, 'changed deployment', fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.throws(() => runner.reconcilePublicationIntents(id, fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
+  assert.deepEqual(runner.getRunSnapshot(id), beforeRecovery)
+  assert.equal(existsSync(targetPath), false)
+  identity = deployment
   const payload = join(first.path, 'payload/run.py')
   const original = readFileSync(payload)
   writeFileSync(payload, '# changed\n')

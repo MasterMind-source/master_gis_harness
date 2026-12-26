@@ -1,19 +1,21 @@
 /** Local instance, IPC, platform adapter, shutdown and redaction checks. */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { once } from 'node:events'
-import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { basename, join, win32 } from 'node:path'
 import { test } from 'node:test'
 import { reap } from '../src/containers.ts'
 import { credentials } from '../src/credentials.ts'
 import { doctor } from '../src/doctor.ts'
 import { instances, instanceId, settings } from '../src/instances.ts'
-import { launcher } from '../src/index.ts'
+import { launcher, testLauncher } from '../src/index.ts'
 import { supervise } from '../src/supervisor.ts'
-import { installed } from './release-fixture.mjs'
+import { installed, switchHost } from './release-fixture.mjs'
 
 function temp(t) {
   const path = mkdtempSync(join(tmpdir(), 'gis launcher 空间-'))
@@ -85,6 +87,31 @@ test('stdio JSON IPC handles malformed records and persists selection across CLI
   assert.equal(rows[3].result.selected, 'x')
   assert.equal(JSON.parse(run('list').stdout).selected, 'x')
   assert.equal(existsSync(join(dir, 'host')), false)
+})
+
+test('credential initialization refuses public CLI, unmarked serve pipes and redirected files', t => {
+  const dir = temp(t)
+  const cli = join(import.meta.dirname, '../src/cli.ts')
+  const input = '{"action":"init-credential","key":"fixture"}\n'
+  const env = { ...process.env }
+  delete env.GIS_LAUNCHER_NATIVE_PIPE
+  const options = { env, encoding: 'utf8', timeout: 5000 }
+  const direct = spawnSync(process.execPath, [cli, dir, 'init-credential'], options)
+  assert.equal(direct.status, 1)
+  assert.equal(JSON.parse(direct.stderr).error, 'PRIVATE_PIPES_REQUIRED')
+  const publicPipe = spawnSync(process.execPath, [cli, dir, 'serve'], { ...options, input })
+  assert.deepEqual(JSON.parse(publicPipe.stdout), { error: 'PRIVATE_PIPES_REQUIRED' })
+  const file = join(dir, 'commands')
+  writeFileSync(file, input)
+  const fd = openSync(file, 'r')
+  try {
+    const redirected = spawnSync(process.execPath, [cli, dir, 'serve'], {
+      ...options, env: { ...env, GIS_LAUNCHER_NATIVE_PIPE: '1' }, stdio: [fd, 'pipe', 'pipe'],
+    })
+    assert.equal(redirected.status, 1)
+    assert.equal(JSON.parse(redirected.stderr).error, 'PRIVATE_PIPES_REQUIRED')
+    assert.equal(redirected.stdout, '')
+  } finally { closeSync(fd) }
 })
 
 test('a file cannot receive a private IPC response', t => {
@@ -387,6 +414,187 @@ test('DSH exit before readiness never reports ready and discards the overlay', a
   const child = supervise({ dir, ...installed(t, 'process.exit(1)'), config, defaultModel: 'deepseek-flash', minBytes: 2 ** 30,
     session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 100, readyMs: 3000 })
   try { await assert.rejects(child.ready, /DSH_EXITED/) }
-  finally { await child.stop() }
+  finally {
+    if (process.platform === 'win32') await assert.rejects(child.stop(), { code: 'CHECK_CLEANUP_LOG' })
+    else await child.stop()
+  }
   assert.equal(readdirSync(dir).filter(name => name.endsWith('.yml')).length, 0)
 })
+
+const vector = 'gis-pack-vector-data'
+const dev = 'gis-pack-geoai-dev'
+const terrain = 'gis-pack-terrain-hydro'
+const flagship = 'gis-pack-workbench-all'
+const native = { skip: process.platform !== 'linux' }
+
+async function switching(t, initial = vector) {
+  const root = temp(t)
+  const { release } = installed(t, switchHost, true, true)
+  const provider = { credential: async () => 'fixture-private-credential', transport: assert.fail }
+  const app = await testLauncher(root, false, provider)
+  const id = 'maps'
+  const dir = join(root, 'instances', id)
+  const file = join(dir, 'pack-switch.json')
+  const workspace = join(dir, 'workspace')
+  const dispatch = (action, fields = {}) => app.dispatch({ action, id, ...fields })
+  await dispatch('configure', { policy: { ...release, rates: { flash: { context: 100, input: 1, output: 2 } },
+    budgetCap: 500, probeTimeoutMs: 1000, startupTimeoutMs: 5000 } })
+  await dispatch('create', { mode: 'native', packs: [initial] })
+  function flag(name) { writeFileSync(join(workspace, name), '') }
+  async function poll(operationId, until = status => !['pending', 'freezing', 'stopping', 'switching', 'starting'].includes(status.state)) {
+    const deadline = Date.now() + 20000
+    for (;;) {
+      const result = await dispatch('operation-status', { operationId })
+      assert.equal(result.operationId, operationId)
+      if (until(result)) return result
+      assert.ok(Date.now() < deadline, 'operation stalled in ' + result.state)
+      await delay(10)
+    }
+  }
+  const journal = () => JSON.parse(readFileSync(file))
+  const launches = () => readFileSync(join(workspace, 'launches'), 'utf8').trim().split('\n')
+  return { app, dispatch, dir, root, release, file, flag, journal, launches, poll, provider }
+}
+
+test('signed preview compares effective packs and deferred tools without creating keys or changing settings', native, async t => {
+  const { app, dispatch, dir, root, release } = await switching(t)
+  try {
+    const secret = 'sensitive-deployment-value'
+    const deployment = join(dir, 'pack-config.json')
+    writeFileSync(deployment, JSON.stringify({ 'gis-spatial-db': { secret, path: dir } }), { mode: 0o600 })
+    const tree = () => readdirSync(root, { recursive: true }).sort().map(path => {
+      const file = join(root, path)
+      return [path, statSync(file).mtimeMs, statSync(file).isFile() && readFileSync(file)]
+    })
+    const before = tree()
+    const preview = (packs, authorizeGeoaiDev = false) => dispatch('preview-pack-switch', { packs, authorizeGeoaiDev })
+    const result = await preview([dev], true)
+    assert.deepEqual(result.addedPacks, [dev])
+    assert.deepEqual(result.removedPacks, [vector])
+    assert.deepEqual(result.addedTools, ['geoai.run_python'])
+    assert.deepEqual(result.addedDeferredTools, ['geoai.run_python'])
+    assert.deepEqual(result.removedTools, ['vector.buffer'])
+    assert.equal(result.runtimeRequirements.schemaVersion, 2)
+    assert.deepEqual(result.runtimeRequirements.capabilities, ['core_vector_table', 'geoai_cpu', 'geoai_gpu', 'dev_authoring'])
+    assert.deepEqual(result.warnings, ['WORKFLOW_APPROVALS_STALE'])
+    const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const deploymentDigest = pack => hash({ packRevision: hash(['gis-pack-foundation', pack].sort()),
+      bundleVersion: '1.2.3', releaseDigest: basename(release.directory) })
+    assert.equal(result.previousDeploymentDigest, deploymentDigest(vector))
+    assert.equal(result.targetDeploymentDigest, deploymentDigest(dev))
+    for (const value of [secret, dir, release.directory, 'gis-context-bridge']) assert.ok(!JSON.stringify(result).includes(value))
+    const scenario = await preview(['gis-pack-scenario-watershed-map'])
+    assert.deepEqual(scenario.addedPacks, [terrain])
+    assert.deepEqual(scenario.addedTools, ['terrain.flow'])
+    assert.deepEqual((await preview([vector])).warnings, [])
+    assert.deepEqual((await preview([dev])).warnings, ['DEVELOPER_GRANT_REQUIRED'])
+    const conflict = await preview([dev, flagship], true)
+    assert.deepEqual(conflict.mutualExclusions, [[dev, flagship]])
+    assert.deepEqual(conflict.warnings, ['PACKS_MUTUALLY_EXCLUSIVE'])
+    await assert.rejects(preview(['gis-pack-absent']), { code: 'PACK_SET_INVALID' })
+    assert.deepEqual(tree(), before)
+    writeFileSync(deployment, 'invalid JSON')
+    await assert.rejects(preview([terrain]), { code: 'CHECK_SBOM_AND_COMPILER' })
+    assert.deepEqual(tree().filter(([name]) => !name.endsWith('pack-config.json')),
+      before.filter(([name]) => !name.endsWith('pack-config.json')))
+    assert.ok(!existsSync(join(dir, 'dev-extensions')))
+  } finally { await app.close() }
+})
+
+test('a busy Host stays healthy, then a held freeze allows polling and excludes competing writes', native, async t => {
+  const { app, dispatch, dir, root, release, file, flag, journal, launches, poll, provider } = await switching(t)
+  let operationId
+  try {
+    const { url } = await dispatch('start')
+    const change = (packs = [terrain], authorizeGeoaiDev = false) => dispatch('switch-packs', { packs, authorizeGeoaiDev })
+    await assert.rejects(change([dev]), { code: 'DEVELOPER_GRANT_REQUIRED' })
+    await assert.rejects(change([dev, flagship], true), { code: 'PACKS_MUTUALLY_EXCLUSIVE' })
+    await assert.rejects(change(['gis-pack-missing']), { code: 'PACK_SET_INVALID' })
+    await assert.rejects(dispatch('operation-status', { operationId: '../private' }), { code: 'INVALID_OPERATION_ID' })
+    assert.ok(!existsSync(file))
+    flag('busy')
+    const busy = await change()
+    assert.equal((await poll(busy.operationId)).state, 'rejected-busy')
+    assert.deepEqual(launches(), [vector])
+    assert.equal(await (await fetch(url)).text(), 'open')
+    rmSync(join(dir, 'workspace', 'busy'))
+    flag('hold')
+    const receipt = await change()
+    operationId = receipt.operationId
+    assert.match(operationId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    assert.deepEqual(receipt, { operationId, state: 'pending' })
+    assert.equal(journal().state, 'pending')
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    await poll(operationId, result => result.state === 'freezing')
+    while (await (await fetch(url)).text() !== 'held') assert.equal((await dispatch('operation-status', { operationId })).state, 'freezing')
+    assert.deepEqual((await dispatch('status')).running, ['maps'])
+    for (const action of ['stop', 'start', 'update', 'delete', 'switch-packs']) {
+      await assert.rejects(dispatch(action, { packs: [terrain] }), { code: 'INSTANCE_BUSY' })
+    }
+    await (await fetch(url + '/release')).text()
+    assert.deepEqual(await poll(operationId), { operationId, state: 'completed' })
+    assert.deepEqual(launches(), [vector, terrain])
+    assert.deepEqual((await dispatch('status')).instances[0].packs, [terrain])
+    assert.equal(journal().cleanup.previous, 'verified')
+    assert.equal(journal().target.releaseDigest, basename(release.directory))
+    assert.deepEqual(journal().previous.packs, [vector])
+    assert.ok(journal().timestamp > 0)
+    assert.doesNotMatch(JSON.stringify(journal()), /token|credential|key|private-web|authorize|[/\\]/i)
+    const log = JSON.parse(readFileSync(join(dir, 'logs', readdirSync(join(dir, 'logs'))[0])))
+    assert.deepEqual(log.failures, [])
+    assert.equal(log.events.at(-1), 'stopped')
+  } finally { await app.close() }
+  const reopened = await testLauncher(root, false, provider)
+  try {
+    assert.deepEqual(await reopened.dispatch({ action: 'operation-status', operationId }), { operationId, state: 'completed' })
+    const interrupted = randomUUID()
+    writeFileSync(file, JSON.stringify({ ...journal(), operationId: interrupted, state: 'starting', reason: root }))
+    assert.deepEqual(await reopened.dispatch({ action: 'operation-status', operationId: interrupted }),
+      { operationId: interrupted, state: 'manual-recovery-required', reason: 'SWITCH_INTERRUPTED' })
+    await assert.rejects(reopened.dispatch({ action: 'start', id: 'maps' }), { code: 'SWITCH_INTERRUPTED' })
+  } finally { await reopened.close() }
+})
+
+for (const [flags, reason, expected, initial = vector] of [
+  [['exit-target'], 'TARGET_START_FAILED', [vector, terrain, vector]],
+  [['bad-health'], 'TARGET_START_FAILED', [vector, terrain, vector]],
+  [['exit-health'], 'TARGET_START_FAILED', [vector, terrain, vector]],
+  [['dirty-target', 'exit-target'], 'CHECK_TARGET_CLEANUP', [vector, terrain]],
+  [['dirty-all'], 'CHECK_PREVIOUS_CLEANUP', [vector]],
+  [['exit-target'], 'DEVELOPER_GRANT_REQUIRED', [dev, terrain], dev],
+  [['forge'], 'FREEZE_UNCONFIRMED', [vector]],
+]) {
+  test('switch from ' + initial + ' with ' + flags.join(', ') + ' reports ' + reason, native, async t => {
+    const { app, dispatch, dir, flag, journal, launches, poll } = await switching(t, initial)
+    const dirty = reason.startsWith('CHECK_')
+    try {
+      for (const name of flags) flag(name)
+      await dispatch('start', { authorizeGeoaiDev: initial === dev })
+      const { operationId } = await dispatch('switch-packs', { packs: [terrain] })
+      const rollback = reason === 'TARGET_START_FAILED'
+      const state = rollback ? 'rolled-back' : 'manual-recovery-required'
+      assert.deepEqual(await poll(operationId), { operationId, state, reason })
+      assert.deepEqual(launches(), expected)
+      const status = await dispatch('status')
+      assert.deepEqual(status.running, rollback || reason === 'FREEZE_UNCONFIRMED' ? ['maps'] : [])
+      assert.deepEqual(status.instances[0].packs, [reason === 'CHECK_TARGET_CLEANUP' ? terrain : initial])
+      if (rollback) {
+        assert.equal(journal().cleanup.previous, 'verified')
+        assert.equal(journal().cleanup.target, 'verified')
+        assert.equal(readdirSync(join(dir, 'logs')).length, 2)
+        assert.equal(readdirSync(dir).filter(file => file.endsWith('.doctor.json')).length, 1)
+      } else if (dirty) {
+        assert.deepEqual(status.cleanupFailed, ['maps'])
+        assert.ok(Object.values(journal().cleanup).includes('uncertain'))
+      } else if (initial === dev) {
+        await assert.rejects(dispatch('start'), { code: 'DEVELOPER_GRANT_REQUIRED' })
+        assert.deepEqual(launches(), expected)
+      } else {
+        await assert.rejects(dispatch('switch-packs', { packs: [terrain] }), { code: 'FREEZE_UNCONFIRMED' })
+      }
+    } finally {
+      if (dirty) await assert.rejects(app.close(), { code: 'CHECK_CLEANUP_LOG' })
+      else await app.close()
+    }
+  })
+}

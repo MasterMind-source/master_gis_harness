@@ -60,6 +60,8 @@ SQLite v4 按运行、节点和 `itemKey` 唯一保存当前样本，样本序�
 
 **面向已认证客户端的工作流宿主。** GIS Web 挂载 `@deepseek-ai/dsh-schedule/workflow-dag-host`，并将绝对路径 `databasePath` 指向私有 Harness 主目录。`maxMonitorProposals` 接受 0 到 5 的整数，默认 5 次，`refreshIntervalMs` 默认 2,000 毫秒。`gisWorkflowDag` Remote 的清单、快照和命令均限制在所属会话。`getHardwareStatus` 读取硬件建议服务的沙箱就绪状态。它还读取工作器共享数据库中的当前租约汇总。`validateDraft` 预览摘要变化、待重算节点和端口。QGIS Processing 预览按 `algorithmId` 选择输入约束和输出端口。等待 `createRun` 和 `saveRevision` 完成后，可分别取得已提交的快照和修订计数。`saveRevision` 核对修订与租约计数，提交后继修订并清除其审批。升级已保存的资产激活节点时，将 `params.selector` 中的版本号替换为资产包的小写 SHA-256 摘要，并重新核对四项摘要。启动、继续和单节点调度需要已激活的 Agent，且等待会话空闲。仅向获准记录人工确认的调用方开放 `approveRun`。
 
+受管工作流审批将当前整合包修订号、组合包版本与签名清单摘要绑定。同一源码目录中的 CLI 在启动时根据入口文件、根包清单、依赖锁文件及工作流源码计算摘要。其他未签名启动方式须明确提供 `releaseDigest`。身份缺失或不匹配时，宿主以 `APPROVAL_DIGEST_MISMATCH` 拒绝审批或派发。
+
 客户端轮询 `getRunSummary`，并在版本或排队状态变化时读取快照。`listNodeEvidence` 读取一个选中的节点，默认返回当前检查点的凭据。历史视图包含已被替换和未完成的凭据。分页时如果版本变化，请从偏移量零重新读取。
 
 运行待批准时，工具审批卡和工作流标签页共用本地化说明，按读写方向各预览最多三条声明路径，并列出样本数、预算和写入风险。工具审批请求的 `displayReason` 还列出四项完整摘要、修订号和租约代次。工作流标签页在说明外单独展示这些值。宿主在发出请求前和记录批准时都核对四项摘要、修订号和租约代次。

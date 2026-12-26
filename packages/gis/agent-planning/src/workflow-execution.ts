@@ -33,6 +33,8 @@ export interface WorkflowNodeRequest {
   readonly compiled: CompiledGisWorkflowV2
   readonly nodeId: string
   readonly runId: string
+  /** Scheduler's live check of the claimed deployment approval. Direct planning calls have no durable claim. */
+  readonly checkDeploymentApproval?: () => boolean
   readonly beforeCommit?: WorkflowSandboxContext['beforeCommit']
   /** Receive workspace-relative input identities measured by the sandbox at dispatch. */
   readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void
@@ -565,6 +567,8 @@ async function interpolationFacts(ctx: Context, agent: Agent, payload: z.output<
 async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest, callId: ToolCallId,
   signal: AbortSignal, extensions?: WorkflowExtensionConfig): Promise<WorkflowNodeResult> {
   signal.throwIfAborted()
+  const { checkDeploymentApproval } = request
+  if (checkDeploymentApproval?.() === false) throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
   const { invocation, contract, params, bindings, node } = prepare(request, extensions)
   const { toolName, nodeFingerprint, assetSnapshotDigest } = invocation
   const processing = toolName === qgisProcessingTool && invocation.extensionBinding !== undefined
@@ -591,7 +595,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
       .catch((cause: unknown) => { throw new WorkflowExecutionError('ACTIVATION_DENIED', { cause }) })
     if (!active?.()) throw new WorkflowExecutionError('ACTIVATION_DENIED')
     let grant: AbortSignal | undefined
-    const admission = { checked: false, activationDenied: false }
+    const admission = { checked: false, activationDenied: false, approvalDenied: false }
     // The pipeline calls recheck immediately before its final guard pass. A missing
     // workbench, a revoked route or an unloaded preset cannot authorize a body.
     const toolSet: ResolvedToolSet = Object.freeze({
@@ -604,7 +608,8 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
       async recheck(name: string, control: AbortSignal) {
         admission.activationDenied = name !== toolName
           || (resolved.recheck !== undefined && !await resolved.recheck(name, control)) || !active()
-        admission.checked = grant?.aborted === false && !admission.activationDenied
+        admission.approvalDenied = checkDeploymentApproval?.() === false
+        admission.checked = grant?.aborted === false && !admission.activationDenied && !admission.approvalDenied
         return admission.checked
       },
     })
@@ -622,6 +627,7 @@ async function dispatch(ctx: Context, agent: Agent, request: WorkflowNodeRequest
     }))
     signal.throwIfAborted()
     const [reply] = results
+    if (admission.approvalDenied) throw new WorkflowExecutionError('APPROVAL_DIGEST_MISMATCH')
     if (!admission.checked) {
       if (admission.activationDenied || !active()) throw new WorkflowExecutionError('ACTIVATION_DENIED')
       throw new WorkflowExecutionError('POLICY_DENIED')

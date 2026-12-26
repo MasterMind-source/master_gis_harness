@@ -6,9 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{btree_map::Entry, BTreeMap},
+    collections::{btree_map::Entry, hash_map::RandomState, BTreeMap},
     env, fs,
+    hash::BuildHasher,
     io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Component, Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -22,28 +24,23 @@ const IPC: &str = "IPC_UNAVAILABLE";
 const CLEANUP: &str = "CHECK_CLEANUP_LOG";
 const PATHS: &str = "CHECK_LAUNCHER_PATHS";
 const ENTRY_DIR: &str = "packages/gis/launcher-core/src";
+const MAX_CANDIDATES: usize = 256;
+const CREDENTIAL: &str = "CHECK_NATIVE_CREDENTIAL";
 
 /// First-run policy fields accepted from the main window. Credentials stay in the OS keyring.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InitialPolicy {
-    directory: String,
-    #[serde(default, deserialize_with = "selection_digest", skip_serializing_if = "Option::is_none")]
-    digest: Option<String>,
+    candidate_id: String,
     rates: BTreeMap<String, ModelRate>,
     budget_cap: Option<u64>,
 }
 
 fn is_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn selection_digest<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-    let value = String::deserialize(input)?;
-    if !is_digest(&value) {
-        return Err(serde::de::Error::custom("invalid release digest"));
-    }
-    Ok(Some(value))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,14 +51,53 @@ struct ModelRate {
     output: u64,
 }
 
+/// CAS updates the four launcher tunables and retains the saved tariffs and budget.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PolicyPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probe_timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    startup_timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    concurrency: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_bytes: Option<u64>,
+}
+
 /// The renderer cannot select a CLI, a root, a URL or the shutdown action.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     List {},
+    Status {},
     Usage {},
+    CredentialStatus {},
+    InitCredential {},
     Configure {
         policy: InitialPolicy,
+    },
+    GetPolicy {},
+    UpdatePolicy {
+        #[serde(rename = "expectedRevision")]
+        expected_revision: String,
+        policy: PolicyPatch,
+    },
+    PreviewPackSwitch {
+        id: String,
+        packs: Vec<String>,
+        #[serde(rename = "authorizeGeoaiDev", default)]
+        grant: bool,
+    },
+    SwitchPacks {
+        id: String,
+        packs: Vec<String>,
+        #[serde(rename = "authorizeGeoaiDev", default)]
+        grant: bool,
+    },
+    OperationStatus {
+        #[serde(rename = "operationId")]
+        operation_id: String,
     },
     Probe {
         model: String,
@@ -108,10 +144,88 @@ pub enum Request {
     },
 }
 
-/// Only the native host consumes the short-lived URL.
+/// Only the native host consumes a workbench launch grant.
 pub enum Reply {
     Data(Value),
-    Open { id: String, url: String },
+    Open { id: String, grant: WorkbenchGrant },
+    Reload {
+        id: String,
+        grant: WorkbenchGrant,
+        status: Value,
+    },
+}
+
+/// Validated loopback address and launch token received on the private launcher pipe.
+pub struct WorkbenchGrant {
+    port: u16,
+    token: String,
+}
+
+impl WorkbenchGrant {
+    /// Exchange the launch token for the browser's session cookie before loading any page.
+    /// The returned URL has no credential and the cookie header is for the native cookie store.
+    pub fn authorize(self) -> Result<(String, String), String> {
+        const INVALID: &str = "INVALID_WORKBENCH";
+        let endpoint = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let timeout = Duration::from_secs(5);
+        let mut socket = TcpStream::connect_timeout(&endpoint, timeout).map_err(|_| INVALID)?;
+        socket
+            .set_write_timeout(Some(timeout))
+            .map_err(|_| INVALID)?;
+        write!(
+            socket,
+            "GET /?token={} HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n",
+            self.token
+        )
+        .map_err(|_| INVALID)?;
+        let deadline = Instant::now() + timeout;
+        let mut headers = Vec::new();
+        let mut buffer = [0; 1024];
+        while headers.len() < 8192 {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or(INVALID)?;
+            socket
+                .set_read_timeout(Some(remaining))
+                .map_err(|_| INVALID)?;
+            let count = socket.read(&mut buffer).map_err(|_| INVALID)?;
+            if count == 0 {
+                break;
+            }
+            headers.extend_from_slice(&buffer[..count]);
+            let Some(end) = headers.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+                continue;
+            };
+            if end >= 8192 {
+                break;
+            }
+            let header = std::str::from_utf8(&headers[..end]).map_err(|_| INVALID)?;
+            let mut lines = header.split("\r\n");
+            let mut status = lines.next().ok_or(INVALID)?.split_ascii_whitespace();
+            if status.next() != Some("HTTP/1.1") || status.next() != Some("303") {
+                break;
+            }
+            let mut cookie = None;
+            let mut redirect = None;
+            for line in lines {
+                let (name, value) = line.split_once(':').ok_or(INVALID)?;
+                let value = value.trim();
+                if name.eq_ignore_ascii_case("location") && redirect.replace(value).is_some()
+                    || name.eq_ignore_ascii_case("set-cookie") && cookie.replace(value).is_some()
+                {
+                    return Err(INVALID.into());
+                }
+            }
+            if redirect == Some("./") {
+                return Ok((
+                    format!("http://{endpoint}/"),
+                    cookie.ok_or(INVALID)?.to_owned(),
+                ));
+            }
+            break;
+        }
+        Err(INVALID.into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -127,6 +241,119 @@ pub struct Core {
     replies: Receiver<Envelope>,
     reader: Option<JoinHandle<()>>,
     closed: Option<Result<(), String>>,
+    candidates: Candidates,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct ReleaseCandidate {
+    directory: String,
+    digest: String,
+    version: Option<String>,
+    source: ReleaseSource,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum ReleaseSource {
+    Directory,
+    Environment,
+    Resources,
+    Sibling,
+    SystemData,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackOption {
+    id: String,
+    kind: PackKind,
+    requires_separate_authorization: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum PackKind {
+    Core,
+    Extension,
+    Flagship,
+    Scenario,
+    Alias,
+}
+
+#[derive(Default)]
+struct Candidates {
+    active: BTreeMap<String, ReleaseCandidate>,
+    ids: RandomState,
+    sequence: u64,
+}
+
+impl Candidates {
+    fn project(&mut self, mut result: Value) -> Result<Value, String> {
+        let previous = std::mem::take(&mut self.active);
+        let fields = result.as_object_mut().ok_or(IPC)?;
+        let rows = fields
+            .remove("releaseCandidates")
+            .unwrap_or_else(|| json!([]));
+        let rows = rows
+            .as_array()
+            .filter(|rows| rows.len() <= MAX_CANDIDATES)
+            .ok_or(IPC)?;
+        let mut active = BTreeMap::new();
+        let mut releases = Vec::with_capacity(rows.len());
+        for row in rows {
+            let release: ReleaseCandidate = serde_json::from_value(row.clone()).map_err(|_| IPC)?;
+            if !is_digest(&release.digest)
+                || !Path::new(&release.directory).is_absolute()
+                || release.version.as_ref().is_some_and(|label| {
+                    label.len() > 80
+                        || !label.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                        || !label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+                })
+            {
+                return Err(IPC.into());
+            }
+            let id = match previous.iter().find(|(_, existing)| **existing == release) {
+                Some((id, _)) => id.clone(),
+                None => {
+                    self.sequence = self.sequence.checked_add(1).ok_or(IPC)?;
+                    format!(
+                        "release-{:016x}-{:x}",
+                        self.ids.hash_one(self.sequence),
+                        self.sequence
+                    )
+                }
+            };
+            releases.push(json!({
+                "candidateId": id, "digest": release.digest,
+                "version": release.version, "source": release.source
+            }));
+            active.insert(id, release);
+        }
+        let options: Vec<PackOption> =
+            serde_json::from_value(fields.remove("packOptions").unwrap_or_else(|| json!([])))
+                .map_err(|_| IPC)?;
+        if options.iter().any(|option| !is_pack_id(&option.id)) {
+            return Err(IPC.into());
+        }
+        fields.retain(|key, _| STATUS_FIELDS.contains(&key.as_str()));
+        fields.insert("releaseCandidates".into(), json!(releases));
+        fields.insert("packOptions".into(), json!(options));
+        self.active = active;
+        Ok(result)
+    }
+}
+
+const STATUS_FIELDS: &[&str] = &["selected", "instances", "running", "cleanupFailed", "usage"];
+
+fn is_pack_id(id: &str) -> bool {
+    id.strip_prefix("gis-pack-").is_some_and(|suffix| {
+        (1..=80).contains(&suffix.len())
+            && suffix
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
 }
 
 #[derive(Deserialize)]
@@ -702,6 +929,7 @@ impl Core {
         }
         let mut child = command
             .current_dir(trusted)
+            .env("GIS_LAUNCHER_NATIVE_PIPE", "1")
             .arg("--no-global-search-paths")
             .arg(cli)
             .arg(root)
@@ -738,6 +966,7 @@ impl Core {
             replies,
             reader: Some(reader),
             closed: None,
+            candidates: Candidates::default(),
         })
     }
 
@@ -747,8 +976,12 @@ impl Core {
             return Err("IPC_SIZE".into());
         }
         line.push('\n');
-        let input = self.input.as_mut().ok_or(IPC)?;
-        if input.write_all(line.as_bytes()).is_ok() {
+        let sent = self.input.as_mut().ok_or(IPC)?.write_all(line.as_bytes());
+        self.receive(sent)
+    }
+
+    fn receive(&mut self, sent: io::Result<()>) -> Result<Value, String> {
+        if sent.is_ok() {
             match self.replies.recv_timeout(Duration::from_secs(180)) {
                 Ok(Envelope::Success { result }) => return Ok(result),
                 Ok(Envelope::Failure { error })
@@ -765,14 +998,49 @@ impl Core {
         Err(IPC.into())
     }
 
-    /// Validate grants against persisted settings in the same serial transaction as start or verify.
+    /// Dispatch one private-pipe request. Pack switches return as soon as core reserves the operation.
+    /// Retain release paths within this process and return only the current candidate IDs.
+    /// A terminal switch poll can also return a separate grant for native workbench reload.
     pub fn call(&mut self, request: Request) -> Result<Reply, String> {
         match &request {
+            Request::List {} => {
+                let result = match self.exchange(json!({"action":"list"})) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        self.candidates.active.clear();
+                        return Err(error);
+                    }
+                };
+                return Ok(Reply::Data(self.candidates.project(result)?));
+            }
+            Request::Configure { policy } => {
+                let release = self
+                    .candidates
+                    .active
+                    .get(&policy.candidate_id)
+                    .ok_or("RELEASE_CANDIDATE_UNAVAILABLE")?;
+                let result = self.exchange(json!({"action":"configure", "policy":{
+                    "directory":release.directory, "digest":release.digest,
+                    "rates":policy.rates, "budgetCap":policy.budget_cap
+                }}))?;
+                self.candidates.active.clear();
+                return Ok(Reply::Data(project_fields(result, &["configured"])?));
+            }
+            Request::InitCredential {} => return Err("NATIVE_CREDENTIAL_PROMPT_REQUIRED".into()),
+            Request::CredentialStatus {} => {
+                let result = self
+                    .exchange(json!({"action":"credential-status"}))
+                    .map_err(|_| CREDENTIAL)?;
+                return Ok(Reply::Data(credential_report(result)?));
+            }
             Request::Create { packs, .. } | Request::Update { packs, .. } => {
                 check_packs(packs, None)?;
             }
+            Request::OperationStatus { operation_id } if !is_operation_id(operation_id) => {
+                return Err("INVALID_OPERATION_ID".into());
+            }
             Request::Verify { id, grant } | Request::Start { id, grant } => {
-                let list = self.exchange(json!({"action":"list"}))?;
+                let list = self.exchange(json!({"action":"status"}))?;
                 let row = list["instances"]
                     .as_array()
                     .ok_or(IPC)?
@@ -787,9 +1055,49 @@ impl Core {
         }
         let result = self.exchange(serde_json::to_value(&request).map_err(|_| IPC)?)?;
         match request {
-            Request::Start { id, .. } => match workbench(&id, &result) {
-                Some(url) => Ok(Reply::Open { id, url }),
-                None => {
+            Request::Status {} => Ok(Reply::Data(project_fields(result, STATUS_FIELDS)?)),
+            Request::GetPolicy {} | Request::UpdatePolicy { .. } => {
+                Ok(Reply::Data(policy_report(result)?))
+            }
+            Request::PreviewPackSwitch { .. } => Ok(Reply::Data(project_fields(
+                result,
+                &[
+                    "allowed",
+                    "mutualExclusions",
+                    "warnings",
+                    "addedPacks",
+                    "removedPacks",
+                    "addedTools",
+                    "removedTools",
+                    "addedDeferredTools",
+                    "removedDeferredTools",
+                    "runtimeRequirements",
+                    "previousDeploymentDigest",
+                    "targetDeploymentDigest",
+                ],
+            )?)),
+            Request::SwitchPacks { .. } => Ok(Reply::Data(operation_report(result, None)?)),
+            Request::OperationStatus { operation_id } => {
+                let status = operation_report(result, Some(&operation_id))?;
+                if !matches!(status["state"].as_str(), Some("completed" | "rolled-back")) {
+                    return Ok(Reply::Data(status));
+                }
+                let reload = self.exchange(json!({
+                    "action":"take-workbench-reload", "operationId":operation_id
+                }))?;
+                if reload.is_null() {
+                    return Ok(Reply::Data(status));
+                }
+                let (id, grant) = workbench(&reload).ok_or("INVALID_WORKBENCH")?;
+                Ok(Reply::Reload {
+                    id: id.into(),
+                    grant,
+                    status,
+                })
+            }
+            Request::Start { id, .. } => match workbench(&result) {
+                Some((reported_id, grant)) if reported_id == id => Ok(Reply::Open { id, grant }),
+                _ => {
                     self.exchange(json!({"action":"stop", "id":id}))?;
                     Err("INVALID_WORKBENCH".into())
                 }
@@ -803,6 +1111,21 @@ impl Core {
             }
             _ => Ok(Reply::Data(result)),
         }
+    }
+
+    /// Pass a key collected by the native prompt to core, clearing the input and frame before waiting.
+    pub fn initialize_credential(&mut self, secret: CredentialInput) -> Result<Value, String> {
+        let prefix = b"{\"action\":\"init-credential\",\"key\":";
+        // Each printable ASCII byte uses at most two bytes in a JSON string.
+        let mut line = CredentialInput(Vec::with_capacity(prefix.len() + 2 * secret.0.len() + 4));
+        line.0.extend_from_slice(prefix);
+        let key = std::str::from_utf8(&secret.0).map_err(|_| CREDENTIAL)?;
+        serde_json::to_writer(&mut line.0, key).map_err(|_| CREDENTIAL)?;
+        line.0.extend_from_slice(b"}\n");
+        drop(secret);
+        let sent = self.input.as_mut().ok_or(IPC)?.write_all(&line.0);
+        drop(line);
+        credential_report(self.receive(sent).map_err(|_| CREDENTIAL)?)
     }
 
     /// Shutdown has no response frame. Exit status after core drains its hosts is authoritative.
@@ -843,6 +1166,325 @@ impl Drop for Core {
     }
 }
 
+fn project_fields(mut value: Value, fields: &[&str]) -> Result<Value, String> {
+    value
+        .as_object_mut()
+        .ok_or(IPC)?
+        .retain(|key, _| fields.contains(&key.as_str()));
+    Ok(value)
+}
+
+fn policy_report(result: Value) -> Result<Value, String> {
+    let revision = result["revision"]
+        .as_str()
+        .filter(|value| is_digest(value))
+        .ok_or(IPC)?;
+    let mut policy = project_fields(
+        result["policy"].clone(),
+        &[
+            "probeTimeoutMs",
+            "startupTimeoutMs",
+            "concurrency",
+            "minBytes",
+            "rates",
+            "budgetCap",
+        ],
+    )?;
+    let rates: BTreeMap<String, ModelRate> =
+        serde_json::from_value(policy["rates"].take()).map_err(|_| IPC)?;
+    if rates.keys().any(|model| {
+        !(1..=80).contains(&model.len())
+            || !model
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+    }) {
+        return Err(IPC.into());
+    }
+    policy["rates"] = json!(rates);
+    let mut report = json!({"revision":revision,"policy":policy});
+    if result["effectScope"] == "launcher-restart" {
+        report["effectScope"] = json!("launcher-restart");
+    }
+    Ok(report)
+}
+
+fn is_operation_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && bytes[14] == b'4'
+        && b"89ab".contains(&bytes[19])
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(b),
+        })
+}
+
+fn operation_report(result: Value, expected: Option<&str>) -> Result<Value, String> {
+    let id = result["operationId"]
+        .as_str()
+        .filter(|id| is_operation_id(id))
+        .filter(|id| expected.is_none_or(|requested| requested == *id))
+        .ok_or(IPC)?;
+    let state = result["state"].as_str().ok_or(IPC)?;
+    if !matches!(
+        state,
+        "pending"
+            | "freezing"
+            | "stopping"
+            | "switching"
+            | "starting"
+            | "completed"
+            | "rejected-busy"
+            | "rolled-back"
+            | "manual-recovery-required"
+    ) || (expected.is_none() && state != "pending")
+    {
+        return Err(IPC.into());
+    }
+    let mut report = json!({"operationId":id,"state":state});
+    if let Some(
+        reason @ ("HOST_BUSY"
+        | "FREEZE_UNCONFIRMED"
+        | "CHECK_PREVIOUS_CLEANUP"
+        | "CHECK_TARGET_CLEANUP"
+        | "CHECK_ROLLBACK_CLEANUP"
+        | "DEVELOPER_GRANT_REQUIRED"
+        | "TARGET_START_FAILED"
+        | "ROLLBACK_FAILED"
+        | "CHECK_SWITCH_JOURNAL"
+        | "CHECK_INSTANCE_CONFIG"
+        | "SWITCH_INTERRUPTED"),
+    ) = result["reason"].as_str()
+    {
+        if expected.is_some() {
+            report["reason"] = json!(reason);
+        }
+    }
+    Ok(report)
+}
+
+fn credential_report(result: Value) -> Result<Value, String> {
+    let backend = match &result["backend"] {
+        Value::Null => None,
+        Value::String(value)
+            if matches!(
+                value.as_str(),
+                "secret-service" | "keychain" | "credential-manager"
+            ) =>
+        {
+            Some(value.as_str())
+        }
+        _ => return Err(CREDENTIAL.into()),
+    };
+    let status = result["status"].as_str().ok_or(CREDENTIAL)?;
+    // Only core's fixed guidance may cross the renderer boundary.
+    let guidance = match status {
+        "configured" => None,
+        "missing" => Some("Enter the DeepSeek API key using the native launcher setup."),
+        "invalid-input" => Some("Enter an API key within the native store’s size limit using printable ASCII without spaces."),
+        "verification-failed" => Some("The key could not be verified. Review the entry in the OS credential store, then run setup again."),
+        "backend-unavailable" => Some(match backend {
+            Some("secret-service") => "Install libsecret tools and start and unlock Secret Service in your desktop session.",
+            Some("keychain") => "Unlock your macOS login Keychain, allow launcher access, and check the trusted launcher Python.",
+            Some("credential-manager") => "Sign in to Windows interactively and check Credential Manager and the trusted launcher Python.",
+            _ => "Use a supported Linux, macOS, or Windows host.",
+        }),
+        _ => return Err(CREDENTIAL.into()),
+    };
+    Ok(json!({"status":status,"backend":backend,"remediation":guidance}))
+}
+
+const MAX_KEY_BYTES: usize = 4096;
+
+/// Owned native input. The bytes are cleared on every return path.
+pub struct CredentialInput(Vec<u8>);
+
+impl CredentialInput {
+    /// Take ownership of bytes read from a trusted native input source.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
+        let secret = Self(bytes);
+        if secret.0.is_empty()
+            || secret.0.len() > MAX_KEY_BYTES
+            || !secret.0.iter().all(|byte| (b'!'..=b'~').contains(byte))
+        {
+            return Err("INVALID_CREDENTIAL_INPUT".into());
+        }
+        Ok(secret)
+    }
+
+    /// Read a masked native prompt. The input goes directly to the launcher pipe.
+    pub fn prompt() -> Result<Self, String> {
+        native_credential_prompt()
+    }
+}
+
+impl Drop for CredentialInput {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+
+fn wipe<T: Copy + Default>(buffer: &mut [T]) {
+    for item in buffer {
+        // The allocation may be freed immediately after this loop.
+        unsafe { std::ptr::write_volatile(item, T::default()) };
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn native_credential_prompt() -> Result<CredentialInput, String> {
+    const PROMPT: &str = "CHECK_NATIVE_CREDENTIAL_PROMPT";
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/zenity");
+        command.args([
+            "--entry",
+            "--hide-text",
+            "--title=GIS Launcher",
+            "--text=DeepSeek API key",
+        ]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/osascript");
+        command.args(["-e", r#"try
+            return text returned of (display dialog "DeepSeek API key" default answer "" with hidden answer with title "GIS Launcher")
+        on error number -128
+            return ""
+        end try"#]);
+        command
+    };
+    command.env_clear();
+    for name in [
+        "HOME",
+        "LANG",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| PROMPT)?;
+    let limit = MAX_KEY_BYTES + 2;
+    let mut secret = CredentialInput(Vec::with_capacity(limit + 1));
+    let read = child
+        .stdout
+        .take()
+        .expect("piped prompt output")
+        .take(limit as u64)
+        .read_to_end(&mut secret.0);
+    let status = child.wait().map_err(|_| PROMPT)?;
+    read.map_err(|_| PROMPT)?;
+    #[cfg(target_os = "linux")]
+    if status.code() == Some(1) {
+        return Err("CREDENTIAL_PROMPT_CANCELLED".into());
+    }
+    if !status.success() {
+        return Err(PROMPT.into());
+    }
+    if secret.0.last() == Some(&b'\n') {
+        secret.0.pop();
+    }
+    if secret.0.is_empty() {
+        return Err("CREDENTIAL_PROMPT_CANCELLED".into());
+    }
+    CredentialInput::from_bytes(std::mem::take(&mut secret.0))
+}
+
+#[cfg(windows)]
+fn native_credential_prompt() -> Result<CredentialInput, String> {
+    use std::{ffi::c_void, mem::size_of, ptr};
+
+    #[repr(C)]
+    struct PromptInfo {
+        size: u32,
+        parent: *mut c_void,
+        message: *const u16,
+        caption: *const u16,
+        banner: *mut c_void,
+    }
+
+    #[link(name = "credui")]
+    extern "system" {
+        fn CredUIPromptForCredentialsW(
+            info: *const PromptInfo,
+            target: *const u16,
+            context: *const c_void,
+            error: u32,
+            username: *mut u16,
+            username_len: u32,
+            password: *mut u16,
+            password_len: u32,
+            save: *mut i32,
+            flags: u32,
+        ) -> u32;
+    }
+
+    const DO_NOT_PERSIST: u32 = 0x2;
+    const ALWAYS_SHOW_UI: u32 = 0x80;
+    const GENERIC_CREDENTIALS: u32 = 0x40000;
+    const KEEP_USERNAME: u32 = 0x100000;
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let (caption, message, target) = (
+        wide("GIS Launcher"),
+        wide("Enter your DeepSeek API key."),
+        wide("GIS Launcher (DeepSeek)"),
+    );
+    let info = PromptInfo {
+        size: size_of::<PromptInfo>() as u32,
+        parent: ptr::null_mut(),
+        message: message.as_ptr(),
+        caption: caption.as_ptr(),
+        banner: ptr::null_mut(),
+    };
+    let mut username = wide("DeepSeek");
+    username.resize(514, 0);
+    let mut password = [0u16; 257];
+    let mut save = 0;
+    // CredUI receives writable buffers and owns neither allocation.
+    let result = unsafe {
+        CredUIPromptForCredentialsW(
+            &info,
+            target.as_ptr(),
+            ptr::null(),
+            0,
+            username.as_mut_ptr(),
+            username.len() as u32,
+            password.as_mut_ptr(),
+            password.len() as u32,
+            &mut save,
+            DO_NOT_PERSIST | ALWAYS_SHOW_UI | GENERIC_CREDENTIALS | KEEP_USERNAME,
+        )
+    };
+    let mut secret = CredentialInput(Vec::with_capacity(password.len()));
+    if result == 0 {
+        for unit in password.iter().copied().take_while(|unit| *unit != 0) {
+            secret.0.push(u8::try_from(unit).unwrap_or(0));
+        }
+    }
+    wipe(&mut password);
+    match result {
+        0 => CredentialInput::from_bytes(std::mem::take(&mut secret.0)),
+        1223 => Err("CREDENTIAL_PROMPT_CANCELLED".into()),
+        _ => Err("CHECK_NATIVE_CREDENTIAL_PROMPT".into()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn native_credential_prompt() -> Result<CredentialInput, String> {
+    Err("CHECK_NATIVE_CREDENTIAL_PROMPT".into())
+}
+
 fn check_packs(packs: &[String], grant: Option<bool>) -> Result<(), String> {
     let dev = packs.iter().any(|id| id == DEV);
     if (dev && packs.iter().any(|id| id == ALL)) || grant.is_some_and(|flag| flag != dev) {
@@ -851,10 +1493,15 @@ fn check_packs(packs: &[String], grant: Option<bool>) -> Result<(), String> {
     Ok(())
 }
 
-fn workbench(id: &str, result: &Value) -> Option<String> {
+fn workbench(result: &Value) -> Option<(&str, WorkbenchGrant)> {
+    let id = result["id"].as_str()?;
     let port = result["url"].as_str()?.strip_prefix("http://127.0.0.1:")?;
     let token = result["token"].as_str()?;
-    if result["id"] != id
+    if !(1..=63).contains(&id.len())
+        || b"_-".contains(id.as_bytes().first()?)
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
         || !port.bytes().all(|b| b.is_ascii_digit())
         || port.parse::<u16>().ok()? == 0
         || token.is_empty()
@@ -864,7 +1511,13 @@ fn workbench(id: &str, result: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(format!("http://127.0.0.1:{port}/?token={token}"))
+    Some((
+        id,
+        WorkbenchGrant {
+            port: port.parse().ok()?,
+            token: token.into(),
+        },
+    ))
 }
 
 #[cfg(test)]

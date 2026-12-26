@@ -38,6 +38,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 在 Linux 上显式使用 `--authorize-memory` 时，两类报告都跳过桌面钥匙串检查。启动和转发仍要求相应模型具备有效的宿主凭据。
 
+只有原生桌面端的私有 `serve` 管道接受 `init-credential` 和 `take-workbench-reload`。在 Windows 上，若宿主先于进程树终止操作退出，启动器无法确认清理结果，整合包切换须转入人工恢复。
+
 通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。配置发行目录后，`list` 从已验签版本加载可选包 `packOptions`。
 
 <a id="host-policy"></a>

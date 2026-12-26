@@ -2,18 +2,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { authorize, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep, packDetails,
-  pollDelay, rateDefaults, releaseValue, restartNotice, send, usageCard } from '../src/model.ts'
+import { authorize, credentialCard, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep,
+  operationCard, packDetails, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
+  refreshSnapshot, releaseOption, restartNotice, send, startPlan, statusPollMs, usageCard } from '../src/model.ts'
 
 const developer = 'gis-pack-geoai-dev'
 const flagship = 'gis-pack-workbench-all'
-const firstRelease = { directory: '/signed/one', digest: 'a'.repeat(64), version: '1', source: 'resources' }
-const secondRelease = { directory: '/signed/two', digest: 'b'.repeat(64), version: null, source: 'sibling' }
+const firstRelease = { candidateId: 'release-1111111111111111-1', digest: 'a'.repeat(64), version: '1', source: 'resources' }
+const secondRelease = { candidateId: 'release-2222222222222222-2', digest: 'b'.repeat(64), version: null, source: 'sibling' }
 const flash = 'deepseek-flash'
 const flashRate = { context: 1_048_576, input: 140, output: 280 }
 const offlinePricing = { schemaVersion: 1, version: 1, currency: 'USD', rates: { [flash]: flashRate } }
 const setupSnapshot = { releaseCandidates: [firstRelease, secondRelease], usage: { offlinePricing } }
-const draft = { release: releaseValue(secondRelease), model: flash, rate: flashRate, budgetCap: null, confirmed: false }
+const draft = { release: secondRelease.candidateId, model: flash, rate: flashRate, budgetCap: null, confirmed: false }
 const options = [
   { id: 'gis-pack-vector-data', kind: 'core', requiresSeparateAuthorization: false },
   { id: 'gis-pack-cartography-pro', kind: 'core', requiresSeparateAuthorization: false },
@@ -23,6 +24,35 @@ const options = [
   { id: developer, kind: 'extension', requiresSeparateAuthorization: true },
   { id: flagship, kind: 'flagship', requiresSeparateAuthorization: false },
 ]
+const baseDoctor = { schemaVersion: 2, node: '24.18', arch: 'x64', freeBytes: 2 ** 30, degraded: false, capabilities: {} }
+const baseStatus = { selected: null, instances: [], running: [], cleanupFailed: [], usage: { offlinePricing } }
+
+function mockLauncher(t, reply) {
+  const calls = []
+  globalThis.window = { __TAURI__: { core: { invoke: async (name, { request }) => {
+    assert.equal(name, 'launcher')
+    calls.push(request)
+    return reply(request)
+  } } } }
+  t.after(() => { delete globalThis.window })
+  return calls
+}
+
+test('developer recovery authorizes the saved selection without saving a failed target, including after restart', async t => {
+  const saved = { id: 'maps', mode: 'oci', engine: 'docker', packs: [developer] }
+  const target = { ...saved, packs: ['gis-pack-vector-data'] }
+  const operation = { state: 'manual-recovery-required', reason: 'DEVELOPER_GRANT_REQUIRED' }
+  const calls = mockLauncher(t, () => ({}))
+  for (const plan of [startPlan(saved, target, operation), startPlan(saved, saved)]) {
+    assert.equal(plan.save, false)
+    assert.equal(await authorize('start', plan.row, options, async () => false), null)
+    await send(await authorize('start', plan.row, options, async () => true))
+  }
+  assert.deepEqual(calls, Array(2).fill({ action: 'start', id: 'maps', authorizeGeoaiDev: true }))
+  assert.equal(startPlan(saved, target).save, true)
+  assert.equal(startPlan(target, saved, operation), null)
+  assert.equal(startPlan(saved, target, { ...operation, reason: 'CHECK_TARGET_CLEANUP' }), null)
+})
 
 test('renderer admits new manifest choices and forbids flagship development', async () => {
   assert.deepEqual(groups(options).flatMap(group => group.packs.map(pack => pack.id)).sort(), options.map(pack => pack.id).sort())
@@ -59,27 +89,36 @@ test('missing token aggregates are distinct from zero, pending charges and disab
 })
 
 test('doctor respects platform, mode and chosen engine even with another ready runtime', () => {
-  const report = { os: 'win32', mode: 'oci', node: '24.18', arch: 'x64', freeBytes: 2 ** 30, ready: false,
+  const report = { ...baseDoctor, os: 'win32', mode: 'oci', ready: false,
     engines: [], checks: [{ name: 'wsl2', ok: false }, { name: 'keyring', ok: false }] }
   const win = doctorCard(report, 'docker')
-  assert.match(win.actions.join(), /WSL2.*DPAPI.*Docker Desktop/)
+  assert.equal(win.status, 'blocked')
+  assert.match(win.actions.join(), /WSL2.*Windows 凭据管理器.*安装 Docker Desktop/)
   const mac = { ...report, os: 'darwin', engines: [{ engine: 'docker', installed: true, ready: true }] }
   assert.match(doctorCard({ ...mac, checks: [report.checks[1]] }, 'docker').actions.join(), /钥匙串/)
   assert.equal(doctorCard({ ...mac, checks: [], ready: true }, 'podman').ready, false)
   assert.equal(doctorCard({ ...mac, checks: [], ready: true }, 'docker').ready, true)
   const linux = doctorCard({ ...report, os: 'linux', mode: 'native', checks: [{ name: 'gdal', ok: false }] }, 'docker')
-  assert.deepEqual(linux.actions, ['为 /usr/bin/python3 安装 GDAL 绑定与栅格驱动'])
+  assert.match(linux.actions.join(), /系统 Python.*GDAL/u)
 })
 
 test('doctor displays copyable fixes for optional failures without blocking launch readiness', () => {
   const command = { platform: 'linux', label: 'Fedora', command: 'sudo dnf install gdal' }
-  const report = { os: 'linux', mode: 'native', node: '24.18', arch: 'x64', freeBytes: 2 ** 30, ready: true,
+  const report = { ...baseDoctor, os: 'linux', mode: 'native', ready: true,
+    capabilities: { qgis_cartography: { status: 'degraded', reason: { message: 'QGIS viewing unavailable.' }, remediation: 'Install Xpra.' },
+      geoai_gpu: { status: 'blocked', reason: { message: 'GPU unavailable.' }, remediation: 'Check CUDA passthrough.' },
+      core_vector_table: { status: 'ready', reason: { message: 'Core ready.' }, remediation: '' } },
     engines: [], checks: [{ name: 'gdal_translate', ok: false, required: false, remediation: [command] }] }
   const card = doctorCard(report, 'docker')
   assert.equal(card.ready, true)
   assert.equal(card.degraded, true)
+  assert.equal(card.status, 'degraded')
+  assert.deepEqual(card.capabilities.map(({ status, remediation }) => [status, remediation]), [
+    ['degraded', 'Install Xpra.'], ['blocked', 'Check CUDA passthrough.'], ['ready', ''],
+  ])
   assert.equal(card.issues[0].required, false)
   assert.deepEqual(card.issues[0].remediation, [command])
+  assert.equal(doctorCard({ ...report, capabilities: {}, checks: [] }, 'docker').status, 'ready')
 })
 
 test('first-run setup advances through policy, host credential probe, workspace and scenario', () => {
@@ -97,14 +136,14 @@ test('first-run setup advances through policy, host credential probe, workspace 
   assert.equal(onboardingStep(configured), null)
 })
 
-test('onboarding requires explicit selection and binds a candidate to its current directory and digest', () => {
+test('onboarding requires a candidate ID from the latest inventory and sends only that binding', () => {
   assert.throws(() => initialPolicy(setupSnapshot, { ...draft, release: '' }), /RELEASE_SELECTION_REQUIRED/u)
   assert.throws(() => initialPolicy({ ...setupSnapshot, releaseCandidates: [] }, draft), /RELEASE_SELECTION_REQUIRED/u)
-  for (const candidate of [{ ...secondRelease, digest: firstRelease.digest }, { ...secondRelease, directory: '/other/path' }]) {
-    assert.throws(() => initialPolicy(setupSnapshot, { ...draft, release: releaseValue(candidate) }), /RELEASE_SELECTION_REQUIRED/u)
+  for (const release of [secondRelease.digest, '/signed/two', 'release-superseded']) {
+    assert.throws(() => initialPolicy(setupSnapshot, { ...draft, release }), /RELEASE_SELECTION_REQUIRED/u)
   }
   assert.deepEqual(initialPolicy(setupSnapshot, draft), {
-    directory: secondRelease.directory, digest: secondRelease.digest, rates: { [flash]: flashRate }, budgetCap: null,
+    candidateId: secondRelease.candidateId, rates: { [flash]: flashRate }, budgetCap: null,
   })
 })
 
@@ -150,9 +189,41 @@ test('launcher codes explain discovery, signed release and interpreter refusals 
   assert.match(launcherMessage(new Error('sensitive native details')), /操作结果未知/u)
 })
 
-test('poll scheduling accepts only bounded whole milliseconds', () => {
-  for (const invalid of [null, '', '999', '30001', '2.5e3', '1500.5', '-2000', 'Infinity']) assert.equal(pollDelay(invalid), 5000)
-  for (const valid of ['1000', '12500', '30000']) assert.equal(pollDelay(valid), Number(valid))
+test('five-second status polls retain inventory and manual Refresh replaces choices with fresh list data', async t => {
+  let inventory = { releaseCandidates: [firstRelease], packOptions: options }
+  const calls = mockLauncher(t, request => request.action === 'list' ? { ...baseStatus, ...inventory }
+    : { ...baseStatus, selected: 'city', running: ['city'], ...inventory })
+  const initial = await refreshSnapshot()
+  inventory = { releaseCandidates: [secondRelease], packOptions: [options[1]] }
+  const next = await pollSnapshot(initial)
+  assert.equal(statusPollMs, 5000)
+  assert.equal(next.selected, 'city')
+  assert.deepEqual(next.running, ['city'])
+  assert.equal(next.packOptions, initial.packOptions)
+  assert.equal(next.releaseCandidates, initial.releaseCandidates)
+  assert.deepEqual((await pollSnapshot(next)).packOptions, options)
+  const refreshed = await refreshSnapshot()
+  assert.deepEqual(refreshed.releaseCandidates, [secondRelease])
+  assert.deepEqual(refreshed.packOptions, [options[1]])
+  assert.deepEqual(calls, [{ action: 'list' }, { action: 'status' }, { action: 'status' }, { action: 'list' }])
+})
+
+test('renderer inventory and select projection discard POSIX and Windows paths', async t => {
+  const posix = '/private/releases/one'
+  const windows = String.raw`C:\Users\name\secret\release`
+  mockLauncher(t, () => ({ ...baseStatus, directory: posix, packOptions: [], releaseCandidates: [
+    { ...firstRelease, directory: posix },
+    { ...firstRelease, candidateId: posix },
+    { ...secondRelease, version: windows },
+    { ...secondRelease, directory: windows },
+    { directory: windows, digest: firstRelease.digest, version: '1', source: 'resources' },
+  ] }))
+  const snapshot = await refreshSnapshot()
+  assert.deepEqual(snapshot.releaseCandidates, [firstRelease, secondRelease])
+  const labels = snapshot.releaseCandidates.map(releaseOption)
+  assert.deepEqual(labels.map(({ value }) => value), [firstRelease.candidateId, secondRelease.candidateId])
+  assert.match(labels[0].label, /SHA-256 aaaaaaaaaaaa/u)
+  assert.doesNotMatch(JSON.stringify([snapshot, labels]), /private|directory|Users|secret/u)
 })
 
 test('all six signed scenarios describe their lib dependencies and keep developer grants separate', () => {
@@ -179,6 +250,145 @@ test('policy changes require a launcher restart distinct from restarting an inst
   assert.match(restartNotice({ fullLauncherRestartRequired: true }), /policy\.json.*整个启动器.*单独重启实例不足.*原预算/u)
 })
 
+const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 1_073_741_824 }
+const saved = { revision: 'a'.repeat(64), policy: { ...defaults, budgetCap: 300,
+  rates: { [flash]: flashRate, 'deepseek-pro': { context: 10_000, input: 900, output: 1800 } } } }
+
+test('the policy editor uses the four core defaults and validates exact integer bounds', () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(policyFields).map(([key, field]) => [key, field.default])), defaults)
+  const minimum = { probeTimeoutMs: 1000, startupTimeoutMs: 1000, concurrency: 1, minBytes: 0 }
+  const maximum = { probeTimeoutMs: 600_000, startupTimeoutMs: 600_000,
+    concurrency: Number.MAX_SAFE_INTEGER, minBytes: Number.MAX_SAFE_INTEGER }
+  for (const boundary of [defaults, minimum, maximum]) assert.deepEqual(policyUpdate(saved, boundary).policy, boundary)
+  for (const field of Object.keys(defaults)) {
+    for (const value of [minimum[field] - 1, maximum[field] + 1, 1234.5, NaN, Infinity, '', undefined, '2000']) {
+      assert.throws(() => policyUpdate(saved, { ...defaults, [field]: value }),
+        field.endsWith('TimeoutMs') ? /INVALID_TIMEOUT/u : /INVALID_POLICY_UNITS/u)
+    }
+  }
+})
+
+test('policy updates require the loaded revision, retain two model rates and report restart scope', async t => {
+  let current = structuredClone(saved)
+  const calls = mockLauncher(t, request => {
+    if (request.action === 'get-policy') return structuredClone(current)
+    if (request.expectedRevision !== current.revision) throw 'POLICY_REVISION_MISMATCH'
+    current = { revision: 'c'.repeat(64), policy: { ...current.policy, ...request.policy }, effectScope: 'launcher-restart' }
+    return current
+  })
+  const loaded = await send({ action: 'get-policy' })
+  const draft = { ...defaults, concurrency: 6, rates: {}, budgetCap: 0, directory: '/ignored/private' }
+  current = { ...current, revision: 'b'.repeat(64) }
+  const request = policyUpdate(loaded, draft)
+  assert.deepEqual(request, { action: 'update-policy', expectedRevision: saved.revision, policy: { ...defaults, concurrency: 6 } })
+  await assert.rejects(send(request), error => {
+    assert.match(launcherMessage(error), /其他进程修改.*未保存.*重新载入策略/u)
+    return error === 'POLICY_REVISION_MISMATCH'
+  })
+  assert.equal(current.policy.concurrency, 4)
+  const latest = await send({ action: 'get-policy' })
+  const updated = await send(policyUpdate(latest, draft))
+  assert.deepEqual(updated.policy.rates, saved.policy.rates)
+  assert.equal(updated.policy.budgetCap, saved.policy.budgetCap)
+  assert.equal(updated.policy.concurrency, 6)
+  assert.equal(policyCard(updated).effectScope, 'launcher-restart')
+  assert.deepEqual(policyCard(updated).models.map(row => row.split(' · ')[0]), [flash, 'deepseek-pro'])
+  assert.deepEqual(calls.map(request => request.action), ['get-policy', 'update-policy', 'get-policy', 'update-policy'])
+})
+
+test('preview renders signed pack and tool differences, runtime tiers, exclusions and stale approvals', async t => {
+  const exclusions = [[developer, flagship]]
+  const diff = {
+    allowed: true, mutualExclusions: exclusions, warnings: ['WORKFLOW_APPROVALS_STALE'],
+    addedPacks: ['gis-pack-qgis'], removedPacks: ['gis-pack-vector-data'],
+    addedTools: ['gis.qgis.inspect'], removedTools: ['vector.overlay.intersection'],
+    addedDeferredTools: ['gis.qgis.inspect'], removedDeferredTools: ['vector.overlay.intersection'],
+    runtimeRequirements: { schemaVersion: 2, mode: 'oci', engine: 'docker', capabilities: ['oci_sandbox', 'qgis_cartography'] },
+  }
+  const calls = mockLauncher(t, request => request.packs.includes(developer)
+    ? { allowed: false, mutualExclusions: exclusions, warnings: ['PACKS_MUTUALLY_EXCLUSIVE'] } : diff)
+  const request = { action: 'preview-pack-switch', id: 'city', authorizeGeoaiDev: false }
+  const card = previewCard(await send({ ...request, packs: ['gis-pack-qgis'] }))
+  assert.equal(card.allowed, true)
+  assert.deepEqual(card.differences, [
+    { label: '整合包', added: diff.addedPacks, removed: diff.removedPacks },
+    { label: '工具', added: diff.addedTools, removed: diff.removedTools },
+    { label: '延迟挂载工具', added: diff.addedDeferredTools, removed: diff.removedDeferredTools },
+  ])
+  assert.deepEqual(card.runtime, ['OCI · docker', 'OCI 沙箱', 'QGIS 制图'])
+  assert.deepEqual(card.exclusions, [developer + ' ↔ ' + flagship])
+  assert.match(card.warnings[0], /旧部署.*审批将失效.*重新审批/u)
+  const conflict = previewCard(await send({ ...request, packs: [developer, flagship] }))
+  assert.equal(conflict.allowed, false)
+  assert.deepEqual(conflict.exclusions, card.exclusions)
+  assert.match(conflict.warnings[0], /互斥/u)
+  assert.equal(conflict.runtime, undefined)
+  assert.ok(conflict.differences.every(row => !row.added.length && !row.removed.length))
+  assert.ok(calls.every(call => call.action === 'preview-pack-switch'))
+})
+
+test('switch receipt returns pending and polls by operation ID only until a terminal report', async t => {
+  const operationId = '00000000-0000-4000-8000-000000000001'
+  const paths = [
+    [['freezing', 'stopping', 'switching', 'starting', 'completed'], undefined, /切换完成/u],
+    [['freezing', 'rejected-busy'], 'HOST_BUSY', /等待.*重新预览并确认/u],
+    [['starting', 'rolled-back'], 'TARGET_START_FAILED', /原整合包恢复/u],
+    [['stopping', 'manual-recovery-required'], 'CHECK_PREVIOUS_CLEANUP', /人工恢复/u],
+  ]
+  for (const [steps, reason, message] of paths) await t.test(steps.at(-1), async t => {
+    const next = [...steps]
+    const calls = mockLauncher(t, request => {
+      if (request.action === 'switch-packs') return { operationId, state: 'pending' }
+      assert.deepEqual(request, { action: 'operation-status', operationId })
+      const state = next.shift()
+      assert.ok(state, 'no IPC after terminal result')
+      return { operationId, state, ...(next.length ? {} : { reason }) }
+    })
+    let operation = await send({ action: 'switch-packs', id: 'city', packs: ['gis-pack-qgis'], authorizeGeoaiDev: false })
+    assert.equal(operation.state, 'pending')
+    assert.equal(calls.length, 1)
+    for (const step of steps) {
+      assert.equal(operationCard(operation).active, true)
+      operation = await pollOperation(operation)
+      assert.equal(operation.state, step)
+    }
+    const card = operationCard(operation)
+    assert.equal(card.active, false)
+    assert.match(card.message, message)
+    if (operation.state === 'manual-recovery-required') {
+      assert.match(card.reason, /无法确认旧实例已清理/u)
+      assert.match(card.checklist.join(' '), /日志.*残留进程.*OCI.*配置.*单次授权/u)
+    } else assert.deepEqual(card.checklist, [])
+    assert.equal(await pollOperation(operation), operation)
+    assert.equal(calls.length, steps.length + 1)
+  })
+})
+
+test('a failed operation poll retains the receipt for a later status retry', async t => {
+  const operation = { operationId: '00000000-0000-4000-8000-000000000002', state: 'starting' }
+  let attempt = 0
+  const calls = mockLauncher(t, () => {
+    if (++attempt === 1) throw 'WORKBENCH_RELOAD_FAILED'
+    return { ...operation, state: 'completed' }
+  })
+  await assert.rejects(pollOperation(operation), error => error === 'WORKBENCH_RELOAD_FAILED')
+  assert.equal(operationCard(operation).active, true)
+  assert.match(operationCard({ ...operation, reason: 'TARGET_START_FAILED' }).message, /正在恢复原整合包/u)
+  assert.equal((await pollOperation(operation)).state, 'completed')
+  assert.deepEqual(calls, Array(2).fill({ action: 'operation-status', operationId: operation.operationId }))
+})
+
+test('native credential setup sends only the action and explains missing OS backends', async t => {
+  const calls = mockLauncher(t, request => request.action === 'init-credential'
+    ? { status: 'configured', backend: 'secret-service' }
+    : { status: 'backend-unavailable', backend: 'secret-service' })
+  assert.match(credentialCard(await send({ action: 'credential-status' })).remediation, /libsecret.*解锁 Secret Service/u)
+  assert.equal(credentialCard(await send({ action: 'init-credential' })).configured, true)
+  assert.deepEqual(calls, [{ action: 'credential-status' }, { action: 'init-credential' }])
+  assert.match(credentialCard({ status: 'backend-unavailable', backend: 'credential-manager' }).remediation, /Windows.*可信 Python/u)
+  assert.match(credentialCard({ status: 'backend-unavailable', backend: 'keychain' }).remediation, /解锁登录钥匙串/u)
+})
+
 test('setup sends only policy fields and explicit redacted probe requests over launcher IPC', async t => {
   const calls = []
   globalThis.window = { __TAURI__: { core: { invoke: async (name, { request }) => {
@@ -193,7 +403,7 @@ test('setup sends only policy fields and explicit redacted probe requests over l
   assert.deepEqual(await send({ action: 'probe', model: flash, live: false }), { credential: true, rate: true, connected: null })
   assert.deepEqual(await send({ action: 'probe', model: flash, live: true }), { credential: true, rate: true, connected: true })
   assert.deepEqual(calls, [
-    { action: 'configure', policy: { directory: secondRelease.directory, digest: secondRelease.digest,
+    { action: 'configure', policy: { candidateId: secondRelease.candidateId,
       rates: { [flash]: flashRate }, budgetCap: 300 } },
     { action: 'probe', model: flash, live: false }, { action: 'probe', model: flash, live: true },
   ])
