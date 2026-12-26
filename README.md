@@ -16,7 +16,8 @@ Master GIS Harness pairs AI planning with geospatial engines, visual workflows, 
 
 ### 1. Spatial Agent Loop & Task Planning
 
-- **Spatial context and tool discovery.** Manages project sessions and workspace metadata. The catalog lists 158 registered tool declarations: 157 in local integrated packs and one in a cloud connector. Actual tool availability depends on pack selection, configuration, and authorization. The Agent can receive features selected on the 2D map and surface points picked on 3D terrain.
+- **Spatial context and tool discovery.** Manages project sessions and workspace metadata. Tool availability depends on pack selection, configuration, and authorization. The Agent can receive selections from the 2D map and surface points picked on 3D terrain.
+- **Long-session context.** The model’s view of history replaces eligible historical code and large payloads with read-back references. GIS sessions compact automatically with deterministic redaction and re-project verified GIS state on every request.
 - **Spatial preflight and safe execution.** Read-only discovery inspects available data and tools. Host services manage workspace access and check CRS, units, and resource budgets. Approved compute and write jobs use network-isolated workers, with independent readback and traceable receipts.
 - **Self-extending Creation Mode.** When a required format or algorithm is missing, the AI drafts a Python operator, custom codec, or QGIS script/model, verifies it in an offline trial sandbox, and—after single-use approval—signs and hot-mounts it locally with zero restart, cross-session discovery, and lock-scoped revocation.
 
@@ -24,11 +25,13 @@ Master GIS Harness pairs AI planning with geospatial engines, visual workflows, 
 
 - **Multi-source formats and streaming compute.** Supports GeoTIFF, Shapefile, GeoPackage, and LAS/LAZ. The scientific OCI runtime handles built-in NetCDF, HDF5, Zarr, COG, and GeoParquet decoding, including time slicing and QA masks. Tiled processing supports large rasters on standard workstations.
 - **Full-domain spatial and scientific operators.** Packages 118 local plugin modules (30 core + 88 on-demand library domains) spanning vector/raster analysis, topology and projection, terrain/hydrology, multi-source remote sensing (spectral, change detection, SAR, hyperspectral, LiDAR), surveying adjustment, photogrammetry, 3D point clouds, and network/trajectory analysis, paired with an offline scientific container for time-series trends, spatiotemporal validation, conservative resampling, and kriging.
-- **Cartography and publication charts.** Produces thematic classifications, smart labeling, cartographic QC, multi-page georeferenced GeoPDF atlases, and publication-grade statistical charts (scatter density, time series, boxplots, error distributions, feature importance/PDP in PNG/SVG/PDF).
+- **Multi-feature map selection.** The dataset pane (`DatasetPane`) attaches multiple features from one layer within per-turn and per-snapshot budgets.
+- **Cartography and publication charts.** Produces thematic classifications, smart labeling, multi-page georeferenced GeoPDF atlases with configurable `smart`, `even`, or `all` page checks, and publication-grade statistical charts (scatter density, time series, boxplots, error distributions, feature importance/PDP in PNG/SVG/PDF).
 
 ### 3. Node Workflows, Batch Processing & Reproducible Delivery
 
-- **Visual node workflows.** Provides a ComfyUI-style node canvas chaining spatial analysis, cartography, QGIS Processing, and custom operators into end-to-end DAGs with incremental recomputation and single-node inspection.
+- **Visual node workflows.** Provides a ComfyUI-style node canvas chaining spatial analysis, cartography, QGIS Processing, and custom operators into end-to-end DAGs with schema-driven parameter forms, incremental recomputation, and single-node inspection.
+- **Run monitoring and receipts.** The workbench polls lightweight run summaries (`getRunSummary`) and opens verified node receipts and native facts on demand (`listNodeEvidence`). The workflow SQLite schema version (`SCHEMA_VERSION`) is 4.
 - **Table-driven multi-dimensional batching.** Imports CSV/Manifest tables keyed by composite identifiers (such as product × year × region/station) with checkpoint resume, skip-on-failure, and cross-run comparison tables.
 - **Dual engineering and research delivery.** Exports an engineering ZIP (checked data, maps/atlases, charts, and QC reports) or an RO-Crate 1.1 research archive pinning input digests, workflow graphs, parameters, receipts, and runtime versions.
 
@@ -36,6 +39,7 @@ Master GIS Harness pairs AI planning with geospatial engines, visual workflows, 
 
 - **Spatial vision and tabular modeling.** Covers imagery tiling, leak-free geographic splits, projection mosaics, vision training (detection, classification, segmentation, pixel regression), and tabular spatial machine learning with feature attribution.
 - **Hardware adaptation and VRAM governance.** Detects local CPU, RAM, and NVIDIA CUDA GPUs, proposes budget-fit training configs, and enforces single-process GPU leases and telemetry checks against OOM.
+- **Training monitoring.** The Web panel follows live training metrics through session-authorized RPC with bounded metric storage, reads, and chart points.
 - **Offline zero-pickle evaluation.** Scores published ONNX vision models and JSON tabular models on frozen geographic holdouts inside an offline CPU sandbox with zero pickle deserialization risk.
 
 ### 5. QGIS Studio & Open-Source Geospatial Ecosystem
@@ -52,7 +56,7 @@ Master GIS Harness pairs AI planning with geospatial engines, visual workflows, 
 
 <a id="packs"></a>
 
-The **20 signed integrated packs (`.dspack`)** in the full catalog organize 118 local modules into foundation, domain, extension, scenario, and full-workbench bundles. Default release staging excludes the developer pack. Append `--include-dev` to `stage` to include it. The workbench discovers and mounts authorized tools from the selected packs on demand. [Integrated pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
+The catalog contains 120 canonical entries (30 core, 88 library, and 2 cloud), with 158 tool declarations (157 local and one cloud) and 110 workflow contracts. Its **20 signed integrated packs (`.dspack`)** organize the 118 local modules into foundation, domain, extension, scenario, and full-workbench bundles. Default release staging excludes the developer pack. Append `--include-dev` to `stage` to include it. The workbench discovers and mounts authorized tools from the selected packs on demand. [Integrated pack selection](docs/gis/operations.md#activate-domain-tools) · [Plugin catalog](packages/gis/plugin-catalog/README.md)
 
 | Pillar | Primary integrated packs | Manual |
 | --- | --- | --- |
@@ -67,8 +71,8 @@ The **20 signed integrated packs (`.dspack`)** in the full catalog organize 118 
 
 ## Quick start
 
-1. **Install a signed release.** Obtain the trusted GIS Launcher separately and install a signed release. Use Native with Bubblewrap or OCI on Linux, and OCI on Windows and macOS. [Release installation](scripts/gis-pack/README.md) · [Launcher setup](apps/gis-launcher-desktop/README.md#host-setup)
-2. **Set up the instance and check the environment.** Set the model and budget policy and store the provider credential in the system credential store. Enter the instance details, choose one scenario, and create the workspace. In the instance editor, adjust packs, run the environment check, verify signatures, and start the workbench. [Setup and pack verification](docs/gis/operations.md#choose-and-verify-packs)
+1. **Install a signed release.** Obtain the trusted GIS Launcher separately and select an installed signed release from the verified candidates. The Launcher pins the selected directory and digest through `configure.policy` and uses pinned, trusted Node and Python without a `PATH` fallback. Use Native with Bubblewrap or OCI on Linux, and OCI on Windows and macOS. [Release installation](scripts/gis-pack/README.md) · [Launcher setup](apps/gis-launcher-desktop/README.md#host-setup)
+2. **Set up the instance and check the environment.** Choose a model and review the rates prefilled from the versioned offline pricing table. Override them manually if needed, set the budget policy, and store the provider credential in the system credential store. Enter the instance details, choose one scenario, and create the workspace. In the instance editor, adjust packs, run the environment check, verify signatures, and start the workbench. [Setup and pack verification](docs/gis/operations.md#set-up-the-workbench)
 3. **Run, approve, and verify.** Work on copies of your data. Inspect CRS and geometry first, review approval digests before execution, and reopen output files independently. [Approvals and verification](docs/gis/operations.md#use-the-workbench-and-review-approvals)
 
 ![GIS Web workspace with DeepSeek Flash selected](docs/assets/showcase/workspace.png)
@@ -126,6 +130,8 @@ All examples below come from real `deepseek-flash` sessions where Flash plans, r
 - **Three Ed25519 trust domains.** Publisher releases, developer-test integrated packs, and local extensions use separate pinned keys. The GeoAI developer pack requires its own grant and a separate instance from the flagship pack. Developer instances use isolated `0700` key directories and `0600` private keys. Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command to compare archive contents with staged `lib/` copies under `runtime/packages`. GPU training uses approved drivers under a host lease. [Creation Mode](docs/gis/creation-mode.md) · [GeoAI runtime limits](docs/gis/geoai.md#honest-boundaries-and-advanced-tips)
 - **Zero-pickle GeoAI evaluation.** Offline CPU scoring evaluates published JSON tabular models or ONNX vision models on frozen holdouts. A completed Sichuan water-change run missed all eight labeled changes (0 F1/IoU); judge operational suitability from independent scores and sample counts. [Offline evaluation](docs/gis/geoai.md#interpret-offline-evaluation)
 - **Environment-dependent capabilities.** QGIS Mode B provides headless preview and Processing on a configured host. Mode A streaming additionally requires QGIS, Xvfb, and HTML5-capable Xpra. COLMAP handles matching and sparse reconstruction. Dense point clouds and orthophotos use approved OpenDroneMap recipes. The cloud catalog lists Google Earth Engine as a disabled candidate. OGC verification covers synchronous Processes over loopback HTTPS. WPS remains unverified. [QGIS Mode A requirements](docs/gis/visualization-studio.md#stream-the-optional-mode-a-desktop) · [3D and domain limits](docs/gis/domain-recipes.md#honest-boundaries-and-advanced-tips)
+
+Linux x86_64 has passed end-to-end verification. Fail-closed unit tests cover Windows private-permission checks, simulated credential checks, and rejection of ARM64 builds when the build lock is missing. Windows native ACL and credential handling, macOS native desktop and Keychain integration, and ARM64 container image builds await real-hardware sign-off.
 
 <a id="repository-layout"></a>
 

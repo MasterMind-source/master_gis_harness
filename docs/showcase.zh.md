@@ -26,6 +26,8 @@
 
 ### 1. 空间 Agent 闭环与创造模式
 
+**长会话上下文恢复。** 另一次会话涉及 843 个站点和 64 个子流域，执行了两次自动压缩（compaction）和一次手动压缩，均按确定性规则脱敏。后续请求通过重新投影恢复当前 GIS 状态。
+
 <a id="creation-mode-extension-loop"></a>
 
 #### 本地 GIS 扩展：创作、跨会话执行与撤销
@@ -88,6 +90,8 @@
 
 ![Flash 回复旁边是已完成的批处理、对比表和两份交付归档](assets/showcase/batch-run-comparison.webp)
 
+**工作流回执查看。** 另一次执行涉及 2 个工作流和 6 个节点，跟踪到 `executionSeq=2` 从 `published` 转为 `completed`。节点证据包含经核验的回执与原生事实。
+
 ### 4. GeoAI 空间建模、训练与评测
 
 <a id="domain-05"></a>
@@ -108,6 +112,8 @@ Flash 拟定了试验方案。宿主操作者锁定空间划分，在租约管�
 
 ![变化检测草案、40 轮训练监控和 Flash 对漏检的解读](assets/showcase/change-detection-training.webp)
 
+**CPU 训练指标。** 另一次 CPU 训练结束后，通过会话范围内的 RPC 查询读回两轮训练的损失值，响应未暴露任何宿主路径。
+
 ### 5. 集成 QGIS 及主流开源地学生态
 
 <a id="domain-02"></a>
@@ -124,10 +130,14 @@ Flash 拟定了试验方案。宿主操作者锁定空间划分，在租约管�
 
 ![岷江图册的实时看图修改、地形预览和地理 PDF 成果](assets/showcase/watershed-map-review.webp)
 
+**图册抽检。** 另一份五页图册采用 `smart` 质检策略。回读指标覆盖第 1、3、5 页，页覆盖率为 60%。
+
 <a id="domain-11"></a>
 
 ## 运行条件与边界
 
 实时对话使用配置好的模型提供方，本地空间计算严格在宿主获准的沙箱和整合包内运行。实测环境跑通了 QGIS Mode B 后台处理；交互式 Mode A 桌面串流另需 QGIS、Xvfb 和带 HTML5 支持的 Xpra（实测宿主缺少 Xpra），密集摄影测量需配置重建引擎。[开箱配置手册](gis/operations.zh.md#choose-and-verify-packs)介绍了如何检查本机环境。
+
+Linux x86_64 已通过端到端验证。失败即拒绝的单元测试覆盖 Windows 私有权限检查、模拟凭据检查，以及缺少构建锁时拒绝 ARM64 构建。Windows 原生 ACL 与凭据处理、macOS 原生桌面与 Keychain 集成、ARM64 容器镜像构建仍待真机验收。
 
 请结合成果文件、坐标系、单位与源数据覆盖范围阅读收据。GeoAI 留出分数反映冻结测试区表现，正例稀少时统计证据有限。

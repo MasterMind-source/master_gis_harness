@@ -41,12 +41,26 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 ## 节点画布、四摘要审批与增量重算
 
 1. **DAG 连接。** 在 ComfyUI 风格的节点画布上，将输出接到下游节点的输入，登记并固定源输入。两步 DAG 的第一个节点复制行政区 GeoParquet。第二个节点重新读取第一份副本，再写出第二份副本。使用本地扩展时，挂载已批准的修订并在工作流中固定该版本。[扩展审批与启用](creation-mode.zh.md#approve-and-activate-extensions)
-2. **四摘要审批。** 核对流程图与依赖、输入与参数、锁定资产和资源预算四项摘要，以及运行修订号和执行租约代次，再选择**允许一次**。任何绑定项变化后均须重新审批。
+2. **四摘要审批。** 核对流程图与依赖（`graphDigest`）、输入与参数（`paramsDigest`）、锁定资产（`assetSnapshotDigest`）和资源预算（`budgetDigest`），再检查运行修订号和执行租约代次，选择**允许一次**。任何绑定项变化后均须重新审批。即使已有监控信息与回执，运行仍须审批。
 3. **执行与读回。** 在**工作流**跟踪运行，通过单节点回执和输出定位故障，并将两份副本与源文件对比。
 
 > 为行政区 GeoParquet 建一个两步工作流，先完整复制，再从第一份副本读入并另存。提交前请展示已保存的工作流供我审批。
 
 **预期结果。** 两个节点均记录完整回执，两份副本保留全部字段与行政区几何。
+
+**参数编辑。** 画布根据可选的 `ports[].parameterFields` 元数据，为标量和枚举选项显示表单控件。复杂结构仍可在 JSON 编辑器中修改。字段描述可声明 `name`、`type`、`enum`、`const`、`description`、`default`、`required`、`wired`、`frozen` 和 `constraints`。
+
+已连线和已冻结的字段保持锁定。扩展绑定锁定 `snapshot_id`、`expected_manifest_sha256` 和扩展 ID，QGIS 绑定还锁定 `algorithmId`。
+
+**运行监控。** 面板按 `refreshIntervalMs` 轮询 `gisWorkflowDag/getRunSummary(sessionId, runId)`，间隔为 1–2,147,483,647 毫秒的整数，默认 2,000 毫秒。轻量响应包含运行状态、四项审批摘要、`fence`（`expectedRevision` 和 `expectedLeaseGeneration`）、`version`、各节点状态、`attempt`、`verified`、可选的 `fanOutProgress` 及 `queued`。面板在首次加载或 `version`、`queued`、当前 `listRuns` 条目中任一项变化时调用 `getRunSnapshot`。
+
+**节点证据。** 用 `gisWorkflowDag/listNodeEvidence(sessionId, runId, nodeId, page?)` 按需查看节点。`offset` 为非负整数，默认 0。`limit` 为 1–100，默认 25。`scope` 可取 `current`（默认）或 `history`。历史按 `executionSeq` 降序排列，排除当前已完成的检查点。
+
+每条记录可包含 `itemKey`、`executionSeq`、`revision`、`receiptDigest`、`outputPorts`、`outputsDigest`、`verifiedFactsDigest`、`verifiedFacts` 和 `outputArtifacts`。证据 `status` 可为 `current`、`historical`、`incomplete` 或 `verification_failed`。步骤状态另记为 `published` 或 `completed`。在 LiveShare 中，两项监控 RPC 均为 `owner-only`，仅会话所有者可调用。
+
+**已核验的原生事实。** 内置原生事实提取器计算节点证据中以 `verifiedFacts` 提供的事实，步骤回执通过 `metadata.verifiedFactsDigest` 绑定这些事实。对 `dataset.schema_validate`，提取器计算 `checkedFeatures` 和 `validationPassed`，并将其绑定到 `source.path` 与 `source.sha256`。执行完成时，`validationPassed` 仍可为 `false`。
+
+原生 `vector.buffer` 的读回、操作、几何有效性、要素数量和字段模式检查全部通过后，内置提取器计算 `featureCount` 与 `areaM2`，并将其绑定到输入、输出路径及摘要。这些事实仅适用于通过核验的原生操作。自定义 QGIS 脚本须单独检查输出。
 
 修改输入后，即使只改动一个 DEM 像元，也要刷新草稿并重新审批更新后的摘要。增量重算会重新运行受影响节点及其下游依赖节点。未受影响的节点可复用有有效回执的成果。在新运行中核对复用与重算的节点回执。[工作台审批卡](operations.zh.md#use-the-workbench-and-review-approvals)
 
@@ -61,6 +75,10 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 > 比较四个流域在 900 米和 1,500 米阈值下的运行结果，按流域列出保留像元数并标出状态差异。
 
 **预期结果。** 对比表按流域标识对齐，呈现各阈值下的保留像元数与行状态。四流域示例使用相同质量规则，平均保留像元数从 900 米阈值的 115,109.25 降至 1,500 米阈值的 91,062.50。
+
+草稿预览保留 CSV 的前 `N` 行，其中可能已有异常行。`N` 可设为 1–50，未设置或设置无效时取 8。预览还保留后续的所有异常行、含类似公式值的行或由宿主诊断定位的行。执行扇出另由 `budget.maxFanOutItems` 限制。
+
+批处理在匹配前按字段类型规范化复合 `keyFields`。同一来源出现重复键时，返回 `DUPLICATE_BATCH_KEY` 并标出发生冲突的两行，供用户修正。
 
 | 指标 | 含义 | 判读方法 |
 | --- | --- | --- |
@@ -90,7 +108,11 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 
 | 现象 / 错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
-| `DUPLICATE_BATCH_KEY` | 批处理 CSV 存在重复键。 | 修正重复行，保存新修订并重新审批。 |
+| `DUPLICATE_BATCH_KEY` | 同一来源两行的规范化键相同。 | 查看标出的两行，修正键，保存新修订并重新审批。 |
+| `UNMATCHED_BATCH_KEY` 或 `OUTPUT_PATH_CONFLICT` | 复合键在来源之间无法匹配，或多行解析到冲突的输出路径。 | 对齐带类型的键，为各行分配不同的输出路径。 |
+| `INVALID_BATCH_CSV`、`MISSING_BATCH_FIELD`、`INVALID_BATCH_FIELD` 或 `MISSING_WORKSPACE_FILE` | CSV、必需列或值、工作区文件引用未通过检查。 | 检查标出的行，修正 CSV 或字段值，补回缺失的工作区文件。 |
+| `gis-workflow/refused`，细码 `INVALID_STEP_RECEIPT` | 当前步骤回执未通过核验。 | 复用成果前检查受影响的节点和输出文件。 |
+| `gis-workflow/refused`，细码 `RUN_NOT_FOUND` 或 `NODE_NOT_READY` | 当前会话无法访问该运行，或请求的节点不可用。 | 在当前会话中选择可访问的运行并核对节点列表。 |
 | 编辑后审批失效 | 修订号或四项绑定摘要之一变化。 | 核对保存的修订、重新审批后在**工作流**启动。 |
 | 批处理已暂停 | 操作员手动暂停运行。 | 点击**继续**，核对新完成与复用行回执。 |
 | 部分行完成但整次运行失败 | 图表等下游步骤失败或被拒。 | 检查已完成行回执并修复失败下游节点。 |
@@ -100,6 +122,7 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 
 ## 运行边界与进阶导读
 
+- **工作流存储。** SQLite 工作流存储使用 `SCHEMA_VERSION = 4`。
 - **归档完整性。** 工程 ZIP 与 RO-Crate 用于核对文件摘要、回执和输入引用。成果是否适用于预定科研用途须独立评估。参见[科学格式限制](domain-recipes.zh.md#honest-boundaries-and-advanced-tips)。
 - **执行信任。** 发布者发行版、开发测试整合包和本地扩展使用独立 Ed25519 密钥。GPU 训练使用获准的固定训练器。参见[本地扩展密钥](creation-mode.zh.md#isolated-dev-keys)和 [GeoAI 训练](geoai.zh.md#prepare-data-and-train)。
 - **成果审阅。** 按[数据预检与坐标转换](operations.zh.md#data-preflight-and-reprojection)的要求核查空间成果，再到[可视化工作室](visualization-studio.zh.md#map-selection-and-visual-review)检查选区和渲染地图。

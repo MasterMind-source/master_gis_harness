@@ -28,6 +28,8 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 2. 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，逐包比对归档运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本。校验器只读字节，不执行未签名代码。按报告修正差异并重新暂存后再签名。[发行暂存与签名](../../scripts/gis-pack/README.zh.md)
 3. 在能验证 POSIX 属主和权限的宿主上启动已授权的开发实例。宿主创建或重开实例隔离的 `0700` 密钥目录，其中仅有一个 `0600` Ed25519 私钥。公钥、快照存储、撤销日志与检查点均位于密钥目录及会话工作区之外。插件启用、自定义编解码器和可选的 QGIS Processing 共用同一实例的信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
+启动器、创造模式和沙箱运行器共用 `assertPrivatePermissions`，检查开发存储、签名密钥、快照文件和撤销记录。检查拒绝符号链接，核对文件类型与权限，并在要求核对属主时验证 UID。在 Windows 上无法确认私有访问权限时，操作被拒绝并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。
+
 发布者发行版、开发测试整合包与本地签名扩展各属一个信任域，分别使用独立的 Ed25519 密钥。测试密钥仅供测试发行使用。可执行扩展须单独试跑并审批。不可变样式与规则数据使用独立的资产固定机制。[资产固定](#pin-hot-plug-assets)
 
 <a id="author-and-trial-extensions"></a>
@@ -95,7 +97,8 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 | 存储根目录缺失或发现状态为 `unknown` | 无法解析实例配置的扩展存储。 | 恢复可信存储根目录并核对配置。根目录缺失不会触发扩展编写。 |
 | 所选快照变化后返回 `INVALID_ACTIVE` | `expectedSnapshotId` 与当前选择不一致。 | 再次检查 `status`，对当前快照重新申请审批后再试。 |
 | `EXTENSION_SNAPSHOT_INVALID` | 固定快照或签名载荷未通过核验。 | 恢复完整的获准快照，核验其文件后再执行。 |
-| `UNSAFE_DEV_EXTENSION_STORAGE` | 私有存储的所有权、权限或密钥检查失败。 | 停止启动，核验实例 `0700` 密钥目录、`0600` 私钥与密钥配对。必要时从私有备份恢复可信文件。 |
+| `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID` | 报告所指的开发存储、签名密钥、快照载荷或撤销记录未通过核验。 | 核对预期属主 UID 与权限，包括 `0700` 密钥目录和 `0600` 私钥。使用实际文件与目录，修复密钥存储时核对密钥配对。必要时从私有备份恢复可信文件。 |
+| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | Windows 上的权限检查无法确认访问权限为私有。 | 在能核验 POSIX 属主和权限的宿主上运行已获授权的开发实例。 |
 | 离线试跑失败 | 候选版本、样本或已配置的运行时未通过审计、执行或回读。 | 按试跑诊断修正具体问题。只有可恢复错误可在同轮内使用获准修复次数。遇清理、信任、撤销、安全或审计截断问题时停止。 |
 | `PUBLICATION_UNKNOWN` | 发布结果未知。 | 停止变更，核对活动选择及撤销检查点后再发起操作。 |
 

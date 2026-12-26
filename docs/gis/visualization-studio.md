@@ -35,13 +35,21 @@ Use an authorized, writable workspace and register inputs and output directories
 
 ## 2D map selections and visual review
 
-1. Select a feature on the map preview or its row in the attribute table. Click **Attach selection (添加选择到对话)** and check the attachment label in the draft before sending.
+1. Select features on the map preview or rows in the attribute table. `DatasetPane` accepts 1–1,000 unique feature IDs (FIDs) from one layer. Click **Attach selection (添加选择到对话)** and check the attachment label in the draft before sending.
 2. If the Dujiangyan selection has expired, remove its attachment, choose **Clear and select again**, pick Yingxiu, and attach the replacement. The host rechecks file digests and workspace revision on send. Verify the reply identifies Yingxiu Town and matches the current source record.
 3. For local counts, name the spatial subset, such as the Minjiang buffer or sub-basin join. The 1 km buffer example returns 13 settlements, and the join retains 312 named settlements with 0 unmatched. Cross-check names, types, and counts against the source. Review the four approval digests before starting a derived job. [Approval basics](operations.md#use-the-workbench-and-review-approvals)
 
 > Give me the name and feature type of the attached record.
 
 ![Sichuan settlement selected on the map and in the attribute table](../assets/manual/map-feature-selection.png)
+
+**Detail pages.** `selectionPolicy.maxDetailFeatures` sets the number of features per detail page (1–32, default 8). `selectionPolicy.maxDetailAttributes` caps attributes per feature (1–24, default 6). When the selection exceeds the feature limit or its details exceed the snapshot size, the attachment contains `featureCount`, `bbox`, and `detailReference` with `version` and `offset`. Choose **Attach details from feature** to attach subsequent pages. A page may be shortened to fit, and a feature may report `omittedAttributes`.
+
+**QGIS Studio selections.** Interactive selection accepts up to 1,000 FIDs in `select_features.fids`. The chat attachment for a picked selection accepts up to 8 FIDs in `selection.fids`. The data-preview click-back path requires the list to include the primary FID when the list is present.
+
+**Selection budget.** `selectionTurnBytes` is an integer from 1 to 32,768, default 32,768 UTF-8 bytes. The budget counts the full serialized selection attachments cumulatively across the turn. When the budget is exceeded, attachments are dropped from the tail and the omission count is reported.
+
+The session controller allows 8,192 B per snapshot and up to 1,024 pending receipts per process. A turn that submits selection receipts can use 1–4 distinct nonces, each valid for 300 s (300,000 ms). The controller rechecks the session, authenticated principal, and snapshot on submit. Invalid or expired receipts raise `session/attachment-invalid` with `reason=SELECTION_INVALID`.
 
 Attach the rendered PNG inline and review it at the intended display size. Check the reply against the rendered image. The starter example flags missing glyphs near the scale bar or footer and an entrance label crossing the orange flood boundary.
 
@@ -96,6 +104,14 @@ The Lower Manhattan map shades 799 parcels by the number of intersecting buildin
 
 ![Revised Minjiang map and links to the two GeoPDF pages](../assets/manual/watershed-map-review.png)
 
+**Automatic atlas QA.** For atlas outputs from `map.produce_cartography`, set `atlasQaPolicy.mode` to `smart` (default), `even`, or `all`. `atlasQaPolicy.maxPages` is an integer from 1 to 24, default 3. The policy applies to automatic PNG inspection. The GeoPDF steps above cover manual review and host assembly.
+
+- `smart` checks up to three pages. It takes the first, middle, and last pages when at least three fit. The middle page has zero-based index `floor((N-1)/2)` for `N` total pages. A sample of one takes the first page, and a sample of two takes the first and last.
+- `even` takes `k = min(N, maxPages)` pages at zero-based indices `floor(i*(N-1)/(k-1))` for `i` from 0 to `k-1`. For `k=1`, it takes the first page.
+- `all` checks every page and ignores `maxPages`. It refuses the run with `ATLAS_QA_PAGE_LIMIT` above 24 pages or `ATLAS_QA_BUDGET_EXCEEDED` if the QA PNGs and `production.json` together exceed 128 KiB.
+
+`manifest.visualQa.atlas` records `mode`, `maxPages`, `totalPageCount`, `coverage` (`inspectedPageCount`, `ratio`, `complete`), `pages`, and `passed`. The first page uses `atlas-preview.png`. Later inspected pages use their page number, for example `atlas-qa-003.png`. `passed` applies to the inspected pages. Check `coverage.complete` to confirm every page was inspected. `visualQa.maxRounds` independently allows 1–3 rounds, default 3.
+
 <a id="stream-the-optional-mode-a-desktop"></a>
 
 ## Optional Mode A desktop streaming
@@ -111,10 +127,16 @@ Mode A edits a private copy while Mode B preview and edits are suspended. Save d
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |
 | Map, table, or terrain selection expired | The draft refers to an outdated selection or the terrain countdown elapsed before sending. | Remove the stale attachment, clear the selection, pick again, and send before expiry. |
+| `SELECTION_INVALID` | The receipt expired, failed verification, or exceeded a session-controller limit. | Refresh the preview, attach fresh selections within the limits, and send before expiry. |
+| `STALE` or `INVALID_GEOMETRY` on selection | The preview or detail reference is out of date, or the requested geometry or IDs are invalid. | Refresh the preview and select valid, unique features from one layer before attaching again. |
+| `QUEUE_LIMIT`, `CANCELLED`, or `STALE` on `data-preview` | Thumbnail and dataset requests share 4 active slots and 64 waiting slots. Requests can also be cancelled or become stale. | Wait for a free slot if the queue is full. Refresh stale data or retry a cancelled request if it is still needed. |
 | Terrain viewer refuses to open or authorize | WebGL2 is unavailable or the GLB digest lacks approval. | Use a WebGL2 browser and match the approved GLB and viewer digests to the receipt. |
 | Terrain obscured in draft | Opaque sub-basin fill. | Hide the fill, place towns and river above the DEM, and rerender. |
 | Missing Chinese glyphs or overlapping labels | Font coverage is incomplete or the layout is crowded. | Install a CJK font in the rendering runtime, adjust labels or layout, and re-review the PNG. |
 | GeoPDF georeferencing differs on readback | Page CRS, main or index map extent, or host assembly differs from the reviewed layout. | Check both map items and reopen each single-page GeoPDF independently before rebuilding and verifying the combined file. |
+| `INVALID_ATLAS_QA_POLICY` | The atlas sampling policy has unsupported fields or values. | Check the policy mode and the integer `maxPages` range. |
+| `ATLAS_QA_PAGE_LIMIT` or `ATLAS_QA_BUDGET_EXCEEDED` | All-page QA exceeds the page limit or the combined PNG and manifest byte budget. | Reduce page count or preview size, or choose a sampling mode when partial coverage is sufficient. |
+| `OUTPUT_QC_FAILED` | Cartography outputs failed independent readback checks. | Inspect the output files and manifest before regenerating the atlas or using any result. |
 | Extent clip fails with `BACKEND_ERROR` | `gdal:cliprasterbyextent` uses `qgis_process` and may need `gdal_translate` on the native worker's `/usr/bin:/bin` PATH. | Run `gis-doctor` or the Launcher Environment check, compare the host and worker PATH results, and install the missing command. |
 | `DIRTY_PROJECT` | The Mode B preview has pending edits. | Save or discard those edits before restarting handover. |
 | `MODE_A_UNAVAILABLE` or `MODE_A_FAILED` | Missing helpers such as `xpra` typically report `MODE_A_UNAVAILABLE`. A desktop launch or later failure can report `MODE_A_FAILED`. | Check [Mode A requirements](#stream-the-optional-mode-a-desktop), including the project format and paths. If handover started, abort it to return to Mode B. |

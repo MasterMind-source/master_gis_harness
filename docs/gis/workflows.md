@@ -41,12 +41,26 @@ Prepare the borough GeoParquet for the two-step example. For the four-basin batc
 ## Node canvas, four-digest approval, and incremental recompute
 
 1. **DAG composition.** Connect node outputs to downstream inputs on the ComfyUI-style canvas. Register and pin source inputs. In the two-step DAG, the first node copies the borough GeoParquet. The second node re-reads that first copy and writes a second copy. To use a local extension, mount its approved revision and pin it in the workflow. [Extension approval and activation](creation-mode.md#approve-and-activate-extensions)
-2. **Four-digest approval.** Review the graph and dependencies, inputs and parameters, pinned assets, and resource budget. Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes.
+2. **Four-digest approval.** Review the graph and dependencies (`graphDigest`), inputs and parameters (`paramsDigest`), pinned assets (`assetSnapshotDigest`), and resource budget (`budgetDigest`). Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes. The run still requires approval when monitoring and receipts are available.
 3. **Execution and readback.** Track the run in **Workflow**, inspect individual node receipts and outputs for debugging, and compare both copies with the source.
 
 > Draft a two-step workflow that copies the borough GeoParquet and then reopens and copies the first output. Show me the saved workflow for approval before submitting it.
 
 **Expected result.** Both completed nodes record receipts, and both copies preserve all fields and borough geometries.
+
+**Parameter editing.** The canvas uses optional `ports[].parameterFields` metadata to show form controls for scalars and enum choices. Use the JSON editor for complex structures. Field descriptors can declare `name`, `type`, `enum`, `const`, `description`, `default`, `required`, `wired`, `frozen`, and `constraints`.
+
+Wired and frozen fields stay locked. Extension bindings lock `snapshot_id`, `expected_manifest_sha256`, and the extension ID. QGIS bindings also lock `algorithmId`.
+
+**Run monitoring.** The panel polls `gisWorkflowDag/getRunSummary(sessionId, runId)` at `refreshIntervalMs` (integer 1–2,147,483,647, default 2,000 ms). The lightweight response includes run state, the four approval digests, `fence` (`expectedRevision` and `expectedLeaseGeneration`), `version`, per-node state, `attempt`, `verified`, optional `fanOutProgress`, and `queued`. The panel calls `getRunSnapshot` on initial load or when `version`, `queued`, or the current `listRuns` entry changes.
+
+**Node evidence.** Use `gisWorkflowDag/listNodeEvidence(sessionId, runId, nodeId, page?)` to inspect a node on demand. Set `offset` to a non-negative integer (default 0), `limit` to 1–100 (default 25), and `scope` to `current` (default) or `history`. History lists entries by descending `executionSeq` and excludes current completed checkpoints.
+
+Each entry can include `itemKey`, `executionSeq`, `revision`, `receiptDigest`, `outputPorts`, `outputsDigest`, `verifiedFactsDigest`, `verifiedFacts`, and `outputArtifacts`. Evidence `status` reports `current`, `historical`, `incomplete`, or `verification_failed`. Step status separately records `published` or `completed`. In LiveShare, both monitoring RPCs are `owner-only`.
+
+**Verified native facts.** Built-in native fact extractors compute the facts exposed as `verifiedFacts` in node evidence. Step receipts bind those facts via `metadata.verifiedFactsDigest`. For `dataset.schema_validate`, the extractor computes `checkedFeatures` and `validationPassed` and binds them to `source.path` and `source.sha256`. Execution can complete with `validationPassed` set to `false`.
+
+For native `vector.buffer`, the built-in extractor computes `featureCount` and `areaM2` and binds them to input and output paths and digests when readback, operation, geometry validity, feature count, and field schema checks all pass. These facts are specific to the verified native operation. Custom QGIS scripts require their own output checks.
 
 After changing an input, even a single DEM pixel, refresh the draft and approve the updated digests. During incremental recompute, the run reruns affected nodes and their downstream dependents. Unaffected nodes can reuse outputs backed by valid receipts. Verify the reused and recomputed node receipts in the new run. [Workbench approval cards](operations.md#use-the-workbench-and-review-approvals)
 
@@ -61,6 +75,10 @@ After changing an input, even a single DEM pixel, refresh the draft and approve 
 > Compare the four-basin runs at 900 m and 1,500 m. Report retained cells by basin and highlight any differences in row status.
 
 **Expected result.** The comparison matches runs by basin key and reports threshold-dependent retained-cell counts and row states. In the four-basin example, mean retained cells fell from 115,109.25 at 900 m to 91,062.50 at 1,500 m under the same quality filter.
+
+The draft preview keeps the first `N` CSV rows, including any anomalous rows among them. `N` can be 1–50 and defaults to 8 when unset or invalid. The preview also keeps any subsequent anomalous rows, rows with formula-like values, or rows identified by host diagnostics. `budget.maxFanOutItems` separately limits execution fan-out.
+
+The batch normalizes composite `keyFields` by field type before matching. A duplicate key within one source raises `DUPLICATE_BATCH_KEY` and flags both conflicting rows for correction.
 
 | Metric | Meaning | Interpretation |
 | --- | --- | --- |
@@ -90,7 +108,11 @@ After changing an input, even a single DEM pixel, refresh the draft and approve 
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| `DUPLICATE_BATCH_KEY` | Duplicate row keys in the batch CSV. | Fix duplicate keys, save a new revision, and request fresh approval. |
+| `DUPLICATE_BATCH_KEY` | Two rows in the same source have the same normalized key. | Review both flagged rows, fix their keys, save a new revision, and request fresh approval. |
+| `UNMATCHED_BATCH_KEY` or `OUTPUT_PATH_CONFLICT` | A composite key has no match across sources, or rows resolve to a conflicting output path. | Align the typed keys and assign distinct output paths. |
+| `INVALID_BATCH_CSV`, `MISSING_BATCH_FIELD`, `INVALID_BATCH_FIELD`, or `MISSING_WORKSPACE_FILE` | The CSV, a required column or value, or a workspace file reference failed validation. | Check the flagged rows, fix the CSV or field values, and restore missing workspace files. |
+| `gis-workflow/refused` with `INVALID_STEP_RECEIPT` | A current step receipt failed verification. | Inspect the affected node and output files before reusing its results. |
+| `gis-workflow/refused` with `RUN_NOT_FOUND` or `NODE_NOT_READY` | The run is unavailable to this session, or the requested node is unavailable. | Select an accessible run in the current session and check its node list. |
 | Invalid approval after edit | Revision or one of the four bound digests changed. | Review the saved revision, reapprove, and start the run in **Workflow**. |
 | Paused batch run | Operator paused the run. | Click **Resume** and verify newly completed vs. reused row receipts. |
 | Partial row completion with run failure | A downstream step (such as an optional chart) failed or was refused. | Inspect completed row receipts and resolve the failing downstream node. |
@@ -100,6 +122,7 @@ After changing an input, even a single DEM pixel, refresh the draft and approve 
 
 ## Runtime boundaries and next steps
 
+- **Workflow storage.** The SQLite workflow store uses `SCHEMA_VERSION = 4`.
 - **Archive integrity.** Engineering and RO-Crate checks verify file digests, receipts, and input references. Assess fitness for the intended scientific use independently. See the [scientific format limits](domain-recipes.md#honest-boundaries-and-advanced-tips).
 - **Execution trust.** Publisher releases, developer-test integrated packs, and local extensions use separate Ed25519 keys. GPU training uses approved fixed trainers. See [local extension keys](creation-mode.md#isolated-dev-keys) and [GeoAI training](geoai.md#prepare-data-and-train).
 - **Output review.** Check spatial outputs against the [data preflight and reprojection](operations.md#data-preflight-and-reprojection) rules, then inspect selections and rendered maps in [Visualization Studio](visualization-studio.md#map-selection-and-visual-review).

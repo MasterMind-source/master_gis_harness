@@ -26,6 +26,8 @@ In every session, Flash plans work, requests tool actions, and explains checked 
 
 ### 1. Spatial Agent Loop & Creation Mode
 
+**Long-session context recovery.** In a separate session covering 843 stations and 64 sub-basins, two automatic compactions and one manual compaction applied deterministic redaction. Subsequent requests recovered the current GIS state through re-projection.
+
 <a id="creation-mode-extension-loop"></a>
 
 #### Local GIS extension: author, cross-session execution, and revocation
@@ -88,6 +90,8 @@ The operator staged two batch drafts and exported the engineering ZIP and RO-Cra
 
 ![Flash reply beside the completed batch runs, comparison table and two delivery archives](assets/showcase/batch-run-comparison.webp)
 
+**Workflow receipt inspection.** A separate execution across two workflows and six nodes tracked `executionSeq=2` from `published` to `completed`. The node evidence included verified receipts and native facts.
+
 ### 4. GeoAI Modeling, Training & Evaluation
 
 <a id="domain-05"></a>
@@ -108,6 +112,8 @@ The host ran the approved 40-epoch trainer and scored the frozen eastern holdout
 
 ![Change-detection plan, 40-epoch training monitor and Flash discussion of the missed changes](assets/showcase/change-detection-training.webp)
 
+**CPU training metrics.** After a separate CPU training run finished, session-scoped RPC queries returned loss values for two epochs and exposed no host paths in the responses.
+
 ### 5. QGIS Studio & Open-Source Geospatial Ecosystem
 
 <a id="domain-02"></a>
@@ -124,10 +130,14 @@ The user attached each rendered PNG draft for review. Flash identified layout an
 
 ![Live Minjiang atlas review, terrain previews and georeferenced PDF results](assets/showcase/watershed-map-review.webp)
 
+**Atlas sampling.** A separate five-page atlas used the `smart` QA policy. Read-back metrics covered pages 1, 3, and 5, giving 60% page coverage.
+
 <a id="domain-11"></a>
 
 ## Runtime requirements and limits
 
 Live dialogue uses the configured model provider while local spatial compute runs strictly inside host-admitted sandboxes and integrated packs. QGIS Mode B background Processing ran in the demonstrated environment; interactive Mode A desktop streaming requires QGIS, Xvfb, and HTML5-capable Xpra (absent on the test host), and dense photogrammetry requires configured reconstruction engines. See the [setup guide](gis/operations.md#choose-and-verify-packs) to verify your environment.
+
+Linux x86_64 has passed end-to-end verification. Fail-closed unit tests cover Windows private-permission checks, simulated credential checks, and rejection of ARM64 builds when the build lock is missing. Windows native ACL and credential handling, macOS native desktop and Keychain integration, and ARM64 container image builds await real-hardware sign-off.
 
 Read output receipts alongside files, CRS, units, and source coverage. GeoAI holdout scores describe the frozen test area and carry limited statistical evidence when positive labels are scarce.

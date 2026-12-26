@@ -38,8 +38,14 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 | 任务 | 签名整合包与输入 |
 | --- | --- |
 | 影像与标签准备 | `gis-pack-remote-sensing.dspack`（变化检测场景 `gis-pack-scenario-change-detection.dspack` 会同时选入地形整合包）。以岷江走廊为例，登记两期对齐的 Sentinel-2 L2A 影像及共同有效像元掩膜，记录采集日期与标签来源。 |
-| 模型训练与评分 | 用 `--include-dev` 暂存可信开发发行版。在能验证 POSIX 私钥属主和权限的宿主上另建实例，选用 `gis-pack-geoai-dev.dspack`。原生 Windows 无法通过此检查。验签和启动时分别传入 `--authorize-geoai-dev`，或在启动器中分别确认。 |
+| 模型训练与评分 | 在能验证 POSIX 私钥属主和权限的宿主上另建实例，选用 `gis-pack-geoai-dev.dspack`。原生 Windows 无法通过此检查。`gis-pack-geoai-dev` 与 `gis-pack-workbench-all` 互斥。 |
 | 计算运行时 | 视觉训练需兼容 CUDA 的 NVIDIA GPU 与获准本地 GPU 运行时。表格拟合与独立评分使用获准离线 CPU 运行时。[运行时要求](../../packages/gis/sandbox-runner/README.zh.md) |
+
+暂存可信开发发行版时，向 `scripts/gis-pack/sign.mjs` 的 `stage` 操作传入 `--include-dev`。该脚本的 `sign` 与 `test-sign` 操作支持传入 `--check-runtime` 检查已暂存的运行时。
+
+对开发实例运行启动器的 `verify` 与 `start` 时，分别传入 `--authorize-geoai-dev`，也可在启动器中分别确认两项操作。缺少授权或所选整合包冲突时返回 `DEVELOPER_GRANT_REQUIRED`。
+
+暂存 GPU 容器时，将 `GIS_GPU_PYTHON_ROOT` 设为独立 CPython 3.12 安装的规范绝对根目录。暂存过程检查 `bin/python3.12`、`lib/python3.12` 和解释器的目标机器类型、安装前缀、SOABI 与扩展后缀，同时检查轮子与 `cp312` 的兼容性、64 位小端 ELF 二进制的架构及其声明依赖与 Python ABI 的兼容性。运行时或轮子不兼容时，构建在暂存阶段停止。
 
 <a id="plan-for-available-hardware"></a>
 
@@ -73,7 +79,13 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 
 1. **按需规划。** 在 Web 对话中请求视觉实验方案与 CPU 数据准备脚本。申请训练审批前，核对影像与标签对齐、有效掩膜、已冻结的地理划分和所选固定训练驱动。
 2. **独占 GPU 审批。** 核对确切输入摘要、GPU UUID、获准的固定驱动、显存预算以及切片与批大小。挂载仅限训练与验证数据。训练须在获批后由宿主调用 `approvedTrainer`，在独占租约下用一块 GPU 启动单个进程。
-3. **实时监控。** 在 Web GIS 预览打开**训练监控**，通过**打开实验目录**实时刷新或**选择文件**加载 `metrics.jsonl` 快照，基于验证集选定权重与阈值。
+3. **实时监控。** 在 Web GIS 预览打开**训练监控 → 会话训练任务**，跟踪当前会话已授权的 CPU 或 GPU 训练。自动选择优先使用最新的运行中任务，没有运行中任务时选最近完成的任务。基于验证集选定检查点与阈值。
+
+检查本地文件时，可用**打开实验目录**从目录刷新指标，或用**选择文件**加载 `metrics.jsonl` 快照。统一的 `metricsMiB` 将 `metrics.jsonl` 容量限制为 1–64 MiB，默认 4。由宿主提供该值时，面板锁定此设置。`pointLimit` 将图表点数限制为 100–2,000（默认 500），`pollSeconds` 将刷新间隔限制为 1–30 秒（默认 2 秒）。
+
+宿主通过 `gisTrainingMonitor.registerTraining` 将训练登记到实时会话。`session/listTrainingRuns(sessionId)` 返回 `metricsMiB` 和 `runs`。每项任务包含 `runId`、`kind`（`cpu` 或 `gpu`）、`model`、`status`（`active` 或 `completed`）、`startedAt` 及可选的 `finishedAt`。
+
+`session/readTrainingMetrics(sessionId, runId, cursor?)` 返回 `rows`、`cursor`、`reset` 和 `more`，单次最多读取 128 KiB。两项 RPC 在 LiveShare 中均为 `owner-only`，仅会话所有者可调用。列表只包含当前会话的任务，跨会话查询或无效任务查询返回 `null`，且不附带详情。RPC 响应不含宿主目录路径。
 
 | 任务 | 配置 | 监控指标 |
 | --- | --- | --- |
@@ -125,12 +137,15 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 
 | 现象 / 错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
-| `DEVELOPER_GRANT_REQUIRED` | 验签或启动缺少显式开发授权。 | 使用 `--include-dev` 准备发行版，并在验签和启动两步均传入 `--authorize-geoai-dev`（或在启动器分别确认）。 |
+| `DEVELOPER_GRANT_REQUIRED` | 启动器核验或启动时缺少开发授权，或所选整合包冲突。 | 在独立实例中选择开发整合包，并在启动器两步操作中均传入 `--authorize-geoai-dev`，或在启动器中分别确认。 |
 | `SPLIT_MISMATCH` | 划分摘要缺失或变更，评估器拒绝出分。 | 恢复原始划分与测试文件，或冻结新划分重新训练后再评。 |
 | GPU 训练因资源不足或租约冲突被拒 | 可用显存或内存低于申报预算，或其他作业持有租约。 | 刷新硬件盘点、缩小切片或批大小，或等待租约释放。 |
 | 模型发布前训练退出 | 获批训练器未产出已核验的模型与回执。 | 查看运行状态与可用训练指标，处理报告的故障后重试。输入或资源预算变更时重新申请审批。 |
 | 训练退出后 GPU 被隔离 | 退出遥测检查失败或不可用。 | 由操作员检查同卡并重新通过遥测核对解除租约。 |
 | 训练监控无法打开目录 | 浏览器不支持目录访问接口。 | 使用**选择文件**载入 `metrics.jsonl`。 |
+| `CONFIG` 或 `WATCHDOG_LOST` | 训练器与会话监控的 `metricsMiB` 不一致，或所需的监控不可用或已中断。 | 对齐训练器与监控的容量设置，确认监控可用后重试。 |
+| `INVALID_METRICS` | 经审阅的 CPU 脚本写出了无效指标行，或 `metrics.jsonl` 超出 `metricsMiB`。 | 检查 JSON 行，将指标输出缩减至配置的容量以内。 |
+| `OUTPUT_QC_FAILED` | CPU 训练器输出未通过核验，例如缺少 `metrics.jsonl` 或其大小超出 `metricsMiB`。 | 重试或采纳模型前，核对报告中的输出文件及容量。 |
 | `VISION_GRAPH_REQUIRED` | 评估请求仅有权重，缺少已核验 ONNX 图。 | 指定训练回执绑定的已发布 ONNX 计算图与清单。 |
 | 整合包冲突 | 即使已有开发授权，`gis-pack-workbench-all.dspack` 与 `gis-pack-geoai-dev.dspack` 仍然互斥。 | 在单独授权的实例中启用开发整合包。 |
 | 阶段等待审批 | CPU 拟合、GPU 训练与离线评测均须分别审批。 | 审查并批准待运行阶段的确切输入与输出。 |

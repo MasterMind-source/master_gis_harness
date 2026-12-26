@@ -33,9 +33,25 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 ## 前提与整合包
 
-准备 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 的普通实例使用 OCI。原生 Windows 无法满足开发实例的 POSIX 私钥检查，须在能验证 POSIX 属主与权限的宿主启动该实例。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
+启动器需要可信的 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 的普通实例使用 OCI。原生 Windows 无法满足开发实例的 POSIX 私钥检查，须在能验证 POSIX 属主与权限的宿主启动该实例。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
 
-从独立渠道获取可信 GIS 启动器与签名发行版。验签会核对固定发布者、清单签名、运行时文件与整合包摘要。准备模型费率表和可选共享用量上限、存入系统凭据库的模型凭据，以及可写的实例工作区。按所选运行模式执行启动器的**环境体检**，或以 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。启动前处理全部必需项失败，并核对所需功能的可选检查结果。[发行版安装](../../scripts/gis-pack/README.zh.md) · [宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
+从独立渠道获取可信 GIS 启动器与签名发行版。验签会核对固定发布者、清单签名、运行时文件与整合包摘要。准备可存入系统凭据库的模型凭据与可写的实例工作区。可在配置向导中设置共享费用上限。按所选运行模式执行启动器的**环境体检**，或以 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。启动前处理全部必需项失败，并核对所需功能的可选检查结果。[发行版安装](../../scripts/gis-pack/README.zh.md) · [宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
+
+从源码部署时，运行独立的环境诊断命令。启动器的 `gis-doctor` 子命令使用上文所示的实例模式。
+
+```sh
+node scripts/gis-doctor/cli.mjs --profile all --human
+```
+
+用 `--json` 输出机器可读报告，`--config` 接受内联 JSON 或 JSON 文件，`--env-spec` 接受环境规范文件。报告核验三类 Python。
+
+| 角色 | 配置 | 检查要求 |
+| --- | --- | --- |
+| 必需 `hostPython` | `hostPythonPath` / `GIS_HOST_PYTHON` | 检查宿主解释器。 |
+| 必需 `workerPython` | `pythonPath` / `GIS_BACKEND_PYTHON` | 要求 Python 3.14 至低于 3.15。 |
+| 可选 `gpuPython` | `gpuPythonRoot` / `GIS_GPU_PYTHON_ROOT` | 要求 Python 3.12 至低于 3.13，并核验安装前缀、机器架构、平台、CPython ABI（`SOABI`）及 `extensionSuffix`。 |
+
+必需项检查失败时实例未就绪。可选的 GPU 检查失败时，报告标记为降级。
 
 <a id="activate-domain-tools"></a>
 
@@ -72,9 +88,26 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 ## 安装与四步配置
 
-使用单独取得的可信启动器安装签名发行版，按向导完成四步配置。
+使用单独取得的可信启动器安装签名发行版，按向导完成四步配置。进入向导前先核对启动器部署配置。
 
-1. **策略与预算。** 填写已安装的版本目录、模型 ID `deepseek-flash`、费率表与可选共享用量上限。
+**可信构建与 Node。** 桌面版优先使用编译期 `GIS_LAUNCHER_BUILD_DIR`，其次使用环境变量 `GIS_LAUNCHER_TRUSTED_DIR`。两者均未设置时，在资源目录、可执行文件同级目录及系统数据目录中查找 `trusted`。构建产物须匹配 `GIS_LAUNCHER_BUILD_SHA256`，否则启动返回 `CHECK_LAUNCHER_PATHS`。Node 使用 `GIS_LAUNCHER_NODE` 指定的绝对路径，或随附的同级 `node` 或 `node.exe`，并须匹配编译期 `GIS_LAUNCHER_NODE_SHA256`。解析过程不搜索 `PATH`，可执行文件无法确认可信时返回 `CHECK_LAUNCHER_NODE`。
+
+**可信 Python。** 启动器在受保护的 Unix 安装中默认使用 `/usr/bin/python3`。Windows 和覆盖 Unix 默认解释器的场景下，桌面启动器在构建时通过 `GIS_LAUNCHER_PYTHON_SHA256` 固定可信 SHA-256 摘要，并在运行时通过 `GIS_LAUNCHER_PYTHON` 接收与之匹配的规范化绝对路径。使用带 SQLite 的 Python 3.13+。解释器不可信时返回 `CHECK_LAUNCHER_PYTHON`，无 `PATH` 回退。
+
+**签名发行版选择。** 显式配置的 `policy.directory` 优先于 `GIS_LAUNCHER_RELEASE_DIR`，并将发现范围限制在指定目录。未指定目录时，启动器依次扫描 `GIS_LAUNCHER_RESOURCES`、`GIS_LAUNCHER_SIBLING` 和 `GIS_LAUNCHER_SYSTEM_DATA` 下的签名 `releases/<sha256>` 目录，并按摘要去重。请从 `list.releaseCandidates` 中选择。版本号仅供参考。通过 `configure.policy` 固定所选 `directory` 和 `digest`。`verify` 与 `start` 均依据已签名的 `gis-release-manifest.v2.json` 重新核对绑定。
+
+若返回 `RELEASE_SELECTION_REQUIRED`，请选择验签通过的候选项。若返回 `RELEASE_DIGEST_MISMATCH`，请核对所选目录与预期摘要。若返回 `UNSAFE_RELEASE`、`CHECK_RELEASE_PATHS` 或 `SIGNATURE_INVALID`，请检查可信安装并恢复已核验的发行版后再试。
+
+**离线费率。** 桌面配置向导从 `list.usage.offlinePricing`（`schemaVersion: 1`、`version: 1`、`currency: "USD"`）预填费率，单位为每 token 十亿分之一美元。上下文大小和两项费率可用正整数手动覆盖。未知模型须明确确认费率（`CONFIRM_MODEL_TARIFF`），缺少费率返回 `CONFIGURE_TARIFF`。
+
+| 模型 | 上下文（token） | 输入费率 | 输出费率 |
+| --- | --- | --- | --- |
+| `deepseek-flash` | 1,048,576 | 140 | 280 |
+| `deepseek-v4-pro` | 1,048,576 | 1,740 | 3,480 |
+
+**超时设置。** 通过启动器核心的 `configure.policy` 或 `policy.json` 设置 `probeTimeoutMs`（默认 30,000 ms）与 `startupTimeoutMs`（默认 60,000 ms）。桌面配置向导的 `InitialPolicy` 会拒绝这两个额外字段。两项设置均接受 1,000 至 600,000 ms 的整数。无效值返回 `INVALID_TIMEOUT`。等待就绪超时返回 `DSH_TIMEOUT`，关闭宽限为 5,000 ms。代理的请求头、请求接收及上游请求时限分别为 10,000、30,000 和 600,000 ms。策略默认 `concurrency=4`。
+
+1. **策略与预算。** 选择验签通过的发行版候选项和模型，核对预填费率，按需设置共享费用上限。
 2. **模型凭据。** 将凭据存入系统凭据库并执行离线检查。单独的连接探测会发送计费请求。
 3. **工作区。** 填写实例 ID 并选择 Native 或 OCI，使用 OCI 时选择容器引擎。输入和输出均留在创建后的工作区内。
 4. **场景预设。** 单选一个场景并点击**创建工作区**。若发行版没有场景预设，从向导打开实例编辑器。在编辑器中调整整合包，处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
@@ -105,6 +138,16 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 <a id="use-the-workbench-and-review-approvals"></a>
 
 ## 审批基础与成果核验
+
+工作台通过模型可见历史投影、上下文压缩（context compaction）与逐请求核验 GIS 状态管理长会话。
+
+**历史载荷。** `projectModelMessages` 保留原始审计事件。默认设置为 `historicalCodePolicy.enabled=true`，已完成轮次中符合条件的载荷在模型所见历史中替换为 `HistoricalPayloadHandle`。UTF-8 字节门槛分别为 `assistant-code` 的 `assistantCodeBytes=2048`、`extension-source` 与 `geoai-script` 共用的 `sourceBytes=1024`、`workflow-arguments` 的 `workflowBytes=4096`，以及 `tool-output` 的 `toolOutputBytes=4096`。
+
+句柄携带 `requiresReadBack=true` 和 `executionAuthorized=false`。使用 `readBackHistoricalPayload` 重新核验授权并读取内容。句柄失效时，回读报告的原因包括 `revoked`、`invalidated`、`unreadable` 和 `digest-mismatch`。`evictionFingerprint` 变化时，`token-meter` 将缓存的用量锚点置为失效，并重新估算输入 token 数。
+
+**上下文压缩。** GIS 预设启用 `compaction-basic` 和 `command-compact`，保持 `compaction-tool-result-pruner` 禁用。默认值为 `auto=true`、`thresholdRatio=0.8`、`retainRatio=0.16`、`headroomTokens=65536`、`compactionRetries=1` 和 `maxOverflowRetries=1`。可运行 `/compact` 手动压缩。压缩器在独立副本上按确定性规则脱敏多行 PEM、分散在不同文本块中的敏感信息、认证头、嵌套 JSON、工具参数与私有路径。原始审计日志保持完整。
+
+**逐请求 GIS 状态。** 工作台在每次 `agent/request-projection` 时重新核验 `gis-state`，以 `source.kind=request-state` 和 `form=snapshot` 记录初始快照及后续变化，内容相同时去重。该段用工作区根目录路径的 SHA-256 摘要标识工作区，并报告 `profile`、`packs`、`packRevision`、`bundleVersion` 和 `activatedTools`。可用时还包含 `selectionVersion` 和 `workflow` 信息，后者携带当前活动运行或最近一次已完成运行的摘要及产物或回执引用。工作台会按配置的预算截断状态。默认预算为 `maxBytes=4096`、`maxItems=8`、`maxReferences=24` 及 `snapshotBytes=32768`。
 
 ### 审批卡核对
 
@@ -147,7 +190,8 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 | 地图或属性表选区过期 | 草稿引用了超时选区。 | 移除旧附件，重新选取要素并附加。[选区恢复](visualization-studio.zh.md#recover-from-common-errors) |
 | 环境就绪状态过期或未知 | 缺少当前环境检查。 | 重新运行**环境体检**或 `gis-doctor`，按报告提示处理。 |
 | `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
-| 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`。工具按字节比对，不执行未签名代码。修正所报文件并重新暂存后再签名。 |
+| 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`。工具按字节比对，不执行未签名代码。干净的宿主构建会清理旧 JavaScript 分片。重新构建并暂存所报文件后再签名。 |
+| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` 或 POSIX 私有文件错误 | 共用的 `assertPrivatePermissions` 无法确认开发存储、签名密钥、快照文件或撤销记录的访问权限为私有。 | 移除符号链接，核对预期属主 UID、`0700` 密钥目录与 `0600` 私钥权限。POSIX 检查失败可返回 `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID`。请在能核验 POSIX 属主与权限的宿主上运行开发实例。 |
 | 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
 
 ### 纽约地形与地块恢复
@@ -170,5 +214,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 - **内存档位。** 常规档位为 1、2 和 4 GiB。须显式选择 6 GiB 档，并在 OCI 中使用 `sci` 镜像。该档位占用独占租约，另需 1 GiB 可用宿主内存。
 - **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。开发实例要求宿主验证 POSIX 私钥属主与权限。
 - **遥感与云连接器。** 15 个暂缓开放的遥感领域缺少实际回读证据。两个云连接器与本地整合包分列。Google Earth Engine 是禁用候选。OGC 需单独授权并配置服务，仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。
+- **容器架构。** `docker/build.py` 接受 `--target-arch amd64|arm64`，并要求相应的 `docker/build-locks/<arch>.json`。缺少 `arm64.json` 时停止 ARM64 构建。
+- **硬件验收。** Linux x86_64 已通过端到端验证。失败即拒绝的单元测试覆盖 Windows 私有权限检查、模拟凭据检查，以及缺少构建锁时拒绝 ARM64 构建。Windows 原生 ACL 与凭据处理、macOS 原生桌面与 Keychain 集成、ARM64 容器镜像构建仍待真机验收。
 
 继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。

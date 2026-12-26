@@ -34,6 +34,8 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 2. 对独立的岷江干流层作两侧 1 千米缓冲，叠加提取范围内的居民点或车站并另存。
 3. 将居民点按位置连接到子流域，按子流域统计有名居民点并单独报告未匹配点数。
 
+原生 `vector.buffer` 工作流步骤通过读回、几何与字段模式检查后，内置提取器计算 `featureCount` 和 `areaM2`。节点证据以 `verifiedFacts` 提供这两项指标，步骤回执通过 `metadata.verifiedFactsDigest` 绑定它们。[工作流回执](workflows.zh.md#use-the-workbench-and-confirm-the-run)
+
 > 筛选岷江干流 1 千米范围内的居民点。另存选中要素并报告数量。
 
 **预期结果。** 缓冲筛出 13 条居民点。子流域连接保留全部 312 条有名居民点，未匹配数为 0。
@@ -223,7 +225,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 
 | 领域 | 成果核验 | 现象与处理 |
 | --- | --- | --- |
-| 矢量与 SQL | 核对 GeoPackage 几何、计数、UTF-8 属性与 CRS，并在 OGR 或 SQLite 中复核 SQL 行数。 | 图层偏移或距离异常时暂停叠加，与提供方核实 CRS 和单位，再用核实后的原件重投影。叠加超出预算时，裁切为较小的有效子集并检查资源后重试。选区过期时清除旧附件并重新选择附加。[坐标纠偏](operations.zh.md#recover-from-common-errors) |
+| 矢量与 SQL | 核对 GeoPackage 几何、计数、UTF-8 属性与 CRS，并在 OGR 或 SQLite 中复核 SQL 行数。 | 图层偏移或距离异常时暂停叠加，与提供方核实 CRS 和单位，再用核实后的原件重投影。叠加超出预算时，裁切为较小的有效子集并检查资源后重试。选区过期时清除旧附件并重新选择附加。[坐标纠偏](operations.zh.md#recover-from-common-errors) · [多要素选区恢复与预算](visualization-studio.zh.md#map-selection-and-visual-review) |
 | 地形与水文 | 重开栅格，核对对齐、范围、NoData 和出水口位置。 | `gdal:cliprasterbyextent` 出现 `BACKEND_ERROR` 时运行 `gis-doctor` 或启动器**环境体检**，对照宿主 shell 和原生工作进程的 PATH，确保后者可在 `/usr/bin:/bin` 找到 `qgis_process` 及按需使用的 `gdal_translate`。 |
 | 科学格式 | 核对 GeoTIFF 的时序、尺寸、掩膜及 GeoParquet 的范围、字段与几何。 | 源文件变更或限量读取令目录陈旧或范围未解析时，刷新已登记输入，从源元数据核实范围。 |
 | 路网与空间统计 | 对照含边界值的阈值核对遍历方向与最小成本，核对统计设置及留出点有预测和无预测的数量。 | 输入或运行修订变更后重新审批，重新生成对比后再导出 CSV。[运行恢复](workflows.zh.md#recover-from-common-errors) |
@@ -242,6 +244,6 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 - **科学格式限制。** 内置读取器支持直角或仿射数值格网、无外部链接、虚拟数据集及外部过滤器插件的自包含 HDF5，以及本地无分片 Zarr v2/v3。解码对分块数、解压字节量和膨胀比有限制。[格式与编解码限制](../../packages/gis/io-convert/README.zh.md)
 - **三维与航测范围。** WebGL2 返回格网三角网格交点。LAZ 原始点须单独核查，无法核实的 CRS、高程单位及垂直基准须标为未知。DSM 网格用于核实地表格网化。稠密模型与正射图须依据已配置重建引擎的回执核验。[相机检查限制](../../packages/gis/photo-camera/README.zh.md)
 - **测量与 GNSS 范围。** GNU Gama 仅做固定基准一维水准平差。RTKLIB 仅做无差分改正的独立 GPS 解算。外业精度与基准点稳定性须另行核验。
-- **QGIS 渲染与桌面。** Mode B 打开 `.qgs` 或 `.qgz`，提供无界面 PyQGIS 预览和 Processing。GeoPDF 图册按独立地理配准单页导出，多页文件由宿主组装并核验。Mode A 交接要求使用 `.qgz` 工程，图层路径须相对工作区。缺少 `xpra` 助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。若已开始交接，取消并返回 Mode B。参见 [Mode A 要求](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)与 [Mode B 制图](visualization-studio.zh.md#qgis-mode-b-cartography)。
+- **QGIS 渲染与桌面。** Mode B 打开 `.qgs` 或 `.qgz`，提供无界面 PyQGIS 预览和 Processing。GeoPDF 图册按独立地理配准单页导出，多页文件由宿主组装并核验。Mode A 交接要求使用 `.qgz` 工程，图层路径须相对工作区。缺少 `xpra` 助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。若已开始交接，取消并返回 Mode B。参见 [Mode A 要求](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)与 [Mode B 制图及多页 `atlasQaPolicy` 抽检](visualization-studio.zh.md#qgis-mode-b-cartography)。
 
 预检数据参见[操作入门](operations.zh.md#data-preflight-and-reprojection)，地图审阅参见[可视化工作室](visualization-studio.zh.md#map-selection-and-visual-review)，自定义算子参见[创造模式](creation-mode.zh.md#author-and-trial-extensions)，批处理交付参见[计算流程手册](workflows.zh.md#deliver-engineering-and-ro-crate)，空间留出集的独立评测参见 [GeoAI 手册](geoai.zh.md#interpret-offline-evaluation)。

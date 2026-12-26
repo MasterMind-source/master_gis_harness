@@ -38,8 +38,14 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 | Task | Signed integrated pack and inputs |
 | --- | --- |
 | Imagery and label preparation | `gis-pack-remote-sensing.dspack` (or `gis-pack-scenario-change-detection.dspack`, which also adds terrain). For the Minjiang corridor, register two aligned Sentinel-2 L2A dates with a shared validity mask and record acquisition dates and label sources. |
-| Model training and scoring | Stage a trusted developer release with `--include-dev`. Select `gis-pack-geoai-dev.dspack` in a separate instance on a host that verifies POSIX private-key ownership and permissions. Native Windows cannot satisfy that check. Pass `--authorize-geoai-dev` separately at verification and startup, or confirm both in the Launcher. |
+| Model training and scoring | Select `gis-pack-geoai-dev.dspack` in a separate instance on a host that verifies POSIX private-key ownership and permissions. Native Windows cannot satisfy that check. `gis-pack-geoai-dev` and `gis-pack-workbench-all` are mutually exclusive. |
 | Compute runtimes | Vision training uses an NVIDIA CUDA GPU and an approved local GPU runtime. Tabular fitting and independent scoring use an approved offline CPU runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
+
+To stage a trusted developer release, pass `--include-dev` to the `stage` action of `scripts/gis-pack/sign.mjs`. Its `sign` and `test-sign` actions accept `--check-runtime` to check the staged runtime.
+
+For the developer instance, pass `--authorize-geoai-dev` to both Launcher `verify` and Launcher `start`, or confirm both actions in the Launcher. A missing grant or a conflicting pack selection raises `DEVELOPER_GRANT_REQUIRED`.
+
+For GPU container staging, set `GIS_GPU_PYTHON_ROOT` to the canonical absolute root of a standalone CPython 3.12 installation. Staging checks `bin/python3.12`, `lib/python3.12`, and the interpreter's target machine, prefix, SOABI, and extension suffix. It checks wheel compatibility with `cp312`, the architecture of 64-bit little-endian ELF binaries, and their declared dependencies for Python ABI compatibility. An incompatible runtime or wheel stops the build during staging.
 
 <a id="plan-for-available-hardware"></a>
 
@@ -73,7 +79,13 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 
 1. **On-demand planning.** Use Web chat to request a vision experiment plan and CPU data preparation scripts. Verify image and label alignment, validity masks, the frozen geographic split, and fixed trainer selection before requesting training approval.
 2. **Exclusive GPU approval.** Check exact input digests, GPU UUID, the approved fixed driver, VRAM budget, and tile and batch sizes. Limit mounts to training and validation data. Training starts only after approval when the host calls `approvedTrainer` to launch one process on one GPU under an exclusive lease.
-3. **Live monitoring.** Open **Training monitor** in Web GIS preview via **Open experiment** (live refresh) or **Select files** (`metrics.jsonl` snapshot) and pick checkpoints/thresholds on validation data.
+3. **Live monitoring.** In Web GIS preview, open **Training monitor → Session run** to follow an authorized CPU or GPU training run in the current session. Automatic selection chooses the latest active run, then the most recent completed run if none are active. Pick checkpoints and thresholds on validation data.
+
+For local file inspection, use **Open experiment** to refresh from an experiment directory or **Select files** for a `metrics.jsonl` snapshot. The shared `metricsMiB` limit caps `metrics.jsonl` at 1–64 MiB, default 4, and the panel locks the setting when the host supplies it. `pointLimit` allows 100–2,000 chart points (default 500), and `pollSeconds` allows a 1–30 s refresh interval (default 2 s).
+
+The host registers training with the live session through `gisTrainingMonitor.registerTraining`. `session/listTrainingRuns(sessionId)` returns `metricsMiB` and `runs`. Each run has `runId`, `kind` (`cpu` or `gpu`), `model`, `status` (`active` or `completed`), `startedAt`, and optional `finishedAt`.
+
+`session/readTrainingMetrics(sessionId, runId, cursor?)` returns `rows`, `cursor`, `reset`, and `more`, with up to 128 KiB read at a time. Both RPCs are `owner-only` in LiveShare. The list is scoped to the current session, and cross-session or invalid run lookups return `null` without details. The RPC responses contain no host directory paths.
 
 | Task | Setup | Monitored metrics |
 | --- | --- | --- |
@@ -125,12 +137,15 @@ In the Sichuan water-change example, offline evaluation of the frozen eastern ho
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| `DEVELOPER_GRANT_REQUIRED` | Missing explicit developer grant at verification or startup. | Stage with `--include-dev` and pass `--authorize-geoai-dev` at both verification and startup (or confirm both in Launcher). |
+| `DEVELOPER_GRANT_REQUIRED` | Missing developer grant at Launcher verification or startup, or a conflicting pack selection. | Select the developer pack in a separate instance and pass `--authorize-geoai-dev` at both Launcher steps, or confirm both in the Launcher. |
 | `SPLIT_MISMATCH` | The evaluator publishes no score if the split digest is missing or altered. | Restore original split/test files, or freeze a new split and retrain before scoring. |
 | GPU training blocked by insufficient resources or a lease conflict | Free VRAM/RAM falls below the requested budget or another job holds the lease. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
 | Training exits before model publication | The approved trainer did not produce a verified model and receipt. | Inspect the run status and available training metrics, and resolve the reported failure before retrying. Request fresh approval if the input or resource budget changes. |
 | GPU quarantined after exit | Post-run cleanup telemetry failed or was unavailable. | Have the host operator inspect the device and reconcile the lease with a passing telemetry check. |
 | Training monitor cannot open directory | Browser lacks directory access API. | Use **Select files** to load `metrics.jsonl`. |
+| `CONFIG` or `WATCHDOG_LOST` | The trainer and session monitor have different `metricsMiB` limits, or required monitoring is unavailable or lost. | Match the trainer and monitor limits and check monitor availability before retrying. |
+| `INVALID_METRICS` | The reviewed CPU script emitted invalid metric rows or `metrics.jsonl` exceeded `metricsMiB`. | Check the JSON lines and reduce the metrics output to fit the configured limit. |
+| `OUTPUT_QC_FAILED` | CPU trainer output failed verification, for example when `metrics.jsonl` was missing or exceeded `metricsMiB`. | Check the reported output files and capacity before retrying or accepting a model. |
 | `VISION_GRAPH_REQUIRED` | Evaluation request supplies weights without a verified ONNX graph. | Point evaluation to the published ONNX graph and manifest bound to the training receipt. |
 | Conflicting integrated packs | `gis-pack-workbench-all.dspack` and `gis-pack-geoai-dev.dspack` are mutually exclusive even with developer authorization. | Select the developer pack in a separately authorized instance. |
 | Stage awaiting approval | CPU fitting, GPU training, and offline evaluation each require execution approval. | Review and approve the exact inputs and outputs for the pending stage. |

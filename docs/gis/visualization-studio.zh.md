@@ -35,13 +35,21 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 ## 2D 选区联动与附图审阅
 
-1. 在地图预览中选择要素，或在属性表中选择对应行。点击**添加选择到对话**，发送前核对草稿附件名称。
+1. 在地图预览中选择要素，或在属性表中选择对应行。`DatasetPane` 支持同一图层内 1–1,000 个去重后的要素 ID（FID）。点击**添加选择到对话**，发送前核对草稿附件名称。
 2. 若都江堰选区已过期，移除旧附件，点击**清除并重选**，再选择映秀并附加。发送时，宿主重新核对文件摘要与工作区修订号。核对回复是否准确识别映秀镇，且与当前源记录一致。
 3. 统计局部数量时，指明空间子集，例如岷江缓冲带或子流域连接成果。1 千米缓冲带示例筛出 13 个居民点，空间连接保留 312 个有名居民点，未匹配数为 0。对照源数据核验地名、要素类型与数量。派生任务执行前先核对四项审批摘要。[审批基础](operations.zh.md#use-the-workbench-and-review-approvals)
 
 > 请告诉我附件记录的名称和要素类型。
 
 ![地图和属性表中选中的川西居民点](../assets/manual/map-feature-selection.png)
+
+**详情分页。** `selectionPolicy.maxDetailFeatures` 限制每页详情的要素数（1–32，默认 8）。`selectionPolicy.maxDetailAttributes` 限制每个要素的属性数（1–24，默认 6）。当要素数超过上限或详情超出快照大小时，附件会包含 `featureCount`、`bbox` 和带 `version`、`offset` 的 `detailReference`。选择**从第…个要素起添加详情**可附加后续页。为容纳数据，每页可能减少要素数，单个要素可能报告 `omittedAttributes`。
+
+**QGIS Studio 选区。** 交互式选区的 `select_features.fids` 最多接受 1,000 个 FID。拾取选区的对话附件在 `selection.fids` 中最多接受 8 个 FID。数据预览的点击回传流程要求列表在提供时必须包含主 FID。
+
+**选区预算。** `selectionTurnBytes` 为 1–32,768 的整数，默认 32,768 个 UTF-8 字节。预算按完整序列化后的选区附件计算，在同一轮对话中累计。超出预算时从尾部移除附件，并报告省略项数量。
+
+会话控制器单份快照的上限为 8,192 B，每个进程最多保留 1,024 份待用回执。提交选区回执的单轮对话可使用 1–4 个不同 nonce，有效期均为 300 秒（300,000 毫秒）。提交时，控制器重新核对会话、已认证主体及快照。无效或过期的回执返回 `session/attachment-invalid`，其中 `reason=SELECTION_INVALID`。
 
 在对话中附上渲染的 PNG，并按预定显示尺寸审阅。对照实际图像核验回复。入门示例指出比例尺或页脚附近缺字，以及入口标注压在橙色洪水边界上。
 
@@ -96,6 +104,14 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 ![修改后的岷江地图及两张 GeoPDF 的链接](../assets/manual/watershed-map-review.png)
 
+**图册自动质检。** 为 `map.produce_cartography` 的图册输出设置 `atlasQaPolicy.mode`，可选 `smart`（默认）、`even` 或 `all`。`atlasQaPolicy.maxPages` 为 1–24 的整数，默认 3。该策略用于自动检查 PNG。上述 GeoPDF 步骤用于人工审阅和宿主组装。
+
+- `smart` 最多检查三页。可抽取至少三页时取首、中、尾页，其中中间页的零基索引为 `floor((N-1)/2)`，`N` 为总页数。抽一页取首页，抽两页取首尾页。
+- `even` 抽取 `k = min(N, maxPages)` 页，零基索引为 `floor(i*(N-1)/(k-1))`，其中 `i` 从 0 到 `k-1`。`k=1` 时取首页。
+- `all` 检查所有页面，忽略 `maxPages`。超过 24 页时以 `ATLAS_QA_PAGE_LIMIT` 拒绝运行。质检 PNG 与 `production.json` 合计超过 128 KiB 时，以 `ATLAS_QA_BUDGET_EXCEEDED` 拒绝运行。
+
+`manifest.visualQa.atlas` 记录 `mode`、`maxPages`、`totalPageCount`、`coverage`（`inspectedPageCount`、`ratio`、`complete`）、`pages` 和 `passed`。首页文件名为 `atlas-preview.png`，其余受检页按实际页号命名，例如 `atlas-qa-003.png`。`passed` 适用于已检查页面。通过 `coverage.complete` 确认是否已检查所有页面。`visualQa.maxRounds` 独立控制质检轮数，范围为 1–3，默认 3。
+
 <a id="stream-the-optional-mode-a-desktop"></a>
 
 ## 可选 Mode A 桌面串流
@@ -111,10 +127,16 @@ Mode A 在私有副本上编辑，期间暂停 Mode B 的预览和编辑。保�
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
 | 地图、属性表或地表选区过期 | 草稿引用旧选区，或地表选点倒计时在发送前结束。 | 移除旧附件，清除选区并重新拾取，在有效期内发送。 |
+| `SELECTION_INVALID` | 回执过期、未通过核验或超出会话控制器上限。 | 刷新预览，在限制内重新附加选区，并在有效期内发送。 |
+| 选区返回 `STALE` 或 `INVALID_GEOMETRY` | 预览或详情引用已过期，或请求的几何或 ID 无效。 | 刷新预览，从同一图层选择有效且不重复的要素后重新附加。 |
+| `data-preview` 返回 `QUEUE_LIMIT`、`CANCELLED` 或 `STALE` | 缩略图与数据集请求共享 4 个执行位和 64 个等待位。请求也可能被取消或失效。 | 队列已满时等待空位。刷新失效数据，仍需使用时重试已取消的请求。 |
 | 地形查看器无法打开或授权 | 浏览器不支持 WebGL2，或 GLB 摘要未获批。 | 换用 WebGL2 浏览器，并对照回执核对已批准的 GLB 与查看器摘要。 |
 | 初稿地形被遮挡 | 子流域填色不透明。 | 隐藏填色，将城镇与干流置于 DEM 上方并重新渲染。 |
 | 中文缺字或标注重叠 | 字体覆盖不足或版面拥挤。 | 在渲染环境安装中文字体，调整标注或版式后重审 PNG。 |
 | GeoPDF 回读地理配准不一致 | 页面 CRS、主图或索引图范围、宿主组装结果与已审版式不一致。 | 核对两处地图项，独立重开每张单页 GeoPDF，再重新组装并核验合并文件。 |
+| `INVALID_ATLAS_QA_POLICY` | 图册抽检策略含不支持的字段或值。 | 核对策略模式和 `maxPages` 的整数范围。 |
+| `ATLAS_QA_PAGE_LIMIT` 或 `ATLAS_QA_BUDGET_EXCEEDED` | 全页质检超出页数上限，或 PNG 与清单合计超出字节预算。 | 减少页数或预览大小。允许部分覆盖时可改用抽检模式。 |
+| `OUTPUT_QC_FAILED` | 制图成果未通过独立读回核验。 | 重新生成图册或使用成果前，检查输出文件与清单。 |
 | 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或启动器环境体检，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
 | `DIRTY_PROJECT` | Mode B 预览有待处理编辑。 | 保存或放弃这些改动后重新交接。 |
 | `MODE_A_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少 `xpra` 等助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括工程格式和路径。若已开始交接，取消并返回 Mode B。 |

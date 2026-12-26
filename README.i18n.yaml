@@ -9,26 +9,26 @@
   en: 5ad717cf2350d991
   zh: 7baa77e10796b3ea
 /master-gis-harness/core-capabilities/1-spatial-agent-loop-task-planning:
-  en: d8b16403e0156c73
-  zh: ea4cdfc16e568005
+  en: 2b04bb8990c4f7b8
+  zh: 92e6e3341b09081f
 /master-gis-harness/core-capabilities/2-spatial-data-formats-core-operators-cartography:
-  en: bcee32c0d67c7d40
-  zh: 345c5cbe8f5753da
+  en: b00f1e6f64f3d46c
+  zh: 56a5774fee5c9693
 /master-gis-harness/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
-  en: 721b51a817445d7a
-  zh: ec78c0c04784e492
+  en: 7a92f51e8062e91d
+  zh: 1ca709edce080cd2
 /master-gis-harness/core-capabilities/4-geoai-modeling-training-evaluation:
-  en: a34ca006919d1b69
-  zh: c83dcda2797dffab
+  en: 12bca8c11044f86c
+  zh: 502a538897605f54
 /master-gis-harness/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
   en: 4c4fea55209e8014
   zh: 0c8807f3119cfdb5
 /master-gis-harness/integrated-packs-and-manuals:
-  en: 7087ac0efa1b6b48
-  zh: e5316e6b2ac2d0cc
+  en: 2607a9629fc0fe50
+  zh: ccba960b534e7309
 /master-gis-harness/quick-start:
-  en: dd44eefca1cdc77c
-  zh: dd9184868487228d
+  en: 45db287e904a7bda
+  zh: ffc188a3d3b2ea2a
 /master-gis-harness/quick-start/source-launch-on-linux-x86-64:
   en: 16c95a97b91d3ae7
   zh: cb4a4239f7ca5766
@@ -36,8 +36,8 @@
   en: 0de4870e098da31c
   zh: 449545171b7041a7
 /master-gis-harness/safety-and-runtime-limits:
-  en: 8bed0fe254378941
-  zh: 39dfecd0ef32d7f5
+  en: 1cebbeb9709d11f9
+  zh: c5c779941b51a782
 /master-gis-harness/workbench-components:
   en: 1e118a8f2e83dedb
   zh: 7cb2d31c14c2ac46
