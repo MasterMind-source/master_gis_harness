@@ -1601,6 +1601,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Assess reuse and produce a review-only handoff using current native admission.',
     methods: [
       {
+        signature: 'async listExtensions(agent: Agent): Promise<readonly ExtensionInventoryEntry[] | undefined>',
+        description: 'Discover the configured developer store from an authenticated Agent\'s workspace.',
+        parameters: [{ name: 'agent', description: 'Live Agent selected by the trusted Host.' }],
+        returns: 'Installed summaries, or undefined when the developer store is unconfigured.',
+        throws: ['If the grant, workspace or store could not be verified.'],
+      },
+      {
         signature: 'propose(agent: Agent, toolSet: ResolvedToolSet | undefined, request: unknown, findings: unknown, signal: AbortSignal): CreationProposal',
         description: 'Build a bounded proposal using trusted, scoped findings supplied by the Host.',
         parameters: [{ name: 'agent', description: 'exact live Agent.' }, { name: 'toolSet', description: 'admission for the current step.' }, { name: 'request', description: 'a structured CreationBrief.' }, { name: 'findings', description: 'versioned CreationReview facts for the same Agent and capability.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -1662,6 +1669,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The active snapshot, pack summaries and up to 50 prior committed generations.',
       },
       {
+        signature: '@Remote({ resources: { session: (sessionId: SessionId) => sessionId } }) async inspectPack(sessionId: SessionId, packId: string, selector: string): Promise<AssetOperation<AssetPackInspection>>',
+        description: 'Inspect one pack index for an owner Peer with a live Session.',
+        parameters: [{ name: 'sessionId', description: 'Session resource authorizing the read.' }, { name: 'packId', description: 'Pack ID.' }, { name: 'selector', description: 'Exact version or pack SHA-256.' }],
+        returns: 'Up to 2 KiB of JSON, including at most 12 file types. `pinned` indicates membership in the returned snapshot digest.',
+      },
+      {
         signature: '@Remote installPack(input: AssetPackInput): Promise<AssetOperation<AssetPackSummary>>',
         description: 'Install an operator-staged data pack through the Host sanitizer.',
         parameters: [{ name: 'input', description: 'Manifest with a staging-root-relative directory and exact file list.' }],
@@ -1721,6 +1734,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Check a bundle against a fixed inventory without changing the profile.',
         parameters: [{ name: 'document', description: 'Untrusted bundle declaration.' }, { name: 'snapshot', description: 'Available packages and deployment settings.' }, { name: 'signal', description: 'Cancels preflight.' }],
         returns: 'Compatibility results and any blockers.',
+      },
+    ],
+  },
+  {
+    key: 'gisContentCenter',
+    summary: 'Session-scoped content inventory and delegates to the existing Skill, Lib and MCP owners.',
+    description: 'Session-scoped content inventory and delegates to the existing Skill, Lib and MCP owners.',
+    methods: [
+      {
+        signature: '@Remote({ resources: { session: sessionIdOf } }) async listContent(sessionId: SessionId): Promise<GisContentInventory>',
+        description: 'List the safe inventory over all content owners.',
+        parameters: [{ name: 'sessionId', description: 'Active Session of the Host owner.' }],
+        returns: 'Detached observations, with unavailable domains identified separately.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionIdOf } }) async inspectContent(sessionId: SessionId, domain: ContentRef[\'domain\'], id: ContentId): Promise<GisContentInspection | null>',
+        description: 'Inspect one safe inventory row using its domain and opaque ID.',
+        parameters: [{ name: 'sessionId', description: 'Active Session of the Host owner.' }, { name: 'domain', description: 'Domain of the selected item.' }, { name: 'id', description: 'Item ID from the Session inventory.' }],
+        returns: 'A summary of at most 4 KiB, or null when the item is absent.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionIdOf } }) async setActiveTools(sessionId: SessionId, tools: readonly string[]): Promise<{ readonly requested: readonly string[] readonly effectTiming: \'next-turn\' }>',
+        description: 'Replace the selection while the Agent holds an idle maintenance slot.',
+        parameters: [{ name: 'sessionId', description: 'Active Session of the Host owner.' }, { name: 'tools', description: 'Complete desired list of exact Lib tool names.' }],
+        returns: 'Selection accepted by the thematic tool owner for the next turn.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionIdOf } }) async rescanSkills(sessionId: SessionId): Promise<SkillRescanResult>',
+        description: 'Refresh discovery for the Session\'s canonical workspace skill directory.',
+        parameters: [{ name: 'sessionId', description: 'Active Session of the Host owner.' }],
+        returns: 'Refreshed diagnostics with the configured model and user policy applied.',
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionIdOf } }) async setConnectorState(sessionId: SessionId, connectorId: ContentId, action: \'reconnect\' | \'disconnect\'): Promise<ConnectorContent>',
+        description: 'Request a controlled change to the Session\'s connector transport.',
+        parameters: [{ name: 'sessionId', description: 'Active Session of the Host owner.' }, { name: 'connectorId', description: 'Connector from the Session inventory.' }, { name: 'action', description: 'Reconnect after draining or disconnect.' }],
+        returns: 'The safe status observed after the connector owner settles the change.',
       },
     ],
   },
@@ -1868,6 +1918,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Own the complete deferred selection until Agent, profile or explicit disposal.',
         parameters: [{ name: 'agent', description: 'Live Agent whose context carries its own scope key.' }, { name: 'options', description: 'Trusted profile loader and live admission policy.' }],
         returns: 'The exclusive controller. A second owner is rejected until cleanup completes.',
+      },
+      {
+        signature: 'readAgentActivation(agent: AdmissionAgent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined',
+        description: 'Read the existing mount owned by this exact Agent.',
+        parameters: [{ name: 'agent', description: 'Agent whose thematic selection to observe.' }, { name: 'toolSet', description: 'Existing step grant. Omit to read without admission.' }],
+        returns: 'The current observation, or undefined when no live owner is available.',
       },
       {
         signature: 'serviceFor(agent: AdmissionAgent, name: GisIsolatedService): object | undefined',
@@ -2116,6 +2172,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisThematicActivation',
+    summary: 'Host observation of one Agent\'s thematic tools under the bridge\'s live route policy.',
+    description: 'Host observation of one Agent\'s thematic tools under the bridge\'s live route policy.',
+    methods: [
+      {
+        signature: 'readSnapshot(agent: Agent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined',
+        description: 'Read the selection and grants under the current route policy.',
+        parameters: [{ name: 'agent', description: 'Live Agent selected by the Host.' }, { name: 'toolSet', description: 'An existing step grant. Omit to use the Agent\'s most recent assembled step, if available.' }],
+        returns: 'Read-only activation state, or undefined without a live thematic mount.',
+      },
+    ],
+  },
+  {
     key: 'gisTrainingMonitor',
     summary: 'Host registration for approved trainers monitored by the Schedule plugin.',
     description: 'Host registration for approved trainers monitored by the Schedule plugin.',
@@ -2245,7 +2314,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) approveRun(sessionId: SessionId, input: WorkflowRunRequest & WorkflowApprovalDigests): WorkflowRemoteSnapshot',
-        description: 'Record human approval only when all four digests and both counters match.',
+        description: 'Record human approval for the active deployment when all four digests and both counters match.',
         parameters: [{ name: 'sessionId', description: 'Reviewed run\'s owning Session.' }, { name: 'input', description: 'Human confirmation of the exact four digests and observed counters.' }],
         returns: 'Approved run. Grant this Remote method only to human-approval callers.',
       },
@@ -2710,6 +2779,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Stream one model call as raw chunks (token-level deltas). Replay state is retained only when the same adapter instance owns its historical provider and the target provider. Final adapter selection remains fixed through asynchronous exact-model resolution and dispatch. Adapter selection, dispatch, and iteration failures become terminal `error` or `aborted` finish chunks; middleware, nested-call, cleanup, and consumer failures remain thrown.',
         parameters: [{ name: 'options', description: 'the full request; `options.provider` selects the adapter.' }],
         returns: 'the chunk stream, possibly wrapped by `llm/stream` listeners.',
+      },
+    ],
+  },
+  {
+    key: 'mcpConnectors',
+    summary: 'Host-side management of connectors mounted in the exact session\'s Agent scope.',
+    description: 'Host-side management of connectors mounted in the exact session\'s Agent scope.',
+    methods: [
+      {
+        signature: 'readStatus(session: McpSession): readonly McpConnectorStatus[]',
+        description: 'Read detached connector statuses from the live Session object.',
+        parameters: [{ name: 'session', description: 'Authorized live Session.' }],
+        returns: 'The session\'s connectors, or an empty array when no connector is owned by it.',
+      },
+      {
+        signature: 'setConnectorState(session: McpSession, connectorId: string, action: McpConnectorAction): Promise<McpConnectorStatus>',
+        description: 'Drain and close the old generation before applying the requested state.',
+        parameters: [{ name: 'session', description: 'Authorized live Session that owns the connector.' }, { name: 'connectorId', description: 'Connector identifier returned by {@link readStatus}.' }, { name: 'action', description: 'Reconnect with a fresh generation or keep the connector disconnected.' }],
+        returns: 'The state reached by this action. Rejects with a fixed diagnostic on failure.',
       },
     ],
   },
@@ -4035,6 +4123,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Enumerate plugin-contributed variables without executing their resolvers.',
         parameters: [],
         returns: 'declarations sorted by environment variable name.',
+      },
+    ],
+  },
+  {
+    key: 'skillFilesystem',
+    summary: 'Workspace skill diagnostics exposed by the Session\'s preset mount.',
+    description: 'Workspace skill diagnostics exposed by the Session\'s preset mount.',
+    methods: [
+      {
+        signature: 'forPresetAgent(session: WorkspaceSkillSession, current: () => boolean): SessionWorkspaceSkills',
+        description: 'Bind discovery and rescan to the Session\'s current preset.',
+        parameters: [{ name: 'session', description: 'Session accepted by the preset registry.' }, { name: 'current', description: 'Live Agent and preset ownership check.' }],
+        returns: 'Operations bound to the Session\'s canonical cwd and catalog scope.',
       },
     ],
   },
@@ -6324,6 +6425,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AssembledSection {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
+    name: 'AssetContent',
+    declaration: 'export interface AssetContent extends ContentMetadata {\n    readonly domain: \'assets\';\n    readonly kind: \'symbol-pack\' | \'rule-pack\' | \'dataset-profile\' | \'recipe\' | \'template\';\n    readonly version: string;\n    readonly packDigest: string;\n    readonly assetSnapshotDigest: string;\n}',
+  },
+  {
     name: 'AssetFile',
     declaration: 'export interface AssetFile {\n    readonly path: string;\n    readonly sha256: string;\n    readonly size: number;\n}',
   },
@@ -6356,6 +6461,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AssetPackInput {\n    readonly packId: string;\n    readonly version: string;\n    readonly kind: AssetPackKind;\n    readonly sourceDirectory: string;\n    readonly files: readonly string[];\n}',
   },
   {
+    name: 'AssetPackInspection',
+    declaration: 'export interface AssetPackInspection extends AssetPackSummary {\n    readonly installed: boolean;\n    readonly pinned: boolean;\n    readonly assetSnapshotDigest: string;\n    readonly manifest: {\n        readonly schemaVersion: AssetPack[\'schemaVersion\'];\n        readonly totalBytes: number;\n        readonly fileTypes: readonly string[];\n    };\n}',
+  },
+  {
     name: 'AssetPackKind',
     declaration: 'export type AssetPackKind = \'symbol-pack\' | \'rule-pack\' | \'dataset-profile\' | \'recipe\' | \'template\';',
   },
@@ -6378,6 +6487,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AssetResolution',
     declaration: 'export interface AssetResolution {\n    readonly assetSnapshotDigest: string;\n    readonly source: \'snapshot\' | \'builtin\';\n    readonly sha256: string;\n}',
+  },
+  {
+    name: 'AssetRow',
+    declaration: 'export interface AssetRow extends AssetContent {\n    readonly inspectPack: {\n        readonly endpoint: \'gisAssetRegistry/inspectPack\';\n        readonly packId: string;\n        readonly selector: string;\n    };\n}',
   },
   {
     name: 'AssetSnapshot',
@@ -6792,12 +6905,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ConnectionTrustRequest {\n    readonly headers: Headers | Readonly<Record<string, string | readonly string[] | undefined>>;\n}',
   },
   {
+    name: 'ConnectorContent',
+    declaration: 'export interface ConnectorContent extends ContentMetadata {\n    readonly domain: \'connectors\';\n    readonly kind: \'mcp\' | \'qgis-desktop-mcp\';\n    readonly status: \'connecting\' | \'connected\' | \'backoff\' | \'draining\' | \'disconnected\' | \'failed\';\n    readonly generation: number;\n    readonly registeredToolCount: number;\n}',
+  },
+  {
     name: 'ContentBlockMap',
     declaration: 'export interface ContentBlockMap {\n    \'text\': TextBlock;\n    \'reasoning\': ReasoningBlock;\n    \'image\': ImageBlock;\n    \'file\': FileBlock;\n    \'tool-call\': ToolCallBlock;\n    \'tool-addition\': ToolAdditionBlock;\n    \'tool-removal\': ToolRemovalBlock;\n}',
   },
   {
     name: 'ContentBlockType',
     declaration: 'export type ContentBlockType = keyof ContentBlockMap;',
+  },
+  {
+    name: 'ContentId',
+    declaration: 'export type ContentId = Branded<\'GisContentId\'>;',
+  },
+  {
+    name: 'ContentInventory',
+    declaration: 'export interface ContentInventory {\n    readonly packRevision: string | null;\n    readonly bundleVersion: string | null;\n    readonly packs: readonly PackContent[];\n    readonly assets: readonly AssetContent[];\n    readonly skills: readonly SkillContent[];\n    readonly extensions: readonly ExtensionContent[];\n    readonly connectors: readonly ConnectorContent[];\n    readonly grants: readonly GrantContent[];\n}',
+  },
+  {
+    name: 'ContentItem',
+    declaration: 'export type ContentItem = PackContent | AssetContent | SkillContent | ExtensionContent | ConnectorContent | GrantContent;',
+  },
+  {
+    name: 'ContentRef',
+    declaration: 'export type ContentRef = Pick<ContentItem, \'domain\' | \'id\'>;',
   },
   {
     name: 'ContextAuthorize',
@@ -7128,6 +7261,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DiscoveryResult {\n    schemaVersion: 1;\n    snapshotRef: string;\n    status: \'MATCHES\' | \'NO_ADMITTED_MATCH\';\n    candidates: DiscoveryCandidate[];\n    truncated: boolean;\n}',
   },
   {
+    name: 'DoctorCapability',
+    declaration: 'export type DoctorCapability = \'core_vector_table\' | \'qgis_cartography\' | \'geoai_cpu\' | \'geoai_gpu\' | \'oci_sandbox\' | \'dev_authoring\';',
+  },
+  {
+    name: 'DoctorTier',
+    declaration: 'export interface DoctorTier {\n    readonly status: \'ready\' | \'degraded\' | \'blocked\';\n    readonly reasonCode: string;\n    readonly affectedPacks: readonly string[];\n}',
+  },
+  {
     name: 'DomainChanged',
     declaration: 'export type DomainChanged = DomainChangedPut | DomainChangedDeleted;',
   },
@@ -7236,8 +7377,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Execution {\n    sessionId: string;\n    workspaceRoot: string;\n    signal: AbortSignal;\n}',
   },
   {
+    name: 'ExtensionContent',
+    declaration: 'export interface ExtensionContent extends ContentMetadata {\n    readonly domain: \'extensions\';\n    readonly snapshotId: string;\n}',
+  },
+  {
     name: 'ExtensionDescriptor',
     declaration: 'export type ExtensionDescriptor = z.infer<typeof descriptorSchema>;',
+  },
+  {
+    name: 'ExtensionInventoryEntry',
+    declaration: 'export interface ExtensionInventoryEntry {\n    readonly extensionId: string;\n    readonly displayName: string;\n    readonly source: \'authored\' | \'imported\' | \'published\';\n    readonly trustDomain: TrustDomain;\n    readonly snapshotId: string;\n    readonly installed: boolean;\n    readonly ready: boolean;\n    readonly enabled: boolean;\n    readonly mounted: boolean;\n    readonly revoked: boolean;\n    readonly createdAt: string;\n    readonly approvedAt: string;\n}',
+  },
+  {
+    name: 'ExtensionRow',
+    declaration: 'export interface ExtensionRow extends ExtensionContent {\n    readonly createdAt: string | null;\n    readonly approvedAt: string | null;\n}',
   },
   {
     name: 'FeedbackCategory',
@@ -7500,8 +7653,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
   },
   {
+    name: 'GisAgentActivationSnapshot',
+    declaration: 'export interface GisAgentActivationSnapshot {\n    readonly requested: readonly string[];\n    readonly mounted: readonly string[];\n    readonly admitted: readonly string[];\n    readonly effectTiming: \'next-turn\';\n}',
+  },
+  {
     name: 'GisAgentMount',
-    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    serviceFor(name: GisIsolatedService): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    snapshot(toolSet?: ResolvedToolSet): GisAgentActivationSnapshot;\n    serviceFor(name: GisIsolatedService): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
   },
   {
     name: 'GisAgentMountOptions',
@@ -7514,6 +7671,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GisCatalogSource',
     declaration: 'export type GisCatalogSource = keyof typeof catalogSourceSummary;',
+  },
+  {
+    name: 'GisContentInspection',
+    declaration: 'export type GisContentInspection = Exclude<ContentItem, AssetContent | ExtensionContent> | AssetRow | ExtensionRow;',
+  },
+  {
+    name: 'GisContentInventory',
+    declaration: 'export interface GisContentInventory extends ContentInventory {\n    readonly catalog: Readonly<Record<\'core\' | \'lib\' | \'cloud\', CatalogCounts>>;\n    readonly libTools: LibSelection;\n    readonly doctor: {\n        readonly ready: boolean | null;\n        readonly capabilities: Readonly<Partial<Record<DoctorCapability, DoctorTier>>>;\n    };\n    readonly assets: readonly AssetRow[];\n    readonly extensions: readonly ExtensionRow[];\n    readonly unavailable: readonly ContentItem[\'domain\'][];\n}',
   },
   {
     name: 'GisIsolatedService',
@@ -7574,6 +7739,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GoalView',
     declaration: 'export interface GoalView extends GoalSnapshot {\n    readonly roundsStarted: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly activation: GoalActivation;\n}',
+  },
+  {
+    name: 'GrantContent',
+    declaration: 'export interface GrantContent extends ContentMetadata {\n    readonly domain: \'grants\';\n    readonly kind: \'geoai\' | \'dev\';\n    readonly active: boolean;\n    readonly capabilityTier: \'geoai_cpu\' | \'dev_authoring\' | null;\n}',
   },
   {
     name: 'GrantRecord',
@@ -7864,6 +8033,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LeaseKey {\n    readonly projectId: string;\n    readonly sessionId: string;\n    readonly leaseGeneration: number;\n}',
   },
   {
+    name: 'LibSelection',
+    declaration: 'export interface LibSelection {\n    readonly requested: readonly string[];\n    readonly mounted: readonly string[];\n    readonly admitted: readonly string[];\n}',
+  },
+  {
     name: 'ListedAssetPack',
     declaration: 'export interface ListedAssetPack extends AssetPack {\n    readonly installed: boolean;\n    readonly active: boolean;\n}',
   },
@@ -8070,6 +8243,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MatcherValue',
     declaration: 'export type MatcherValue = string | number | boolean | null | RegExp | readonly (string | number | boolean | null)[];',
+  },
+  {
+    name: 'McpConnectorAction',
+    declaration: 'export type McpConnectorAction = \'reconnect\' | \'disconnect\';',
+  },
+  {
+    name: 'McpConnectorErrorCode',
+    declaration: 'export type McpConnectorErrorCode = \'MCP_CONNECT_FAILED\' | \'MCP_SYNC_FAILED\' | \'MCP_CONNECTION_LOST\' | \'MCP_DRAIN_TIMEOUT\' | \'MCP_CLOSE_UNCONFIRMED\' | \'MCP_CONNECTOR_UNAVAILABLE\';',
+  },
+  {
+    name: 'McpConnectorKind',
+    declaration: 'export type McpConnectorKind = \'mcp\' | \'qgis-desktop-mcp\';',
+  },
+  {
+    name: 'McpConnectorState',
+    declaration: 'export type McpConnectorState = \'connecting\' | \'connected\' | \'backoff\' | \'draining\' | \'disconnected\' | \'failed\';',
+  },
+  {
+    name: 'McpConnectorStatus',
+    declaration: 'export interface McpConnectorStatus {\n    readonly connectorId: `mcp:${string}`;\n    readonly serverName: string;\n    readonly kind: McpConnectorKind;\n    readonly state: McpConnectorState;\n    readonly generation: number;\n    readonly policy: Readonly<{\n        transport: \'stdio\' | \'streamable-http\';\n        automaticReconnect: boolean;\n        inventory: \'pinned\' | \'server-advertised\';\n        resources: \'allowlist\' | \'server-advertised\';\n    }>;\n    readonly registeredToolCount: number;\n    readonly errorCode: McpConnectorErrorCode | null;\n}',
   },
   {
     name: 'McpResourceProvider',
@@ -8376,6 +8569,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PackageResult {\n    exitCode: number;\n    output: string;\n    truncated: boolean;\n    logPath: string;\n    kind?: PluginInstallFailureKind;\n    timedOut?: boolean;\n    incompatible?: IncompatiblePlugin[];\n}',
   },
   {
+    name: 'PackContent',
+    declaration: 'export interface PackContent extends ContentMetadata {\n    readonly domain: \'packs\';\n    readonly kind: \'pack\' | \'core\' | \'lib\' | \'cloud\';\n    readonly toolNames: readonly string[];\n}',
+  },
+  {
     name: 'PaidTranslationProvider',
     declaration: 'export type PaidTranslationProvider = \'deepseek-account\' | \'deepseek-official\';',
   },
@@ -8618,10 +8815,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PreviewWindow',
     declaration: 'export interface PreviewWindow {\n    west: number;\n    south: number;\n    east: number;\n    north: number;\n}',
-  },
-  {
-    name: 'Principal',
-    declaration: 'export type Principal = PrincipalMap[keyof PrincipalMap];',
   },
   {
     name: 'PrincipalMap',
@@ -9185,11 +9378,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeAggregate',
-    declaration: 'export interface RuntimeAggregate {\n    catalogVersion: string;\n    sources: {\n        catalog: CapabilitySource<readonly (Omit<CatalogEntry, \'runtime\' | \'tools\'> & {\n            tools: string[];\n        })[]>;\n        installation: CapabilitySource<readonly (Pick<CatalogEntry, \'id\'> & CatalogEntry[\'runtime\'])[]>;\n        skills: CapabilitySource<readonly string[]>;\n        mcp: CapabilitySource<readonly string[]>;\n        doctor: CapabilitySource<{\n            readonly profile: string;\n            readonly ready: boolean;\n        }>;\n        tools: CapabilitySource<readonly string[]>;\n    };\n}',
+    declaration: 'export interface RuntimeAggregate {\n    catalogVersion: string;\n    sources: {\n        catalog: CapabilitySource<readonly (Omit<CatalogEntry, \'runtime\' | \'tools\'> & {\n            tools: string[];\n        })[]>;\n        installation: CapabilitySource<readonly (Pick<CatalogEntry, \'id\'> & CatalogEntry[\'runtime\'])[]>;\n        skills: CapabilitySource<readonly string[]>;\n        mcp: CapabilitySource<readonly string[]>;\n        doctor: CapabilitySource<DoctorReadiness>;\n        tools: CapabilitySource<readonly string[]>;\n    };\n}',
   },
   {
     name: 'RuntimeDiscoveryResult',
-    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    capabilityGaps?: CapabilityGap[];\n};',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    runtimeCapabilities?: ReturnType<typeof projectRuntimeCapabilities>;\n    capabilityGaps?: CapabilityGap[];\n};',
   },
   {
     name: 'RuntimeReader',
@@ -9197,7 +9390,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeSources',
-    declaration: 'export interface RuntimeSources {\n    readonly skills?: LiveSource<readonly string[]>;\n    readonly mcp?: LiveSource<readonly string[]>;\n    readonly doctor?: LiveSource<{\n        readonly profile: string;\n        readonly ready: boolean;\n    }>;\n}',
+    declaration: 'export interface RuntimeSources {\n    readonly skills?: LiveSource<readonly string[]>;\n    readonly mcp?: LiveSource<readonly string[]>;\n    readonly doctor?: LiveSource<DoctorReadiness>;\n}',
   },
   {
     name: 'SandboxEnforcement',
@@ -10216,6 +10409,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillCatalogSnapshot {\n    readonly skills: SkillSummary[];\n    readonly complete: boolean;\n}',
   },
   {
+    name: 'SkillContent',
+    declaration: 'export interface SkillContent extends ContentMetadata {\n    readonly domain: \'skills\';\n    readonly status: \'discovered\' | \'active\' | \'shadowed\' | \'blocked\' | \'invalid\';\n    readonly whitelist: Readonly<{\n        model: \'allowed\' | \'blocked\' | \'unrestricted\';\n        user: \'allowed\' | \'blocked\' | \'unrestricted\';\n    }> | null;\n}',
+  },
+  {
     name: 'SkillDefinition',
     declaration: 'export interface SkillDefinition extends SkillSummary {\n    readonly content: string;\n    readonly metadata?: Readonly<Record<string, unknown>>;\n}',
   },
@@ -10254,6 +10451,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillRegistration',
     declaration: 'export type SkillRegistration = Omit<SkillDefinition, \'invocation\' | \'provider\'> & {\n    readonly invocation?: SkillInvocationPolicy;\n    readonly provider?: string;\n};',
+  },
+  {
+    name: 'SkillRescanResult',
+    declaration: 'export interface SkillRescanResult {\n    readonly complete: boolean;\n    readonly degradedReason: string | null;\n    readonly skills: readonly SkillContent[];\n}',
   },
   {
     name: 'SkillResourceBase',
@@ -10976,6 +11177,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TranslationSpec = AnonymousTranslationSpec | PaidTranslationSpec;',
   },
   {
+    name: 'TrustDomain',
+    declaration: 'export type TrustDomain = z.infer<typeof trustDomain>;',
+  },
+  {
     name: 'TurnBoundaryProjection',
     declaration: 'export interface TurnBoundaryProjection {\n    readonly openTurnStartSeq: OptionalSessionSeq;\n    readonly lastStepStartSeq: OptionalSessionSeq;\n    readonly lastStepBoundary: {\n        readonly kind: \'start\' | \'end\';\n        readonly seq: SessionSeq;\n    } | null;\n    readonly lastTurn: number;\n    readonly truncatedTurn?: number | undefined;\n}',
   },
@@ -11461,7 +11666,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkflowNodeRequest',
-    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void;\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n        readonly expectedInputs?: Readonly<Record<string, WorkflowExpectedInput>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
+    declaration: 'export interface WorkflowNodeRequest {\n    readonly compiled: CompiledGisWorkflowV2;\n    readonly nodeId: string;\n    readonly runId: string;\n    readonly checkDeploymentApproval?: () => boolean;\n    readonly beforeCommit?: WorkflowSandboxContext[\'beforeCommit\'];\n    readonly onInputSnapshot?: (path: string, sha256: string, sizeBytes: number) => void;\n    readonly bindings?: Readonly<Record<string, ToolExecutionSuccess[\'value\']>>;\n    readonly batch?: {\n        readonly itemKey: string;\n        readonly outputTargets: Readonly<Record<string, string>>;\n        readonly expectedInputs?: Readonly<Record<string, WorkflowExpectedInput>>;\n    };\n    readonly extensionSnapshot?: WorkflowExtensionBinding;\n}',
   },
   {
     name: 'WorkflowNodeResult',

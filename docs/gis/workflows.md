@@ -44,6 +44,8 @@ Prepare the borough GeoParquet for the two-step example. For the four-basin batc
 2. **Four-digest approval.** Review the graph and dependencies (`graphDigest`), inputs and parameters (`paramsDigest`), pinned assets (`assetSnapshotDigest`), and resource budget (`budgetDigest`). Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes. The run still requires approval when monitoring and receipts are available.
 3. **Execution and readback.** Track the run in **Workflow**, inspect individual node receipts and outputs for debugging, and compare both copies with the source.
 
+**Deployment binding.** SQLite stores `deployment-v1:<sha256>:<uuid>` in the existing `approval_id TEXT` column (`SCHEMA_VERSION = 4`). Approval still binds the four workflow digests. The SHA-256 in the ID binds the pack revision, bundle version, and release digest. The source CLI derives its release digest deterministically from checkout files at startup. The host rejects stale or mismatched deployment bindings when recording approval, recovering a lease, carrying approval into a new revision, or executing a run.
+
 > Draft a two-step workflow that copies the borough GeoParquet and then reopens and copies the first output. Show me the saved workflow for approval before submitting it.
 
 **Expected result.** Both completed nodes record receipts, and both copies preserve all fields and borough geometries.
@@ -113,7 +115,7 @@ The batch normalizes composite `keyFields` by field type before matching. A dupl
 | `INVALID_BATCH_CSV`, `MISSING_BATCH_FIELD`, `INVALID_BATCH_FIELD`, or `MISSING_WORKSPACE_FILE` | The CSV, a required column or value, or a workspace file reference failed validation. | Check the flagged rows, fix the CSV or field values, and restore missing workspace files. |
 | `gis-workflow/refused` with `INVALID_STEP_RECEIPT` | A current step receipt failed verification. | Inspect the affected node and output files before reusing its results. |
 | `gis-workflow/refused` with `RUN_NOT_FOUND` or `NODE_NOT_READY` | The run is unavailable to this session, or the requested node is unavailable. | Select an accessible run in the current session and check its node list. |
-| Invalid approval after edit | Revision or one of the four bound digests changed. | Review the saved revision, reapprove, and start the run in **Workflow**. |
+| Invalid approval after an edit or pack switch | The revision, one of the four bound digests, or the deployment identity changed. | After a switch that changes the deployment identity, save a new revision even if the four digests still match. Review the saved revision, reapprove, and start the run in **Workflow**. |
 | Paused batch run | Operator paused the run. | Click **Resume** and verify newly completed vs. reused row receipts. |
 | Partial row completion with run failure | A downstream step (such as an optional chart) failed or was refused. | Inspect completed row receipts and resolve the failing downstream node. |
 | Stale approval or comparison | Input or run revision changed. | Review updated inputs, reapprove, and regenerate the comparison before exporting CSV. [Approval recovery](operations.md#recover-from-common-errors) |

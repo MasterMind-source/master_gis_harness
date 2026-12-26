@@ -16,6 +16,7 @@ The content center lets the Host owner review six categories of GIS content in a
 - [Workbench composition](#workbench-composition)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
 
 <a id="workbench-composition"></a>
 ## Workbench composition
@@ -50,3 +51,13 @@ Mounting the package leaves the request prefix unchanged.
 <a id="known-limitations-and-deferred-work"></a>
 
 - The inventory reflects the last completed read. Extension action drafting requires an empty chat composer.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>

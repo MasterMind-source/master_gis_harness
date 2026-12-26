@@ -38,6 +38,8 @@ In Session 1 on an authorized developer instance, Flash authored a Python statio
 
 ![Local extension publication, lock-scoped revocation, and post-revoke refusal across two live sessions](assets/showcase/extension-creation-loop.webp)
 
+In the workbench, open **Content center** from the right sidebar or the session header to view an extension’s status and draft a lifecycle action. Content center writes the selected snapshot ID into the chat draft as `expectedSnapshotId`. Review the draft in chat and send it to request approval. [Extension action drafts](gis/creation-mode.md#lifecycle-and-revocation)
+
 ### 2. Spatial Data Formats, Core Operators & Cartography
 
 <a id="domain-01"></a>
@@ -138,6 +140,6 @@ The user attached each rendered PNG draft for review. Flash identified layout an
 
 Live dialogue uses the configured model provider while local spatial compute runs strictly inside host-admitted sandboxes and integrated packs. QGIS Mode B background Processing ran in the demonstrated environment; interactive Mode A desktop streaming requires QGIS, Xvfb, and HTML5-capable Xpra (absent on the test host), and dense photogrammetry requires configured reconstruction engines. See the [setup guide](gis/operations.md#choose-and-verify-packs) to verify your environment.
 
-Linux x86_64 has passed end-to-end verification. Fail-closed unit tests cover Windows private-permission checks, simulated credential checks, and rejection of ARM64 builds when the build lock is missing. Windows native ACL and credential handling, macOS native desktop and Keychain integration, and ARM64 container image builds await real-hardware sign-off.
+Linux x86_64 has passed end-to-end verification. Check the platform matrix for setups still marked `LIMITED`, and run Doctor on your instance before choosing a QGIS or GPU example. [Platform verification matrix](gis/operations.md#platform-maturity)
 
 Read output receipts alongside files, CRS, units, and source coverage. GeoAI holdout scores describe the frozen test area and carry limited statistical evidence when positive labels are scarce.

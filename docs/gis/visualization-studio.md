@@ -31,6 +31,8 @@ Use an authorized, writable workspace and register inputs and output directories
 | Terrain preview | `gis-pack-3d-pointcloud.dspack`, compatible PDAL for point-cloud preparation, a projected metre DSM grid, and a WebGL2 browser. The New York example uses USGS 3DEP LAZ and an uncompressed LAS 1.2 point-format 1 subset. |
 | Minjiang watershed atlas | `gis-pack-scenario-watershed-map.dspack` brings terrain-hydro and cartography-pro. Add `gis-pack-qgis.dspack` for the QGIS backend. Prepare the clipped Copernicus GLO-30 DEM in `EPSG:32648` with north-up square metre pixels, declared NoData, and EGM2008 datum. Include aligned OSM main stem and towns, sub-basins, lightweight layout DEM, and two named atlas coverage features. |
 
+In the Content center, the host owner can inspect one asset pack by exact version or digest through `gisAssetRegistry/inspectPack`. The read-only summary is limited to 2 KiB of JSON and 12 file types. Use **Open Assets tab** for existing asset actions such as installation and rollback. LiveShare viewers are denied Content center access and pack inspection.
+
 <a id="map-selection-and-visual-review"></a>
 
 ## 2D map selections and visual review
@@ -119,6 +121,8 @@ The Lower Manhattan map shades 799 parcels by the number of intersecting buildin
 Mode B provides headless PyQGIS preview and Processing. For Mode A streaming, prepare a `.qgz` project with workspace-relative layer paths and configure host QGIS, Xvfb, Xpra with HTML5 assets, and a compatible viewer. Probe helpers before handover. Save or discard pending Mode B edits before handing over the project.
 
 Mode A edits a private copy while Mode B preview and edits are suspended. Save desktop edits before committing the reviewed copy, or abort the handover to discard it. A successful commit or abort reloads Mode B at a new project revision. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)
+
+QGIS Studio manages project preview and desktop streaming. The separate `qgis-desktop-mcp` connector appears under **MCP connectors** in the Content center when mounted for the session. The host owner can reconnect or disconnect it through `setConnectorState`. For both manual and automatic reconnects, MCP stops accepting new requests, waits for pending work to settle, and confirms closure of the old transport before starting a new connection. A drain timeout or unconfirmed closure stops the reconnect.
 
 <a id="recover-from-common-errors"></a>
 

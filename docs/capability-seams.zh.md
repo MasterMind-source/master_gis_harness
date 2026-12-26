@@ -23,6 +23,8 @@ flowchart LR
   svc_gisAssetRegistry["ctx.gisAssetRegistry<br/>GIS asset registry"]
   pkg_gis_bundle_manifest["gis-bundle-manifest"]
   svc_gisBundleManifest["ctx.gisBundleManifest<br/>GIS bundle manifest"]
+  pkg_gis_content_center["gis-content-center"]
+  svc_gisContentCenter["ctx.gisContentCenter<br/>GIS content center"]
   pkg_gis_coordinate["gis-coordinate"]
   svc_gisCoordinate["ctx.gisCoordinate<br/>GIS coordinate"]
   pkg_gis_data_preview["gis-data-preview"]
@@ -35,6 +37,7 @@ flowchart LR
   svc_gisPluginActivation["ctx.gisPluginActivation<br/>GIS plugin activation"]
   pkg_gis_plugin_catalog["gis-plugin-catalog"]
   svc_gisPluginCatalog["ctx.gisPluginCatalog<br/>GIS plugin catalog"]
+  svc_gisThematicActivation["ctx.gisThematicActivation<br/>GIS thematic activation"]
   pkg_gis_qgis_studio["gis-qgis-studio"]
   svc_gisQgisLayoutBridge["ctx.gisQgisLayoutBridge<br/>QGIS layout bridge"]
   svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
@@ -90,9 +93,10 @@ flowchart LR
   pkg_tool_pwsh["tool-pwsh"]
   pkg_subagent["subagent"]
   pkg_sdk_jsonrpc_server["sdk-jsonrpc-server"]
+  pkg_mcp_client["mcp-client"]
+  svc_mcpConnectors["ctx.mcpConnectors<br/>Session-owned MCP connections"]
   pkg_mcp_resources["mcp-resources"]
   svc_mcpResources["ctx.mcpResources<br/>Scoped MCP resource access"]
-  pkg_mcp_client["mcp-client"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -225,6 +229,7 @@ flowchart LR
   pkg_sandbox_windows_acl["sandbox-windows-acl"]
   pkg_skill_badge["skill-badge"]
   pkg_skill_filesystem["skill-filesystem"]
+  svc_skillFilesystem["ctx.skillFilesystem<br/>Workspace skill diagnostics"]
   svc_agents["ctx.agents<br/>Agent service"]
   pkg_acp["acp"]
   svc_agentDefaultModel["ctx.agentDefaultModel<br/>Default Agent model selection"]
@@ -397,7 +402,9 @@ flowchart LR
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
   pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
+  pkg_gis_content_center --> svc_gisContentCenter
   pkg_gis_context_bridge --> svc_gisSelectionBudget
+  pkg_gis_context_bridge --> svc_gisThematicActivation
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
   pkg_gis_data_preview --> svc_gisSelectionBudget
@@ -424,6 +431,7 @@ flowchart LR
   pkg_llm_deepseek --> svc_llm
   pkg_llm_pi_ai --> svc_llm
   pkg_llm_replay --> svc_llm
+  pkg_mcp_client --> svc_mcpConnectors
   pkg_mcp_client --> svc_mcpResources
   pkg_mcp_resources --> svc_mcpResources
   pkg_message_feedback --> svc_messageFeedback
@@ -465,6 +473,7 @@ flowchart LR
   pkg_shell_env --> svc_shellEnv
   pkg_skill --> svc_skills
   pkg_skill_badge --> svc_skills
+  pkg_skill_filesystem --> svc_skillFilesystem
   pkg_skill_filesystem --> svc_skills
   pkg_spill --> svc_spillStore
   pkg_spill_local --> svc_spillStore
@@ -544,10 +553,12 @@ flowchart LR
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
+  svc_gisContentCenter --> pkg_gis_content_center
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisSelectionBudget --> pkg_gis_data_preview
+  svc_gisThematicActivation --> pkg_gis_content_center
   svc_gisTrainingMonitor --> pkg_gis_geoai_lab
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
@@ -560,6 +571,7 @@ flowchart LR
   svc_jobs --> pkg_tool_terminal
   svc_llm --> pkg_agent_loop
   svc_llm --> pkg_compaction_basic
+  svc_mcpConnectors --> pkg_gis_content_center
   svc_mcpResources --> pkg_mcp_resources
   svc_otel --> pkg_host_product_telemetry_otel
   svc_otel --> pkg_session_telemetry_otel
@@ -609,6 +621,7 @@ flowchart LR
   svc_shell --> pkg_tool_pwsh
   svc_shellEnv --> pkg_tool_bash
   svc_shellEnv --> pkg_tool_pwsh
+  svc_skillFilesystem --> pkg_gis_content_center
   svc_skills --> pkg_tool_skill
   svc_speechToText --> pkg_experimental_api_speech_to_text
   svc_spillStore --> pkg_spill_policy
@@ -674,12 +687,14 @@ flowchart LR
 | `ctx.gisAgentToolDiscovery` | `service` | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | - | - | 按当前步骤的可用工具查询能力。 |
 | `ctx.gisAssetRegistry` | `service` | [`gis-asset-registry`](../packages/gis/asset-registry) | - | - | - | 校验数据包并发布不可变快照，供调用方按指定快照读取资产。 |
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | 预检 GIS 组合清单。 |
+| `ctx.gisContentCenter` | `service` | [`gis-content-center`](../packages/gis/content-center) | - | [`gis-content-center`](../packages/gis/content-center) | - | 向浏览器提供所有者可访问的会话清单，并将变更委托给对应内容的管理方。 |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | 在资源限制内执行坐标转换和重投影。 |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | 在侧栏预览已授权的图像、栅格及矢量数据。 |
 | `ctx.gisExtensionAuthoring` | `seam` | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | - | 为已授权的开发工作台绑定本地扩展编写与签名工具。 |
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | 按会话授权读取元数据。 |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | 预览插件组合的选择结果。 |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | 提供静态插件目录和独立的运行时状态。 |
+| `ctx.gisThematicActivation` | `service` | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | - | [`gis-content-center`](../packages/gis/content-center) | - | 按当前路由策略报告运行中 Agent 的工具选择、已挂载工具和执行授权。 |
 | `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | 供制图工具访问当前会话的预览工作进程。 |
 | `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | 管理会话项目、预览工作进程和桌面交接租约。 |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | 校验数据结构并清理属性。 |
@@ -701,6 +716,7 @@ flowchart LR
 | `ctx.forgePanel` | `service` | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | - | - | 为每个被跟随的 Session 推送一份面板状态：使用 Session 权限进行的 Git 检查、识别出的代码托管平台及其登录状态，以及带轮询状态的已绑定变更请求。 |
 | `ctx.worktrees` | `seam` | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-tool-worktree`](../packages/experimental/tool-worktree) | - | 显式实验组合从固定的本地提交创建工作树。检出目录与共享 Git 元数据受现有写权限约束；工作目录服务拥有创建后的 Session 目录。 |
 | `ctx.workingDirectory` | `seam` | [`working-directory`](../packages/session/working-directory) | [`working-directory`](../packages/session/working-directory) | [`tool-working-directory`](../packages/session/tool-working-directory), [`tool-fs`](../packages/fs/tool-fs), [`tool-bash`](../packages/shell/tool-bash), [`tool-pwsh`](../packages/shell/tool-pwsh), [`subagent`](../packages/subagent/subagent), [`sdk-jsonrpc-server`](../packages/sdk/server) | - | 一个 Session 投影拥有有效执行目录。文件系统验证变更，用户上下文报告目录信息，原始元数据与写入授权保持不变。 |
+| `ctx.mcpConnectors` | `service` | [`mcp-client`](../packages/mcp/mcp-client) | - | [`gis-content-center`](../packages/gis/content-center) | - | 报告连接器状态，并在重新连接或断开之前等待每条连接中的操作结束。 |
 | `ctx.mcpResources` | `seam` | [`mcp-resources`](../packages/mcp/mcp-resources) | [`mcp-client`](../packages/mcp/mcp-client) | [`mcp-resources`](../packages/mcp/mcp-resources) | - | 连接所有者提供的操作在调用 agent 的作用域内服务于共享资源工具。 |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | [`api-session-controller`](../packages/api/session-controller), [`tool-fs`](../packages/fs/tool-fs), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-deepseek`](../packages/llm/llm-deepseek) | - | 宿主会在会话事件之前提交已接受的图片；提供方适配器将已授权的持久引用解析为提供方原生内容。 |
 | `ctx.fileUploads` | `core` | [`client-file-upload`](../packages/client/file-upload) | - | [`api-session-controller`](../packages/api/session-controller) | - | 负责流式接收、持久存储和暂存回执生命周期；Session Controller 将回执绑定到已接受的提交。 |
@@ -754,6 +770,7 @@ flowchart LR
 | `ctx.sessionProjections` | `core` | [`session-projection`](../packages/session/session-projection) | - | [`api-session-controller`](../packages/api/session-controller), [`tool-todo`](../packages/todo/tool-todo), [`session-title`](../packages/session/session-title) | - | 各领域注册由状态驱动的折叠单元；主动驱动过程维护每个会话的水位状态，Session controller 提供 baseline 并推送发生变化的值。 |
 | `ctx.sessionProjectionCache` | `core` | [`session-projection-cache`](../packages/session/session-projection-cache) | - | [`api-session-controller`](../packages/api/session-controller), [`session-query`](../packages/session-query/session-query), [`session-reference`](../packages/context/session-reference) | - | 按会话持久保存投影单元状态的检查点（节流检查点，以及轮次／结束／分离时的必选检查点），提供缓存投影视图，并加速 prepared Session 的投影恢复。 |
 | `ctx.skills` | `seam` | [`skill`](../packages/skill/skill) | [`sandbox-windows-acl`](../packages/sandbox/sandbox-windows-acl), [`skill-badge`](../packages/experimental/skill-badge), [`skill-filesystem`](../packages/skill/skill-filesystem) | [`tool-skill`](../packages/skill/tool-skill) | - | 合并提供方的 skill（技能）目录；tool-skill 渲染会话前缀目录，并加载完整的 skill 正文。 |
+| `ctx.skillFilesystem` | `service` | [`skill-filesystem`](../packages/skill/skill-filesystem) | - | [`gis-content-center`](../packages/gis/content-center) | - | 按会话预设及调用方传入的 skill 策略，读取或刷新工作区的技能发现结果。 |
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | 拥有实时 Agent 句柄、创建／恢复工厂 seam，以及进程本地的发起方传播。 |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | 唯一的具体循环插件；扩展包依赖 dsh-agent 的事件和服务，而不依赖此包。 |

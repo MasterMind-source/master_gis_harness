@@ -40,7 +40,8 @@ export function settings(value: unknown): Settings {
  * @param value - Launcher request or instance settings.
  * @returns The explicit engine and distinct selected pack IDs, if supplied.
  */
-export function doctorSelection({ engine, packs }: Record<string, unknown>): Partial<Pick<Settings, 'engine' | 'packs'>> {
+export function doctorSelection(value: Record<string, unknown>): Partial<Pick<Settings, 'engine' | 'packs'>> {
+  const { engine, packs } = value
   if (engine !== undefined && engine !== 'docker' && engine !== 'podman') throw new Refusal('INVALID_SETTINGS')
   if (packs !== undefined && (!Array.isArray(packs)
     || packs.some(id => typeof id !== 'string' || !/^gis-pack-[a-z0-9-]{1,80}$/u.test(id)))) throw new Refusal('INVALID_SETTINGS')

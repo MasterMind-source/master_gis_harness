@@ -117,6 +117,34 @@ MCP prompt templates, human-input elicitation, task-based execution, and resourc
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxmcpconnectors--mcpconnectorservice"></a>
+
+### `ctx.mcpConnectors` — `McpConnectorService`
+
+Host-side management of connectors mounted in the exact session's Agent scope.
+
+```ts cordis-catalog
+/**
+ * Read detached connector statuses from the live Session object.
+ * @param session - Authorized live Session.
+ * @returns The session's connectors, or an empty array when no connector is owned by it.
+ */
+readStatus(session: McpSession): readonly McpConnectorStatus[]
+
+/**
+ * Drain and close the old generation before applying the requested state.
+ * @param session - Authorized live Session that owns the connector.
+ * @param connectorId - Connector identifier returned by {@link readStatus}.
+ * @param action - Reconnect with a fresh generation or keep the connector disconnected.
+ * @returns The state reached by this action. Rejects with a fixed diagnostic on failure.
+ */
+setConnectorState(session: McpSession, connectorId: string, action: McpConnectorAction): Promise<McpConnectorStatus>
+```
+
+Types: [McpSession](session.md)
+
+Source: [`packages/mcp/mcp-client/src/server-context.ts`](../../packages/mcp/mcp-client/src/server-context.ts)
+
 <a id="ctxmcpresources--mcpresourceruntime"></a>
 
 ### `ctx.mcpResources` — `McpResourceRuntime`

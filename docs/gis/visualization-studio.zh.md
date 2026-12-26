@@ -31,6 +31,8 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 | 地形预览 | `gis-pack-3d-pointcloud.dspack`、用于点云准备的兼容 PDAL、米制投影 DSM 格网及 WebGL2 浏览器。纽约示例使用 USGS 3DEP LAZ 与未压缩 LAS 1.2 点格式 1 子集。 |
 | 岷江流域图册 | `gis-pack-scenario-watershed-map.dspack` 引用地形水文与专业制图整合包。QGIS 后台需加装 `gis-pack-qgis.dspack`。准备裁切至 `EPSG:32648` 的 Copernicus GLO-30 DEM，确认北向上、方形米制像元、已声明的 NoData 与 EGM2008 基准，并准备对齐的 OSM 干流、城镇、子流域、制图轻量 DEM 与 2 个带页名的图册分幅。 |
 
+在内容中心，宿主所有者可以通过 `gisAssetRegistry/inspectPack` 按确切版本或摘要查看单个资产包。只读摘要的 JSON 上限为 2 KiB，最多列出 12 种文件类型。使用**打开资产标签页**执行安装、回滚等现有资产操作。LiveShare 查看者无权访问内容中心或查看资产包详情。
+
 <a id="map-selection-and-visual-review"></a>
 
 ## 2D 选区联动与附图审阅
@@ -119,6 +121,8 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 Mode B 提供无界面 PyQGIS 预览与 Processing。使用 Mode A 串流时，准备图层路径相对工作区的 `.qgz` 工程，并配置宿主 QGIS、Xvfb、带 HTML5 资源的 Xpra 与兼容查看器。交接前先探测助手程序，并保存或放弃 Mode B 的待处理编辑。
 
 Mode A 在私有副本上编辑，期间暂停 Mode B 的预览和编辑。保存桌面改动后提交已审阅的副本，也可取消交接并丢弃副本。提交或取消成功后，Mode B 会以新工程修订号重新载入。[桌面交接](../../packages/gis/qgis-studio/README.zh.md#desktop-handover)
+
+QGIS Studio 负责工程预览与桌面串流。独立的 `qgis-desktop-mcp` 连接器在会话中挂载后，显示在内容中心的 **MCP 连接器**中。宿主所有者可通过 `setConnectorState` 重新连接或断开它。手动和自动重连均会停止接收新请求，等待待处理操作结束，并在确认旧传输关闭后建立新连接。等待超时或无法确认旧传输已关闭时，重连会停止。
 
 <a id="recover-from-common-errors"></a>
 

@@ -20,6 +20,8 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | [控制网平差与 GNSS 定位](#surveying-and-gnss) | 平差与定位使用 `gis-pack-geodesy-survey.dspack`。需同时处理测量数据与点云时，使用 `gis-pack-scenario-survey-model.dspack`。 |
 | [QGIS 目录配方速查](#qgis-catalog-recipes) | 目录配方使用 `gis-pack-qgis.dspack`，地块制图另加 `gis-pack-scenario-parcel-map.dspack`。 |
 
+将运行中的实例切换到配方所需的场景整合包前，用启动器的切换预览（`preview-pack-switch`）核对整合包与工具的变化。切换（`switch-packs`）完成后，在内容中心核对当前整合包和工具可用性，再执行配方。
+
 [成果核验与故障排查](#recover-from-common-errors) · [科学边界与运行限制](#honest-boundaries-and-advanced-tips)
 
 <a id="vector-and-spatial-sql"></a>

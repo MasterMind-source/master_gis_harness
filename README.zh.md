@@ -71,8 +71,8 @@ Master GIS Harness 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建�
 
 ## 快速开始
 
-1. **安装签名发行版。** 单独获取可信 GIS 启动器，从验签通过的候选项中选择已安装的签名发行版。启动器通过 `configure.policy` 固定所选目录与摘要，并使用固定的可信 Node 和 Python，无 `PATH` 回退。Linux 可选用 Bubblewrap 的 Native 模式或 OCI 模式；Windows 和 macOS 使用 OCI。[发行版安装](scripts/gis-pack/README.zh.md) · [启动器配置](apps/gis-launcher-desktop/README.zh.md#host-setup)
-2. **配置实例并检查环境。** 选择模型，核对带版本的离线费率表预填的费率，按需手动覆盖。设置预算策略，并将提供方凭据存入系统凭据库。填写实例信息、选择一个场景并创建工作区。在实例编辑器中调整整合包、运行环境体检、验签并启动工作台。[配置与验签](docs/gis/operations.zh.md#set-up-the-workbench)
+1. **从平台归档安装。** 核对发布者提供的归档摘要，再使用随附 Node 运行首次安装程序。签名发行版会安装到当前用户的私有应用数据目录。打开随附的 GIS 启动器，选择已核验的发行版。[发行版安装](docs/gis/operations.zh.md#set-up-the-workbench)
+2. **配置实例并检查环境。** 选择模型，核对离线费率与预算，并将密钥存入系统凭据库。按场景创建工作区，运行环境体检，验签后启动工作台。打开右侧栏的**内容中心**，查看可用能力与扩展。[环境体检与平台支持](docs/gis/operations.zh.md#choose-and-verify-packs) · [内容中心](docs/gis/creation-mode.zh.md#gis-content-center)
 3. **核对、审批与回读。** 在数据副本上作业，先检查坐标系与几何，核对审批摘要再执行，完成后独立打开成果文件复核。[审批与成果核验](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
 
 ![已选中 DeepSeek Flash 的 GIS Web 工作台](docs/assets/showcase/workspace.png)
@@ -126,12 +126,12 @@ pnpm dsh --profile gis-core
 ## 安全与运行边界
 
 - **断网沙箱计算。** 支持的作业在一次性、网络隔离的 Bubblewrap 或 OCI 沙箱内运行。提供方凭据留在宿主代理；实时模型请求会向配置的提供方发送提示词与附加上下文并可能产生费用。[安全说明](docs/project/SAFETY.zh.md)
-- **四摘要审批。** 工作流执行绑定流程图、参数、锁定资产与资源预算四项摘要，并绑定修订号与执行租约代次。获准范围变动须重新审批。[工作流审批](docs/gis/workflows.zh.md#use-the-workbench-and-confirm-the-run)
-- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地扩展使用各自固定的可信密钥。GeoAI 开发整合包须单独授权并与旗舰包分实例启动。开发实例使用隔离的 `0700` 密钥目录和 `0600` 私钥。在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，可将归档内容与 `runtime/packages` 下的 `lib/` 暂存副本比对。GPU 训练在宿主租约下使用获准驱动。[创造模式](docs/gis/creation-mode.zh.md) · [GeoAI 运行边界](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
+- **四摘要审批。** 宿主记录审批时校验运行修订号、执行租约代次，以及流程图、参数、锁定资产与资源预算四项摘要。审批绑定当前部署，整合包修订号、组合版本或发行版摘要变化时失效。租约代次递增时可保留有效审批，`preserveApprovalIfSafe` 可将有效审批沿用到符合条件的工作流修订。[审批核对](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
+- **三域 Ed25519 信任。** 发布者发行版、开发测试整合包与本地扩展使用各自固定的可信密钥。建议为 `gis-pack-geoai-dev` 使用独立实例。启动器要求该包与 `gis-pack-workbench-all` 在同一组合中互斥，并支持在同一实例中先后切换。校验和启动开发整合包各需一份新的单次授权。POSIX 宿主上的开发实例使用隔离的 `0700` 密钥目录和 `0600` 私钥。在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，可将归档内容与 `runtime/packages` 下的 `lib/` 暂存副本比对。GPU 训练在宿主租约下使用获准驱动。[创造模式](docs/gis/creation-mode.zh.md) · [GeoAI 运行边界](docs/gis/geoai.zh.md#honest-boundaries-and-advanced-tips)
 - **零 pickle GeoAI 评测。** 离线 CPU 评估器在冻结地理留出集上评估 JSON 表格模型或 ONNX 视觉模型。一次完成的四川水面变化试验漏掉留出区全部 8 个变化标签（F1 与 IoU 均为 0），需结合独立分数与样本量判断适用范围。[离线评测说明](docs/gis/geoai.zh.md#interpret-offline-evaluation)
 - **环境依赖边界。** QGIS Mode B 在配置好的宿主提供无界面预览与 Processing。Mode A 串流另需 QGIS、Xvfb 与支持 HTML5 的 Xpra。COLMAP 负责匹配与稀疏重建。稠密点云和正射影像使用获准的 OpenDroneMap 配方。云连接器目录中的 Google Earth Engine 是禁用候选。OGC 仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。[QGIS Mode A 运行要求](docs/gis/visualization-studio.zh.md#stream-the-optional-mode-a-desktop) · [三维与专业领域边界](docs/gis/domain-recipes.zh.md#honest-boundaries-and-advanced-tips)
 
-Linux x86_64 已通过端到端验证。失败即拒绝的单元测试覆盖 Windows 私有权限检查、模拟凭据检查，以及缺少构建锁时拒绝 ARM64 构建。Windows 原生 ACL 与凭据处理、macOS 原生桌面与 Keychain 集成、ARM64 容器镜像构建仍待真机验收。
+Linux x86_64 已通过端到端验证。Windows、macOS、Docker Desktop 与 Podman Machine 集成，以及原生 ARM64 和 GPU 容器构建均标为 `LIMITED`，仍待真机验收。[平台验证矩阵](docs/gis/operations.zh.md#platform-maturity)
 
 <a id="repository-layout"></a>
 

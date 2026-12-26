@@ -6,11 +6,11 @@
   en: 3e5eb7e1d8cae1ba
   zh: a53e8dd6e620a831
 /creation-mode-and-extension-management:
-  en: efe476fb2ee7740a
-  zh: 08c63a48fe3edb9a
+  en: 90881ff2abbf745e
+  zh: 90bf02c9534b72ab
 /creation-mode-and-extension-management/isolated-development-instance-and-signing-keys:
-  en: 4b9dfbf72e01ec8f
-  zh: 3caab80851092639
+  en: 8e2a0b12f0ce2c73
+  zh: 6ec389c86725dd17
 /creation-mode-and-extension-management/authoring-and-testing-three-extension-types:
   en: 4c07e96338715419
   zh: 01dc4d66aca89310
@@ -18,17 +18,20 @@
   en: 468e5f9ef762b079
   zh: e13b21167fd46323
 /creation-mode-and-extension-management/single-use-approval-signing-and-discovery/signed-qgis-scripts-and-models:
-  en: b7e0dc69dcc6ad48
-  zh: 462c46a831f17d38
+  en: f3fe183221c16c8d
+  zh: 52c2630857d1eb7c
+/creation-mode-and-extension-management/gis-content-center:
+  en: 9ed28420635c742c
+  zh: 524f7bedf294b4db
 /creation-mode-and-extension-management/extension-lifecycle-and-lock-scoped-revocation:
-  en: b42d9694410cd7ab
-  zh: e8a2da6990d65155
+  en: 1719997b508a6777
+  zh: 5917bd32009229d8
 /creation-mode-and-extension-management/immutable-data-asset-pinning:
   en: cc655d3277b1e2b2
   zh: 559c5a8712c13df8
 /creation-mode-and-extension-management/troubleshooting:
-  en: 6a296feccf003994
-  zh: 7e517821783a9848
+  en: d04970e88ef67f65
+  zh: a1f8b024163a29ae
 /creation-mode-and-extension-management/security-and-runtime-boundaries:
   en: d7da1432aad13847
   zh: 141c3df8a74da2b4

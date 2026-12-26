@@ -1742,7 +1742,7 @@ export type WorkflowExtensionConfig = z.infer<typeof workflowExtensionConfigSche
 ## `@deepseek-ai/dsh-gis-agent-plugin-creation`
 
 - `inject`: `agents` · `tools`
-- `source`: [`packages/gis/agent-plugin-creation/src/index.ts:38`](../packages/gis/agent-plugin-creation/src/index.ts)
+- `source`: [`packages/gis/agent-plugin-creation/src/index.ts:40`](../packages/gis/agent-plugin-creation/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for developer extension authoring. */
@@ -1783,7 +1783,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-agent-tool-discovery`
 
 - `inject`: `agents` · `tools`
-- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:39`](../packages/gis/agent-tool-discovery/src/index.ts)
+- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:42`](../packages/gis/agent-tool-discovery/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -1819,7 +1819,7 @@ export interface ToolLabel {
 
 - `inject`: `agents` · `tools` · `sessions` · `skills` · `systemPrompt` · `sessionProjections` · `sandboxPolicy` · `workspaceFiles` · `gisAgentContext` · `gisPluginCatalog` · `gisAgentToolDiscovery` · `gisPluginActivation` · `loader`
 - `refs`: [`Agent`](subsystems/core.md) · [`ContextCandidate`](../packages/gis/agent-context/src/index.ts) · `GisCatalogEntry` (`@deepseek-ai/dsh-gis-plugin-catalog/contracts`) · [`HistoricalCodePolicy`](../packages/core/session/src/index.ts) · `Plugin` (`@deepseek-ai/cordis`) · [`Session`](subsystems/session.md) · `z` (`zod`)
-- `source`: [`packages/preset/gis-context-bridge/src/index.ts:22`](../packages/preset/gis-context-bridge/src/index.ts)
+- `source`: [`packages/preset/gis-context-bridge/src/index.ts:25`](../packages/preset/gis-context-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -5633,7 +5633,7 @@ export type Config = Readonly<Record<string, never>>
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:106`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:110`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -5657,7 +5657,7 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Timeout in milliseconds per tool call, resource request, or controlled drain. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
@@ -5681,7 +5681,7 @@ export interface StreamableHttpConfig {
   url: string
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
-  /** Timeout per tool call or resource request in milliseconds. */
+  /** Timeout in milliseconds per tool call, resource request, or controlled drain. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
@@ -6569,7 +6569,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-skill-filesystem`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-filesystem/src/index.ts:48`](../packages/skill/skill-filesystem/src/index.ts)
+- `source`: [`packages/skill/skill-filesystem/src/index.ts:49`](../packages/skill/skill-filesystem/src/index.ts)
 
 ```ts config-catalog
 /** Local filesystem skill provider configuration. */
@@ -8099,6 +8099,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
 | `@deepseek-ai/dsh-fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
 | `@deepseek-ai/dsh-gis-bundle-manifest` | — | [`packages/gis/bundle-manifest/src/index.ts`](../packages/gis/bundle-manifest/src/index.ts) |
+| `@deepseek-ai/dsh-gis-content-center` | — | [`packages/gis/content-center/src/index.ts`](../packages/gis/content-center/src/index.ts) |
 | `@deepseek-ai/dsh-gis-plugin-catalog` | `loader` | [`packages/gis/plugin-catalog/src/index.ts`](../packages/gis/plugin-catalog/src/index.ts) |
 | `@deepseek-ai/dsh-goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |
 | `@deepseek-ai/dsh-harness-dev-context` | `systemPrompt` · `sessionProjections` · `webApp` | [`packages/context/harness-dev-context/src/index.ts`](../packages/context/harness-dev-context/src/index.ts) |

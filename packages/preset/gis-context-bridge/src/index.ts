@@ -13,6 +13,7 @@ import { installContext, type ContextConfig } from './context.ts'
 import { installFreezeControl } from './freeze-control.ts'
 
 export { gisContextBudgetSchema, type GisContextBudgetConfig } from './budget.ts'
+export type { GisThematicActivation } from './activation.ts'
 export { type GisSelectionState, type GisWorkflowState } from './request-state.ts'
 
 export const name = 'gis-context-bridge'

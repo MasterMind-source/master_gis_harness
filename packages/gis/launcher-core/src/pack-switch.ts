@@ -20,7 +20,11 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
  * @param msg - Private IPC request.
  * @returns Validated target settings and the non-persistable authorization decision.
  */
-export function selection(previous: Settings, msg: Record<string, unknown>) {
+export function selection(previous: Settings, msg: Record<string, unknown>): {
+  target: Settings
+  authorize: boolean
+  conflict: boolean
+} {
   if (Object.keys(msg).some(key => !['action', 'id', 'packs', 'authorizeGeoaiDev', 'live'].includes(key))
     || (msg.authorizeGeoaiDev !== undefined && typeof msg.authorizeGeoaiDev !== 'boolean')) {
     throw new Refusal('INVALID_SETTINGS')
@@ -63,6 +67,23 @@ function requirements(target: Settings, enabled: string[]) {
   return { schemaVersion, mode: target.mode, engine: target.engine, capabilities: tiers }
 }
 
+type SwitchChanges = {
+  addedPacks: string[]
+  removedPacks: string[]
+  addedTools: string[]
+  removedTools: string[]
+  addedDeferredTools: string[]
+  removedDeferredTools: string[]
+  runtimeRequirements: ReturnType<typeof requirements>
+  previousDeploymentDigest: string
+  targetDeploymentDigest: string
+}
+type SwitchPreview = {
+  allowed: boolean
+  mutualExclusions: string[][]
+  warnings: string[]
+} & (SwitchChanges | Partial<Record<keyof SwitchChanges, never>>)
+
 /** Use one authenticated compiler and profile version for both deployment-v1 digests.
  * @param release - Pinned installed release.
  * @param domain - Launcher-selected trust domain.
@@ -73,7 +94,7 @@ function requirements(target: Settings, enabled: string[]) {
  * @returns A conflict or the effective pack and tool changes, without patches or host paths.
  */
 export function previewSwitch(release: Release, domain: Domain, dir: string, packConfigPath: string | undefined,
-  previous: Settings, request: ReturnType<typeof selection>) {
+  previous: Settings, request: ReturnType<typeof selection>): SwitchPreview {
   const { target, authorize, conflict } = request
   const mutualExclusions = [[developer, flagship]]
   if (conflict) return { allowed: false, mutualExclusions, warnings: ['PACKS_MUTUALLY_EXCLUSIVE'] }
@@ -153,7 +174,15 @@ function recovered(row: Record<string, unknown>): Status {
  * @param store - Private instance settings and the last journal for each instance.
  * @returns Reservation, polling, mutation guard and a shutdown barrier. Interrupted operations never replay grants.
  */
-export function packSwitches(store: Store) {
+export function packSwitches(store: Store): {
+  reserve: (id: string, releaseDigest: string, previous: Settings, request: ReturnType<typeof selection>,
+    actions: Actions) => Status & { operationId: ReturnType<typeof randomUUID> }
+  status: (operationId: unknown) => Status
+  guard: (id: string, freshGrant?: boolean) => void
+  readonly switching: boolean
+  busy: (id: string) => boolean
+  drain: () => Promise<void>
+} {
   const active = new Map<string, Promise<void>>()
   const outcomes = new Map<string, Status>()
   function status(operationId: unknown) {

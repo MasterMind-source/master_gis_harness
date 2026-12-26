@@ -263,6 +263,24 @@ Host service backing `ctx.remote.skills` without activating a cold Agent.
 
 Source: [`packages/api/session-controller/src/skill-catalog.ts`](../../packages/api/session-controller/src/skill-catalog.ts)
 
+<a id="ctxskillfilesystem--workspaceskillservice"></a>
+
+### `ctx.skillFilesystem` — `WorkspaceSkillService`
+
+Workspace skill diagnostics exposed by the Session's preset mount.
+
+```ts cordis-catalog
+/**
+ * Bind discovery and rescan to the Session's current preset.
+ * @param session - Session accepted by the preset registry.
+ * @param current - Live Agent and preset ownership check.
+ * @returns Operations bound to the Session's canonical cwd and catalog scope.
+ */
+forPresetAgent(session: WorkspaceSkillSession, current: () => boolean): SessionWorkspaceSkills
+```
+
+Source: [`packages/skill/skill-filesystem/src/index.ts`](../../packages/skill/skill-filesystem/src/index.ts)
+
 <a id="ctxskills--skillregistry"></a>
 
 ### `ctx.skills` — `SkillRegistry`

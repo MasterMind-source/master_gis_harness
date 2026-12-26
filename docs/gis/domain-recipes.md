@@ -20,6 +20,8 @@ Choose the recipe for your source data and computation. Each recipe lists the in
 | [Control networks and GNSS positioning](#surveying-and-gnss) | `gis-pack-geodesy-survey.dspack` for adjustment and positioning, or `gis-pack-scenario-survey-model.dspack` to combine surveying and point clouds. |
 | [QGIS Processing catalog recipes](#qgis-catalog-recipes) | `gis-pack-qgis.dspack` for catalog recipes. Add `gis-pack-scenario-parcel-map.dspack` for parcel cartography. |
 
+Before switching a running instance to a recipe's scenario pack, review pack and tool changes with the Launcher preview (`preview-pack-switch`). After the switch (`switch-packs`) completes, check the active pack and tool availability in the Content center before running the recipe.
+
 [Output verification and troubleshooting](#recover-from-common-errors) · [Scientific and runtime boundaries](#honest-boundaries-and-advanced-tips)
 
 <a id="vector-and-spatial-sql"></a>

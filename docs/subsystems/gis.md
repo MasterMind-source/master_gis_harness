@@ -142,6 +142,13 @@ Source: [`packages/gis/agent-planning/src/index.ts`](../../packages/gis/agent-pl
 Assess reuse and produce a review-only handoff using current native admission.
 
 ```ts cordis-catalog
+/** Discover the configured developer store from an authenticated Agent's workspace.
+ * @param agent - Live Agent selected by the trusted Host.
+ * @returns Installed summaries, or undefined when the developer store is unconfigured.
+ * @throws If the grant, workspace or store could not be verified.
+ */
+async listExtensions(agent: Agent): Promise<readonly ExtensionInventoryEntry[] | undefined>
+
 /**
  * Build a bounded proposal using trusted, scoped findings supplied by the Host.
  * @param agent - exact live Agent.
@@ -234,6 +241,16 @@ async install(input: AssetPackInput): Promise<AssetPack>
 @Remote listInventory(): Promise<AssetOperation<AssetInventoryView>>
 
 /**
+ * Inspect one pack index for an owner Peer with a live Session.
+ * @param sessionId - Session resource authorizing the read.
+ * @param packId - Pack ID.
+ * @param selector - Exact version or pack SHA-256.
+ * @returns Up to 2 KiB of JSON, including at most 12 file types. `pinned`
+ *   indicates membership in the returned snapshot digest.
+ */
+@Remote({ resources: { session: (sessionId: SessionId) => sessionId } }) async inspectPack(sessionId: SessionId, packId: string, selector: string): Promise<AssetOperation<AssetPackInspection>>
+
+/**
  * Install an operator-staged data pack through the Host sanitizer.
  * @param input - Manifest with a staging-root-relative directory and exact file list.
  * @returns The installed pack summary or the admission refusal.
@@ -292,6 +309,8 @@ openSnapshot(digest: string): Promise<AssetSnapshotResolver>
 async list(verify: boolean): Promise<ToolInventory>
 ```
 
+Types: [SessionId](core.md)
+
 Source: [`packages/gis/asset-registry/src/plugin.ts`](../../packages/gis/asset-registry/src/plugin.ts)
 
 <a id="ctxgisbundlemanifest--gisbundlemanifest"></a>
@@ -312,6 +331,53 @@ async validateBundle(document: unknown, snapshot: BundleInventory, signal: Abort
 ```
 
 Source: [`packages/gis/bundle-manifest/src/index.ts`](../../packages/gis/bundle-manifest/src/index.ts)
+
+<a id="ctxgiscontentcenter--giscontentcenter"></a>
+
+### `ctx.gisContentCenter` — `GisContentCenter`
+
+Session-scoped content inventory and delegates to the existing Skill, Lib and MCP owners.
+
+```ts cordis-catalog
+/** List the safe inventory over all content owners.
+ * @param sessionId - Active Session of the Host owner.
+ * @returns Detached observations, with unavailable domains identified separately.
+ */
+@Remote({ resources: { session: sessionIdOf } }) async listContent(sessionId: SessionId): Promise<GisContentInventory>
+
+/** Inspect one safe inventory row using its domain and opaque ID.
+ * @param sessionId - Active Session of the Host owner.
+ * @param domain - Domain of the selected item.
+ * @param id - Item ID from the Session inventory.
+ * @returns A summary of at most 4 KiB, or null when the item is absent.
+ */
+@Remote({ resources: { session: sessionIdOf } }) async inspectContent(sessionId: SessionId, domain: ContentRef['domain'], id: ContentId): Promise<GisContentInspection | null>
+
+/** Replace the selection while the Agent holds an idle maintenance slot.
+ * @param sessionId - Active Session of the Host owner.
+ * @param tools - Complete desired list of exact Lib tool names.
+ * @returns Selection accepted by the thematic tool owner for the next turn.
+ */
+@Remote({ resources: { session: sessionIdOf } }) async setActiveTools(sessionId: SessionId, tools: readonly string[]): Promise<{ readonly requested: readonly string[] readonly effectTiming: 'next-turn' }>
+
+/** Refresh discovery for the Session's canonical workspace skill directory.
+ * @param sessionId - Active Session of the Host owner.
+ * @returns Refreshed diagnostics with the configured model and user policy applied.
+ */
+@Remote({ resources: { session: sessionIdOf } }) async rescanSkills(sessionId: SessionId): Promise<SkillRescanResult>
+
+/** Request a controlled change to the Session's connector transport.
+ * @param sessionId - Active Session of the Host owner.
+ * @param connectorId - Connector from the Session inventory.
+ * @param action - Reconnect after draining or disconnect.
+ * @returns The safe status observed after the connector owner settles the change.
+ */
+@Remote({ resources: { session: sessionIdOf } }) async setConnectorState(sessionId: SessionId, connectorId: ContentId, action: 'reconnect' | 'disconnect'): Promise<ConnectorContent>
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/gis/content-center/src/index.ts`](../../packages/gis/content-center/src/index.ts)
 
 <a id="ctxgiscoordinate--coordinateservice"></a>
 
@@ -504,6 +570,14 @@ Owns Agent tool mounts, native bundle selection and approved extension execution
 createAgentMount(agent: AdmissionAgent, options: GisAgentMountOptions): GisAgentMount
 
 /**
+ * Read the existing mount owned by this exact Agent.
+ * @param agent - Agent whose thematic selection to observe.
+ * @param toolSet - Existing step grant. Omit to read without admission.
+ * @returns The current observation, or undefined when no live owner is available.
+ */
+readAgentActivation(agent: AdmissionAgent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined
+
+/**
  * Resolve an isolated service from the Agent's own admitted mount.
  * @param agent - Exact Agent that owns the selection.
  * @param name - Isolated service requested by the Host.
@@ -586,6 +660,8 @@ async compensateProfileSelection(receipt: ProfileMutationReceipt, signal: AbortS
  */
 readProfileRecoveryState(): { name: string; dir: string; patchPath: string; bundles: string[]; digest: string }
 ```
+
+Types: [ResolvedToolSet](tools.md)
 
 Source: [`packages/gis/plugin-activation/src/index.ts`](../../packages/gis/plugin-activation/src/index.ts)
 
@@ -798,6 +874,26 @@ fits(snapshots: readonly string[], used: number): boolean
 ```
 
 Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
+
+<a id="ctxgisthematicactivation--gisthematicactivation"></a>
+
+### `ctx.gisThematicActivation` — `GisThematicActivation`
+
+Host observation of one Agent's thematic tools under the bridge's live route policy.
+
+```ts cordis-catalog
+/**
+ * Read the selection and grants under the current route policy.
+ * @param agent - Live Agent selected by the Host.
+ * @param toolSet - An existing step grant. Omit to use the Agent's most recent assembled step, if available.
+ * @returns Read-only activation state, or undefined without a live thematic mount.
+ */
+readSnapshot(agent: Agent, toolSet?: ResolvedToolSet): GisAgentActivationSnapshot | undefined
+```
+
+Types: [Agent](core.md) · [ResolvedToolSet](tools.md)
+
+Source: [`packages/preset/gis-context-bridge/src/activation.ts`](../../packages/preset/gis-context-bridge/src/activation.ts)
 
 <a id="ctxgistrainingmonitor--gistrainingmonitor"></a>
 

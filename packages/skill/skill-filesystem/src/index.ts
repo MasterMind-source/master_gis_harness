@@ -182,8 +182,10 @@ interface SessionWorkspaceSkills {
   rescan(policy: WorkspaceSkillPolicy): Promise<WorkspaceSkillDiagnostics>
 }
 
-interface WorkspaceSkillService {
+/** Workspace skill diagnostics exposed by the Session's preset mount. */
+export interface WorkspaceSkillService {
   /**
+   * Bind discovery and rescan to the Session's current preset.
    * @param session - Session accepted by the preset registry.
    * @param current - Live Agent and preset ownership check.
    * @returns Operations bound to the Session's canonical cwd and catalog scope.

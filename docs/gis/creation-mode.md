@@ -15,6 +15,7 @@ Use Creation Mode to trial a Python operator, custom codec, or QGIS Processing a
 - [Isolated development instance and signing keys](#isolated-dev-keys)
 - [Authoring and testing three extension types](#author-and-trial-extensions)
 - [Single-use approval, signing, and discovery](#approve-and-activate-extensions)
+- [GIS content center](#gis-content-center)
 - [Extension lifecycle and lock-scoped revocation](#lifecycle-and-revocation)
 - [Immutable data asset pinning](#pin-hot-plug-assets)
 - [Troubleshooting](#recover-from-common-errors)
@@ -26,9 +27,9 @@ Use Creation Mode to trial a Python operator, custom codec, or QGIS Processing a
 
 1. Use a trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev.dspack` directly and grant `--authorize-geoai-dev` separately for verification and startup. The developer pack and `gis-pack-workbench-all.dspack` are mutually exclusive even with this grant. Add `gis-pack-qgis.dspack` for QGIS scripts and models. [Integrated pack selection](operations.md#activate-domain-tools)
 2. Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command to compare archive runtime files with the staged `lib/` copies under `runtime/packages`. The verifier reads bytes without executing unsigned code. Restage any reported differences before signing. [Release staging and signing](../../scripts/gis-pack/README.md)
-3. Start the authorized developer instance on a host that verifies POSIX ownership and permissions. The host creates or reopens the instance-isolated `0700` key directory with exactly one `0600` Ed25519 private key. The public key, snapshot store, and revocation log and checkpoint paths sit outside the key directory and the session workspaces. The same instance trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
+3. Start the authorized developer instance with verified private storage. The host creates or reopens an instance-isolated key directory with exactly one Ed25519 private key. On POSIX hosts the directory and key use `0700` and `0600` respectively. The public key, snapshot store, revocation log, and checkpoint sit outside the key directory and the session workspaces. The same trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
 
-The Launcher, Creation Mode, and sandbox runner share `assertPrivatePermissions` for developer storage, signing keys, snapshot files, and revocation records. It rejects symbolic links and checks file type, permissions, and the expected owner UID where required. On Windows it refuses the operation with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` when it cannot establish private access.
+Windows uses handle-pinned NTFS ownership and ACL checks for private storage and refuses access with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` when it cannot verify permissions. Windows remains `LIMITED` pending hardware sign-off. [Platform verification matrix](operations.md#platform-maturity)
 
 Publisher releases, developer-test integrated packs, and locally signed extensions are three trust domains with separate Ed25519 keys. Test keys are for test releases only. Executable extensions require their own trial and approval. Immutable styles and rule data have a separate asset pin. [Asset pinning](#pin-hot-plug-assets)
 
@@ -64,11 +65,21 @@ After approval, signing, and mounting, pin the active script and `.model3` snaps
 
 ![Approved QGIS script and model outputs for Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
 
+<a id="gis-content-center"></a>
+
+## GIS content center
+
+Open **Content center** in the right sidebar or click the session topbar status pill. It shows the current pack revision (`packRevision`) and the count of Doctor tiers marked degraded or blocked. The session inventory covers packs, assets, skills, extensions, connectors, and grants.
+
+Each entry reports installed, ready, enabled, mounted, and revoked as independent states. Effect badges show when changes take effect. They read **Immediately** (`instant-hot`), **Next turn** (`next-turn`), **Instance restart** (`instance-restart`), or **Launcher restart** (`launcher-restart`).
+
+The Content center exposes five `owner-only` RPCs for the active session (`listContent`, `inspectContent`, `setActiveTools`, `rescanSkills`, and `setConnectorState`). LiveShare denies viewers access to the entire `gisContentCenter/` prefix. [Content center reference](../../packages/gis/content-center/README.md)
+
 <a id="lifecycle-and-revocation"></a>
 
 ## Extension lifecycle and lock-scoped revocation
 
-Use `gis_extension_manage` with the extension ID. Each change requires its own single-use approval and the current `snapshot_id` as `expectedSnapshotId`.
+In **Content center** → **Self-authored dev extensions**, select an extension and draft an enable, disable, rollback, revoke, or uninstall request. The action fills the empty chat composer with an unsent draft. Review and send it to open a turn in which the agent can call `gis_extension_manage`. Each change requires its own single-use approval and the current `snapshot_id` as `expectedSnapshotId`.
 
 | Action | Effect |
 | --- | --- |
@@ -76,6 +87,7 @@ Use `gis_extension_manage` with the extension ID. Each change requires its own s
 | `setEnabled` | Enable or disable the selected snapshot. Enabling requires a valid, unrevoked snapshot. |
 | `rollback` | Restore a verified predecessor from the selection history while preserving enablement. |
 | `revoke` | Under the active-selection writer lock, verify `expectedSnapshotId`, recheck authorization, and append an irreversible revocation for that exact snapshot. |
+| `uninstall` | `uninstall(id, expectedSnapshotId)` checks the selected snapshot under the same lock and removes the selection and its rollback pointers. Published snapshots and revocation records remain available for audit. |
 
 For a zero-write check after revocation, record the selected ID and revocation receipt. Retry the same operator on the same input with a fresh output destination. Verify that it returns `EXTENSION_REVOKED` and that inspection of the destination confirms no files were written. Use a replacement snapshot only after reviewing and approving it.
 
@@ -98,7 +110,7 @@ Pin approved styles and rule data to an immutable snapshot so later runs resolve
 | `INVALID_ACTIVE` after a selection change | `expectedSnapshotId` differs from the current selection. | Recheck `status` and request a fresh approval for the current snapshot before retrying. |
 | `EXTENSION_SNAPSHOT_INVALID` | The pinned snapshot or signed payload fails verification. | Restore the complete approved snapshot and verify its files before executing. |
 | `UNSAFE_DEV_EXTENSION_STORAGE`, `KEY_INVALID`, `INVALID_PAYLOAD`, or `REVOCATION_INVALID` | The reported developer store, signing key, snapshot payload, or revocation record failed verification. | Check the expected owner UID and permissions, including the `0700` key directory and `0600` private key. Use real files and directories and verify the key pair when repairing key storage. Restore trusted files from a private backup if needed. |
-| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | The private permission check could not establish private access on Windows. | Run the authorized developer instance on a host that can verify POSIX ownership and permissions. |
+| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | The private permission check could not establish private access on Windows. | Check that the private storage is on NTFS and that the Launcher can verify its ownership and ACLs. |
 | Offline trial failed | The candidate, sample, or configured runtime failed audit, execution, or readback. | Read the trial diagnostics and correct the specific failure. Use at most the allowed same-turn repair for a recoverable error. Stop on cleanup, trust, revocation, security, or audit truncation. |
 | `PUBLICATION_UNKNOWN` | The result of publication is uncertain. | Stop and reconcile the active selection and revocation checkpoint before requesting another change. |
 

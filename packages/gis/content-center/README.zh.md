@@ -16,6 +16,7 @@ kind: package-reference
 - [工作台组合](#workbench-composition)
 - [模型体验](#model-experience)
 - [已知限制与延期事项](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
 
 <a id="workbench-composition"></a>
 ## 工作台组合
@@ -50,3 +51,13 @@ kind: package-reference
 <a id="known-limitations-and-deferred-work"></a>
 
 - 清单反映最近一次读取完成时的状态。起草扩展操作需要空白的聊天输入框。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>维护者的工作上下文，点击展开</summary>
+
+无。
+
+</details>

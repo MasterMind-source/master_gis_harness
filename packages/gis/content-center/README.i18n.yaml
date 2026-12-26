@@ -12,8 +12,8 @@
   en: f923d2bf51d7f596
   zh: a1e294c2c6fb96c0
 /gis-content-center/table-of-contents:
-  en: 08f4be32241df4d0
-  zh: efbe7d584d329bf1
+  en: 8dd07e64dfe60ce5
+  zh: c4d0a12233c5ff48
 /gis-content-center/workbench-composition:
   en: e9bf1d6e03bcde33
   zh: 66084bad5403308e
@@ -33,5 +33,8 @@
   en: 21c96d456ecf4d4f
   zh: 73fa133269858ac6
 /gis-content-center/known-limitations-and-deferred-work:
-  en: db8b49e216a3cdfc
-  zh: 502d3f179f926f89
+  en: 7e0c5e40a57129be
+  zh: c316c5510c40e369
+/gis-content-center/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 4acf4ab225bd5b3a

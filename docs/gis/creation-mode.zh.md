@@ -15,6 +15,7 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 - [隔离开发实例与签名密钥](#isolated-dev-keys)
 - [三类扩展编写与离线试跑](#author-and-trial-extensions)
 - [单次审批、签名挂载与跨会话发现](#approve-and-activate-extensions)
+- [GIS 内容中心](#gis-content-center)
 - [扩展生命周期与锁内撤销](#lifecycle-and-revocation)
 - [不可变数据资产固定](#pin-hot-plug-assets)
 - [故障排查](#recover-from-common-errors)
@@ -26,9 +27,9 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 
 1. 使用暂存时指定了 `--include-dev` 的可信开发发行版。直接选用 `gis-pack-geoai-dev.dspack`，验签与启动时分别授予 `--authorize-geoai-dev`。即使授予该权限，开发整合包仍与 `gis-pack-workbench-all.dspack` 互斥。使用 QGIS 脚本或模型时加装 `gis-pack-qgis.dspack`。[整合包选择](operations.zh.md#activate-domain-tools)
 2. 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，逐包比对归档运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本。校验器只读字节，不执行未签名代码。按报告修正差异并重新暂存后再签名。[发行暂存与签名](../../scripts/gis-pack/README.zh.md)
-3. 在能验证 POSIX 属主和权限的宿主上启动已授权的开发实例。宿主创建或重开实例隔离的 `0700` 密钥目录，其中仅有一个 `0600` Ed25519 私钥。公钥、快照存储、撤销日志与检查点均位于密钥目录及会话工作区之外。插件启用、自定义编解码器和可选的 QGIS Processing 共用同一实例的信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
+3. 使用已核验的私有存储启动获授权的开发实例。宿主创建或重开实例隔离的密钥目录，其中仅有一个 Ed25519 私钥。POSIX 宿主上的密钥目录和私钥权限分别为 `0700` 和 `0600`。公钥、快照存储、撤销日志与检查点均位于密钥目录及会话工作区之外。插件启用、自定义编解码器和可选的 QGIS Processing 共用同一信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
-启动器、创造模式和沙箱运行器共用 `assertPrivatePermissions`，检查开发存储、签名密钥、快照文件和撤销记录。检查拒绝符号链接，核对文件类型与权限，并在要求核对属主时验证 UID。在 Windows 上无法确认私有访问权限时，操作被拒绝并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。
+Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核验权限时，拒绝访问并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。Windows 仍标为 `LIMITED`，待真机验收。[平台验证矩阵](operations.zh.md#platform-maturity)
 
 发布者发行版、开发测试整合包与本地签名扩展各属一个信任域，分别使用独立的 Ed25519 密钥。测试密钥仅供测试发行使用。可执行扩展须单独试跑并审批。不可变样式与规则数据使用独立的资产固定机制。[资产固定](#pin-hot-plug-assets)
 
@@ -64,11 +65,21 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 
 ![已批准的 QGIS 脚本和模型生成的岷江子流域成果](../assets/manual/qgis-custom-processing.png)
 
+<a id="gis-content-center"></a>
+
+## GIS 内容中心
+
+从右侧栏打开**内容中心**，也可点击会话顶部的状态按钮。按钮显示当前整合包修订号（`packRevision`）及环境体检中降级或阻断的能力层级数。会话清单涵盖整合包、资产、技能、扩展、连接器和授权。
+
+每项内容分别标示已安装、已就绪、已启用、已挂载和已撤销五种独立状态。生效徽标标明变更时机，分别为**立即生效**（`instant-hot`）、**下一轮**（`next-turn`）、**重启实例**（`instance-restart`）和**重启启动器**（`launcher-restart`）。
+
+针对活动会话，内容中心提供五个仅限宿主所有者（`owner-only`）的 RPC（`listContent`、`inspectContent`、`setActiveTools`、`rescanSkills` 和 `setConnectorState`）。LiveShare 禁止查看者访问 `gisContentCenter/` 前缀下的全部操作。[内容中心参考](../../packages/gis/content-center/README.zh.md)
+
 <a id="lifecycle-and-revocation"></a>
 
 ## 扩展生命周期与锁内撤销
 
-在 `gis_extension_manage` 中指定扩展标识。每项变更都须单独获得单次审批，并以当前 `snapshot_id` 作为 `expectedSnapshotId`。
+在**内容中心** → **自编开发扩展**中选择扩展并起草启用、停用、回滚、撤销或卸载请求。操作会在空白对话输入框中生成待发送草稿。核对并发送草稿，开启可由 Agent 调用 `gis_extension_manage` 的轮次。每项变更都须单独获得单次审批，并以当前 `snapshot_id` 作为 `expectedSnapshotId`。
 
 | 操作 | 效果 |
 | --- | --- |
@@ -76,6 +87,7 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 | `setEnabled` | 启用或停用所选快照。启用要求快照有效且未撤销。 |
 | `rollback` | 从选择历史中恢复已核验的前序快照，并保留启用状态。 |
 | `revoke` | 在活动选择写锁内核对 `expectedSnapshotId`，复核授权，再为确切快照追加不可逆撤销记录。 |
+| `uninstall` | `uninstall(id, expectedSnapshotId)` 在同一写锁内核对所选快照，移除当前选择与回滚指针。保留已发布快照与撤销记录供审计。 |
 
 验证撤销后零写入时，先记录所选快照标识与撤销回执，再用相同输入调用同一算子并指定新的输出位置。确认返回 `EXTENSION_REVOKED`，并检查该位置没有写入文件。审阅并批准替代快照后方可使用。
 
@@ -98,7 +110,7 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 | 所选快照变化后返回 `INVALID_ACTIVE` | `expectedSnapshotId` 与当前选择不一致。 | 再次检查 `status`，对当前快照重新申请审批后再试。 |
 | `EXTENSION_SNAPSHOT_INVALID` | 固定快照或签名载荷未通过核验。 | 恢复完整的获准快照，核验其文件后再执行。 |
 | `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID` | 报告所指的开发存储、签名密钥、快照载荷或撤销记录未通过核验。 | 核对预期属主 UID 与权限，包括 `0700` 密钥目录和 `0600` 私钥。使用实际文件与目录，修复密钥存储时核对密钥配对。必要时从私有备份恢复可信文件。 |
-| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | Windows 上的权限检查无法确认访问权限为私有。 | 在能核验 POSIX 属主和权限的宿主上运行已获授权的开发实例。 |
+| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | Windows 上的权限检查无法确认访问权限为私有。 | 检查私有存储是否位于 NTFS，并确认启动器能核验其属主和 ACL。 |
 | 离线试跑失败 | 候选版本、样本或已配置的运行时未通过审计、执行或回读。 | 按试跑诊断修正具体问题。只有可恢复错误可在同轮内使用获准修复次数。遇清理、信任、撤销、安全或审计截断问题时停止。 |
 | `PUBLICATION_UNKNOWN` | 发布结果未知。 | 停止变更，核对活动选择及撤销检查点后再发起操作。 |
 

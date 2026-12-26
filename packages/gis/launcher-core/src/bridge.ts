@@ -4,6 +4,11 @@ import { isMainThread } from 'node:worker_threads'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 
+type FreezeRequest = {
+  line: string
+  readReply(line?: string): 'frozen' | 'busy' | 'released' | 'rejected' | undefined
+}
+
 /** One client per child. Write each line to child.stdin in creation order and feed
  * child.stdout lines to readReply. Ignore undefined results. Timeout or pipe loss
  * leaves the outcome unknown, including whether admission is still closed. */
@@ -19,19 +24,21 @@ export class FreezeClient {
     this.#sessionToken = sessionToken
   }
 
-  /** @param operationId - Switch UUID, reused for retries and release.
+  /** Prepare a request to close admission for a pack switch.
+   * @param operationId - Switch UUID, reused for retries and release.
    * @param generation - Supervisor launch UUID.
    * @returns Request and verifier for frozen, busy or rejected.
    */
-  freeze(operationId = '', generation = '') {
+  freeze(operationId = '', generation = ''): FreezeRequest {
     return this.#request('freeze', operationId, generation)
   }
 
-  /** @param operationId - Current hold owner's UUID.
+  /** Prepare a request to reopen admission for the operation holding it closed.
+   * @param operationId - Current hold owner's UUID.
    * @param generation - Supervisor launch UUID.
    * @returns Request and verifier for released or rejected.
    */
-  unfreeze(operationId = '', generation = '') {
+  unfreeze(operationId = '', generation = ''): FreezeRequest {
     return this.#request('unfreeze', operationId, generation)
   }
 

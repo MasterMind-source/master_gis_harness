@@ -36,6 +36,7 @@ export interface ThematicActivationConfig {
 /** Host observation of one Agent's thematic tools under the bridge's live route policy. */
 export interface GisThematicActivation {
   /**
+   * Read the selection and grants under the current route policy.
    * @param agent - Live Agent selected by the Host.
    * @param toolSet - An existing step grant. Omit to use the Agent's most recent assembled step, if available.
    * @returns Read-only activation state, or undefined without a live thematic mount.

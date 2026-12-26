@@ -21,6 +21,8 @@ flowchart LR
   svc_gisAssetRegistry["ctx.gisAssetRegistry<br/>GIS asset registry"]
   pkg_gis_bundle_manifest["gis-bundle-manifest"]
   svc_gisBundleManifest["ctx.gisBundleManifest<br/>GIS bundle manifest"]
+  pkg_gis_content_center["gis-content-center"]
+  svc_gisContentCenter["ctx.gisContentCenter<br/>GIS content center"]
   pkg_gis_coordinate["gis-coordinate"]
   svc_gisCoordinate["ctx.gisCoordinate<br/>GIS coordinate"]
   pkg_gis_data_preview["gis-data-preview"]
@@ -33,6 +35,7 @@ flowchart LR
   svc_gisPluginActivation["ctx.gisPluginActivation<br/>GIS plugin activation"]
   pkg_gis_plugin_catalog["gis-plugin-catalog"]
   svc_gisPluginCatalog["ctx.gisPluginCatalog<br/>GIS plugin catalog"]
+  svc_gisThematicActivation["ctx.gisThematicActivation<br/>GIS thematic activation"]
   pkg_gis_qgis_studio["gis-qgis-studio"]
   svc_gisQgisLayoutBridge["ctx.gisQgisLayoutBridge<br/>QGIS layout bridge"]
   svc_gisQgisStudio["ctx.gisQgisStudio<br/>QGIS Studio"]
@@ -88,9 +91,10 @@ flowchart LR
   pkg_tool_pwsh["tool-pwsh"]
   pkg_subagent["subagent"]
   pkg_sdk_jsonrpc_server["sdk-jsonrpc-server"]
+  pkg_mcp_client["mcp-client"]
+  svc_mcpConnectors["ctx.mcpConnectors<br/>Session-owned MCP connections"]
   pkg_mcp_resources["mcp-resources"]
   svc_mcpResources["ctx.mcpResources<br/>Scoped MCP resource access"]
-  pkg_mcp_client["mcp-client"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -223,6 +227,7 @@ flowchart LR
   pkg_sandbox_windows_acl["sandbox-windows-acl"]
   pkg_skill_badge["skill-badge"]
   pkg_skill_filesystem["skill-filesystem"]
+  svc_skillFilesystem["ctx.skillFilesystem<br/>Workspace skill diagnostics"]
   svc_agents["ctx.agents<br/>Agent service"]
   pkg_acp["acp"]
   svc_agentDefaultModel["ctx.agentDefaultModel<br/>Default Agent model selection"]
@@ -395,7 +400,9 @@ flowchart LR
   pkg_gis_agent_tool_discovery --> svc_gisAgentToolDiscovery
   pkg_gis_asset_registry --> svc_gisAssetRegistry
   pkg_gis_bundle_manifest --> svc_gisBundleManifest
+  pkg_gis_content_center --> svc_gisContentCenter
   pkg_gis_context_bridge --> svc_gisSelectionBudget
+  pkg_gis_context_bridge --> svc_gisThematicActivation
   pkg_gis_coordinate --> svc_gisCoordinate
   pkg_gis_data_preview --> svc_gisDataPreview
   pkg_gis_data_preview --> svc_gisSelectionBudget
@@ -422,6 +429,7 @@ flowchart LR
   pkg_llm_deepseek --> svc_llm
   pkg_llm_pi_ai --> svc_llm
   pkg_llm_replay --> svc_llm
+  pkg_mcp_client --> svc_mcpConnectors
   pkg_mcp_client --> svc_mcpResources
   pkg_mcp_resources --> svc_mcpResources
   pkg_message_feedback --> svc_messageFeedback
@@ -463,6 +471,7 @@ flowchart LR
   pkg_shell_env --> svc_shellEnv
   pkg_skill --> svc_skills
   pkg_skill_badge --> svc_skills
+  pkg_skill_filesystem --> svc_skillFilesystem
   pkg_skill_filesystem --> svc_skills
   pkg_spill --> svc_spillStore
   pkg_spill_local --> svc_spillStore
@@ -542,10 +551,12 @@ flowchart LR
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
+  svc_gisContentCenter --> pkg_gis_content_center
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisSelectionBudget --> pkg_gis_data_preview
+  svc_gisThematicActivation --> pkg_gis_content_center
   svc_gisTrainingMonitor --> pkg_gis_geoai_lab
   svc_gisWorkflowDag --> pkg_client_ui_sidebar_right
   svc_gisWorkflowDagTools --> pkg_gis_agent_planning
@@ -558,6 +569,7 @@ flowchart LR
   svc_jobs --> pkg_tool_terminal
   svc_llm --> pkg_agent_loop
   svc_llm --> pkg_compaction_basic
+  svc_mcpConnectors --> pkg_gis_content_center
   svc_mcpResources --> pkg_mcp_resources
   svc_otel --> pkg_host_product_telemetry_otel
   svc_otel --> pkg_session_telemetry_otel
@@ -607,6 +619,7 @@ flowchart LR
   svc_shell --> pkg_tool_pwsh
   svc_shellEnv --> pkg_tool_bash
   svc_shellEnv --> pkg_tool_pwsh
+  svc_skillFilesystem --> pkg_gis_content_center
   svc_skills --> pkg_tool_skill
   svc_speechToText --> pkg_experimental_api_speech_to_text
   svc_spillStore --> pkg_spill_policy
@@ -672,12 +685,14 @@ flowchart LR
 | `ctx.gisAgentToolDiscovery` | `service` | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | - | - | Trusted GIS tool discovery scoped to native DSH Agent step admission. |
 | `ctx.gisAssetRegistry` | `service` | [`gis-asset-registry`](../packages/gis/asset-registry) | - | - | - | Verifies data packs and publishes immutable snapshots for pinned asset reads. |
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | Read-only GIS combination manifest preflight. |
+| `ctx.gisContentCenter` | `service` | [`gis-content-center`](../packages/gis/content-center) | - | [`gis-content-center`](../packages/gis/content-center) | - | Supplies the browser with owner-scoped Session inventory and delegates changes to the content owners. |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | Bounded native GIS coordinate reprojection and point conversion. |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | Bounded native Sidebar previews for PNG, JPEG, GeoPackage and GeoTIFF. |
 | `ctx.gisExtensionAuthoring` | `seam` | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | - | Binds signed local extension authoring tools to the authorized developer workbench. |
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | Session-authorized bounded GIS metadata projections. |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | Read-only GIS bundle selection previews for the active DSH profile. |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | Read-only GIS plugin catalog and host inventory projection. |
+| `ctx.gisThematicActivation` | `service` | [`gis-context-bridge`](../packages/preset/gis-context-bridge) | - | [`gis-content-center`](../packages/gis/content-center) | - | Reports the live Agent selection, mounted tools and execution grants under the current route policy. |
 | `ctx.gisQgisLayoutBridge` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | - | - | Cartography access to the current Session preview worker. |
 | `ctx.gisQgisStudio` | `service` | [`gis-qgis-studio`](../packages/gis/qgis-studio) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | Owns the Session project, preview worker and desktop handover lease. |
 | `ctx.gisSchemaClean` | `service` | [`gis-schema-clean`](../packages/gis/schema-clean) | - | - | - | Bounded native GDAL/OGR schema validation and attribute cleaning. |
@@ -699,6 +714,7 @@ flowchart LR
 | `ctx.forgePanel` | `service` | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | - | - | Streams one panel state per followed Session: Git inspection using Session permissions, the recognized code host and its sign-in, and the bound change requests with polled status. |
 | `ctx.worktrees` | `seam` | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-tool-worktree`](../packages/experimental/tool-worktree) | - | Explicit experimental creation from a pinned local commit. Existing write permissions govern checkout and shared Git metadata; the working-directory service owns the resulting Session directory. |
 | `ctx.workingDirectory` | `seam` | [`working-directory`](../packages/session/working-directory) | [`working-directory`](../packages/session/working-directory) | [`tool-working-directory`](../packages/session/tool-working-directory), [`tool-fs`](../packages/fs/tool-fs), [`tool-bash`](../packages/shell/tool-bash), [`tool-pwsh`](../packages/shell/tool-pwsh), [`subagent`](../packages/subagent/subagent), [`sdk-jsonrpc-server`](../packages/sdk/server) | - | One Session projection owns the effective execution directory. The filesystem validates changes; user context reports them while original metadata and write grants stay fixed. |
+| `ctx.mcpConnectors` | `service` | [`mcp-client`](../packages/mcp/mcp-client) | - | [`gis-content-center`](../packages/gis/content-center) | - | Reports connector status and drains each connection before reconnecting or disconnecting. |
 | `ctx.mcpResources` | `seam` | [`mcp-resources`](../packages/mcp/mcp-resources) | [`mcp-client`](../packages/mcp/mcp-client) | [`mcp-resources`](../packages/mcp/mcp-resources) | - | Connection-owned providers serve shared resource tools in the calling agent scope. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | [`api-session-controller`](../packages/api/session-controller), [`tool-fs`](../packages/fs/tool-fs), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-deepseek`](../packages/llm/llm-deepseek) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.fileUploads` | `core` | [`client-file-upload`](../packages/client/file-upload) | - | [`api-session-controller`](../packages/api/session-controller) | - | Owns streaming intake, durable storage, and staged receipt lifetime; the Session controller binds receipts to accepted submissions. |
@@ -752,6 +768,7 @@ flowchart LR
 | `ctx.sessionProjections` | `core` | [`session-projection`](../packages/session/session-projection) | - | [`api-session-controller`](../packages/api/session-controller), [`tool-todo`](../packages/todo/tool-todo), [`session-title`](../packages/session/session-title) | - | Domains register state-driven fold units; the eager drive keeps per-session watermark states and the Session controller serves baselines and pushes changed values. |
 | `ctx.sessionProjectionCache` | `core` | [`session-projection-cache`](../packages/session/session-projection-cache) | - | [`api-session-controller`](../packages/api/session-controller), [`session-query`](../packages/session-query/session-query), [`session-reference`](../packages/context/session-reference) | - | Durably checkpoints projection unit states per session (throttled + turn/end/detach mandatory points), serves cached projection views, and accelerates prepared-Session projection hydration. |
 | `ctx.skills` | `seam` | [`skill`](../packages/skill/skill) | [`sandbox-windows-acl`](../packages/sandbox/sandbox-windows-acl), [`skill-badge`](../packages/experimental/skill-badge), [`skill-filesystem`](../packages/skill/skill-filesystem) | [`tool-skill`](../packages/skill/tool-skill) | - | Merges provider skill catalogs; tool-skill renders the session-prefix catalog and loads complete skill bodies. |
+| `ctx.skillFilesystem` | `service` | [`skill-filesystem`](../packages/skill/skill-filesystem) | - | [`gis-content-center`](../packages/gis/content-center) | - | Reads or refreshes workspace skill discovery under the Session preset and the caller-supplied skill policy. |
 | `ctx.agents` | `core` | [`agent`](../packages/core/agent) | - | [`agent-loop`](../packages/core/agent-loop), [`acp`](../packages/acp/acp), [`subagent`](../packages/subagent/subagent) | - | Owns live Agent handles, the create/resume factory seam, and process-local initiator propagation. |
 | `ctx.agentDefaultModel` | `core` | [`agent-default-model`](../packages/core/agent-default-model) | - | [`api-session-controller`](../packages/api/session-controller), [`headless`](../packages/bundle/headless) | - | Reads the default ModelSelection from volatile Config and saves selections through the profile editor. |
 | `ctx.agentLoop` | `bundle` | [`agent-loop`](../packages/core/agent-loop) | - | [`base`](../packages/bundle/base), [`sdk-minimal`](../packages/bundle/sdk-minimal) | - | The one concrete loop plugin; extension packages depend on dsh-agent events and services, not on this package. |

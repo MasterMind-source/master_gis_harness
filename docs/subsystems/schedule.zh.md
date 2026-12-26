@@ -312,7 +312,7 @@ getRunSnapshot(sessionId: SessionId, runId: string): WorkflowRemoteSnapshot
 @Remote({ resources: { session: sessionId => sessionId } }) async createRun(sessionId: SessionId, input: WorkflowCreateRequest): Promise<WorkflowRemoteSnapshot>
 
 /**
- * Record human approval only when all four digests and both counters match.
+ * Record human approval for the active deployment when all four digests and both counters match.
  * @param sessionId - Reviewed run's owning Session.
  * @param input - Human confirmation of the exact four digests and observed counters.
  * @returns Approved run. Grant this Remote method only to human-approval callers.

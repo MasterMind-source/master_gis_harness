@@ -19,7 +19,12 @@ export type FreezeStatus = 'frozen' | 'busy' | 'released' | 'rejected'
  * @param busy - Synchronous inspection of work already owned by Host services.
  * @returns Admission leases, a scoped task runner and the signed line handler.
  */
-export function createFreezeControl(sessionToken: string, generation: string, busy: () => boolean) {
+export function createFreezeControl(sessionToken: string, generation: string, busy: () => boolean): {
+  acquire: () => Disposable
+  run: <T>(task: () => Promise<T>) => Promise<T>
+  receive: (line: string) => string | undefined
+  readonly frozen: boolean
+} {
   if (!uuid.test(generation) || !/^[A-Za-z0-9_-]{43}$/u.test(sessionToken)) throw new Error('Invalid Host control binding')
   let owner: string | undefined
   let sequence = 0

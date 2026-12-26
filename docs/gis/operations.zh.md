@@ -22,8 +22,10 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 **目录**
 
 - [前提与整合包](#choose-and-verify-packs)
+- [平台验证矩阵](#platform-maturity)
 - [整合包选择](#activate-domain-tools)
 - [安装与四步配置](#set-up-the-workbench)
+- [策略编辑与整合包切换向导](#policy-and-pack-switch)
 - [数据预检与坐标转换](#data-preflight-and-reprojection)
 - [审批基础与成果核验](#use-the-workbench-and-review-approvals)
 - [故障排查与数据恢复](#recover-from-common-errors)
@@ -33,9 +35,9 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 ## 前提与整合包
 
-启动器需要可信的 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（容器引擎与所需 Linux 镜像）。Windows 与 macOS 的普通实例使用 OCI。原生 Windows 无法满足开发实例的 POSIX 私钥检查，须在能验证 POSIX 属主与权限的宿主启动该实例。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
+启动器需要可信的 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（本地容器引擎与所需的 Linux 镜像）。Windows 与 macOS 必须具备可用的 OCI 沙箱，缺失时启动器会阻止启动。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
 
-从独立渠道获取可信 GIS 启动器与签名发行版。验签会核对固定发布者、清单签名、运行时文件与整合包摘要。准备可存入系统凭据库的模型凭据与可写的实例工作区。可在配置向导中设置共享费用上限。按所选运行模式执行启动器的**环境体检**，或以 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。启动前处理全部必需项失败，并核对所需功能的可选检查结果。[发行版安装](../../scripts/gis-pack/README.zh.md) · [宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
+准备可存入系统凭据库的提供方密钥与可写的实例工作区。运行启动器的**环境体检**，或使用与实例模式匹配的 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。[宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
 
 从源码部署时，运行独立的环境诊断命令。启动器的 `gis-doctor` 子命令使用上文所示的实例模式。
 
@@ -43,15 +45,36 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 node scripts/gis-doctor/cli.mjs --profile all --human
 ```
 
-用 `--json` 输出机器可读报告，`--config` 接受内联 JSON 或 JSON 文件，`--env-spec` 接受环境规范文件。报告核验三类 Python。
+用 `--json` 输出机器可读报告，`--config` 接受内联 JSON 或 JSON 文件，`--env-spec` 接受环境规范文件。两个环境体检入口统一采用 `schemaVersion: 2`，检查同样的六个能力层级。每个层级报告就绪（`ready`）、降级（`degraded`）或阻断（`blocked`），并列出受影响的整合包和工具、原因及处理办法。
 
-| 角色 | 配置 | 检查要求 |
+| 层级 | 检查内容 |
+| --- | --- |
+| `core_vector_table` | 所选沙箱中的 Python、GDAL 和 PROJ 工作进程必需项。 |
+| `qgis_cartography` | QGIS 处理运行时与所需的查看组件。 |
+| `geoai_cpu` | 沙箱内的 GeoAI CPU 工作进程。 |
+| `geoai_gpu` | 受支持的 OCI 镜像和所选引擎的可用 GPU 透传。 |
+| `oci_sandbox` | 本地 Linux 容器守护进程、获准 CPU 镜像与 GDAL/PROJ 冒烟检查。 |
+| `dev_authoring` | 就绪的 CPU 工作进程、单独选用的开发整合包及本次启动授权。 |
+
+独立体检区分宿主 Python（`GIS_HOST_PYTHON`）、工作进程 Python 3.14 至低于 3.15（`GIS_BACKEND_PYTHON`），以及可选的 GPU Python 3.12 至低于 3.13（`GIS_GPU_PYTHON_ROOT`）。GPU 检查还核验安装前缀、目标平台和架构、CPython ABI（`SOABI`）和扩展后缀。
+
+必需项通过后，即使缺少可选的 QGIS 或 GPU 支持，也可启动核心能力。OCI 模式下的探测、工作进程执行和清理绑定到同一个本地引擎。`docker/generate-lock.py` 根据本地 Docker 中已暂存的 CPU 镜像和固定依赖生成对应架构的构建锁。`docker/build.py` 接受 `--target-arch amd64|arm64`，缺少 `docker/build-locks/arm64.json` 时拒绝构建 ARM64 镜像。
+
+<a id="platform-maturity"></a>
+
+### 平台验证矩阵
+
+归档工具核验目录布局并打包目标平台的预构建二进制文件。目标平台的二进制构建与签名是独立的发布步骤。真机验收记录目标设备上的端到端表现。
+
+| 目标或集成 | 真机状态 | 已验证范围或待验收项 |
 | --- | --- | --- |
-| 必需 `hostPython` | `hostPythonPath` / `GIS_HOST_PYTHON` | 检查宿主解释器。 |
-| 必需 `workerPython` | `pythonPath` / `GIS_BACKEND_PYTHON` | 要求 Python 3.14 至低于 3.15。 |
-| 可选 `gpuPython` | `gpuPythonRoot` / `GIS_GPU_PYTHON_ROOT` | 要求 Python 3.12 至低于 3.13，并核验安装前缀、机器架构、平台、CPython ABI（`SOABI`）及 `extensionSuffix`。 |
+| Linux x86_64 | 已验证 | 工作台已通过端到端验证。 |
+| Windows | `LIMITED` | 仍待真机验证 NTFS 句柄固定的 ACL 检查及 Credential Manager 凭据配置。 |
+| macOS | `LIMITED` | 原生 `.app`、Keychain 和 WebView 仍待真机验收。 |
+| Docker Desktop 与 Podman Machine | `LIMITED` | 两种环境的本地 Linux 容器探测与生命周期仍待真机验收。 |
+| 原生 ARM64 与 GPU 容器构建 | `LIMITED` | 原生 ARM64 与 GPU 构建仍待真机验收。 |
 
-必需项检查失败时实例未就绪。可选的 GPU 检查失败时，报告标记为降级。
+使用旧版 DPAPI XML 凭据的 Windows 用户，须通过启动器的凭据设置将密钥重新录入 Windows Credential Manager。
 
 <a id="activate-domain-tools"></a>
 
@@ -72,7 +95,7 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 | 实体 | `gis-pack-ext-engines.dspack` | GRASS GIS、SAGA GIS、WhiteboxTools 与 OTB 适配器。 |
 | 实体 | `gis-pack-qgis.dspack` | QGIS Studio、版式桥接、Processing 与 QGIS Desktop MCP 发行文件。 |
 | 实体 | `gis-pack-photogrammetry.dspack` | 相机检查、COLMAP 与 OpenDroneMap 重建。 |
-| 实体 | `gis-pack-geoai-dev.dspack` | GeoAI 与创造模式。须在能验证 POSIX 密钥属主与权限的宿主上，另建开发实例并单独授权后明确选用。 |
+| 实体 | `gis-pack-geoai-dev.dspack` | GeoAI 与创造模式。使用单独授权的开发实例，并核验私钥存储。 |
 | 场景 | `gis-pack-scenario-accessibility.dspack` | `gis-pack-vector-data` + `gis-pack-spatial-analytics`。 |
 | 场景 | `gis-pack-scenario-aerial-reconstruction.dspack` | `gis-pack-photogrammetry` + `gis-pack-3d-pointcloud`。 |
 | 场景 | `gis-pack-scenario-change-detection.dspack` | `gis-pack-remote-sensing` + `gis-pack-terrain-hydro`。 |
@@ -88,13 +111,13 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 ## 安装与四步配置
 
-使用单独取得的可信启动器安装签名发行版，按向导完成四步配置。进入向导前先核对启动器部署配置。
+对照发布者经认证的 SHA-256 摘要核对平台归档，解压到干净目录并保留权限。使用随附的 Node 运行 `install.mjs install`，通过 `--manifest-sha256` 传入发布者提供的清单摘要。离线安装程序核验归档内容，将经核验并冻结的 `releases/<sha256>` 副本安装到当前用户的私有应用数据目录。安装无需设置 GIS 环境变量。[发行版工具](../../scripts/gis-pack/README.zh.md)
 
-**可信构建与 Node。** 桌面版优先使用编译期 `GIS_LAUNCHER_BUILD_DIR`，其次使用环境变量 `GIS_LAUNCHER_TRUSTED_DIR`。两者均未设置时，在资源目录、可执行文件同级目录及系统数据目录中查找 `trusted`。构建产物须匹配 `GIS_LAUNCHER_BUILD_SHA256`，否则启动返回 `CHECK_LAUNCHER_PATHS`。Node 使用 `GIS_LAUNCHER_NODE` 指定的绝对路径，或随附的同级 `node` 或 `node.exe`，并须匹配编译期 `GIS_LAUNCHER_NODE_SHA256`。解析过程不搜索 `PATH`，可执行文件无法确认可信时返回 `CHECK_LAUNCHER_NODE`。
+**归档内容。** `scripts/gis-pack/distribute.mjs` 打包预构建的原生启动器、固定版本与摘要的 Node 和 Python 运行时、可信启动器文件和签名发行版。发行版使用实体化且无符号链接的运行时闭包（`gis-runtime-closure.v1`）。Tauri 自带打包已禁用（`bundle.active = false`）。macOS 的 `.app` 目录布局由归档工具生成。
 
-**可信 Python。** 启动器在受保护的 Unix 安装中默认使用 `/usr/bin/python3`。Windows 和覆盖 Unix 默认解释器的场景下，桌面启动器在构建时通过 `GIS_LAUNCHER_PYTHON_SHA256` 固定可信 SHA-256 摘要，并在运行时通过 `GIS_LAUNCHER_PYTHON` 接收与之匹配的规范化绝对路径。使用带 SQLite 的 Python 3.13+。解释器不可信时返回 `CHECK_LAUNCHER_PYTHON`，无 `PATH` 回退。
+**随附 Python。** Tauri 通过 `verify_bundled_python` 用构建期固定的摘要校验独立的 `python-runtime.json` 清单（`gis-python-runtime.v1`）。核验目标平台、随附解释器与文件清单后，启动器将解释器传给私有宿主进程。[启动器配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
 
-**签名发行版选择。** 显式配置的 `policy.directory` 优先于 `GIS_LAUNCHER_RELEASE_DIR`，并将发现范围限制在指定目录。未指定目录时，启动器依次扫描 `GIS_LAUNCHER_RESOURCES`、`GIS_LAUNCHER_SIBLING` 和 `GIS_LAUNCHER_SYSTEM_DATA` 下的签名 `releases/<sha256>` 目录，并按摘要去重。请从 `list.releaseCandidates` 中选择。版本号仅供参考。通过 `configure.policy` 固定所选 `directory` 和 `digest`。`verify` 与 `start` 均依据已签名的 `gis-release-manifest.v2.json` 重新核对绑定。
+**签名发行版选择。** 打开启动器，从已安装且核验通过的发行版中选择。桌面配置使用不透明的 `candidateId`。启动器在内部解析路径、固定目录和摘要，并在验签与启动时重新核对。
 
 若返回 `RELEASE_SELECTION_REQUIRED`，请选择验签通过的候选项。若返回 `RELEASE_DIGEST_MISMATCH`，请核对所选目录与预期摘要。若返回 `UNSAFE_RELEASE`、`CHECK_RELEASE_PATHS` 或 `SIGNATURE_INVALID`，请检查可信安装并恢复已核验的发行版后再试。
 
@@ -105,16 +128,26 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 | `deepseek-flash` | 1,048,576 | 140 | 280 |
 | `deepseek-v4-pro` | 1,048,576 | 1,740 | 3,480 |
 
-**超时设置。** 通过启动器核心的 `configure.policy` 或 `policy.json` 设置 `probeTimeoutMs`（默认 30,000 ms）与 `startupTimeoutMs`（默认 60,000 ms）。桌面配置向导的 `InitialPolicy` 会拒绝这两个额外字段。两项设置均接受 1,000 至 600,000 ms 的整数。无效值返回 `INVALID_TIMEOUT`。等待就绪超时返回 `DSH_TIMEOUT`，关闭宽限为 5,000 ms。代理的请求头、请求接收及上游请求时限分别为 10,000、30,000 和 600,000 ms。策略默认 `concurrency=4`。
-
 1. **策略与预算。** 选择验签通过的发行版候选项和模型，核对预填费率，按需设置共享费用上限。
-2. **模型凭据。** 将凭据存入系统凭据库并执行离线检查。单独的连接探测会发送计费请求。
+2. **模型凭据。** 在原生提示框中输入密钥。启动器通过私有标准输入传递密钥，初始化系统凭据库。执行离线检查。单独的连接探测会发送计费请求。
 3. **工作区。** 填写实例 ID 并选择 Native 或 OCI，使用 OCI 时选择容器引擎。输入和输出均留在创建后的工作区内。
 4. **场景预设。** 单选一个场景并点击**创建工作区**。若发行版没有场景预设，从向导打开实例编辑器。在编辑器中调整整合包，处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
 **预期结果。** Web 工作台在实例工作区打开并选中 Flash。
 
 ![已配置且选中 Flash 的 Web 工作区](../assets/showcase/workspace.png)
+
+<a id="policy-and-pack-switch"></a>
+
+### 策略编辑与整合包切换向导
+
+桌面策略编辑器通过 `get-policy` 读取、通过 `update-policy` 保存。更新前比较 `expectedRevision` 与已保存的修订号，再写入 `probeTimeoutMs`、`startupTimeoutMs`、`concurrency` 或 `minBytes`。各模型的费率均予以保留。收到 `POLICY_REVISION_MISMATCH` 时，重新载入已保存的策略并核对编辑内容。`launcher-restart` 徽标表示须退出并重新打开启动器。
+
+桌面端每五秒通过轻量的 `status` 轮询刷新实例状态。首次加载与手动刷新会获取当前整合包选项。
+
+在运行中的实例上选择场景或调整整合包组合。通过 `preview-pack-switch` 核对增减的整合包与工具、环境体检要求、互斥项及将失效的工作流审批。确认后，`switch-packs` 异步发起切换并返回 `operationId`，供 `operation-status` 轮询。启动器在宿主空闲时一次性冻结新工作准入，包括维护操作。宿主繁忙时拒绝切换。
+
+启动器确认清理完成后才启动目标部署。若启动失败且清理得到验证，则尝试恢复上一部署。清理结果不确定、回滚失败或需要新的开发授权时，可能进入 `manual-recovery-required`。重试前按报告原因处理。切换或回滚成功后，桌面端通过原生交接与 HttpOnly Cookie 重新加载工作台。
 
 <a id="ask-the-ai-directly"></a>
 
@@ -151,7 +184,7 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 ### 审批卡核对
 
-1. 核对工作流图及依赖、输入与参数、锁定资产及资源预算四项摘要，以及运行修订号和执行租约代次。
+1. 核对工作流图及依赖、输入与参数、锁定资产及资源预算四项摘要，以及运行修订号和执行租约代次。同一 SQLite 事务还将审批绑定到当前部署的整合包修订号、组合版本及发行版摘要。
 2. 点击**允许**执行，或点击**拒绝**停止。拒绝后如需继续，须重新发起审批卡并核对新摘要再批准。任一绑定项变更后均须重新审批。
 3. 在结果卡查看状态、路径、CRS、跳过的检查与错误。简体中文界面可展开**原始参数与输出**查看原始载荷。
 
@@ -191,7 +224,7 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 | 环境就绪状态过期或未知 | 缺少当前环境检查。 | 重新运行**环境体检**或 `gis-doctor`，按报告提示处理。 |
 | `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
 | 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`。工具按字节比对，不执行未签名代码。干净的宿主构建会清理旧 JavaScript 分片。重新构建并暂存所报文件后再签名。 |
-| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` 或 POSIX 私有文件错误 | 共用的 `assertPrivatePermissions` 无法确认开发存储、签名密钥、快照文件或撤销记录的访问权限为私有。 | 移除符号链接，核对预期属主 UID、`0700` 密钥目录与 `0600` 私钥权限。POSIX 检查失败可返回 `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID`。请在能核验 POSIX 属主与权限的宿主上运行开发实例。 |
+| `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` 或 POSIX 私有文件错误 | 宿主无法确认开发存储、签名密钥、快照或撤销记录的访问权限为私有。 | Windows 使用属主和 ACL 已核验的私有 NTFS 存储。POSIX 宿主须移除符号链接，核对预期属主 UID、`0700` 密钥目录与 `0600` 私钥权限。 |
 | 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
 
 ### 纽约地形与地块恢复
@@ -212,9 +245,7 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 - **模型可见技能。** 启动器按整合包限定的配置档中，模型可见技能的并集为 13 项。全部配置档的并集为 26 项，单一配置档最多 10 项。`skill-gis-environment-diagnosis` 仅供操作员使用。
 - **内存档位。** 常规档位为 1、2 和 4 GiB。须显式选择 6 GiB 档，并在 OCI 中使用 `sci` 镜像。该档位占用独占租约，另需 1 GiB 可用宿主内存。
-- **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。开发实例要求宿主验证 POSIX 私钥属主与权限。
+- **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。[开发存储与授权](creation-mode.zh.md#isolated-dev-keys)
 - **遥感与云连接器。** 15 个暂缓开放的遥感领域缺少实际回读证据。两个云连接器与本地整合包分列。Google Earth Engine 是禁用候选。OGC 需单独授权并配置服务，仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。
-- **容器架构。** `docker/build.py` 接受 `--target-arch amd64|arm64`，并要求相应的 `docker/build-locks/<arch>.json`。缺少 `arm64.json` 时停止 ARM64 构建。
-- **硬件验收。** Linux x86_64 已通过端到端验证。失败即拒绝的单元测试覆盖 Windows 私有权限检查、模拟凭据检查，以及缺少构建锁时拒绝 ARM64 构建。Windows 原生 ACL 与凭据处理、macOS 原生桌面与 Keychain 集成、ARM64 容器镜像构建仍待真机验收。
 
 继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。

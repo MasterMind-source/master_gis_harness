@@ -155,6 +155,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Read-only GIS combination manifest preflight.',
   },
   {
+    key: 'gisContentCenter',
+    pkg: 'gis-content-center',
+    title: 'GIS content center',
+    mode: 'service',
+    consumers: ['gis-content-center'],
+    note: 'Supplies the browser with owner-scoped Session inventory and delegates changes to the content owners.',
+  },
+  {
     key: 'gisCoordinate',
     pkg: 'gis-coordinate',
     title: 'GIS coordinate',
@@ -202,6 +210,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'service',
     consumers: ['gis-agent-tool-discovery'],
     note: 'Read-only GIS plugin catalog and host inventory projection.',
+  },
+  {
+    key: 'gisThematicActivation',
+    pkg: 'gis-context-bridge',
+    title: 'GIS thematic activation',
+    mode: 'service',
+    consumers: ['gis-content-center'],
+    note: 'Reports the live Agent selection, mounted tools and execution grants under the current route policy.',
   },
   {
     key: 'gisQgisLayoutBridge',
@@ -373,6 +389,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: ['working-directory'],
     consumers: ['tool-working-directory', 'tool-fs', 'tool-bash', 'tool-pwsh', 'subagent', 'sdk-jsonrpc-server'],
     note: 'One Session projection owns the effective execution directory. The filesystem validates changes; user context reports them while original metadata and write grants stay fixed.',
+  },
+  {
+    key: 'mcpConnectors',
+    pkg: 'mcp-client',
+    title: 'Session-owned MCP connections',
+    mode: 'service',
+    consumers: ['gis-content-center'],
+    note: 'Reports connector status and drains each connection before reconnecting or disconnecting.',
   },
   {
     key: 'mcpResources',
@@ -790,6 +814,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: ['sandbox-windows-acl', 'skill-badge', 'skill-filesystem'],
     consumers: ['tool-skill'],
     note: 'Merges provider skill catalogs; tool-skill renders the session-prefix catalog and loads complete skill bodies.',
+  },
+  {
+    key: 'skillFilesystem',
+    pkg: 'skill-filesystem',
+    title: 'Workspace skill diagnostics',
+    mode: 'service',
+    consumers: ['gis-content-center'],
+    note: 'Reads or refreshes workspace skill discovery under the Session preset and the caller-supplied skill policy.',
   },
   {
     key: 'agents',

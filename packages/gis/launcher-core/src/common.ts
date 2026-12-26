@@ -20,10 +20,11 @@ export class Refusal extends Error {
   }
 }
 
-/** @param fd - Standard input or output descriptor.
+/** Check whether a standard stream can carry private launcher IPC.
+ * @param fd - Standard input or output descriptor.
  * @returns Whether the descriptor supports pipe IPC on this platform.
  */
-export function isPipe(fd: 0 | 1) {
+export function isPipe(fd: 0 | 1): boolean {
   const info = fstatSync(fd)
   return info.isFIFO() || info.isSocket()
     // libuv reports the FIFO mode for Windows pipes.

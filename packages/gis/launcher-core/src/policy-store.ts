@@ -9,6 +9,16 @@ import { reservation } from './pricing.ts'
 const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
 const maxPolicyBytes = 16 * 2 ** 20
 
+type PolicySettings = {
+  rates: Record<string, { context: number; input: number; output: number }>
+  budgetCap: number | null
+  concurrency: number
+  minBytes: number
+  probeTimeoutMs: number
+  startupTimeoutMs: number
+}
+type PolicySnapshot = { revision: string; policy: PolicySettings }
+
 function timeoutMs(value: unknown, fallback: number): number {
   if (value === undefined) return fallback
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1_000 || value > 600_000) {
@@ -21,7 +31,7 @@ function timeoutMs(value: unknown, fallback: number): number {
  * @param source - Verified UTF-8 policy text, if present.
  * @returns Unvalidated policy fields.
  */
-export function parsePolicy(source: string | undefined) {
+export function parsePolicy(source: string | undefined): Record<string, unknown> {
   try { return record(JSON.parse(source ?? '{}')) }
   catch { throw new Refusal('INVALID_POLICY') }
 }
@@ -30,7 +40,7 @@ export function parsePolicy(source: string | undefined) {
  * @param input - Parsed first-run or saved policy fields.
  * @returns Validated settings and effective defaults, excluding the release binding.
  */
-export function policySettings(input: Record<string, unknown>) {
+export function policySettings(input: Record<string, unknown>): PolicySettings {
   const rates = Object.fromEntries(Object.entries(record(input.rates ?? {})).map(([model, value]) => {
     if (!/^[a-z0-9.-]{1,80}$/u.test(model)) throw new Refusal('INVALID_MODEL')
     const row = record(value)
@@ -86,7 +96,12 @@ function publish(path: string, source: string, replace: boolean) {
  * @param root - Launcher data directory already secured by instance storage.
  * @returns Policy reads, first-run publication and revision-checked updates.
  */
-export function policyStore(root: string) {
+export function policyStore(root: string): {
+  readSource: () => string | undefined
+  get(): PolicySnapshot
+  configure(fields: Record<string, unknown>): string
+  update(expected: unknown, input: unknown): PolicySnapshot & { effectScope: 'launcher-restart' }
+} {
   const path = join(root, 'policy.json')
   const lock = path + '.lock'
 

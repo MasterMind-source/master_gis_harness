@@ -45,11 +45,15 @@ To stage a trusted developer release, pass `--include-dev` to the `stage` action
 
 For the developer instance, pass `--authorize-geoai-dev` to both Launcher `verify` and Launcher `start`, or confirm both actions in the Launcher. A missing grant or a conflicting pack selection raises `DEVELOPER_GRANT_REQUIRED`.
 
+In the Content center, **Session grants** reads the pending GeoAI CPU grant through `grantStatus(session)` without consuming it. Active developer authoring grants are visible here even when GeoAI Lab is unmounted.
+
 For GPU container staging, set `GIS_GPU_PYTHON_ROOT` to the canonical absolute root of a standalone CPython 3.12 installation. Staging checks `bin/python3.12`, `lib/python3.12`, and the interpreter's target machine, prefix, SOABI, and extension suffix. It checks wheel compatibility with `cp312`, the architecture of 64-bit little-endian ELF binaries, and their declared dependencies for Python ABI compatibility. An incompatible runtime or wheel stops the build during staging.
 
 <a id="plan-for-available-hardware"></a>
 
 ## Hardware inventory and leak-free spatial splits
+
+Doctor v2 reports `geoai_cpu` and `geoai_gpu` separately. A missing GPU still permits core-only startup when core requirements are met. In the Content center, the mounted GeoAI Lab entry shows the reported `blocked` or `degraded` CPU status and its reason. Check the `geoai_gpu` tier separately before planning GPU training.
 
 1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately. The readouts are advisory and report `executionAuthorized: false`. Size tiles and batches within both memory budgets.
 2. **Spatial grouping.** Define disjoint training, validation, and final test areas in projected metres with spatial buffers (e.g., west/center/east across the Minjiang corridor, or 800 m separation on 10 m bridge imagery).
@@ -138,6 +142,7 @@ In the Sichuan water-change example, offline evaluation of the frozen eastern ho
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
 | `DEVELOPER_GRANT_REQUIRED` | Missing developer grant at Launcher verification or startup, or a conflicting pack selection. | Select the developer pack in a separate instance and pass `--authorize-geoai-dev` at both Launcher steps, or confirm both in the Launcher. |
+| Pack switch reports `manual-recovery-required` with `DEVELOPER_GRANT_REQUIRED` | The replacement failed to start. Rollback restored the previous `gis-pack-geoai-dev` selection and left the instance stopped. | Use the Launcher's re-authorize and start action. Starting the restored developer pack requires fresh authorization. |
 | `SPLIT_MISMATCH` | The evaluator publishes no score if the split digest is missing or altered. | Restore original split/test files, or freeze a new split and retrain before scoring. |
 | GPU training blocked by insufficient resources or a lease conflict | Free VRAM/RAM falls below the requested budget or another job holds the lease. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
 | Training exits before model publication | The approved trainer did not produce a verified model and receipt. | Inspect the run status and available training metrics, and resolve the reported failure before retrying. Request fresh approval if the input or resource budget changes. |

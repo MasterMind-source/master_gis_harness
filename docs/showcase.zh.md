@@ -38,6 +38,8 @@
 
 ![双会话中的本地扩展发布、锁内撤销及撤销后拦截](assets/showcase/extension-creation-loop.webp)
 
+在工作台中，从右侧栏或会话顶部打开**内容中心**，即可查看扩展状态并起草扩展管理操作。内容中心将选中的快照 ID 写入聊天草稿的 `expectedSnapshotId` 字段。在对话中核对并发送草稿以发起审批。[扩展操作草稿](gis/creation-mode.zh.md#lifecycle-and-revocation)
+
 ### 2. 空间数据格式、基础算子与出图能力
 
 <a id="domain-01"></a>
@@ -138,6 +140,6 @@ Flash 拟定了试验方案。宿主操作者锁定空间划分，在租约管�
 
 实时对话使用配置好的模型提供方，本地空间计算严格在宿主获准的沙箱和整合包内运行。实测环境跑通了 QGIS Mode B 后台处理；交互式 Mode A 桌面串流另需 QGIS、Xvfb 和带 HTML5 支持的 Xpra（实测宿主缺少 Xpra），密集摄影测量需配置重建引擎。[开箱配置手册](gis/operations.zh.md#choose-and-verify-packs)介绍了如何检查本机环境。
 
-Linux x86_64 已通过端到端验证。失败即拒绝的单元测试覆盖 Windows 私有权限检查、模拟凭据检查，以及缺少构建锁时拒绝 ARM64 构建。Windows 原生 ACL 与凭据处理、macOS 原生桌面与 Keychain 集成、ARM64 容器镜像构建仍待真机验收。
+Linux x86_64 已通过端到端验证。请查看平台矩阵中仍标为 `LIMITED` 的环境。选择 QGIS 或 GPU 示例前，先在自己的实例上运行环境体检。[平台验证矩阵](gis/operations.zh.md#platform-maturity)
 
 请结合成果文件、坐标系、单位与源数据覆盖范围阅读收据。GeoAI 留出分数反映冻结测试区表现，正例稀少时统计证据有限。
