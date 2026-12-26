@@ -42,7 +42,7 @@ async function rig(t, options = {}) {
   await once(server, 'listening')
   const proxy = await listen(db, {
     credential: options.credential ?? (async () => key),
-    rates: { flash: rate }, concurrency: options.limit ?? 32,
+    rates: { flash: rate }, visionModels: options.visionModels, concurrency: options.limit ?? 32,
     transport(body, secret, signal, _beta, metadata) {
       assert.equal(secret, key)
       options.readMetadata?.(metadata)
@@ -235,6 +235,27 @@ test('only one writer, private database and WAL, uncapped objective counters', a
   } finally { read.close() }
 })
 
+test('preserves upstream auth status without relaying the provider body', async t => {
+  for (const status of [401, 403]) {
+    const { send } = await rig(t, { respond: res => res.writeHead(status).end(key) })
+    const reply = await send('auth-' + status, undefined, { stream: true })
+    assert.equal(reply.status, status)
+    assert.deepEqual(JSON.parse(reply.text), { error: 'AUTH' })
+  }
+})
+
+test('a priced text model cannot send images without a vision allowlist', async t => {
+  const { send, hits } = await rig(t)
+  const image = { type: 'image', source: { type: 'file', file_id: 'fixture' } }
+  for (const block of [image, { type: 'tool_result', content: [image] }]) {
+    const result = await send('image', undefined, { messages: [{ role: 'user', content: [block] }] })
+    assert.equal(result.status, 400)
+    assert.equal(JSON.parse(result.text).error, 'VISION_MODEL_REQUIRED')
+  }
+  assert.deepEqual(hits, [])
+  assert.equal((await send('text')).status, 200)
+})
+
 test('loopback correlation records image totals, withholds headers and leaves compact and probe sessions unlinked', async t => {
   const location = directory(t)
   const legacy = new Ledger(location.path)
@@ -249,7 +270,7 @@ test('loopback correlation records image totals, withholds headers and leaves co
 
   const seen = []
   const outbound = []
-  const { path, send, close, proxy, a } = await rig(t, { location,
+  const { path, send, close, proxy, a } = await rig(t, { location, visionModels: ['flash'],
     readMetadata: value => seen.push(value), readHeaders: value => outbound.push(value) })
   const extra = { 'x-deepseek-harness-session-id': 'work-session' }
   const prose = 'private-request-text-fixture'

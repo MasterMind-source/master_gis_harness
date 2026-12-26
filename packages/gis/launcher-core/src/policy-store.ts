@@ -4,13 +4,15 @@ import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, openS
   rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createPrivateFile, readPrivate, record, Refusal, units, windowsStorage } from './common.ts'
-import { reservation } from './pricing.ts'
+import { reservation, resolveVisionModelRate } from './pricing.ts'
 
 const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
 const maxPolicyBytes = 16 * 2 ** 20
 
 type PolicySettings = {
   rates: Record<string, { context: number; input: number; output: number }>
+  visionModels?: string[]
+  semanticQa?: ReturnType<typeof mapPolicy>
   budgetCap: number | null
   concurrency: number
   minBytes: number
@@ -48,12 +50,38 @@ export function policySettings(input: Record<string, unknown>): PolicySettings {
     reservation(rate)
     return [model, rate] as const
   }))
+  const models = input.visionModels === undefined ? [] : input.visionModels
+  if (!Array.isArray(models)) throw new Refusal('INVALID_POLICY')
+  const visionModels = models.map((model: unknown) => {
+    if (typeof model !== 'string') throw new Refusal('INVALID_MODEL')
+    resolveVisionModelRate(model, rates)
+    return model
+  })
   return {
+    ...(input.visionModels !== undefined && { visionModels }),
+    ...(input.semanticQa !== undefined && { semanticQa: mapPolicy(input.semanticQa, visionModels, rates) }),
     rates, budgetCap: input.budgetCap == null ? null : units(input.budgetCap),
     concurrency: units(input.concurrency === undefined ? defaults.concurrency : input.concurrency, 1),
     minBytes: units(input.minBytes === undefined ? defaults.minBytes : input.minBytes),
     probeTimeoutMs: timeoutMs(input.probeTimeoutMs, defaults.probeTimeoutMs),
     startupTimeoutMs: timeoutMs(input.startupTimeoutMs, defaults.startupTimeoutMs),
+  }
+}
+
+function mapPolicy(value: unknown, models: string[], rates: PolicySettings['rates']) {
+  const row = record(value)
+  const { model } = row
+  if (row.allowImageEgress !== true || typeof model !== 'string' || !models.includes(model)) {
+    throw new Refusal('VISION_MODEL_REQUIRED')
+  }
+  const rate = resolveVisionModelRate(model, rates)
+  const maxOutputTokens = units(row.maxOutputTokens, 1)
+  if (maxOutputTokens > rate.context) throw new Refusal('CONTEXT_EXCEEDED')
+  return {
+    allowImageEgress: true, provider: 'deepseek-official', model, maxOutputTokens,
+    timeoutMs: timeoutMs(row.timeoutMs, defaults.probeTimeoutMs),
+    maxDimension: units(row.maxDimension, 1), maxPixels: units(row.maxPixels, 1),
+    maxPngBytes: units(row.maxPngBytes, 1), maxCostNanoUsd: units(row.maxCostNanoUsd, 1),
   }
 }
 

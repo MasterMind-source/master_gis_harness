@@ -18,6 +18,9 @@ export type XmlAssetMetadata = z.output<typeof assetMetadata>
  */
 export const qgisAssetBindings = fileURLToPath(new URL('../workers/asset_bindings.py', import.meta.url))
 
+/** Path to the packaged single-page layout revision helper for sandbox resources. */
+export const qgisLayoutRevisionWorker = fileURLToPath(new URL('../workers/layout_revision.py', import.meta.url))
+
 /** @param root - Operator-configured registry path. @returns Whether it is a canonical absolute path. */
 export function isRegistryRoot(root: string): boolean {
   return isAbsolute(root) && root !== sep && resolve(root) === root && !root.includes('\0')

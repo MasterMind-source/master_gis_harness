@@ -52,6 +52,7 @@
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
+| `event:map/semantic-qa` | event | `80d462a91a5887afb91857c9590ccb065c737b7dc2520780419a7c054ae546b3` | [`{ type: "map/semantic-qa" }`](#persistence-type-sha256-80d462a91a5887afb91857c9590ccb065c737b7dc2520780419a7c054ae546b3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
 | `event:permission/preset` | event | `5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b` | [`{ type: "permission/preset" }`](#persistence-type-sha256-5c45bf4c544a7211dcd8ba6ba7e5f1bc39b49e7a9df9d5cbdc8e87c22771b37b) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`{ type: "plan/mode" }`](#persistence-type-sha256-a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f) |
@@ -714,6 +715,27 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```
 
 来源：[`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
+
+### `map/*`
+
+<a id="mapsemantic-qa--log-only"></a>
+
+#### `map/semantic-qa` — log-only
+
+```ts persistence-catalog
+/** Log-only map review input or untrusted critique, correlated by tool call. */
+'map/semantic-qa': { callId: string } & (
+  | {
+    kind: 'input'
+    requestJson: string
+    png: { sha256: string; width: number; height: number; bytes: number }
+    reservationNanoUsd: number
+  }
+  | { kind: 'result'; semanticCritique: string; sha256: string }
+)
+```
+
+来源：[`packages/gis/map-production/src/index.ts:37`](../packages/gis/map-production/src/index.ts)
 
 ### `model/*`
 
@@ -2157,6 +2179,14 @@ SHA-256: `e7ce49f12953583fad217bf80fb9f1463acff2c3e9471a823782661675fb124c`
 
 `"initial"`
 
+<a id="persistence-type-sha256-0508943b55d92caab6481407d00c453300c967089380af5afe2c4c103f2a809f"></a>
+
+### `"input"`
+
+SHA-256: `0508943b55d92caab6481407d00c453300c967089380af5afe2c4c103f2a809f`
+
+`"input"`
+
 <a id="persistence-type-sha256-e4cac694f8b6e1d52e48c699464f1c4c26111ef87e558f7931040d00fdc8d486"></a>
 
 ### `"instruction-following"`
@@ -2244,6 +2274,14 @@ SHA-256: `611cae9a3539733aa0c42f66035a7d90f19dcbbdfb5d9e3b628b13705253942d`
 SHA-256: `4ae007ed190a72c92138b22d059b83208079c7551ca13fb59ae8cf5e23693964`
 
 `"llm/retry-started"`
+
+<a id="persistence-type-sha256-9def66a0183a3afbdabff0154225abceb7ac23f82dbbd28b58724a124c838eb9"></a>
+
+### `"map/semantic-qa"`
+
+SHA-256: `9def66a0183a3afbdabff0154225abceb7ac23f82dbbd28b58724a124c838eb9`
+
+`"map/semantic-qa"`
 
 <a id="persistence-type-sha256-68141cbe3994a5ffcd064c07c75996538437fd9dbf77ce8a2927e89ec577fabe"></a>
 
@@ -2572,6 +2610,14 @@ SHA-256: `3e0eff5946255ff05d88a10839c60305135801f97794ea48d409f8503303317e`
 SHA-256: `5bd310104cfe448e530beb11422d2f791e2e32e8e95fdc528a15f9ca693dae75`
 
 `"resource-cost"`
+
+<a id="persistence-type-sha256-83384fda94a729ec2cecc6810be628cd2bbd98109834a9add38e61325431e837"></a>
+
+### `"result"`
+
+SHA-256: `83384fda94a729ec2cecc6810be628cd2bbd98109834a9add38e61325431e837`
+
+`"result"`
 
 <a id="persistence-type-sha256-34d1ab5c5df378186d6054b1a1beea9a41e41965d6f336f0bc0025c441a82e66"></a>
 
@@ -5921,6 +5967,17 @@ SHA-256: `9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07`
 - [`{ compactionId, llmStreamCall, maxTokens?, model, … }`](#persistence-type-sha256-a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d)
 - [`{ compactionId, maxTokens?, model, provider, … }`](#persistence-type-sha256-576a2de8355eb09850963ff5953420b172e274d9283666eb7d889097db120796)
 
+<a id="persistence-type-sha256-9ca923c7e0f725a9ab85a052e28a444e35bd1b01dcbc9c49c9728b4becde3eaa"></a>
+
+### `union (2 variants)`
+
+SHA-256: `9ca923c7e0f725a9ab85a052e28a444e35bd1b01dcbc9c49c9728b4becde3eaa`
+
+| kind | form 属性 | 其他必需字段 | 完整定义 |
+|---|---|---|---|
+| `input` | 未声明 | `callId`: `string`; `png`: [`{ bytes, height, sha256, width }`](#persistence-type-sha256-caa31af7d56692b2afc4c3b9753a676bc8bf63cdcb5f0508dabe5fbb539a2caf); `requestJson`: `string`; `reservationNanoUsd`: `number` | [`{ kind: "input" }`](#persistence-type-sha256-7ad7330757606959a03d65625a6731b4b6aa1321e08d45448a72816f003709b9) |
+| `result` | 未声明 | `callId`: `string`; `semanticCritique`: `string`; `sha256`: `string` | [`{ kind: "result" }`](#persistence-type-sha256-ac126872ab68dd298030c26cb3c05a417549661a6ea80c92ea5d6c16b1fcd23a) |
+
 <a id="persistence-type-sha256-5776e5553ff2dfe3f5bc202dbb1e7c9f93e35a531aebb7764c23b2b6153b2ccc"></a>
 
 <a id="persistence-type-sessioneventenvelope"></a>
@@ -6084,6 +6141,21 @@ SHA-256: `e4c18e294232c3ba6c9f1999f168263cc55956147cfe4121720899be8e52edd1`
 | `name` | 必需 | `string` |
 | `step` | 必需 | `number` |
 | `turn` | 必需 | `number` |
+
+<a id="persistence-type-sha256-caa31af7d56692b2afc4c3b9753a676bc8bf63cdcb5f0508dabe5fbb539a2caf"></a>
+
+### `{ bytes, height, sha256, width }`
+
+SHA-256: `caa31af7d56692b2afc4c3b9753a676bc8bf63cdcb5f0508dabe5fbb539a2caf`
+
+来源：[`packages/gis/map-production/src/index.ts:41`](../packages/gis/map-production/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `bytes` | 必需 | `number` |
+| `height` | 必需 | `number` |
+| `sha256` | 必需 | `string` |
+| `width` | 必需 | `number` |
 
 <a id="persistence-type-sha256-1528539c63db8b23506f0209a99ce77d8ad138adfbfcee3d4769b7382d93756c"></a>
 
@@ -7205,6 +7277,20 @@ SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
 | `kind` | 必需 | `"hooks-codex"` |
 | `sections` | 必需 | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
 
+<a id="persistence-type-sha256-7ad7330757606959a03d65625a6731b4b6aa1321e08d45448a72816f003709b9"></a>
+
+### `{ kind: "input" }`
+
+SHA-256: `7ad7330757606959a03d65625a6731b4b6aa1321e08d45448a72816f003709b9`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+| `kind` | 必需 | `"input"` |
+| `png` | 必需 | [`{ bytes, height, sha256, width }`](#persistence-type-sha256-caa31af7d56692b2afc4c3b9753a676bc8bf63cdcb5f0508dabe5fbb539a2caf) |
+| `requestJson` | 必需 | `string` |
+| `reservationNanoUsd` | 必需 | `number` |
+
 <a id="persistence-type-sha256-f483b8111bb55eb5b74fb4929c561dbe5df02c798eff220ad75a3784f0615af9"></a>
 
 ### `{ kind: "intent" }`
@@ -7630,6 +7716,19 @@ SHA-256: `6bd012faa2800d05625b43d3c6fbd342bcc8b2d0f70ddb54202a8bd1e84ccbe9`
 | `form` | 必需 | `"snapshot"` |
 | `kind` | 必需 | `"request-state"` |
 | `sections` | 必需 | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
+
+<a id="persistence-type-sha256-ac126872ab68dd298030c26cb3c05a417549661a6ea80c92ea5d6c16b1fcd23a"></a>
+
+### `{ kind: "result" }`
+
+SHA-256: `ac126872ab68dd298030c26cb3c05a417549661a6ea80c92ea5d6c16b1fcd23a`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+| `kind` | 必需 | `"result"` |
+| `semanticCritique` | 必需 | `string` |
+| `sha256` | 必需 | `string` |
 
 <a id="persistence-type-sha256-0203243b72fc867afc81aff5f4cf2167e564ed342534eb612fc92f295cf07789"></a>
 
@@ -9045,6 +9144,22 @@ SHA-256: `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3`
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"llm/retry-started"` |
+
+<a id="persistence-type-sha256-80d462a91a5887afb91857c9590ccb065c737b7dc2520780419a7c054ae546b3"></a>
+
+<a id="persistence-type-eventmapsemantic-qa"></a>
+
+### `{ type: "map/semantic-qa" }`
+
+SHA-256: `80d462a91a5887afb91857c9590ccb065c737b7dc2520780419a7c054ae546b3`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`union (2 variants)`](#persistence-type-sha256-9ca923c7e0f725a9ab85a052e28a444e35bd1b01dcbc9c49c9728b4becde3eaa) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"map/semantic-qa"` |
 
 <a id="persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc"></a>
 

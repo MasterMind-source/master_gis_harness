@@ -10,6 +10,7 @@ const boolean = { type: 'boolean', required: true } as const
 const text = { type: 'string', required: true } as const
 const edges = ['top', 'right', 'bottom', 'left'] as const
 const modes = ['smart', 'even', 'all'] as const
+const stopReasons = ['passed', 'no_improvement', 'max_rounds_reached', 'no_whitelisted_adjustment'] as const
 const maxAtlasPages = 24
 const maxAtlasQaBytes = 128 * 1024
 const pageCaps = Array.from({ length: maxAtlasPages }, (_, i) => i + 1)
@@ -19,29 +20,47 @@ export const visualQaOptions = { ...object, properties: { maxRounds: rounds },
   description: 'Run 1 to 3 visual QA rounds (default 3). Adjustments use pre-approved canvas padding only.',
 } as const
 
-/** Atlas sampling options. All-page QA uses the independent page and byte limits. */
+/** Atlas preview retention options. QA evaluates every page under every policy. */
 export const atlasQaPolicyOptions = { ...object, properties: {
   mode: { type: 'string', enum: modes, default: 'smart' },
   maxPages: { type: 'integer', enum: pageCaps, default: 3 },
-}, description: 'Inspect first/middle/last (smart), evenly spaced pages (even), or every page (all). '
-  + 'maxPages caps smart and even. All allows up to 24 pages and 128 KiB for Atlas QA previews and the production manifest.',
+}, description: 'Evaluate every Atlas page. Keep first/middle/last previews (smart), evenly spaced previews (even), '
+  + 'or every preview (all). maxPages caps smart and even. All allows up to 24 pages and 128 KiB for previews and the manifest.',
 } as const
 
+const component = { ...object, required: true, properties: {
+  required: boolean, present: boolean, valid: boolean, clipped: boolean,
+} } as const
 const metrics = { ...object, required: true, properties: {
   blankRatio: number,
   edgeClipRatio: number,
   clippedEdges: { type: 'array', required: true, items: { type: 'string', enum: edges } },
   contrastRatio: number,
   labelOverlapRate: number,
+  placedLabelCount: integer,
+  unplacedLabelCount: integer,
+  labelRetentionRatio: number,
+  legend: component,
+  scaleBar: component,
+  mapExtents: { type: 'array', required: true, items: { type: 'array', items: { type: 'number' } } },
+  mapExtentClipped: boolean,
 } } as const
 const artifactSchema = { ...object, required: true, properties: { file: text, sha256: text, bytes: integer } } as const
+const atlasObservation = { pageIndex: integer, featureId: text, metrics } as const
 const atlas = { ...object, properties: {
   mode: { ...text, enum: modes },
   maxPages: integer,
   totalPageCount: integer,
   coverage: { ...object, required: true, properties: { inspectedPageCount: integer, ratio: number, complete: boolean } },
   pages: { type: 'array', required: true, items: { ...object, properties: {
-    pageIndex: integer, pageNumber: integer, artifact: artifactSchema, metrics,
+    ...atlasObservation, pageNumber: integer, artifact: artifactSchema,
+  } } },
+  maxRounds: { ...rounds, required: true },
+  selectedRound: { ...rounds, required: true },
+  stopReason: { ...text, enum: stopReasons },
+  rounds: { type: 'array', required: true, items: { ...object, properties: {
+    totalPageCount: integer, pngSha256: text,
+    pages: { type: 'array', required: true, items: { ...object, properties: atlasObservation } },
   } } },
   passed: boolean,
 } } as const
@@ -57,7 +76,7 @@ export const visualQaSchema = { ...object, required: true, properties: {
   } } },
   selectedRound: { ...rounds, required: true },
   selectedArtifact: artifactSchema,
-  stopReason: { ...text, enum: ['passed', 'no_improvement', 'max_rounds_reached', 'no_whitelisted_adjustment'] },
+  stopReason: { ...text, enum: stopReasons },
   atlas,
 } } as const
 
@@ -150,37 +169,10 @@ export function visualQaRoundLimit(value: unknown): 1 | 2 | 3 | undefined {
  * @returns Whether attempts, stopping point and selected artifact agree with the approved QA policy.
  */
 export function matchesVisualQa(qa: VisualQa, artifact: Artifact, maxRounds: number, allowPadding: boolean): boolean {
-  const { rounds, selectedArtifact, selectedRound, stopReason } = qa
-  if (qa.maxRounds !== maxRounds || rounds.length < 1 || rounds.length > maxRounds
-    || selectedArtifact.file !== artifact.file || selectedArtifact.sha256 !== artifact.sha256
-    || selectedArtifact.bytes !== artifact.bytes || selectedArtifact.bytes <= 0) return false
-
-  let best = Infinity
-  let selected = 0
-  for (const [i, entry] of rounds.entries()) {
-    const { blankRatio, edgeClipRatio, clippedEdges, contrastRatio, labelOverlapRate } = entry.metrics
-    const previous = rounds[i - 1]
-    if (entry.round !== i + 1 || !/^[a-f0-9]{64}$/u.test(entry.pngSha256)
-      || [blankRatio, edgeClipRatio, labelOverlapRate].some(ratio => ratio < 0 || ratio > 1)
-      || contrastRatio < 1 || contrastRatio > 21
-      || clippedEdges.join() !== edges.filter(edge => clippedEdges.includes(edge)).join()
-      || (clippedEdges.length === 0) !== (edgeClipRatio === 0)
-      || entry.adjustments.canvasPaddingMm !== (previous ? i : undefined)
-      || (previous && (!allowPadding || previous.metrics.edgeClipRatio === 0))) return false
-
-    const penalty = Math.max(0, blankRatio - 0.995) + edgeClipRatio
-      + Math.max(0, 1.5 - contrastRatio) / 1.5 + labelOverlapRate
-    const improved = penalty < best
-    if (improved) {
-      best = penalty
-      selected = entry.round
-    }
-    if (i < rounds.length - 1 && (!improved || penalty === 0)) return false
-  }
-  const expected = best === 0 ? 'passed' : selected !== rounds.length ? 'no_improvement'
-    : rounds.length === maxRounds ? 'max_rounds_reached' : 'no_whitelisted_adjustment'
-  return stopReason === expected && selectedRound === selected
-    && rounds[selected - 1]?.pngSha256 === artifact.sha256
+  const { selectedArtifact } = qa
+  return qa.maxRounds === maxRounds && (allowPadding || qa.rounds.length === 1)
+    && selectedArtifact.file === artifact.file && selectedArtifact.sha256 === artifact.sha256
+    && selectedArtifact.bytes === artifact.bytes && visualQaReadback.safeParse(qa).success
 }
 
 export { visualQaFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'

@@ -51,6 +51,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 启动已验签且本次获授权的开发包时，宿主在支持 POSIX 所有权和权限的文件系统上创建或重新打开 `instances/<id>/dev-extensions`。权限为 `0700` 的密钥目录仅存放该实例权限为 `0600` 的 `ed25519-private.pem`。公钥 PEM、快照存储区及撤销日志和检查点的预留路径均位于密钥目录及所有会话工作区之外。`verify` 只读。若启动报 `UNSAFE_DEV_EXTENSION_STORAGE`，请先检查目录所有权、权限及公私钥是否配对，必要时从私有备份恢复可信文件后再重试。
 
+代理默认拒绝图片。仅当 `visionModels` 明确列出模型且 `rates` 为其提供包含图像输入的费率时才允许发送图片。要启用地图评审，在 `policy.json` 的 `semanticQa` 中设置 `allowImageEgress: true`、获准的 `model`、正整数限额 `maxDimension`、`maxPixels`、`maxPngBytes`、`maxOutputTokens`、`maxCostNanoUsd` 和可选的 `timeoutMs`（1000–600000，默认 30000）。启动器将模型的全额预留费用及策略传给宿主。修改后重启启动器。
+
 按模型配置 `rates`，正整数 `context` 表示提供商的输入输出令牌总上限，`input` 和 `output` 表示每个令牌的费用，单位为所选货币的十亿分之一。新工作台默认使用已配置费率的 `deepseek-flash`，若未配置该模型的费率，则使用 `rates` 中的首个模型。缓存令牌按输入费率估算。`budgetCap` 使用相同整数货币单位，省略时只记账、不限额。账本按较高费率预留整个上下文的费用，请保守设置上限。`concurrency` 默认为四，`minBytes` 默认为 1 GiB。
 
 `list.usage.offlinePricing` 提供 `deepseek-flash` 和 `deepseek-v4-pro` 的版本化美元估算费率。桌面端预填这些估算值，并将核对后的数值保存到 `policy.json`。如需覆盖估算值或使用表外模型，请填写该模型的全部三个费率字段。每次请求都需要与模型 ID 完全匹配的已保存费率。更新离线表会保留原有费率与历史费用。

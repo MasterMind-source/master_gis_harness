@@ -1,9 +1,11 @@
 /** Model fields and artifact records for the unified cartography export. */
 import type { AtlasFormat, AtlasSpec } from '@deepseek-ai/dsh-gis-map-atlas'
+import { atlasFormatExtensions as formats } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { labelingLayerSchema } from '@deepseek-ai/dsh-gis-map-labeling'
 import { layoutSpecSchema } from '@deepseek-ai/dsh-gis-map-layout'
 import { cartographyReceiptFields, layerStyleSchema } from '@deepseek-ai/dsh-gis-map-styling'
-import type { InferValue } from '@deepseek-ai/dsh-tools'
+import { validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferValue, type ParameterPropertySpec } from '@deepseek-ai/dsh-tools'
+import type { SemanticQaOutcome, SemanticQaPolicy } from './semantic-qa.ts'
 import { visualQaOptions, visualQaSchema } from './visual-qa.ts'
 
 const text = { type: 'string', required: true } as const
@@ -18,12 +20,35 @@ const assetRef = { ...object, properties: {
 } } as const
 const file = { file: text, sha256: text, bytes: integer } as const
 
+const semanticQaPolicy = { ...object, properties: {
+  allowImageEgress: { type: 'boolean', const: true, required: true },
+  provider: text,
+  model: text,
+  timeoutMs: integer,
+  maxDimension: integer,
+  maxPixels: integer,
+  maxPngBytes: integer,
+  maxOutputTokens: integer,
+  maxCostNanoUsd: integer,
+} satisfies Record<keyof SemanticQaPolicy, ParameterPropertySpec> } as const
+const semanticQaPolicyCheck = valueSchemaSpecToJsonSchema(semanticQaPolicy)
+
+/**
+ * @param value - Trusted Host settings for a single map task. Task arguments cannot grant image egress.
+ * @returns An explicitly enabled policy with finite limits, or undefined when image critique is unavailable.
+ */
+export function resolveSemanticQaPolicy(value: unknown): SemanticQaPolicy | undefined {
+  if (validateJsonSchemaValue(semanticQaPolicyCheck, value, 'semanticQa').length) return
+  const policy = value as InferValue<typeof semanticQaPolicy>
+  const { provider, model, timeoutMs, maxDimension, maxPixels, maxPngBytes, maxOutputTokens, maxCostNanoUsd } = policy
+  if (!provider.trim() || !model.trim() || timeoutMs > 2_147_483_647
+    || ![timeoutMs, maxDimension, maxPixels, maxPngBytes, maxOutputTokens, maxCostNanoUsd]
+      .every(limit => Number.isSafeInteger(limit) && limit > 0)) return
+  return { ...policy }
+}
+
 const rect = { x: number, y: number, width: number, height: number } as const
 const layers = { type: 'array', items: { type: 'string' }, required: true } as const
-const formats = {
-  png: 'png', tiff: 'tif', geotiff: 'geo.tif', pdf: 'pdf', svg: 'svg', geopdf: 'geo.pdf',
-} as const satisfies Record<AtlasFormat, string>
-
 // The native atlas worker owns plan and export. Its plugin entry initializes a standalone tool schema.
 const atlas = { ...object, properties: {
   coverageLayer: { ...text, description: 'Logical ID of the local vector coverage layer.' },
@@ -79,6 +104,8 @@ export const pipelineParameters = {
   atlas,
   atlasTemplate: { ...assetRef, description: 'Approved registry QPT with map items named main and index.' },
   visualQa: visualQaOptions,
+  semanticQa: { ...object, properties: { enabled: { type: 'boolean', const: true, required: true } },
+    description: 'Request one semantic map critique when the host authorizes image egress.' },
   output: { ...text, description: 'New runs/name directory. Supply a layout, an atlas, or both.' },
 } as const
 
@@ -87,6 +114,17 @@ const page = { pageIndex: integer, featureId: text, pageName: text } as const
 export const planSchema = { ...object, properties: {
   pages: { type: 'array', required: true, items: { ...object, properties: page } },
 } } as const
+
+const bundleEvidence = { ...object, properties: {
+  preview: visualQaSchema.properties.selectedArtifact,
+  metrics: visualQaSchema.properties.rounds.items.properties.metrics,
+  files: { type: 'array', required: true, items: { ...object, properties: file } },
+} } as const
+const semanticQaSkipReasons = [
+  'egress-denied', 'offline', 'vision-unavailable', 'timeout', 'budget', 'image-limit',
+  'invalid-critique', 'invalid-revision', 'atlas-read-only',
+] as const satisfies readonly NonNullable<SemanticQaOutcome['semanticQaSkippedReason']>[]
+
 /** Manifest binds the exported products to the applied snapshot and measurements. */
 export const manifestSchema = { ...object, properties: {
   schemaVersion: { ...integer, const: 1 },
@@ -101,6 +139,13 @@ export const manifestSchema = { ...object, properties: {
   placedLabelCount: integer,
   frameCount: integer,
   visualQa: visualQaSchema,
+  baselineEvidence: { ...bundleEvidence, description: 'Readback evidence of the deterministic baseline bundle.' },
+  semanticCritiqueSha256: { type: 'string', description: 'Digest of the Session audit text.' },
+  requiredFiles: { type: 'array', items: { type: 'string' } },
+  atlasFormats: { type: 'array', items: { type: 'string', enum: Object.keys(formats) as AtlasFormat[] } },
+  candidateEvidence: { ...bundleEvidence, description: 'Readback evidence of the isolated single-page candidate bundle.' },
+  selectedBundle: { type: 'string', enum: ['baseline', 'candidate'] },
+  semanticQaSkippedReason: { type: 'string', enum: semanticQaSkipReasons },
   selections: { type: 'array', required: true, items: { ...object, properties: {
     ...snapshot, target: text, mode: { ...text, enum: ['feature', 'layer'] },
     fid: text, fids: { type: 'array', items: { type: 'string' }, required: true },

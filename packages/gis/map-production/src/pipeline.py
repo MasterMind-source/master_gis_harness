@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_worker
 from files import Refusal as LayerRefusal
 from label_worker import export_labels, measure_positions
-from print_worker import COMPONENTS, SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
+from print_worker import COMPONENTS, ITEM_PREFIX, SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 from style_worker import inspect_style, make_symbol, qml, sld
 from symbol_worker import SymbolError, encode, prepare_symbols
@@ -26,6 +26,10 @@ ATLAS_QA_PNG = "atlas-preview.png"
 MAX_ATLAS_QA_BYTES = 128 * 1024
 MAX_SELECTION_DETAIL_FEATURES = 32
 DEFAULT_SELECTION_DETAIL_FEATURES = 8
+LAYOUT_NAME = "layout.qpt"
+BASELINE_LAYOUT_NAME = "baseline.qpt"
+BASELINE_UUID = "gis/baseline-uuid"
+LAYOUT_REVISION_NAME = "layout-revision.json"
 
 
 def sha(path):
@@ -245,7 +249,92 @@ def png_metrics(image, background):
                                  (min(mean, background_luminance) + 0.05))}
 
 
-def layout_png(layout, page, path):
+def label_metrics(results):
+    """Count logical labels, including candidates rejected by PAL."""
+    placed = unplaced = overlapping = 0
+    for result in results.values():
+        positions = result.allLabels()
+        count, collisions = measure_positions([pos for pos in positions if not pos.isUnplaced])
+        dropped = [pos for pos in positions if pos.isUnplaced]
+        unplaced += len({pos.groupedLabelId for pos in dropped if pos.groupedLabelId})
+        unplaced += sum(not pos.groupedLabelId for pos in dropped)
+        placed += count
+        overlapping += collisions
+    return {"placedLabelCount": placed, "unplacedLabelCount": unplaced,
+            "labelRetentionRatio": placed / (placed + unplaced) if placed + unplaced else 1.0,
+            "labelOverlapRate": overlapping / placed if placed else 0.0}
+
+
+def extent_bounds(frame):
+    extent = frame.extent()
+    bounds = [extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum()]
+    return bounds if extent.isFinite() and not extent.isEmpty() else []
+
+
+def positive_size(*values):
+    return all(math.isfinite(value) and value > 0 for value in values)
+
+
+def layout_integrity(layout, fitted=(), spec=None):
+    """Measure visible items and their content bounds after native PNG export."""
+    from qgis.core import (Qgis, QgsLayoutItemLegend, QgsLayoutItemScaleBar, QgsLayoutUtils, QgsLegendRenderer)
+
+    page = layout.pageCollection().page(0)
+    page_rect = page.mapRectToScene(page.rect()).adjusted(-1e-6, -1e-6, 1e-6, 1e-6)
+    boxes = {item.id(): box for item, box in fitted}
+
+    def visible(item):
+        return item.isVisible() and not item.excludeFromExports() and item.effectiveOpacity() > 0
+
+    def clipped(item):
+        return not page_rect.contains(item.mapRectToScene(item.rect()))
+
+    def legend(item):
+        model = item.model()
+        nonempty = any(node.layer() and model.layerLegendNodes(node) for node in model.rootGroup().findLayers())
+        if item.resizeToContents():
+            return nonempty, None
+        context = QgsLayoutUtils.createRenderContextForLayout(layout, None)
+        return nonempty, QgsLegendRenderer(model, item.legendSettings()).minimumSize(context)
+
+    def scale_bar(item):
+        linked = item.linkedMap()
+        valid = (linked is not None and visible(linked) and bool(extent_bounds(linked))
+                 and positive_size(linked.scale(), item.mapUnitsPerScaleBarUnit())
+                 and item.numberOfSegments() + item.numberOfSegmentsLeft() > 0)
+        if item.segmentSizeMode() == Qgis.ScaleBarSegmentSizeMode.FitWidth:
+            valid = (valid and positive_size(item.minimumBarWidth(), item.maximumBarWidth())
+                     and item.maximumBarWidth() >= item.minimumBarWidth())
+        else:
+            valid = valid and positive_size(item.unitsPerSegment())
+        return valid, layout.convertToLayoutUnits(item.minimumSize())
+
+    def component(key, item_type, inspect):
+        items = [item for item in layout.items() if isinstance(item, item_type)]
+        drawn = [item for item in items if visible(item)]
+        valid, cut = bool(drawn) and len(drawn) == len(items), False
+        for item in drawn:
+            content_valid, minimum = inspect(item)
+            size = item.rect()
+            valid = valid and content_valid and positive_size(size.width(), size.height())
+            box = boxes.get(item.id())
+            if minimum is not None:
+                valid = valid and positive_size(minimum.width(), minimum.height())
+                cut = cut or minimum.width() > size.width() + 1e-6 or minimum.height() > size.height() + 1e-6
+            cut = (cut or clipped(item)
+                   or (box is not None and (size.width() > box["width"] or size.height() > box["height"])))
+        return {"required": bool(items) or (spec is not None and key in spec),
+                "present": bool(drawn), "valid": valid, "clipped": cut}
+
+    frames = native_frames(layout)
+    return {"legend": component("legend", QgsLayoutItemLegend, legend),
+            "scaleBar": component("scaleBar", QgsLayoutItemScaleBar, scale_bar),
+            "mapExtents": [extent_bounds(frame) if visible(frame) and not frame.rect().isEmpty() else []
+                           for frame in frames],
+            "mapExtentClipped": any(visible(frame) and clipped(frame) for frame in frames)}
+
+
+def layout_png(layout, page, path, fitted=(), spec=None):
     from qgis.PyQt.QtGui import QImageReader
     from qgis.core import QgsLayoutExporter
 
@@ -261,33 +350,88 @@ def layout_png(layout, page, path):
             and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
             "OUTPUT_QC_FAILED", "PNG readback dimensions differ from the print layout.")
     background = layout.pageCollection().page(0).pageStyleSymbol().color().getRgb()[:3]
-    metrics = png_metrics(image, background)
-    placed = overlapping = 0
-    for result in exporter.labelingResults().values():
-        count, collisions = measure_positions([pos for pos in result.allLabels() if not pos.isUnplaced])
-        placed += count
-        overlapping += collisions
-    return placed, {**metrics, "labelOverlapRate": overlapping / placed if placed else 0.0}
+    metrics = {**png_metrics(image, background), **label_metrics(exporter.labelingResults()),
+               **layout_integrity(layout, fitted, spec)}
+    return metrics["placedLabelCount"], metrics
 
 
-def print_layout(project, layers, spec, output, inputs=None, template=None):
-    if template:
-        layout = checked_template(project, inputs, template)
+def revision_items(layout):
+    from qgis.core import QgsLayoutItem, QgsLayoutItemGroup, QgsLayoutItemPage
+
+    return (item for item in layout.items() if isinstance(item, QgsLayoutItem)
+            and not isinstance(item, (QgsLayoutItemGroup, QgsLayoutItemPage)))
+
+
+def export_baseline(layout, spec):
+    """QGIS assigns fresh UUIDs on template load. Replace any inherited binding before saving."""
+    for item in revision_items(layout):
+        item.setCustomProperty(BASELINE_UUID, item.uuid().strip("{}").lower())
+    return export_qpt(layout, spec)
+
+
+def revision_item_ids(path):
+    """Advertise UUIDs from the selected QPT, in the order recorded in the document."""
+    from qgis.core import QgsLayoutItemRegistry
+
+    types = QgsLayoutItemRegistry.ItemType
+    items = read_xml(path, "qpt").findall("LayoutItem")
+    ids = [item.get("uuid", "").strip("{}").lower() for item in items
+           if item.get("type") not in (str(int(types.LayoutPage)), str(int(types.LayoutGroup)))]
+    return [item_id for item_id in ids if re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", item_id)][:128]
+
+
+def revise_layout(layout, inputs, revision):
+    """Bind the candidate delta to the independently staged QPT identity and item map."""
+    from layout_revision import LayoutRevisionError, apply_layout_revision
+
+    baseline = revision["baseline"]
+    path = inputs / BASELINE_LAYOUT_NAME
+    base_digest = sha(path)
+    ids = revision_item_ids(path)
+    require(base_digest == baseline["baseDigest"] and ids == baseline["itemIds"],
+            "LAYOUT_REVISION_BINDING_MISMATCH", "The candidate layout differs from the frozen baseline.")
+    items_by_id = {}
+    for item in revision_items(layout):
+        key = item.customProperty(BASELINE_UUID)
+        if key in ids:
+            require(key not in items_by_id, "LAYOUT_REVISION_BINDING_MISMATCH", "Duplicate baseline item binding.")
+            items_by_id[key] = item
+    require(len(items_by_id) == len(ids), "LAYOUT_REVISION_BINDING_MISMATCH", "Missing baseline item binding.")
+    try:
+        apply_layout_revision(layout, revision["delta"], base_digest=base_digest,
+                              revision=baseline["revision"], layout_id="layout", items_by_id=items_by_id)
+    except LayoutRevisionError as error:
+        raise Refusal(error.code, str(error)) from error
+
+
+def print_layout(project, layers, spec, output, inputs=None, template=None, revision=None, bind_items=False):
+    if template or revision:
+        layout = checked_template(project, inputs, BASELINE_LAYOUT_NAME if revision else template)
         frames = native_frames(layout)
         require(layout.pageCollection().pageCount() == 1 and 1 <= len(frames) <= 32,
                 "INVALID_QPT", "Use a single page and 1 to 32 template map frames.")
+        frame_layers = {ITEM_PREFIX + "map-" + row["id"]: [layers[key] for key in row["layers"]]
+                        for row in spec["frames"]} if spec else {}
+        if spec:
+            require(set(frame_layers) == {frame.id() for frame in frames} and len(frames) == len(frame_layers),
+                    "OUTPUT_QC_FAILED", "The frozen layout map frames differ from the selected composition.")
         for frame in frames:
             frame.setFollowVisibilityPreset(False)
-            frame.setLayers(list(layers.values()))
+            frame.setLayers(frame_layers[frame.id()] if spec else list(layers.values()))
             frame.setKeepLayerSet(True)
             require(frame.extent().isFinite() and not frame.extent().isEmpty(),
                     "INVALID_QPT", "Set a valid extent for each QPT map frame.")
         dimensions = layout.pageCollection().page(0).sizeWithUnits()
         page = {"width": dimensions.width(), "height": dimensions.height(), "dpi": layout.renderContext().dpi()}
-        require(1 <= page["width"] <= 1000 and 1 <= page["height"] <= 1000 and 1 <= page["dpi"] <= 600
-                and page["width"] * page["height"] * (page["dpi"] / 25.4)**2 <= 16_000_000,
-                "INVALID_QPT", "Use a bounded template page size and resolution.")
-        fitted = []
+        if spec:
+            require(all(math.isclose(value, spec["page"][key], rel_tol=0, abs_tol=1e-6) for key, value in page.items()),
+                    "OUTPUT_QC_FAILED", "The frozen layout page differs from the selected composition.")
+        else:
+            require(1 <= page["width"] <= 1000 and 1 <= page["height"] <= 1000 and 1 <= page["dpi"] <= 600
+                    and page["width"] * page["height"] * (page["dpi"] / 25.4)**2 <= 16_000_000,
+                    "INVALID_QPT", "Use a bounded template page size and resolution.")
+        fitted = [(item, spec[key]) for key in ("legend", "scaleBar")
+                  if spec and key in spec and (item := layout.itemById(ITEM_PREFIX + key)) is not None]
         frame_count = len(frames)
     else:
         validate_spec(spec, set(layers))
@@ -296,14 +440,16 @@ def print_layout(project, layers, spec, output, inputs=None, template=None):
         layout, fitted = compose(project, spec, layers)
         page = spec["page"]
         frame_count = len(spec["frames"])
-    placed, metrics = layout_png(layout, page, output / "layout.png")
+    if revision:
+        revise_layout(layout, inputs, revision)
+    placed, metrics = layout_png(layout, page, output / "layout.png", fitted, spec)
     for item, box in fitted:
         size = item.sizeWithUnits()
         require(size.width() <= box["width"] and size.height() <= box["height"],
                 "INVALID_LAYOUT", "Reserve more room for the legend or scale bar.")
-    qpt = output / "layout.qpt"
-    data = export_qpt(layout, spec)
-    if template:
+    qpt = output / LAYOUT_NAME
+    data = export_baseline(layout, spec) if bind_items else export_qpt(layout, spec)
+    if template or revision:
         root = parse_xml(data, "qpt")
         root.remove(root.find(SPEC_TAG))
         qpt.write_bytes(ET.tostring(root, encoding="utf-8"))
@@ -441,31 +587,42 @@ def plan_all_atlas_pages(request, inputs, policy):
 
 
 def atlas_preview(project, rows, layers, spec, output, inputs, template, policy):
-    layout, _, _, title = atlas_layout(project, rows, layers, spec, inputs, template)
+    layout, primary, index, title = atlas_layout(project, rows, layers, spec, inputs, template)
     atlas = layout.atlas()
     require(atlas.beginRender(), "EMPTY_ATLAS", "The atlas filter selected no usable pages.")
     try:
         total = atlas.count()
-        selected = atlas_qa_indices(total, policy)
+        selected = set(atlas_qa_indices(total, policy))
         require(1 <= total <= atlas_worker.MAX_PAGES, "INVALID_ATLAS", "Select 1 to 24 atlas pages per export.")
-        inspected, preview_bytes = [], 0
-        for page_index in selected:
+        observations, previews, preview_bytes = [], [], 0
+        for page_index in range(total):
             require(atlas.seekTo(page_index), "ATLAS_FAILED", f"Unable to render Atlas QA page {page_index + 1}.")
+            feature = atlas.createExpressionContext().feature()
+            require(feature.isValid(), "INVALID_ATLAS", "Atlas QA requires a valid coverage feature on each page.")
+            feature_id = str(feature.id())
             if title is not None:
-                name = atlas.nameForPage(page_index) if "pageName" in spec else str(atlas.createExpressionContext().feature().id())
+                name = atlas.nameForPage(page_index) if "pageName" in spec else feature_id
                 require("[%" not in name, "INVALID_ATLAS", "Use page names without template expressions.")
                 title.setText(name)
-            path = output / atlas_qa_filename(page_index)
+            keep = page_index in selected
+            path = output / (atlas_qa_filename(page_index) if keep else ".atlas-qa-unretained.png")
             _, metrics = layout_png(layout, spec["page"], path)
-            size = path.stat().st_size
-            preview_bytes += size
-            inspected.append({"pageIndex": page_index, "pageNumber": page_index + 1, "metrics": metrics,
-                              "artifact": {"file": path.name, "sha256": sha(path), "bytes": size}})
-            atlas_qa_budget(policy, preview_bytes)
-        count = len(inspected)
-        evidence = {**policy, "totalPageCount": total, "pages": inspected,
+            if not index.extent().contains(primary.extent()):
+                metrics["mapExtentClipped"] = True
+            observation = {"pageIndex": page_index, "featureId": feature_id, "metrics": metrics}
+            observations.append(observation)
+            if keep:
+                size = path.stat().st_size
+                preview_bytes += size
+                previews.append({**observation, "pageNumber": page_index + 1,
+                                 "artifact": {"file": path.name, "sha256": sha(path), "bytes": size}})
+                atlas_qa_budget(policy, preview_bytes)
+            else:
+                path.unlink()
+        count = len(previews)
+        evidence = {**policy, "totalPageCount": total, "pages": previews, "observations": observations,
                     "coverage": {"inspectedPageCount": count, "ratio": count / total, "complete": count == total},
-                    "passed": all(qa_penalty(page["metrics"]) == 0 for page in inspected)}
+                    "passed": all(qa_penalty(page["metrics"]) == 0 for page in observations)}
         atlas_qa_budget(policy, preview_bytes + len(encode(evidence)))
         return evidence
     finally:
@@ -493,39 +650,83 @@ def padded_spec(spec, padding):
     return result
 
 
+def integrity_failures(metrics):
+    legend, scale = metrics["legend"], metrics["scaleBar"]
+    return (legend["required"] and not legend["present"], legend["present"] and not legend["valid"], legend["clipped"],
+            scale["required"] and not scale["present"], scale["present"] and not scale["valid"], scale["clipped"],
+            not metrics["mapExtents"] or not all(metrics["mapExtents"]), metrics["mapExtentClipped"])
+
+
+def pixel_label_deficits(metrics):
+    return (max(0, metrics["blankRatio"] - 0.995), metrics["edgeClipRatio"],
+            max(0, 1.5 - metrics["contrastRatio"]) / 1.5, metrics["labelOverlapRate"])
+
+
 def qa_penalty(metrics):
-    """Sum threshold deficits. Zero means all four visual checks passed."""
-    return (max(0, metrics["blankRatio"] - 0.995) + metrics["edgeClipRatio"]
-            + max(0, 1.5 - metrics["contrastRatio"]) / 1.5 + metrics["labelOverlapRate"])
+    """Zero means all pixel, label and layout integrity checks passed."""
+    blank, edge, contrast, overlap = pixel_label_deficits(metrics)
+    return blank + edge + contrast + overlap + (1 - metrics["labelRetentionRatio"]) + sum(integrity_failures(metrics))
 
 
-def visual_qa(draw, spec, allow_padding, limit, scratch, output, png_name):
-    """Keep the lowest-penalty round in the atomic publication staging directory."""
+def qa_preserves(current, previous):
+    """Reject lost labels, changed valid extents, and newly broken layout checks."""
+    return (current["placedLabelCount"] >= previous["placedLabelCount"]
+            and current["unplacedLabelCount"] <= previous["unplacedLabelCount"]
+            and current["labelRetentionRatio"] >= previous["labelRetentionRatio"]
+            and all(not old["required"] or new["required"] for new, old in
+                    ((current[key], previous[key]) for key in ("legend", "scaleBar")))
+            and len(current["mapExtents"]) == len(previous["mapExtents"])
+            and all(not old or new == old for new, old in zip(current["mapExtents"], previous["mapExtents"], strict=True))
+            and all(not new or old for new, old in zip(integrity_failures(current), integrity_failures(previous), strict=True)))
+
+
+def qa_improves(current, previous, atlas):
+    """Accept a lower page penalty only if every aligned page is preserved."""
+    if len(current) != len(previous):
+        return False
+    improved = False
+    for new, old in zip(current, previous, strict=True):
+        penalty, last = qa_penalty(new), qa_penalty(old)
+        if penalty > last or not qa_preserves(new, old):
+            return False
+        if atlas and any(a > b for a, b in zip(pixel_label_deficits(new), pixel_label_deficits(old), strict=True)):
+            return False
+        improved = improved or penalty < last
+    return improved
+
+
+def visual_qa(draw, spec, allow_padding, limit, scratch, output, png_name, atlas=False):
+    """Stage improvements without accepting a regression on any inspected Atlas page."""
     candidate = scratch / f"visual-qa-{png_name}"
     candidate.mkdir()
-    rounds, best_penalty = [], math.inf
+    rounds, best_metrics, best_identity = [], None, None
     current, adjustments = spec, {}
     for number in range(1, limit + 1):
-        placed, frames, metrics = draw(current, candidate)
+        placed, frames, readback = draw(current, candidate)
+        if atlas:
+            pages = readback["observations"]
+            metrics = [page["metrics"] for page in pages]
+            identity = (readback["totalPageCount"], [(page["pageIndex"], page["featureId"]) for page in pages])
+        else:
+            metrics, identity = [readback], None
         png = candidate / png_name
         digest = sha(png)
-        rounds.append({"round": number, "pngSha256": digest, "metrics": metrics, "adjustments": adjustments})
-        penalty = qa_penalty(metrics)
-        if penalty >= best_penalty:
+        rounds.append({"round": number, "pngSha256": digest, "metrics": metrics[0], "adjustments": adjustments})
+        if best_metrics is not None and (identity != best_identity or not qa_improves(metrics, best_metrics, atlas)):
             reason = "no_improvement"
             break
-        best_penalty = penalty
+        best_metrics, best_identity = metrics, identity
         for path in candidate.iterdir():
             copyfile(path, output / path.name)
         best = (number, {"file": png_name, "sha256": digest, "bytes": png.stat().st_size}, current, placed, frames)
-        if penalty == 0:
+        if all(qa_penalty(page) == 0 for page in metrics):
             reason = "passed"
             break
         if number == limit:
             reason = "max_rounds_reached"
             break
         padding = QA_PADDING_MM[number - 1]
-        current = padded_spec(spec, padding) if allow_padding and metrics["edgeClipRatio"] > 0 else None
+        current = padded_spec(spec, padding) if allow_padding and any(page["edgeClipRatio"] > 0 for page in metrics) else None
         if current is None:
             reason = "no_whitelisted_adjustment"
             break
@@ -542,11 +743,15 @@ def atlas_visual_qa(project, rows, layers, spec, inputs, template, policy, limit
     def draw(current, candidate):
         round_evidence = atlas_preview(project, rows, layers, current, candidate, inputs, template, policy)
         evidence.append(round_evidence)
-        # The legacy preview governs padding. Coverage passes only when every selected page passes.
-        return 0, 0, round_evidence["pages"][0]["metrics"]
+        return 0, 0, round_evidence
 
-    preview, selected_spec, _, _ = visual_qa(draw, spec, not template, limit, scratch, output, ATLAS_QA_PNG)
-    return preview, evidence[preview["selectedRound"] - 1], selected_spec
+    preview, selected_spec, _, _ = visual_qa(draw, spec, not template, limit, scratch, output, ATLAS_QA_PNG, atlas=True)
+    selected = {key: value for key, value in evidence[preview["selectedRound"] - 1].items() if key != "observations"}
+    selected.update(maxRounds=limit, selectedRound=preview["selectedRound"], stopReason=preview["stopReason"],
+                    rounds=[{"totalPageCount": attempt["totalPageCount"], "pngSha256": entry["pngSha256"],
+                             "pages": attempt["observations"]}
+                            for entry, attempt in zip(preview["rounds"], evidence, strict=True)])
+    return preview, selected, selected_spec
 
 
 def render(request, inputs, output, scratch):
@@ -555,12 +760,19 @@ def render(request, inputs, output, scratch):
     rounds = qa_round_limit(request)
     policy = atlas_qa_policy(request)
     selection_limit = selection_feature_limit(request)
+    revision_path = inputs / LAYOUT_REVISION_NAME
+    revision = json.loads(revision_path.read_bytes()) if revision_path.is_file() else None
+    if revision is not None:
+        require(not request.get("atlas") and not request.get("atlasTemplate")
+                and (request.get("layout") or request.get("layoutTemplate")),
+                "INVALID_LAYOUT_REVISION", "Layout revisions require a single-page job without Atlas.")
     rows = [dict(row) for row in request["layers"]]
     project = QgsProject()
     project.setEllipsoid("NONE")
     engine = QgsLabelingEngineSettings()
     engine.setFlag(Qgis.LabelingFlag.UseAllLabels, False)
     engine.setFlag(Qgis.LabelingFlag.UsePartialCandidates, False)
+    engine.setFlag(Qgis.LabelingFlag.CollectUnplacedLabels, True)
     project.setLabelingEngineSettings(engine)
     layers = {}
     try:
@@ -577,10 +789,13 @@ def render(request, inputs, output, scratch):
         template = request.get("layoutTemplate")
         atlas = request.get("atlas")
         atlas_template = request.get("atlasTemplate")
+        if revision and layout:
+            layout = parse_qpt(inputs / BASELINE_LAYOUT_NAME, set(layers))
         if layout or template:
             visual, _, placed, frame_count = visual_qa(
-                lambda spec, folder: print_layout(project, layers, spec, folder, inputs, template),
-                layout, not template, rounds, scratch, output, "layout.png")
+                lambda spec, folder: print_layout(project, layers, spec, folder, inputs, template, revision,
+                                                  bind_items=request.get("revisionBaseline") and not revision),
+                layout, not template and revision is None, rounds, scratch, output, "layout.png")
         else:
             placed, frame_count = 0, 0
         if atlas:
@@ -593,6 +808,12 @@ def render(request, inputs, output, scratch):
         require(budget > 0, "BUDGET_EXCEEDED", "The styles and layout exceed the configured export limit.")
         pages = export_atlas(project, rows, layers, atlas, output, scratch, budget,
                              inputs, atlas_template) if atlas else []
+        if atlas:
+            inspected = atlas_evidence["rounds"][atlas_evidence["selectedRound"] - 1]["pages"]
+            require(len(pages) == len(inspected)
+                    and all(actual["featureId"] == observed["featureId"] and actual["pageIndex"] == observed["pageIndex"] + 1
+                            for actual, observed in zip(pages, inspected, strict=True)),
+                    "OUTPUT_QC_FAILED", "Published Atlas pages differ from the inspected coverage features and order.")
         files = [{"file": path.name, "bytes": path.stat().st_size, "sha256": sha(path)}
                  for path in sorted(output.iterdir())]
         manifest = {"schemaVersion": 1, "assetSnapshotDigest": request["assetSnapshotDigest"], "layerCount": len(layers),
@@ -609,7 +830,10 @@ def render(request, inputs, output, scratch):
         require(len(data) <= MAX_ATLAS_QA_BYTES and len(data) + sum(row["bytes"] for row in files) <= request["outputBytes"],
                 "BUDGET_EXCEEDED", "The complete production bundle exceeds the configured limit.")
         (output / "production.json").write_bytes(data)
-        return {"manifestSha256": hashlib.sha256(data).hexdigest()}
+        result = {"manifestSha256": hashlib.sha256(data).hexdigest()}
+        if request.get("revisionBaseline") and revision is None and not atlas and (layout or template):
+            result["itemIds"] = revision_item_ids(output / LAYOUT_NAME)
+        return result
     finally:
         layers.clear()
         project.clear()

@@ -1,13 +1,18 @@
 /** Admit, render and atomically publish one unified cartography job. */
 import type { Context } from '@deepseek-ai/cordis'
-import { withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
-import { defineTool, validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferArgs, type InferValue } from '@deepseek-ai/dsh-tools'
+import { preservesLayoutQuality } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { publishArtifacts, SandboxError, withSandbox, type Sandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import {
+  defineTool, validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferArgs, type InferValue,
+} from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Config } from './index.ts'
+import type { Config, MapSemanticQaHost } from './index.ts'
 import type { manifestSchema, pipelineParameters, PlannedPages } from './pipeline-spec.ts'
+import type { SemanticQaInput, SemanticQaOutcome, SemanticQaTask } from './semantic-qa.ts'
 import { selectedFeatures, type SelectionPolicy } from './selection.ts'
 import {
   atlasQaFilename, atlasQaLimitError, atlasQaPageIndices, atlasQaPolicyOptions, matchesAtlasQa,
@@ -17,23 +22,62 @@ import {
 const plugin = 'gis-map-production'
 const worker = fileURLToPath(new URL('./pipeline.py', import.meta.url))
 const manifestName = 'production.json'
+const receiptName = 'receipt.json'
+const manifestLimit = 128 * 1024
+const layoutName = 'layout.qpt'
+const baselineLayoutName = 'baseline.qpt'
 const pipelineTool = 'map.produce_cartography'
 type Request = InferArgs<typeof pipelineParameters>
 type Manifest = InferValue<typeof manifestSchema>
+type FileIdentity = { sha256: string; bytes: number }
+type SinglePage = Extract<SemanticQaInput['layout'], { kind: 'single-page' }>
+type Candidate = {
+  baseline: SinglePage
+  delta: NonNullable<ReturnType<SemanticQaTask['takeCandidate']>>
+}
+type RevisionInputs = { qpt: Buffer; payload: string }
+type Evidence = NonNullable<Manifest['baselineEvidence']>
+type Audit = Pick<Manifest, 'requiredFiles' | 'atlasFormats' | 'baselineEvidence' | 'semanticCritiqueSha256' | 'candidateEvidence' | 'selectedBundle' | 'semanticQaSkippedReason'>
+type PipelineIO = {
+  withSandbox: <T>(spec: SandboxSpec, signal: AbortSignal, inspect: (job: Sandbox) => Promise<T>) => Promise<T>
+  runCartographyWorker: typeof import('@deepseek-ai/dsh-gis-map-labeling').runCartographyWorker
+  publishArtifacts: typeof publishArtifacts
+  mkdtemp: (prefix: string) => Promise<string>
+}
+
+function identify(data: Buffer): FileIdentity {
+  return { bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }
+}
+
+async function sourceVersion(path: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(path, { bigint: true })
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join('/')
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+    throw error
+  }
+}
 
 /**
+ * An uncertain publication stops further jobs until the operator inspects the destination and reloads the plugin.
  * @param ctx - Tool registry and Session sandbox policy.
  * @param config - Opted-in PyQGIS runtime, roots and budgets.
+ * @param resolveSemanticQa - Trusted Session services for explicitly requested critique.
+ * @param io - Host sandbox, staging and publication operations. Defaults to the local GIS runner.
  * @returns Completion of dependency loading and tool registration.
  */
-export async function registerCartographyPipeline(ctx: Context, config: Config): Promise<void> {
+export async function registerCartographyPipeline(ctx: Context, config: Config,
+  resolveSemanticQa: MapSemanticQaHost['resolve'],
+  io?: PipelineIO,
+): Promise<void> {
   const [
     { cartographyLayerResources, createCartographySession, runCartographyWorker, stageCartographyLayers },
-    { qgisAssetBindings },
+    studio,
     { resolveSymbolPin },
     { CartographyError, cartographyReceipt, compileStyle },
     { freezeCartographyAssets, freezeSymbols },
-    { atlasFiles, manifestSchema, pipelineOutput, pipelineParameters, planSchema },
+    { atlasFiles, manifestSchema, pipelineOutput, pipelineParameters, planSchema, resolveSemanticQaPolicy },
   ] = await Promise.all([
     import('@deepseek-ai/dsh-gis-map-labeling'),
     import('@deepseek-ai/dsh-gis-qgis-studio'),
@@ -44,6 +88,9 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
   ])
   const planCheck = valueSchemaSpecToJsonSchema(planSchema)
   const manifestCheck = valueSchemaSpecToJsonSchema(manifestSchema)
+  const receiptCheck = valueSchemaSpecToJsonSchema(pipelineOutput)
+  const host = io ?? { withSandbox, runCartographyWorker, publishArtifacts, mkdtemp }
+  const semanticTasks = new Map<string, SemanticQaTask>()
 
   function qc(): never {
     throw new CartographyError('OUTPUT_QC_FAILED', 'The frozen map inputs or output files differ from the checked export.')
@@ -99,9 +146,28 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
     return pages
   }
 
-  async function checkedManifest(
-    stdout: string, folder: string, outputs: Record<string, { sha256: string; bytes: number }>, signal: AbortSignal,
-  ) {
+  async function readArtifact(folder: string, name: string, identity: FileIdentity, signal: AbortSignal) {
+    const path = join(folder, name)
+    try {
+      const info = await lstat(path)
+      if (!info.isFile() || info.size !== identity.bytes || info.size > runtime.maxOutputBytes) return qc()
+      const data = await readFile(path, { signal })
+      if (data.length !== identity.bytes || identify(data).sha256 !== identity.sha256) return qc()
+      return data
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        throw new CartographyError('OUTPUT_QC_FAILED', 'A checked map artifact is missing.', { cause: error })
+      }
+      throw error
+    }
+  }
+
+  async function stageJson(folder: string, name: string, data: Buffer, signal: AbortSignal) {
+    await writeFile(join(folder, name), data, { flag: 'wx', mode: 0o600, signal })
+    return readArtifact(folder, name, identify(data), signal)
+  }
+
+  async function checkedManifest(stdout: string, job: Sandbox, outputs: Record<string, FileIdentity>) {
     let value: unknown
     try {
       value = JSON.parse(stdout)
@@ -112,18 +178,32 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
       && typeof value.error === 'string' && /^[A-Z_]{1,40}$/u.test(value.error)
       && typeof value.message === 'string' && value.message.length <= 256) throw new CartographyError(value.error, value.message)
     const output = outputs[manifestName]
-    if (!output || output.bytes < 1 || output.bytes > 128 * 1024
+    if (!output || output.bytes < 1 || output.bytes > manifestLimit
       || !value || typeof value !== 'object' || !('manifestSha256' in value) || value.manifestSha256 !== output.sha256) return qc()
-    const data = await readFile(join(folder, manifestName), { signal })
-    if (data.length !== output.bytes || createHash('sha256').update(data).digest('hex') !== output.sha256) return qc()
+    const data = await readArtifact(job.output, manifestName, output, job.signal)
     let parsed: unknown
     try {
       parsed = JSON.parse(data.toString('utf8'))
     } catch (error) {
       throw new CartographyError('OUTPUT_QC_FAILED', 'The production manifest is invalid JSON.', { cause: error })
     }
-    if (validateJsonSchemaValue(manifestCheck, parsed, '').length) return qc()
-    return { manifest: parsed as Manifest, output }
+    if (validateJsonSchemaValue(manifestCheck, parsed, '').length
+      || parsed === null || typeof parsed !== 'object'
+      || ['requiredFiles', 'atlasFormats', 'baselineEvidence', 'semanticCritiqueSha256', 'candidateEvidence', 'selectedBundle', 'semanticQaSkippedReason']
+        .some(key => Object.hasOwn(parsed, key))) return qc()
+    return { manifest: parsed as Manifest, output, itemIds: 'itemIds' in value ? value.itemIds : undefined }
+  }
+
+  function baselineLayout(itemIds: unknown, baseDigest: string, revision: number): SinglePage {
+    if (!Array.isArray(itemIds) || itemIds.length > 128) return qc()
+    const observed: readonly unknown[] = itemIds
+    const ids: string[] = []
+    for (const id of observed) {
+      if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id)) return qc()
+      ids.push(id)
+    }
+    if (new Set(ids).size !== ids.length) return qc()
+    return { kind: 'single-page', baseDigest, revision, layoutId: 'layout', itemIds: ids }
   }
 
   const { registryRoot } = config
@@ -140,7 +220,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
     fileURLToPath(new URL('./style_worker.py', import.meta.resolve('@deepseek-ai/dsh-gis-map-styling'))),
     fileURLToPath(new URL('./symbol_worker.py', assetsModule)),
     fileURLToPath(new URL('./backend-profile.json', assetsModule)),
-    qgisAssetBindings,
+    studio.qgisAssetBindings,
   ]
   const session = createCartographySession(ctx, config)
   const { runtime } = session
@@ -166,10 +246,23 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
           if (!atlasQaPolicy || (args.atlasQaPolicy !== undefined && !args.atlas)) {
             throw new CartographyError('INVALID_ATLAS_QA_POLICY', 'Choose smart, even or all and an integer maxPages from 1 to 24.')
           }
+          const qa = args.semanticQa?.enabled ? resolveSemanticQa(exec) : undefined
+          const qaPolicy = qa && resolveSemanticQaPolicy(qa.policy)
+          if (qa && qa.host.sessionId !== call.sessionId) {
+            throw new CartographyError('PERMISSION', 'Map critique requires Host authorization for this Session.')
+          }
           const preview = ctx.get('gisDataPreview') as { readonly selectionPolicy: SelectionPolicy } | undefined
           const selectionPolicy = preview?.selectionPolicy
           const changes = tweaks(args, selectionPolicy)
           const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)
+          const taskKey = JSON.stringify([call.sessionId, resolve(root, args.output)])
+          let task = semanticTasks.get(taskKey)
+          task?.throwIfFailed()
+          if (!task && qa && qaPolicy) {
+            const { SemanticQaTask } = await import('./semantic-qa.ts')
+            task = new SemanticQaTask()
+            semanticTasks.set(taskKey, task)
+          }
           const labeled = labelIds(args.layers)
           const styleRefs = staged.layers.flatMap(({ id, styleAlias, styleAsset }, index) => {
             if (!styleAsset) return []
@@ -205,7 +298,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             ...(xml.length && { boundAssets, assetFiles: xml.map(({ name, metadata }) => ({ name, sha256: metadata.sha256 })),
               layoutTemplate: args.layoutTemplate ? 'registry-layout.qpt' : undefined,
               atlasTemplate: args.atlasTemplate ? 'registry-atlas.qpt' : undefined }),
-            visualQa: { maxRounds }, atlasQaPolicy, selectionPolicy,
+            visualQa: { maxRounds }, atlasQaPolicy, selectionPolicy, ...(qaPolicy && !args.atlas && { revisionBaseline: true }),
             qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion, outputBytes: runtime.maxOutputBytes }
           const payload = JSON.stringify(request)
           const requestBytes = Buffer.byteLength(payload)
@@ -217,7 +310,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
           const inputs = staged.inputs.map(input => args.atlas || selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
           const sandbox = { root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
             python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes }
-          const planned = args.atlas ? await runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {
+          const planned = args.atlas ? await host.runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {
             if (Object.keys(outputs).length) return qc()
             return { pages: plan(value, atlasQaPolicy), frozen }
           }) : undefined
@@ -234,14 +327,14 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             ...symbols.rows.map((_row, i) => `symbol-${i}.svg`),
             ...labeled.map(id => 'labels-' + id + '.qml'),
             ...changes.map(row => 'tweak-' + row.target + '.qml'),
-            ...(print ? ['layout.png', 'layout.qpt'] : []),
+            ...(print ? ['layout.png', layoutName] : []),
             ...atlasPreviews,
             ...atlasPages.flat(),
           ]
           if (new Set(files.map(file => file.toLowerCase())).size !== files.length) {
             throw new CartographyError('INVALID_REQUEST', 'Use layer IDs that produce distinct artifact names.')
           }
-          return await withSandbox({
+          const exportSandbox = {
             ...sandbox, inputs: inputs.map((input) => {
               if (!planned) return input
               const frozen = planned.frozen[input.name]
@@ -251,18 +344,66 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             inputBytes: sandbox.inputBytes + Buffer.byteLength(symbols.index)
               + [...symbols.files, ...xml].reduce((size, file) => size + file.bytes.length, 0),
             stdoutBytes: 64 * 1024,
-            destination: { path: args.output, directory: true, files: [manifestName, ...files] },
-          }, signal, async (job) => {
+          }
+          const names = [manifestName, ...files]
+          const runs = join(root, 'runs')
+          const parent = await lstat(runs, { bigint: true })
+          if (!parent.isDirectory() || await realpath(runs) !== runs) throw new SandboxError('PATH_CHANGED')
+          const sourcePaths = inputs.flatMap(({ path }) => [
+            path, ...(path.toLowerCase().endsWith('.gpkg') ? ['-wal', '-shm', '-journal'].map(suffix => path + suffix) : []),
+            ...(/\.tiff?$/iu.test(path) ? ['.msk', '.aux.xml', '.ovr'].map(suffix => path + suffix) : []),
+          ]).map(path => join(root, path))
+          const staging = await host.mkdtemp(join(await realpath(tmpdir()), 'gis-cartography-'))
+          const frozenRoot = join(staging, 'inputs')
+          const baselineFolder = join(staging, 'baseline')
+          const candidateFolder = join(staging, 'candidate')
+
+          const checkSize = (manifest: Manifest, manifestBytes: number, receiptBytes: number) => {
+            const total = manifest.files.reduce((n, file) => n + file.bytes, manifestBytes + receiptBytes)
+            if (manifestBytes > manifestLimit || total > runtime.maxOutputBytes) {
+              throw new CartographyError('BUDGET_EXCEEDED', 'The checked map bundle and receipt exceed the output limit.')
+            }
+            checkAtlasLimits(atlasQaPolicy, pages.length, manifestBytes
+              + (manifest.visualQa.atlas?.pages.reduce((sum, page) => sum + page.artifact.bytes, 0) ?? 0))
+          }
+
+          function makeReceipt(manifest: Manifest, output: FileIdentity) {
+            const receipt = cartographyReceipt({ ...call, plugin, tool: pipelineTool }, {
+              path: args.output + '/' + manifestName, sha256: output.sha256, sizeBytes: output.bytes, mediaType: 'application/json',
+            }, [
+              ['layerCount', manifest.layerCount, 'layers', 'Frozen layers in the production manifest'],
+              ['selectedFeatureCount', manifest.selectedFeatureCount, 'features',
+                'Selection feature IDs verified against their frozen layers'],
+              ['layoutFrameCount', manifest.frameCount, 'frames', 'Read-back QPT map frames'],
+              ['layoutPlacedLabelCount', manifest.placedLabelCount, 'labels', 'Checked label placements on the print layout'],
+              ['atlasPageCount', pages.length, 'pages', 'Coverage pages verified against the plan'],
+              ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
+              ...visualQaFacts(manifest.visualQa),
+            ])
+            const result = { manifest, ...receipt }
+            if (validateJsonSchemaValue(receiptCheck, result, '').length) return qc()
+            return result
+          }
+
+          const stagePass = async (job: Sandbox, folder: string, revision?: RevisionInputs) => {
             if (planned && inputs.some(input => job.inputs[input.name]?.sha256 !== planned.frozen[input.name]?.sha256)) {
               throw new CartographyError('INPUT_CHANGED', 'Frozen layers changed between atlas planning and export.')
             }
             await job.prepare('request.json', payload)
             await job.prepare('snapshot.json', symbols.index)
             for (const file of [...symbols.files, ...xml]) await job.prepare(file.name, file.bytes)
-            const { stdout, outputs } = await job.run({})
-            const { manifest, output } = await checkedManifest(stdout, job.output, outputs, signal)
-            checkAtlasLimits(atlasQaPolicy, pages.length,
-              output.bytes + atlasPreviews.reduce((bytes, file) => bytes + (outputs[file]?.bytes ?? 0), 0))
+            if (revision) {
+              await job.prepare(baselineLayoutName, revision.qpt)
+              await job.prepare('layout-revision.json', revision.payload)
+            }
+            const { stdout, outputs } = await job.run({}).catch((error: unknown) => {
+              if (revision && error instanceof SandboxError && error.code === 'OUTPUT_LIMIT') {
+                throw new CartographyError('BUDGET_EXCEEDED', 'The candidate export exceeded its output limit.', { cause: error })
+              }
+              throw error
+            })
+            const { manifest, output, itemIds } = await checkedManifest(stdout, job, outputs)
+            checkSize(manifest, output.bytes, 0)
             const expected = new Set(files)
             if (manifest.assetSnapshotDigest !== symbols.assetSnapshotDigest || manifest.layerCount !== layers.length
               || manifest.styledLayerCount !== styles.layers.length + styleRefs.length || manifest.labeledLayerCount !== labeled.length
@@ -287,9 +428,14 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
             }
             const observedPng = outputs[qaPng]
             if (!observedPng || !matchesVisualQa(manifest.visualQa, { file: qaPng, ...observedPng }, maxRounds,
-              print ? !args.layoutTemplate : !args.atlasTemplate)) return qc()
+              !revision && (print ? !args.layoutTemplate : !args.atlasTemplate))) return qc()
+            const selected = manifest.visualQa.rounds[manifest.visualQa.selectedRound - 1]
+            if (!selected || (print && (selected.metrics.placedLabelCount !== manifest.placedLabelCount
+              || selected.metrics.mapExtents.length !== manifest.frameCount))) return qc()
             if (!matchesAtlasQa(manifest.visualQa.atlas, atlasQaPolicy, pages.length, outputs)) return qc()
             for (const [i, page] of manifest.pages.entries()) {
+              const atlasQa = manifest.visualQa.atlas
+              if (atlasQa?.rounds[atlasQa.selectedRound - 1]?.pages[i]?.featureId !== page.featureId) return qc()
               const expectedPage = pages[i]
               if (!expectedPage || page.pageIndex !== expectedPage.pageIndex || page.featureId !== expectedPage.featureId
                 || page.pageName !== expectedPage.pageName || page.files.length !== formats.length) return qc()
@@ -303,26 +449,175 @@ export async function registerCartographyPipeline(ctx: Context, config: Config):
               if (outputs[`symbol-${i}.svg`]?.sha256 !== symbol.sha256) return qc()
             }
             await job.readback()
-            session.authorize(exec)
-            return { manifest, ...cartographyReceipt({ ...call, plugin, tool: pipelineTool }, {
-              path: args.output + '/' + manifestName, sha256: output.sha256, sizeBytes: output.bytes, mediaType: 'application/json',
-            }, [
-              ['layerCount', manifest.layerCount, 'layers', 'Frozen layers in the production manifest'],
-              ['selectedFeatureCount', manifest.selectedFeatureCount, 'features',
-                'Selection feature IDs verified against their frozen layers'],
-              ['layoutFrameCount', manifest.frameCount, 'frames', 'Read-back QPT map frames'],
-              ['layoutPlacedLabelCount', manifest.placedLabelCount, 'labels', 'Checked label placements on the print layout'],
-              ['atlasPageCount', pages.length, 'pages', 'Coverage pages verified against the plan'],
-              ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
-              ...visualQaFacts(manifest.visualQa),
-            ]) }
-          })
+            let dimensions = ''
+            await mkdir(folder, { mode: 0o700 })
+            for (const name of names) {
+              const identity = outputs[name]
+              if (!identity) return qc()
+              const data = await readArtifact(job.output, name, identity, job.signal)
+              if (name === qaPng) {
+                if (data.length < 33 || data.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452'
+                  || !data.readUInt32BE(16) || !data.readUInt32BE(20)
+                  || data.toString('hex', data.length - 12) !== '0000000049454e44ae426082') return qc()
+                dimensions = data.toString('hex', 16, 24)
+              }
+              if (name === layoutName) {
+                const xml = data.toString('utf8').trim()
+                if (!/^(?:<\?xml[^>]*>\s*)?<Layout[\s>]/u.test(xml) || !xml.endsWith('</Layout>')) return qc()
+              }
+              await writeFile(join(folder, name), data, { flag: 'wx', mode: 0o600, signal: job.signal })
+            }
+            const result = makeReceipt(manifest, output)
+            const bytes = Buffer.from(JSON.stringify(result))
+            checkSize(manifest, output.bytes, bytes.length)
+            await stageJson(folder, receiptName, bytes, job.signal)
+            const evidence: Evidence = { preview: manifest.visualQa.selectedArtifact, metrics: selected.metrics, files: manifest.files }
+            return { folder, manifest, evidence, outputs, itemIds, receipt: identify(bytes), dimensions }
+          }
+
+          type Bundle = Awaited<ReturnType<typeof stagePass>>
+
+          async function publication(bundle: Bundle, audit: Audit, visualQa: Manifest['visualQa']) {
+            const { folder, outputs } = bundle
+            const manifest = { ...bundle.manifest, visualQa, ...audit }
+            const original = outputs[manifestName]
+            if (!original) return qc()
+            const raw = await readArtifact(folder, manifestName, original, signal)
+            const receipt = await readArtifact(folder, receiptName, bundle.receipt, signal)
+            const data = manifest.selectedBundle ? Buffer.from(JSON.stringify(manifest)) : raw
+            const result = makeReceipt(manifest, identify(data))
+            const bytes = Buffer.from(JSON.stringify(result))
+            checkSize(manifest, data.length, bytes.length)
+            const products: Record<string, Buffer> = {}
+            products[manifestName] = manifest.selectedBundle ? await stageJson(folder, 'final-' + manifestName, data, signal) : raw
+            products[receiptName] = manifest.selectedBundle ? await stageJson(folder, 'final-' + receiptName, bytes, signal) : receipt
+            // Only the winner's full artifact set enters the publication buffer.
+            for (const file of manifest.files) products[file.file] = await readArtifact(folder, file.file, file, signal)
+            return { products, result }
+          }
+
+          async function preparePublication() {
+            try {
+              const baseline = await host.withSandbox(exportSandbox, signal, async (job) => {
+                const bundle = await stagePass(job, baselineFolder)
+                const sources = await Promise.all(sourcePaths.map(sourceVersion))
+                if (!task || !qa || !qaPolicy) {
+                  const semantic: SemanticQaOutcome = { semanticQaSkippedReason: qa ? 'egress-denied' : 'offline' }
+                  return { ...bundle, sources, semantic }
+                }
+                session.authorize(exec)
+                const preview = bundle.outputs[qaPng]
+                const qpt = bundle.outputs[layoutName]
+                if (!preview) return qc()
+                const layout: SemanticQaInput['layout'] = atlas ? { kind: 'atlas' }
+                  : baselineLayout(bundle.itemIds, qpt?.sha256 ?? qc(), bundle.manifest.visualQa.selectedRound)
+                const semantic = await task.critique(qa.host, qaPolicy, {
+                  layout,
+                  signal: job.signal,
+                  async readPng(maxBytes, active) {
+                    if (preview.bytes > maxBytes) return
+                    return await readArtifact(baselineFolder, qaPng, preview, active)
+                  },
+                })
+                const delta = task.takeCandidate()
+                if (!delta || layout.kind === 'atlas') return { ...bundle, sources, semantic }
+                await mkdir(frozenRoot, { mode: 0o700 })
+                const frozen: SandboxSpec['inputs'] = []
+                for (const { name } of inputs) {
+                  job.signal.throwIfAborted()
+                  const input = job.inputs[name]
+                  if (!input) return qc()
+                  await copyFile(join(job.input, name), join(frozenRoot, name))
+                  frozen.push({ path: name, name, maxBytes: input.bytes, sizeBytes: input.bytes, sha256: input.sha256 })
+                }
+                const candidate: Candidate = { baseline: layout, delta }
+                return { ...bundle, sources, semantic, candidate, frozen }
+              })
+
+              const { semanticCritique, semanticQaSkippedReason } = baseline.semantic
+              const audit: Audit = args.semanticQa?.enabled ? {
+                baselineEvidence: baseline.evidence, selectedBundle: 'baseline', requiredFiles: files,
+                atlasFormats: formats, ...(semanticQaSkippedReason && { semanticQaSkippedReason }),
+              } : {}
+              if (semanticCritique && qa) {
+                const digest = createHash('sha256').update(semanticCritique).digest('hex')
+                await qa.host.recordResult(semanticCritique, digest, signal)
+                audit.semanticCritiqueSha256 = digest
+              }
+              if ('candidate' in baseline) {
+                session.authorize(exec)
+                const revisionWorker: unknown = Reflect.get(studio, 'qgisLayoutRevisionWorker')
+                if (typeof revisionWorker !== 'string') {
+                  throw new CartographyError('CONFIG', 'Install QGIS Studio with layout revision support.')
+                }
+                const qpt = baseline.outputs[layoutName]
+                if (!qpt) return qc()
+                const revision = {
+                  qpt: await readArtifact(baselineFolder, layoutName, qpt, signal),
+                  payload: JSON.stringify(baseline.candidate),
+                }
+                const candidateSandbox = {
+                  ...exportSandbox, resources: [...resources, revisionWorker],
+                  sourceRoot: frozenRoot, inputs: baseline.frozen,
+                  inputBytes: exportSandbox.inputBytes + revision.qpt.length + Buffer.byteLength(revision.payload),
+                }
+                let candidate: Bundle | undefined
+                try {
+                  candidate = await host.withSandbox(candidateSandbox, signal, job => stagePass(job, candidateFolder, revision))
+                } catch (error) {
+                  signal.throwIfAborted()
+                  if (error instanceof CartographyError && ['INVALID_LAYOUT_REVISION', 'LAYOUT_REVISION_TARGET_REFUSED',
+                    'INVALID_LAYOUT'].includes(error.code)) audit.semanticQaSkippedReason = 'invalid-revision'
+                  else if (error instanceof CartographyError && error.code === 'BUDGET_EXCEEDED') audit.semanticQaSkippedReason = 'budget'
+                  else throw error
+                }
+                if (candidate) {
+                  if (candidate.dimensions !== baseline.dimensions || candidate.manifest.frameCount !== baseline.manifest.frameCount) {
+                    return qc()
+                  }
+                  audit.candidateEvidence = candidate.evidence
+                  if (preservesLayoutQuality(baseline.evidence.metrics, candidate.evidence.metrics)) {
+                    const winner = await publication(candidate, { ...audit, selectedBundle: 'candidate' }, baseline.manifest.visualQa)
+                    return { ...winner, sources: baseline.sources }
+                  }
+                }
+              }
+              return { ...await publication(baseline, audit, baseline.manifest.visualQa), sources: baseline.sources }
+            } finally {
+              try {
+                await rm(staging, { force: true, recursive: true })
+              } catch (error) {
+                throw new SandboxError('CLEANUP_FAILED', undefined, error)
+              }
+            }
+          }
+          const { products, result, sources } = await preparePublication()
+          signal.throwIfAborted()
+          session.authorize(exec)
+          const verify = async () => {
+            const current = await lstat(runs, { bigint: true })
+            if (current.dev !== parent.dev || current.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
+            const versions = await Promise.all(sourcePaths.map(sourceVersion))
+            if (versions.some((version, i) => version !== sources[i])) {
+              throw new CartographyError('INPUT_CHANGED', 'Frozen layers changed before cartography publication.')
+            }
+            if (session.authorize(exec).root !== root) throw new SandboxError('PATH_CHANGED')
+          }
+          try {
+            await host.publishArtifacts(root, args.output, products, signal, verify)
+          } catch (error) {
+            // The runner may have committed before losing its acknowledgment. Latch the Session until inspection.
+            if (SandboxError.requiresInspection(error) || (error instanceof SandboxError && error.code === 'OUTPUT_EXISTS')) throw error
+            throw new SandboxError('PUBLICATION_UNKNOWN', undefined, error)
+          }
+          return result
         })
       },
     }))
     return async () => {
       stop()
       await session.dispose()
+      semanticTasks.clear()
     }
   })
 }

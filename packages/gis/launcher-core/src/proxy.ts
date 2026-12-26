@@ -6,11 +6,14 @@ import { record, Refusal, units } from './common.ts'
 import { requireCredential } from './credentials.ts'
 import { Ledger, type Rate, type RequestMetadata } from './ledger.ts'
 import { relay } from './messages.ts'
+import { resolveVisionModelRate } from './pricing.ts'
 import { upstream } from './transport.ts'
 
 type Session = { deadline?: number; instance: string; digest: Buffer; lifetime: AbortController; calls: Set<Promise<void>> }
 type Options = {
   rates: Record<string, Rate>
+  /** Limit image blocks to these explicitly priced models. Omission denies every image. */
+  visionModels?: readonly string[]
   concurrency: number
   credential: (model: string) => Promise<string | undefined>
   transport?: (...args: [...Parameters<typeof upstream>, metadata: RequestMetadata & { readonly requestId: string }])
@@ -24,11 +27,14 @@ function contentOf(value: unknown): unknown[] {
   return value && typeof value === 'object' && 'content' in value && Array.isArray(value.content) ? value.content : []
 }
 
-function inlineImages(messages: unknown[]) {
+function imageUsage(messages: unknown[]) {
+  let hasImage = false
   let inlineImageCount = 0
   let inlineImageBytes = 0
   function count(block: unknown) {
-    if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'image' || !('source' in block)) return
+    if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'image') return
+    hasImage = true
+    if (!('source' in block)) return
     const { source } = block
     if (!source || typeof source !== 'object' || !('type' in source) || source.type !== 'base64'
       || !('data' in source) || typeof source.data !== 'string' || source.data.length === 0) return
@@ -42,7 +48,7 @@ function inlineImages(messages: unknown[]) {
       } else count(block)
     }
   }
-  return { inlineImageCount, inlineImageBytes }
+  return { hasImage, inlineImageCount, inlineImageBytes }
 }
 
 function sessionIdOf(req: IncomingMessage, session: Session) {
@@ -54,7 +60,7 @@ function sessionIdOf(req: IncomingMessage, session: Session) {
   return id
 }
 
-async function parse(req: IncomingMessage, rates: Options['rates']) {
+async function parse(req: IncomingMessage, rates: Options['rates'], visionRates: ReadonlyMap<string, Rate>) {
   if (req.method !== 'POST' || req.url !== '/v1/messages') throw new Refusal('ROUTE', 404)
   const ids = [...req.headersDistinct['x-deepseek-harness-request-id'] ?? [], ...req.headersDistinct['x-request-id'] ?? []]
   const requestId = ids[0]
@@ -71,17 +77,20 @@ async function parse(req: IncomingMessage, rates: Options['rates']) {
   const model = payload.model
   if (typeof model !== 'string' || !Object.hasOwn(rates, model) || !Array.isArray(payload.messages)
     || (payload.stream !== undefined && typeof payload.stream !== 'boolean')) throw new Refusal('INVALID_MESSAGE')
-  const rate = rates[model]
-  if (!rate) throw new Refusal('INVALID_MESSAGE')
+  const configuredRate = rates[model]
+  if (!configuredRate) throw new Refusal('INVALID_MESSAGE')
+  const messages: unknown[] = payload.messages
+  const { hasImage, ...images } = imageUsage([...messages, { content: payload.system }])
+  const rate = hasImage ? visionRates.get(model) : configuredRate
+  if (!rate) throw new Refusal('VISION_MODEL_REQUIRED')
   if (units(payload.max_tokens, 1) > rate.context) throw new Refusal('CONTEXT_EXCEEDED')
   const beta = req.headers['anthropic-beta'] === 'mid-conversation-tool-changes-2026-07-01'
-  return { requestId, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta,
-    images: inlineImages(payload.messages) }
+  return { requestId, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta, images }
 }
 
 /** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
  * @param ledger - Exclusive host writer shared by all sessions.
- * @param options - Trusted operator policy. Transport injection is for isolated host tests only.
+ * @param options - Trusted operator policy. Each approved vision model must have a tariff before the listener starts.
  * @returns Issuer and shutdown handle. A positive lifetime in milliseconds selects a single-use grant instead of a DSH session.
  */
 export async function listen(ledger: Ledger, options: Options): Promise<{
@@ -91,9 +100,11 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
 }> {
   const sessions = new Set<Session>()
   const limit = units(options.concurrency, 1)
+  const visionRates = new Map((options.visionModels ?? []).map(model =>
+    [model, resolveVisionModelRate(model, options.rates)] as const))
   let active = 0
   async function handle(session: Session, req: IncomingMessage, res: ServerResponse) {
-    const call = await parse(req, options.rates)
+    const call = await parse(req, options.rates, visionRates)
     if (res.destroyed || session.lifetime.signal.aborted) return
     const { requestId, rate, model } = call
     res.setHeader('x-request-id', requestId)
@@ -111,6 +122,7 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
       reply = await relay(source, res, secret, call.stream, signal)
     } catch {
       ledger.finish(requestId, rate)
+      if (source?.statusCode === 401 || source?.statusCode === 403) throw new Refusal('AUTH', source.statusCode)
       throw new Refusal('UPSTREAM_UNKNOWN', 502)
     } finally {
       source?.destroy()

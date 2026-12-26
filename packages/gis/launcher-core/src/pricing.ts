@@ -48,3 +48,14 @@ export function resolveModelRate(model: string, override?: unknown): Rate {
   if (!rate) throw new Refusal('CONFIGURE_TARIFF')
   return rate
 }
+
+/** Require a saved tariff for the exact image-capable model approved by the host.
+ * @param model - Approved provider model ID.
+ * @param rates - Host-configured tariff table, including tariffs for image input tokens.
+ * @returns Validated tariff for quoting or reserving image requests. A missing entry raises `CONFIGURE_TARIFF`.
+ */
+export function resolveVisionModelRate(model: string, rates: PricingTable['rates']): Rate {
+  const rate = Object.hasOwn(rates, model) ? rates[model] : undefined
+  if (rate === undefined) throw new Refusal('CONFIGURE_TARIFF')
+  return resolveModelRate(model, rate)
+}

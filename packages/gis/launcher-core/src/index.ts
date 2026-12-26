@@ -11,6 +11,7 @@ import { Ledger } from './ledger.ts'
 import { compose, packOptions } from './packs.ts'
 import { packSwitches, previewSwitch, selection } from './pack-switch.ts'
 import { parsePolicy, policySettings, policyStore } from './policy-store.ts'
+import { reservation, resolveVisionModelRate } from './pricing.ts'
 import { listen, probeModel } from './proxy.ts'
 import { inspectRelease, type Domain } from './release.ts'
 import { supervise, superviseReplacement } from './supervisor.ts'
@@ -209,6 +210,9 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
       const launch = {
         credential: process.platform === 'win32' ? await credentialStatus() : undefined,
         dir, release, authorize, domain, packConfigPath: deploymentFile(dir), memory, config: settings,
+        ...(config.semanticQa && { semanticQa: JSON.stringify({
+          policy: config.semanticQa, reservationNanoUsd: reservation(resolveVisionModelRate(config.semanticQa.model, config.rates)),
+        }) }),
         defaultModel, minBytes: config.minBytes, url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
       }
       host = replacement ? await superviseReplacement(launch) : supervise(launch)
@@ -259,7 +263,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         requireCurrent()
         if (source !== undefined) throw new Refusal('POLICY_ALREADY_CONFIGURED')
         const fields = record(msg.policy)
-        if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'budgetCap', 'concurrency', 'minBytes',
+        if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'visionModels', 'semanticQa', 'budgetCap', 'concurrency', 'minBytes',
           'probeTimeoutMs', 'startupTimeoutMs'].includes(key))) {
           throw new Refusal('INVALID_POLICY')
         }

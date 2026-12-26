@@ -389,6 +389,7 @@ async function workbench(t, fields, memory = false) {
     writeFileSync('launch.json', JSON.stringify({
       patch: process.argv[process.argv.indexOf('--patch') + 1],
       snapshot: process.env.GIS_DOCTOR_SNAPSHOT,
+      semanticQa: process.env.GIS_MAP_SEMANTIC_QA,
       python: process.env.GIS_HOST_PYTHON,
       profile: process.argv[process.argv.indexOf('--profile') + 1],
     }))
@@ -413,11 +414,31 @@ test('the signed child receives the verified interpreter and the configured read
     try {
       const launch = await start('map')
       assert.equal(launch.python, trustedPython())
+      assert.equal(launch.semanticQa, undefined)
       assert.ok(timer.mock.calls.some(call => call.arguments[1] === startupTimeoutMs))
     } finally {
       timer.mock.restore()
       await app.close()
     }
+  })
+
+test('the launcher binds map review to an explicitly approved tariff and passes the quote to the Host',
+  { skip: process.platform !== 'linux' }, async t => {
+    const semanticQa = { allowImageEgress: true, model: 'flash', maxDimension: 3000, maxPixels: 9000000,
+      maxPngBytes: 2000000, maxOutputTokens: 80, maxCostNanoUsd: 200, timeoutMs: 5000 }
+    const { app, start } = await workbench(t, { semanticQa, visionModels: ['flash'] })
+    try {
+      const launch = await start('map')
+      assert.deepEqual(JSON.parse(launch.semanticQa), {
+        policy: { ...semanticQa, provider: 'deepseek-official' }, reservationNanoUsd: reservation(rate),
+      })
+      const chat = { model: 'flash', max_tokens: 5, messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', data: 'AQ==' } },
+      ] }] }
+      const response = await app.messages('map', 'map-image', JSON.stringify(chat), AbortSignal.timeout(5000))
+      assert.equal(response.status, 200)
+      await response.body.cancel()
+    } finally { await app.close() }
   })
 
 test('first chat uses the single probed model from the signed workbench launch patch',

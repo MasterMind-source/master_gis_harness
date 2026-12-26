@@ -1861,6 +1861,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisMapSemanticQa',
+    summary: 'Optional trusted Host services for the Session that requested semantic QA.',
+    description: 'Optional trusted Host services for the Session that requested semantic QA.',
+    methods: [
+      {
+        signature: 'resolve(exec: ToolRunContext): { host: SemanticQaHost; policy: SemanticQaPolicy } | undefined',
+        description: 'Resolve semantic map QA for the invoking Session under the Host\'s image policy.',
+        parameters: [{ name: 'exec', description: 'Authorized cartography invocation.' }],
+        returns: 'Metered model and audit services with the image policy, or undefined when unavailable.',
+      },
+    ],
+  },
+  {
     key: 'gisMetadataIndex',
     summary: 'In-memory index owned by one Cordis fiber.',
     description: 'In-memory index owned by one Cordis fiber. Disposal cancels and joins its sole operation.',
@@ -9603,6 +9616,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SelectionResult',
     declaration: 'export type SelectionResult = {\n    ok: true;\n    nonce: string;\n    expiresAt: number;\n    detailReference?: SelectionDetailReference;\n} | {\n    ok: false;\n    code: SelectionFailure;\n};',
+  },
+  {
+    name: 'SemanticQaHost',
+    declaration: 'export interface SemanticQaHost {\n    llm: {\n        prepareCall(config: Prepared[\'config\'], signal: AbortSignal): Promise<Prepared>;\n    };\n    attachments: Pick<Context[\'attachments\'], \'saveImage\'>;\n    sessionId: NonNullable<Request[\'sessionId\']>;\n    reservationNanoUsd(provider: string, model: string): number | undefined;\n    record(event: SemanticQaInputEvent, signal: AbortSignal): Promise<void>;\n    recordResult(semanticCritique: string, sha256: string, signal: AbortSignal): Promise<void>;\n}',
+  },
+  {
+    name: 'SemanticQaInputEvent',
+    declaration: 'export interface SemanticQaInputEvent {\n    type: \'map/semantic-qa-input\';\n    request: Omit<Request, \'signal\'>;\n    png: {\n        sha256: string;\n        width: number;\n        height: number;\n        bytes: number;\n    };\n    reservationNanoUsd: number;\n}',
+  },
+  {
+    name: 'SemanticQaPolicy',
+    declaration: 'export interface SemanticQaPolicy {\n    allowImageEgress: boolean;\n    provider: string;\n    model: string;\n    timeoutMs: number;\n    maxDimension: number;\n    maxPixels: number;\n    maxPngBytes: number;\n    maxOutputTokens: number;\n    maxCostNanoUsd: number;\n}',
   },
   {
     name: 'SendTeamMessageRequest',

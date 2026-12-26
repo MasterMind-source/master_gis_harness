@@ -28,6 +28,7 @@ type Launch = {
   memory?: boolean
   credential?: CredentialStatus | undefined
   config: ReturnType<typeof settings>
+  semanticQa?: string
   defaultModel: string
   minBytes: number
   url: string
@@ -218,7 +219,7 @@ function spawnHost(launch: Launch, prepared: ReturnType<typeof plan>) {
     GIS_RESOURCE_BROKER_DB: resourceBrokerPath(python),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
-    GIS_HOST_PYTHON: python,
+    GIS_HOST_PYTHON: python, GIS_MAP_SEMANTIC_QA: launch.semanticQa,
   }
   const bridge = pathToFileURL(join(verified.runtime, 'packages/gis/launcher-core/lib/bridge.js')).href
   const bin = join(verified.runtime, 'apps/cli/lib/bin.js')

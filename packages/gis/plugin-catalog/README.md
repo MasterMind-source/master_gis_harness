@@ -21,7 +21,7 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
-The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted. Cartography cards recompute measurements from published symbol, classification, style, layout, labeling and atlas metadata. Compliance cards count technical findings and preserve the legal review status.
+The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted. Cartography cards recompute measurements from published symbol, classification, style, layout, labeling and atlas metadata. For either semantic QA winner, the catalog verifies the manifest digest and byte count, selected measurements and complete file identities against the requested files. Print layouts require both PNG and QPT. Each atlas page requires every requested format. Compliance cards count technical findings and preserve the legal review status.
 
 Schema validation cards bind the source digest, checked feature count and pass or fail result. Buffer cards report the reopened feature count and sum of feature areas in square metres. Overlapping areas count once per output feature.
 

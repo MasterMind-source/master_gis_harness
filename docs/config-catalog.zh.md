@@ -2858,7 +2858,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-production`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/gis/map-production/src/index.ts:17`](../packages/gis/map-production/src/index.ts)
+- `source`: [`packages/gis/map-production/src/index.ts:103`](../packages/gis/map-production/src/index.ts)
 
 ```ts config-catalog
 /** Required local runtime, authorized roots, and resource ceilings. */
@@ -3493,7 +3493,7 @@ export interface Limits {
 ## `@deepseek-ai/dsh-gis-qgis-studio`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/qgis-studio/src/index.ts:26`](../packages/gis/qgis-studio/src/index.ts)
+- `source`: [`packages/gis/qgis-studio/src/index.ts:27`](../packages/gis/qgis-studio/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for tool-authorized projects and optional desktop streaming. */

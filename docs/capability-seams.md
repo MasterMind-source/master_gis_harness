@@ -29,6 +29,8 @@ flowchart LR
   svc_gisDataPreview["ctx.gisDataPreview<br/>GIS data preview"]
   pkg_gis_workbench_policy["gis-workbench-policy"]
   svc_gisExtensionAuthoring["ctx.gisExtensionAuthoring<br/>GIS extension authoring"]
+  pkg_gis_map_production["gis-map-production"]
+  svc_gisMapSemanticQa["ctx.gisMapSemanticQa<br/>GIS semantic map QA"]
   pkg_gis_metadata_index["gis-metadata-index"]
   svc_gisMetadataIndex["ctx.gisMetadataIndex<br/>GIS metadata index"]
   pkg_gis_plugin_activation["gis-plugin-activation"]
@@ -407,6 +409,7 @@ flowchart LR
   pkg_gis_data_preview --> svc_gisDataPreview
   pkg_gis_data_preview --> svc_gisSelectionBudget
   pkg_gis_geoai_lab --> svc_gisTrainingMonitor
+  pkg_gis_map_production --> svc_gisMapSemanticQa
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
@@ -553,6 +556,7 @@ flowchart LR
   svc_gisAgentPlanning --> pkg_schedule
   svc_gisContentCenter --> pkg_gis_content_center
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
+  svc_gisMapSemanticQa --> pkg_gis_map_production
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisSelectionBudget --> pkg_gis_data_preview
@@ -689,6 +693,7 @@ flowchart LR
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | Bounded native GIS coordinate reprojection and point conversion. |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | Bounded native Sidebar previews for PNG, JPEG, GeoPackage and GeoTIFF. |
 | `ctx.gisExtensionAuthoring` | `seam` | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | - | Binds signed local extension authoring tools to the authorized developer workbench. |
+| `ctx.gisMapSemanticQa` | `service` | [`gis-map-production`](../packages/gis/map-production) | - | [`gis-map-production`](../packages/gis/map-production) | - | Resolves optional metered image critique and audit services for the invoking Session. |
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | Session-authorized bounded GIS metadata projections. |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | Read-only GIS bundle selection previews for the active DSH profile. |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | Read-only GIS plugin catalog and host inventory projection. |

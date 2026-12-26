@@ -188,6 +188,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Binds signed local extension authoring tools to the authorized developer workbench.',
   },
   {
+    key: 'gisMapSemanticQa',
+    pkg: 'gis-map-production',
+    title: 'GIS semantic map QA',
+    mode: 'service',
+    consumers: ['gis-map-production'],
+    note: 'Resolves optional metered image critique and audit services for the invoking Session.',
+  },
+  {
     key: 'gisMetadataIndex',
     pkg: 'gis-metadata-index',
     title: 'GIS metadata index',

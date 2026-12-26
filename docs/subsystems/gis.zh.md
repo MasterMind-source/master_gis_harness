@@ -8,6 +8,8 @@
 
 存活的 Agent 可通过 `AgentIndex` 发现科学数据源、刷新元数据并查询[元数据索引](../../packages/gis/metadata-index/README.zh.md)。每次操作都会核对 Agent、会话和工作区。只有宿主可以管理共享索引的生命周期。
 
+对于地图语义质检，`SemanticQaHost` 提供会话的计费模型、附件存储和审计日志。`SemanticQaPolicy` 指定模型并限制图像传输、费用和响应时间。
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.zh.md) 在会话所属的 `ModeBWorker` 中打开宿主批准的 `ProjectBinding`。布局桥接服务共用该工作进程。`ProjectLease` 标识当前模式和修订版本。桌面操作使用其中的 `LeaseKey` 核对会话、项目及租约代次。
 
 业务包选择、沙箱执行、交付和 GeoAI 参见 [GIS 产品指南](../../README.zh.md#packs)。[工作流指南](../gis/workflows.zh.md)介绍节点验证、审批和回读。
@@ -496,6 +498,25 @@ bindWorkbench(scope: Context): () => void | Promise<void>
 ```
 
 Source: [`packages/preset/gis-workbench-policy/src/index.ts`](../../packages/preset/gis-workbench-policy/src/index.ts)
+
+<a id="ctxgismapsemanticqa--mapsemanticqahost"></a>
+
+### `ctx.gisMapSemanticQa` — `MapSemanticQaHost`
+
+Optional trusted Host services for the Session that requested semantic QA.
+
+```ts cordis-catalog
+/**
+ * Resolve semantic map QA for the invoking Session under the Host's image policy.
+ * @param exec - Authorized cartography invocation.
+ * @returns Metered model and audit services with the image policy, or undefined when unavailable.
+ */
+resolve(exec: ToolRunContext): { host: SemanticQaHost; policy: SemanticQaPolicy } | undefined
+```
+
+Types: [ToolRunContext](tools.zh.md)
+
+Source: [`packages/gis/map-production/src/index.ts`](../../packages/gis/map-production/src/index.ts)
 
 <a id="ctxgismetadataindex--metadataindex"></a>
 

@@ -15,7 +15,8 @@ export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts
 export type { LeaseKey, ProjectLease } from './project.ts'
 
 export { ModeBWorker, type ProjectBinding } from './worker.ts'
-export { resolveQgisAssets, qgisAssetBindings, type XmlAssetMetadata, type XmlAssetReference } from './assets.ts'
+export { resolveQgisAssets, qgisAssetBindings, qgisLayoutRevisionWorker, type XmlAssetMetadata, type XmlAssetReference } from './assets.ts'
+export { layoutRevisionSchema, validateLayoutRevision, type LayoutRevision, type LayoutRevisionOperation } from './layout-revision.ts'
 export { StudioError, type DraftRecovery, type FrameKey } from './protocol.ts'
 
 /** Primary GIS extension slot. */

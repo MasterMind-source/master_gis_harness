@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { installRelease } from '../src/release.ts'
@@ -77,7 +78,9 @@ export function fixture(t, bin = '', withDeveloper = false, switchable = false) 
     'packages/core/agent-loop/lib/index.js': '',
     'packages/gis/launcher-core/package.json': '{}',
     'packages/gis/launcher-core/lib/cli.js': '',
-    'packages/gis/launcher-core/lib/bridge.js': readFileSync(new URL('../src/bridge.ts', import.meta.url)),
+    'packages/gis/launcher-core/lib/bridge.js': stripTypeScriptTypes(
+      readFileSync(new URL('../src/bridge.ts', import.meta.url), 'utf8'),
+    ),
     'packages/gis/bundle-manifest/package.json': '{}',
     'packages/gis/bundle-manifest/compile.mjs': `
       import { readFileSync } from 'node:fs'

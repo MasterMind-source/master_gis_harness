@@ -186,7 +186,7 @@ async function run(ctx) {
   const { operation } = projection.engine
   assert(operation.axisOrder === 'traditional_xy' && operation.networkEnabled === false &&
     typeof operation.pipeline === 'string' && operation.pipeline.length > 0 && operation.projVersion &&
-    /^sha256:[a-f0-9]{64}$/u.test(operation.databaseIdentity), 'SCIENTIST_PROJECTION_PROVENANCE')
+    /^sha256:[a-f0-9]{64}$/u.test(operation.databaseIdentity), 'SCIENTIST_PROJECTION_OPERATION')
   const { qc } = projection
   assert(qc.passed === true && qc.featureCount === plots.length && qc.coordinateUnit === 'metre' &&
     qc.completeInputChecked === true && Number.isFinite(qc.maxError) && Number.isFinite(qc.tolerance) &&

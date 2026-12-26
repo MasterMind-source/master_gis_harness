@@ -8,6 +8,8 @@ The profile supplies `GisAgentMountOptions` with deferred tool names, a plugin l
 
 `AgentIndex` lets a live Agent discover scientific sources, refresh metadata and query the [metadata index](../../packages/gis/metadata-index/README.md). Each operation checks the Agent, Session and workspace. Only the Host controls the shared index lifetime.
 
+For semantic map QA, `SemanticQaHost` supplies the Session’s metered model, attachment storage and audit log. `SemanticQaPolicy` selects the model and limits image transfer, cost and response time.
+
 [QGIS Studio](../../packages/gis/qgis-studio/README.md) opens a Host-approved `ProjectBinding` in a Session-owned `ModeBWorker`. The layout bridge shares that worker. A `ProjectLease` identifies the current mode and revision. Desktop operations use its `LeaseKey` to check the Session, project and lease generation.
 
 See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
@@ -496,6 +498,25 @@ bindWorkbench(scope: Context): () => void | Promise<void>
 ```
 
 Source: [`packages/preset/gis-workbench-policy/src/index.ts`](../../packages/preset/gis-workbench-policy/src/index.ts)
+
+<a id="ctxgismapsemanticqa--mapsemanticqahost"></a>
+
+### `ctx.gisMapSemanticQa` — `MapSemanticQaHost`
+
+Optional trusted Host services for the Session that requested semantic QA.
+
+```ts cordis-catalog
+/**
+ * Resolve semantic map QA for the invoking Session under the Host's image policy.
+ * @param exec - Authorized cartography invocation.
+ * @returns Metered model and audit services with the image policy, or undefined when unavailable.
+ */
+resolve(exec: ToolRunContext): { host: SemanticQaHost; policy: SemanticQaPolicy } | undefined
+```
+
+Types: [ToolRunContext](tools.md)
+
+Source: [`packages/gis/map-production/src/index.ts`](../../packages/gis/map-production/src/index.ts)
 
 <a id="ctxgismetadataindex--metadataindex"></a>
 

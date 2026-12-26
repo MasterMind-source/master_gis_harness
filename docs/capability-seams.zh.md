@@ -31,6 +31,8 @@ flowchart LR
   svc_gisDataPreview["ctx.gisDataPreview<br/>GIS data preview"]
   pkg_gis_workbench_policy["gis-workbench-policy"]
   svc_gisExtensionAuthoring["ctx.gisExtensionAuthoring<br/>GIS extension authoring"]
+  pkg_gis_map_production["gis-map-production"]
+  svc_gisMapSemanticQa["ctx.gisMapSemanticQa<br/>GIS semantic map QA"]
   pkg_gis_metadata_index["gis-metadata-index"]
   svc_gisMetadataIndex["ctx.gisMetadataIndex<br/>GIS metadata index"]
   pkg_gis_plugin_activation["gis-plugin-activation"]
@@ -409,6 +411,7 @@ flowchart LR
   pkg_gis_data_preview --> svc_gisDataPreview
   pkg_gis_data_preview --> svc_gisSelectionBudget
   pkg_gis_geoai_lab --> svc_gisTrainingMonitor
+  pkg_gis_map_production --> svc_gisMapSemanticQa
   pkg_gis_metadata_index --> svc_gisMetadataIndex
   pkg_gis_plugin_activation --> svc_gisPluginActivation
   pkg_gis_plugin_catalog --> svc_gisPluginCatalog
@@ -555,6 +558,7 @@ flowchart LR
   svc_gisAgentPlanning --> pkg_schedule
   svc_gisContentCenter --> pkg_gis_content_center
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
+  svc_gisMapSemanticQa --> pkg_gis_map_production
   svc_gisPluginCatalog --> pkg_gis_agent_tool_discovery
   svc_gisQgisStudio --> pkg_gis_data_preview
   svc_gisSelectionBudget --> pkg_gis_data_preview
@@ -691,6 +695,7 @@ flowchart LR
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | 在资源限制内执行坐标转换和重投影。 |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | 在侧栏预览已授权的图像、栅格及矢量数据。 |
 | `ctx.gisExtensionAuthoring` | `seam` | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | [`gis-agent-plugin-creation`](../packages/gis/agent-plugin-creation) | [`gis-workbench-policy`](../packages/preset/gis-workbench-policy) | - | 为已授权的开发工作台绑定本地扩展编写与签名工具。 |
+| `ctx.gisMapSemanticQa` | `service` | [`gis-map-production`](../packages/gis/map-production) | - | [`gis-map-production`](../packages/gis/map-production) | - | 为发起调用的会话提供可选的计费图像评审与审计服务。 |
 | `ctx.gisMetadataIndex` | `service` | [`gis-metadata-index`](../packages/gis/metadata-index) | - | - | - | 按会话授权读取元数据。 |
 | `ctx.gisPluginActivation` | `service` | [`gis-plugin-activation`](../packages/gis/plugin-activation) | - | - | - | 预览插件组合的选择结果。 |
 | `ctx.gisPluginCatalog` | `service` | [`gis-plugin-catalog`](../packages/gis/plugin-catalog) | - | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | 提供静态插件目录和独立的运行时状态。 |
