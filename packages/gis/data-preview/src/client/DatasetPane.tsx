@@ -6,7 +6,7 @@ import type { GisKey } from './locales.ts'
 import { RasterPanel } from './RasterPanel.tsx'
 import { errorMessage, fmtNum, useDatasetMetadata, useDatasetReads, type DatasetReadSource, type Metadata } from './useDatasetReads.tsx'
 import { useFeatureSelection } from './useFeatureSelection.tsx'
-import { useOverlays } from './useOverlays.tsx'
+import { OverlayControls, useOverlays, type ListWorkspaceDirectory } from './useOverlays.tsx'
 import { VectorPanel } from './VectorPanel.tsx'
 import { restoreGisViewState, saveGisViewState, type NoDataMaskMode, type StretchMode } from './view-state.ts'
 import css from './GisPreview.module.css'
@@ -15,15 +15,16 @@ export type { InspectDataset } from './useDatasetReads.tsx'
 
 type DatasetProps = DatasetReadSource & {
   attach: AttachSelection
+  listWorkspace?: ListWorkspaceDirectory | undefined
   t: (key: GisKey) => string
 }
 
 /**
  * Read dataset metadata and mount the workbench for its reported revision.
- * @param props - Dataset address, tab lifetime, localized messages, and preview and attachment callbacks.
+ * @param props - Dataset address, tab lifetime, localized messages, and preview, workspace and attachment callbacks.
  * @returns Dataset pane with loading, retry, or workbench content.
  */
-export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: DatasetProps) {
+export function DatasetPane({ sessionId, path, signal, inspect, listWorkspace, attach, t }: DatasetProps) {
   const { metadata, retry } = useDatasetMetadata({ sessionId, path, signal, inspect })
 
   return (
@@ -37,6 +38,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, attach, t }: Dat
           signal={signal}
           attach={attach}
           inspect={inspect}
+          listWorkspace={listWorkspace}
           t={t}
           metadata={metadata.value}
           refresh={retry}
@@ -59,6 +61,7 @@ function DatasetWorkbench({
   path,
   signal,
   inspect,
+  listWorkspace,
   attach,
   t,
 }: DatasetProps & { metadata: Metadata; refresh: () => void }) {
@@ -133,10 +136,11 @@ function DatasetWorkbench({
   const totalRows = attributes?.totalRows ?? selectedLayer?.featureCount ?? null
   const intent: SelectionIntent | undefined = vectorIntent ?? (
     isRaster && raster && !rasterLoading && !rasterError
+      && raster.bands.length === bands.length && raster.bands.every((band, index) => band === bands[index])
       ? {
         kind: 'raster',
         left: {
-          path, sha256: metadata.sha256, bands, window: windowBounds, noDataMask,
+          path, sha256: metadata.sha256, bands: raster.bands, window: windowBounds, noDataMask,
           stretch: stretchMode === 'percentile' ? { mode: stretchMode, low: stretchLow, high: stretchHigh } : { mode: stretchMode },
         },
         ...(compareRaster ? { right: compareRaster.params } : {}),
@@ -145,14 +149,28 @@ function DatasetWorkbench({
       }
       : undefined
   )
+  const attachmentLayer = vectorIntent ? metadata.layers[vectorIntent.layer] : undefined
+  const describeBands = (selected: number[]) =>
+    t(selected.length === 1 ? 'selectionBand' : 'selectionBands').replace('{bands}', selected.join(', '))
 
   const changeLayer = (nextLayer: number) => {
+    comparison.cancelOverlay()
     clearVectorSelection()
     resetVectorReads()
     setLayer(nextLayer)
     setOffset(0)
     setWindowBounds(null)
   }
+
+  const overlayControls = <OverlayControls
+    {...{ sessionId, signal, listWorkspace, t }}
+    primaryPath={path}
+    kind={isRaster ? 'raster' : 'vector'}
+    input={overlayInput}
+    loading={comparison.overlayLoading}
+    onInput={comparison.setOverlayInput}
+    onAdd={comparison.addOverlay}
+  />
 
   return (
     <>
@@ -162,8 +180,8 @@ function DatasetWorkbench({
         </button>
         : <SelectionButton key={JSON.stringify([sessionId, intent])} {...{ sessionId, intent, attach, signal, t }}
           details={intent.kind === 'vector'
-            ? { layer: selectedOverlay?.label ?? selectedLayer?.name,
-              crs: selectedOverlay?.crs ?? (selectedLayer?.crsKnown ? selectedLayer.crs : undefined) }
+            ? { layer: selectedOverlay?.label ?? attachmentLayer?.name,
+              crs: selectedOverlay?.crs ?? (attachmentLayer?.crsKnown ? attachmentLayer.crs : undefined) }
             : { bounds: raster?.bounds, crs: raster?.crs }}
           onReselect={() => {
             if (intent.kind === 'raster') {
@@ -173,9 +191,11 @@ function DatasetWorkbench({
             clearVectorSelection()
           }}
           label={intent.kind === 'vector'
-            ? (selectedOverlay?.label ?? metadata.name + ' / ' + (selectedLayer?.name ?? String(layer)))
-              + ' · ' + t('selectionFeatures').replace('{count}', String(intent.fids.length))
-            : metadata.name + ' / ' + stretchMode + (compareRaster ? ' ↔ ' + compareRaster.path : '')} />)}
+            ? (selectedOverlay?.label ?? metadata.name + ' / ' + (attachmentLayer?.name ?? String(intent.layer)))
+              + ' · ' + t(intent.fids.length === 1 ? 'selectionOneFeature' : 'selectionFeatures')
+              .replace('{count}', String(intent.fids.length))
+            : `${metadata.name} / ${describeBands(intent.left.bands)} / ${intent.left.stretch.mode}`
+              + (intent.right ? ` ↔ ${intent.right.path} / ${describeBands(intent.right.bands)}` : '')} />)}
       {intent?.kind === 'vector' && <button type="button" className={css.btn} onClick={clearVectorSelection}>
         {t('selectionReselect')}
       </button>}
@@ -187,11 +207,12 @@ function DatasetWorkbench({
           datasetName={metadata.name}
           layers={metadata.layers}
           onLayerChange={changeLayer}
+          overlayControls={overlayControls}
           {...{ selectedLayer, layer, offset, setOffset, setWindowBounds, totalRows, reads, selection, comparison, t }}
         />
       )}
       {isRaster && metadata.raster && (
-        <RasterPanel datasetName={metadata.name} {...{
+        <RasterPanel datasetName={metadata.name} overlayControls={overlayControls} {...{
           maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
           stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, t,
         }} />

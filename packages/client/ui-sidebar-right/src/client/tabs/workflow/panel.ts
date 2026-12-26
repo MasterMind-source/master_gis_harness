@@ -40,6 +40,7 @@ interface WorkflowPanelSnapshot {
   readonly run?: WorkflowRunSnapshotView | undefined
   readonly runId?: WorkflowRunId | undefined
   readonly runVersion?: string | undefined
+  readonly approvalCurrent: boolean
   readonly hardware?: WorkflowHardwareStatusView | undefined
   readonly readFailure?: WorkflowFailure | undefined
   readonly actionFailure?: WorkflowFailure | undefined
@@ -101,6 +102,13 @@ export async function invoke<T>(request: () => Promise<WorkflowRemoteReply<T>>):
 function digestsOf(run: WorkflowRunSummary): WorkflowApprovalDigests {
   const { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = run
   return { graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest }
+}
+
+function matchesPendingApproval(run: WorkflowRunSnapshotView, review: WorkflowApprovalDigests &
+  Pick<WorkflowRunSummary, 'runId' | 'revision' | 'leaseGeneration'> & { state: string }): boolean {
+  return run.state === 'awaiting_approval' && review.state === 'awaiting_approval' && run.runId === review.runId &&
+    run.revision === review.revision && run.leaseGeneration === review.leaseGeneration &&
+    approvalKeys.every(key => run[key] === review[key])
 }
 
 function send(remote: WorkflowPanelController, command: WorkflowCommand, run: WorkflowRunSnapshotView) {
@@ -172,7 +180,7 @@ function createNodeEvidence(remote: WorkflowPanelController, runId: WorkflowRunI
  * @returns The slot's observable and plain callbacks.
  */
 export function createWorkflowPanel(remote: WorkflowPanelController, refreshIntervalMs: number): WorkflowPanel {
-  const store = createSnapshotStore<WorkflowPanelSnapshot>({ busy: true })
+  const store = createSnapshotStore<WorkflowPanelSnapshot>({ busy: true, approvalCurrent: false })
   const publish = (patch: Partial<WorkflowPanelSnapshot>): void => { store.set({ ...store.getSnapshot(), ...patch }) }
   let subscribers = 0
   let generation = 0
@@ -197,10 +205,18 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
     const runs = inventory.ok ? inventory.value : prior.runs
     const entry = runs?.find(run => run.runId === selected) ?? runs?.[0]
     const runId = entry?.runId
+    const priorRun = prior.run?.runId === runId ? prior.run : undefined
+    // A newer review can arrive before its full snapshot. Remove the old approval while that snapshot loads.
+    if (prior.approvalCurrent && inventory.ok && (!entry || !priorRun || !matchesPendingApproval(priorRun, entry))) {
+      publish({ approvalCurrent: false })
+    }
     const light = runId === undefined ? undefined : await invoke(() => remote.getRunSummary(runId))
     if (current !== generation) return
+    const review = light?.ok ? light.value : inventory.ok ? entry : undefined
+    if (store.getSnapshot().approvalCurrent && review && priorRun && !matchesPendingApproval(priorRun, review)) {
+      publish({ approvalCurrent: false })
+    }
     const version = light?.ok ? JSON.stringify([light.value.version, light.value.queued, entry]) : undefined
-    const priorRun = prior.run?.runId === runId ? prior.run : undefined
     const snapshot = runId !== undefined && light?.ok && (!priorRun || prior.runVersion !== version)
       ? await invoke(() => remote.getRunSnapshot(runId))
       : undefined
@@ -209,10 +225,11 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
     const runFailure = [light, snapshot].find(result => result?.ok === false)
     const readFailure = [inventory, runFailure, hardware].find(result => result?.ok === false)
     const missing = runFailure?.ok === false && runFailure.code === 'RUN_NOT_FOUND'
+    const run = snapshot?.ok ? snapshot.value : missing ? undefined : priorRun
     publish({
-      runs, runId,
-      run: snapshot?.ok ? snapshot.value : missing ? undefined : priorRun,
+      runs, runId, run,
       runVersion: snapshot?.ok ? version : priorRun && !missing ? prior.runVersion : undefined,
+      approvalCurrent: run !== undefined && (review ? matchesPendingApproval(run, review) : store.getSnapshot().approvalCurrent),
       hardware: hardware.ok ? hardware.value : prior.hardware,
       readFailure: readFailure?.ok === false ? readFailure : undefined,
       busy: false,
@@ -236,19 +253,19 @@ export function createWorkflowPanel(remote: WorkflowPanelController, refreshInte
 
   function selectRun(runId: WorkflowRunId): void {
     if (store.getSnapshot().busy || !store.getSnapshot().runs?.some(run => run.runId === runId)) return
-    publish({ runId, run: undefined, runVersion: undefined, actionFailure: undefined, busy: true })
+    publish({ runId, run: undefined, runVersion: undefined, approvalCurrent: false, actionFailure: undefined, busy: true })
     void read(runId, true)
   }
 
   async function execute(expected: WorkflowRunSnapshotView, command: WorkflowCommand): Promise<void> {
-    const { run, busy, readFailure } = store.getSnapshot()
+    const { run, busy, readFailure, approvalCurrent } = store.getSnapshot()
     if (subscribers === 0 || busy || readFailure || !run) return
     if (run.runId !== expected.runId || run.state !== expected.state || run.revision !== expected.revision ||
       run.leaseGeneration !== expected.leaseGeneration || approvalKeys.some(key => run[key] !== expected[key])) {
       publish({ actionFailure: { ok: false, code: 'STALE_REVISION_OR_LEASE' } })
       return
     }
-    if (!canSubmit(run, command)) return
+    if ((command.kind === 'approve' && !approvalCurrent) || !canSubmit(run, command)) return
     invalidate()
     mutating = true
     publish({ busy: true, actionFailure: undefined })

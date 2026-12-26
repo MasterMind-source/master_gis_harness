@@ -96,17 +96,15 @@ export function bindContentActions(sessionId: SessionId, remote: ContentRemote, 
 export type ContentActions = ReturnType<typeof bindContentActions>
 
 /**
- * Format the exact tool arguments for review as an ordinary unsent user message.
+ * Prepare the exact tool arguments for the preview and unsent chat request.
  * @param row - Extension and current snapshot selected in the inventory.
  * @param action - User-selected management verb.
- * @param instruction - Localized request to call the audited tool after the user sends the message.
- * @returns Chat draft text, or undefined if the extension reference cannot be used.
+ * @returns Validated tool arguments, or undefined if the extension reference cannot be used.
  */
-export function extensionDraft(row: ExtensionRow, action: ExtensionAction, instruction: string): string | undefined {
+export function extensionDraft(row: ExtensionRow, action: ExtensionAction) {
   if (!extensionId.test(row.id) || !digest.test(row.snapshotId)) return undefined
   const target = { extension_id: row.id, expectedSnapshotId: row.snapshotId }
-  const args = action === 'enable' || action === 'disable'
-    ? { action: 'setEnabled', ...target, enabled: action === 'enable' }
+  return action === 'enable' || action === 'disable'
+    ? { action: 'setEnabled' as const, ...target, enabled: action === 'enable' }
     : { action, ...target }
-  return `${instruction}\n\n${JSON.stringify(args, null, 2)}`
 }

@@ -1,13 +1,16 @@
-/** Web startup exercises the isolated proxy with a zero budget and no browser. */
+/** Browser configuration, keyless Web replay, and isolated live-proxy contracts. */
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
-import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
-import {dirname,join} from 'node:path'
+import {delimiter,dirname,join} from 'node:path'
 import test from 'node:test'
 import {DatabaseSync} from 'node:sqlite'
-import {executedTools,extensionApprovalMatches,reviewMatches,runWeb,webLaunch,webTurnPlan} from './g8-web.mjs'
+import {crc32,deflateSync} from 'node:zlib'
+import {createReplayAdapter,executedTools,extensionApprovalMatches,resolveChromiumPath,resolveViewport,reviewMatches,
+  runWeb,stableScreenshot,WEB_VIEWPORTS,webCliOptions,webLaunch,webTurnPlan} from './g8-web.mjs'
 import {isolateLiveHost,liveOptions,sessionEvidence,toolOutcomes,webReply,webRequest,webTurn} from './live-host.mjs'
 import {projectLiveTurn,readLiveTurn,sessionTransition} from './live-session.mjs'
 import {logPath} from '../../packages/session/session-persistence-jsonl/lib/types/format.js'
@@ -22,6 +25,283 @@ const endTurn = turn=>event('turn/end',{turn,reason:{kind:'completed'}})
 const toolCall = (callId,name,args)=>event('tool/call',{callId,name,arguments:JSON.stringify(args),turn:1,step:1})
 const toolResult = (toolCallId,receipt)=>event('tool/result',{turn:1,step:1,
   message:{toolCallId,isError:false,content:[{type:'text',text:JSON.stringify(receipt)}]}})
+
+test('Web browser flags compose with the original live flags in either value form',()=>{
+  const live = ['--enable-tools','--stage-data=/public cache','--stage-layout','assets','--session-2']
+  const {flags,options} = webCliOptions(['--chromium=/local browser',...live,'--viewport','narrow'])
+  assert.deepEqual(flags,live)
+  assert.deepEqual(options,{chromiumPath:'/local browser',viewport:'narrow'})
+  assert.equal(liveOptions(flags).stageLayout,'assets')
+  assert.deepEqual(webCliOptions(['--chromium','browser','--viewport=1024x768','--','--viewport']),{
+    flags:['--','--viewport'],options:{chromiumPath:'browser',viewport:'1024x768'},
+  })
+  for (const args of [['--chromium'],['--chromium='],['--viewport','--enable-tools'],['--viewport=narrow','--viewport=desktop']]) {
+    assert.throws(()=>webCliOptions(args),/WEB_BROWSER_OPTIONS/)
+  }
+})
+
+test('Chromium resolves explicit, environment, installed Playwright and PATH executables in order',async t=>{
+  const {home} = await fixture(t)
+  const explicit = join(home,'override browser'), configured = join(home,'env-browser'), bundled = join(home,'bundled')
+  const bin = join(home,'bin')
+  await mkdir(bin)
+  const local = join(bin,process.platform === 'win32' ? 'chromium.exe' : 'chromium-browser')
+  for (const file of [explicit,configured,bundled,local]) await writeFile(file,'local executable',{mode:0o700})
+  const chromium = {executablePath:()=>bundled}
+  const missing = {executablePath:()=>join(home,'missing')}
+  const env = {GIS_E2E_CHROMIUM:configured,PATH:join(home,'none')+delimiter+bin}
+  assert.equal(resolveChromiumPath(chromium,explicit,env),explicit)
+  assert.equal(resolveChromiumPath(chromium,undefined,env),configured)
+  assert.equal(resolveChromiumPath(chromium,undefined,{PATH:env.PATH}),bundled)
+  assert.equal(resolveChromiumPath(missing,undefined,{PATH:env.PATH}),local)
+  for (const bad of ['',bin,join(home,'missing')]) {
+    assert.throws(()=>resolveChromiumPath(chromium,bad,env),{code:'CHROMIUM_PATH'})
+    assert.throws(()=>resolveChromiumPath(chromium,undefined,{GIS_E2E_CHROMIUM:bad,PATH:env.PATH}),{code:'CHROMIUM_PATH'})
+  }
+  if (process.platform !== 'win32') {
+    const nonExecutable = join(home,'non-executable')
+    await writeFile(nonExecutable,'plain file',{mode:0o600})
+    assert.throws(()=>resolveChromiumPath(chromium,nonExecutable,env),{code:'CHROMIUM_PATH'})
+  }
+  assert.throws(()=>resolveChromiumPath(missing,undefined,{}),{code:'CHROMIUM_UNAVAILABLE'})
+})
+
+test('Web viewports resolve presets or explicit CSS dimensions and reject invalid settings',()=>{
+  assert.deepEqual(resolveViewport(),{width:1440,height:900})
+  assert.deepEqual(resolveViewport('narrow'),{width:1024,height:768})
+  for (const size of ['800x600','800×600',{width:800,height:600}]) {
+    assert.deepEqual(resolveViewport(size),{width:800,height:600})
+  }
+  resolveViewport('narrow').width = 1
+  assert.deepEqual(WEB_VIEWPORTS.narrow,{width:1024,height:768})
+  for (const bad of [null,'','portrait','toString','0x768',{width:3.5,height:768},{width:'3',height:768}]) {
+    assert.throws(()=>resolveViewport(bad),/WEB_VIEWPORT/)
+  }
+})
+
+function png({width,height},color = 0) {
+  const chunk = (name,data)=>{
+    const buffer = Buffer.alloc(data.length+12)
+    buffer.writeUInt32BE(data.length)
+    buffer.write(name,4)
+    data.copy(buffer,8)
+    buffer.writeUInt32BE(crc32(buffer.subarray(4,-4)),buffer.length-4)
+    return buffer
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width,0)
+  header.writeUInt32BE(height,4)
+  header[8] = 8
+  const pixels = Buffer.alloc((width+1)*height)
+  pixels[1] = color
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))])
+}
+
+function screenshotPage(viewport,frames) {
+  const calls = []
+  return {calls,viewportSize:()=>viewport,evaluate:async()=>{calls.push('layout')},
+    screenshot:async options=>{calls.push(options); return frames.shift()}}
+}
+
+test('stableScreenshot waits through changed pixels and writes one private PNG at either preset',async t=>{
+  const {home} = await fixture(t)
+  for (const [name,viewport] of Object.entries(WEB_VIEWPORTS)) {
+    const path = join(home,name+'.png')
+    const stable = png(viewport,100)
+    const page = screenshotPage(viewport,[png(viewport),stable,Buffer.from(stable)])
+    await stableScreenshot(page,path,AbortSignal.timeout(5000),name)
+    assert.deepEqual(await readFile(path),stable)
+    if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777,0o600)
+    const capture = {type:'png',animations:'disabled',caret:'hide',scale:'css'}
+    assert.deepEqual(page.calls,['layout','layout',capture,'layout',capture,'layout',capture])
+    await assert.rejects(stableScreenshot(screenshotPage(viewport,[stable,stable]),path),{code:'EEXIST'})
+  }
+})
+
+test('stableScreenshot fails before publishing invalid, wrong-sized or cancelled captures',async t=>{
+  const {home} = await fixture(t)
+  const path = join(home,'failed.png')
+  const narrow = WEB_VIEWPORTS.narrow
+  for (const frame of [Buffer.alloc(0),Buffer.from('not PNG'),png(narrow).subarray(0,-1)]) {
+    await assert.rejects(stableScreenshot(screenshotPage(narrow,[frame]),path),/SCREENSHOT_PNG/)
+  }
+  await assert.rejects(stableScreenshot(screenshotPage(narrow,[png(WEB_VIEWPORTS.desktop)]),path),/SCREENSHOT_DIMENSIONS/)
+  await assert.rejects(stableScreenshot(screenshotPage(narrow,[]),path,undefined,'desktop'),/SCREENSHOT_VIEWPORT/)
+  const abort = new AbortController()
+  const reason = new Error('capture cancelled')
+  const page = screenshotPage(narrow,[])
+  page.evaluate = ()=>{
+    abort.abort(reason)
+    return new Promise(()=>{})
+  }
+  await assert.rejects(stableScreenshot(page,path,abort.signal),reason)
+  assert.deepEqual(page.calls,[])
+  await assert.rejects(stat(path),{code:'ENOENT'})
+})
+
+function replayMessages(auth,{session = 'session',id = randomUUID(),prompt = 'Inspect sites',content = prompt,
+  route = '/v1/messages',grant = auth.token} = {}) {
+  return fetch('http://127.0.0.1:'+auth.port+route,{
+    method:'POST',headers:{authorization:'Bearer '+grant,'x-deepseek-harness-session-id':session,'x-deepseek-harness-request-id':id},
+    body:JSON.stringify({model:auth.model,stream:true,messages:[{role:'user',content}]}),signal:AbortSignal.timeout(5000),
+  })
+}
+
+test('replay auth owns a loopback grant and close releases it without creating Session evidence',async t=>{
+  const {root} = await fixture(t)
+  await mkdir(root,{mode:0o700})
+  const adapter = createReplayAdapter(root,{turns:[
+    {prompt:'Inspect sites',replies:[{text:'Scripted provider reply'}]},
+    {prompt:'Continue',replies:[{text:'Another reply'}]},
+  ]})
+  t.after(()=>adapter.close())
+  await assert.rejects(adapter.send({}),/REPLAY_INACTIVE/)
+  const auth = await adapter.auth()
+  assert.equal(await adapter.auth(),auth)
+  assert.equal(auth.mode,'replay')
+  const {env} = webLaunch(root,auth)
+  assert.equal(env.HOME,join(root,'home'))
+  assert.equal(env.DEEPSEEK_API_KEY,undefined)
+  assert.equal(env.GIS_LAUNCHER_ENV_FILE,undefined)
+  await assert.rejects(adapter.send({beginTurn:{sessionId:'session',turnIndex:1,prompt:'Unexpected'}}),/REPLAY_TURN/)
+  await assert.rejects(adapter.send({beginTurn:{sessionId:'../escape',turnIndex:1,prompt:'Inspect sites'}}),/REPLAY_TURN/)
+  const cursor = await adapter.send({beginTurn:{sessionId:'session',turnIndex:1,prompt:'Inspect sites'}})
+  assert.deepEqual(await adapter.send(cursor),{mode:'replay',attempts:[],reply:undefined,pending:false,native:undefined})
+  for (const [options,status] of [[{route:'/models'},404],[{grant:'wrong'},401],[{session:'foreign'},409]]) {
+    const response = await replayMessages(auth,options)
+    assert.equal(response.status,status)
+    await response.json()
+  }
+  const id = randomUUID()
+  const response = await replayMessages(auth,{id})
+  assert.equal(response.status,200)
+  assert.match(response.headers.get('content-type'),/^text\/event-stream/u)
+  assert.equal(webReply(await response.text()).text,'Scripted provider reply')
+  const duplicate = await replayMessages(auth,{id})
+  assert.equal(duplicate.status,409)
+  await duplicate.json()
+  const result = await adapter.send(cursor)
+  assert.equal(result.reply.text,'Scripted provider reply')
+  assert.equal(result.native,undefined)
+  await assert.rejects(adapter.send({beginTurn:{sessionId:'session',turnIndex:2,prompt:'Continue'}}),/REPLAY_PRIOR_TURN/)
+  await assert.rejects(adapter.send({...cursor,turnIndex:2}),/TURN_CURSOR/)
+  assert.deepEqual(await readdir(root),['home','work'])
+  assert.deepEqual(await readdir(join(root,'home')),[])
+  assert.deepEqual(await readdir(join(root,'work')),[])
+  await Promise.all([adapter.close(),adapter.close()])
+  await assert.rejects(stat(dirname(auth.deployment.GIS_RESOURCE_BROKER_DB)),{code:'ENOENT'})
+  assert.throws(()=>adapter.auth(),/REPLAY_CLOSED/)
+  await assert.rejects(adapter.send(cursor),/REPLAY_INACTIVE/)
+  await assert.rejects(replayMessages(auth),{name:'TypeError'})
+})
+
+test('replay rejects requests with the wrong UI prompt or unrelated tool results',async t=>{
+  for (const failure of ['prompt','tool-result']) await t.test(failure,async t=>{
+    const {root} = await fixture(t)
+    await mkdir(root,{mode:0o700})
+    const adapter = createReplayAdapter(root,{turns:[{prompt:'Inspect sites',replies:[
+      {toolCalls:[{name:'gis.workflow.status',input:{runId:'existing-run'}}]},
+      {text:'Would reply only after a matching Host result'},
+    ]}]})
+    t.after(()=>adapter.close())
+    const auth = await adapter.auth()
+    const cursor = await adapter.send({beginTurn:{sessionId:'session',turnIndex:1,prompt:'Inspect sites'}})
+    if (failure === 'tool-result') {
+      const first = await replayMessages(auth)
+      const reply = webReply(await first.text())
+      assert.equal(reply.stop,'tool_use')
+      assert.equal(reply.calls.length,1)
+      assert.equal((await adapter.send(cursor)).native,undefined)
+    }
+    const rejected = await replayMessages(auth,failure === 'prompt' ? {prompt:'Wrong prompt'} : {
+      content:[{type:'tool_result',tool_use_id:'unrelated',content:'foreign tool result'}],
+    })
+    assert.equal(rejected.status,400)
+    assert.deepEqual(await rejected.json(),{error:'REPLAY_EXCHANGE'})
+    await assert.rejects(adapter.send(cursor),{code:'REPLAY_EXCHANGE'})
+  })
+})
+
+test('offline Chromium submits through the workbench and the Host persists and reopens a workflow',async t=>{
+  const {root} = await fixture(t)
+  const {chromium} = createRequire(new URL('../../apps/web/package.json',import.meta.url))('playwright')
+  const launch = chromium.launch.bind(chromium)
+  t.mock.method(chromium,'launch',options=>{
+    assert.equal(options.chromiumSandbox,true)
+    assert(!options.args.includes('--no-sandbox'))
+    return launch(options)
+  })
+  let chromiumPath
+  try { chromiumPath = resolveChromiumPath(chromium) }
+  catch (error) {
+    if (error.code !== 'CHROMIUM_UNAVAILABLE') throw error
+    return t.skip(error.message)
+  }
+  await mkdir(root,{mode:0o700})
+  const prompt = 'Create a draft GIS workflow to list the available assets.'
+  const text = 'Workflow draft is ready for review.'
+  const nextPrompt = 'Summarize what a new GIS session can do.'
+  const nextText = 'This is a fresh GIS session.'
+  const workflow = {
+    schemaVersion:'gis-workflow.v2',workflowId:'replay-review',name:'Replay review',assetSnapshotDigest:'none',revision:1,
+    budget:{maxNodes:12,maxWallClockSec:20,maxCpuThreads:1,maxRamMiB:128,allowGpu:false,maxFanOutItems:3},
+    nodes:[{kind:'tool',nodeId:'list',toolName:'gis.asset.list',params:{verify:true}}],edges:[],
+  }
+  const latestReceipt = request=>{
+    const block = request.messages.flatMap(message=>message.content).findLast(part=>part.type === 'tool_result')
+    const body = Array.isArray(block.content) ? block.content.find(part=>part.type === 'text').text : block.content
+    return JSON.parse(body)
+  }
+  let runId,sessionId,scriptError
+  const observe = inspect=>request=>{
+    try { return inspect(latestReceipt(request)) }
+    catch (error) { scriptError = error; throw error }
+  }
+  const adapter = createReplayAdapter(root,{session2:true,turns:[{prompt,replies:[
+    {toolCalls:[{name:'gis.workflow.create',input:{workflow}}]},
+    observe(receipt=>{
+      assert.equal(receipt.success,true)
+      assert.equal(receipt.readback.state,'awaiting_approval')
+      runId = receipt.readback.runId
+      sessionId = receipt.sessionId
+      return {toolCalls:[{name:'gis.workflow.status',input:{runId}}]}
+    }),
+    observe(receipt=>{
+      assert.equal(receipt.readback.runId,runId)
+      return {text}
+    }),
+  ]},{prompt:nextPrompt,replies:[{text:nextText}]}]})
+  t.after(()=>adapter.close())
+  await runWeb(root,adapter,true,{chromiumPath,viewport:'narrow',sessionTimeoutMs:40000,turnTimeoutMs:15000,
+    async run({page,snap,turn,newSession}) {
+      const result = await turn(prompt)
+      assert.equal(result.mode,'replay')
+      assert.equal(result.reply.text,text)
+      assert.equal(result.native.settled,true)
+      assert.deepEqual(result.native.toolCalls.map(call=>[call.name,call.result?.receipt?.success]),[
+        ['gis.workflow.create',true],['gis.workflow.status',true],
+      ])
+      assert.equal(executedTools(result.attempts).length,2)
+      await page.getByText(text,{exact:true}).waitFor()
+      await snap('workflow')
+      const nextId = await newSession()
+      assert.notEqual(nextId,sessionId)
+      const fresh = await turn(nextPrompt)
+      assert.equal(fresh.reply.sessionId,nextId)
+      assert.equal(fresh.reply.turnIndex,1)
+      assert.equal(fresh.reply.text,nextText)
+      assert.deepEqual(fresh.native.toolCalls,[])
+      await page.getByText(nextText,{exact:true}).waitFor()
+    },
+  }).catch(error=>{ throw scriptError ?? error })
+  const image = await readFile(join(root,'workflow.png'))
+  assert.deepEqual([image.readUInt32BE(16),image.readUInt32BE(20)],[1024,768])
+  const db = new DatabaseSync(join(root,'home','gis-workflow.sqlite'),{readOnly:true})
+  try {
+    const run = db.prepare('SELECT workflow_id, session_id, state FROM workflow_runs WHERE run_id=?').get(runId)
+    assert.deepEqual({...run},{workflow_id:workflow.workflowId,session_id:sessionId,state:'awaiting_approval'})
+  } finally { db.close() }
+})
 
 test('private Session evidence joins canonical tool names and structured arguments to Host receipts and WAL calls',async t=>{
   const root = await mkdtemp(join(tmpdir(),'gis-native-log-'))

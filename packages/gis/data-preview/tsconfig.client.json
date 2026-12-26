@@ -44,6 +44,9 @@
       "path": "../../api/gateway/tsconfig.client.json"
     },
     {
+      "path": "../../api/workspace-files/tsconfig.client.json"
+    },
+    {
       "path": "../../client/locale/tsconfig.client.json"
     },
     {

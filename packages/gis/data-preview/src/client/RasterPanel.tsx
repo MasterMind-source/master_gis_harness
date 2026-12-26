@@ -1,5 +1,5 @@
 /** Raster studio controls, comparison views, and sample statistics. */
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import type { GisKey } from './locales.ts'
 import { SwipeDivider } from './SwipeDivider.tsx'
 import { errorMessage, type RasterSettings, type useDatasetReads } from './useDatasetReads.tsx'
@@ -16,9 +16,10 @@ interface RasterPanelProps extends RasterSettings {
   setStretchLow: (low: number) => void
   setStretchHigh: (high: number) => void
   setNoDataMask: (mode: NoDataMaskMode) => void
+  overlayControls: ReactNode
   reads: Pick<ReturnType<typeof useDatasetReads>, 'raster' | 'rasterLoading' | 'rasterError'>
   comparison: Pick<ReturnType<typeof useOverlays>,
-    'overlayInput' | 'setOverlayInput' | 'overlayError' | 'overlayLoading' | 'addOverlay'
+    'overlayError'
     | 'compareRaster' | 'setCompareRaster' | 'compareMode' | 'setCompareMode' | 'swipePos' | 'setSwipePos'>
   t: (key: GisKey) => string
 }
@@ -30,11 +31,11 @@ interface RasterPanelProps extends RasterSettings {
  */
 export function RasterPanel({
   datasetName, maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
-  stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, t,
+  stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, overlayControls, t,
 }: RasterPanelProps) {
   const { raster, rasterLoading, rasterError } = reads
   const {
-    overlayInput, setOverlayInput, overlayError, overlayLoading, addOverlay,
+    overlayError,
     compareRaster, setCompareRaster, compareMode, setCompareMode, swipePos, setSwipePos,
   } = comparison
   const activeHistogram = raster?.histogram[0] ?? []
@@ -158,24 +159,7 @@ export function RasterPanel({
       </div>
 
       <div className={css.controlRow}>
-        <input
-          data-testid="gis-overlay-path"
-          className={css.input}
-          style={{ flex: '1 1 200px' }}
-          placeholder={t('addOverlayPlaceholder')}
-          value={overlayInput}
-          onChange={(e) => { setOverlayInput(e.target.value) }}
-          onKeyDown={(e) => { if (e.key === 'Enter') void addOverlay() }}
-        />
-        <button
-          type="button"
-          data-testid="gis-overlay-add"
-          className={`${css.btn} ${css.btnPrimary}`}
-          disabled={overlayLoading || !overlayInput.trim()}
-          onClick={() => void addOverlay()}
-        >
-          {t('compare')}
-        </button>
+        {overlayControls}
         {compareRaster && (
           <>
             {(['swipe', 'side-by-side'] as CompareMode[]).map(mode => (

@@ -10,19 +10,20 @@
   line-height: 1.45;
 }
 
-.pane :is(h2, h3, h4, strong) {
+.pane :is(h2, h3, h4, h5, strong) {
   font-size: inherit;
   font-weight: 500;
 }
 
-.pane :is(h2, h3, h4, p, ol, ul, dl, dd, pre) { margin: 0; }
+.pane :is(h2, h3, h4, h5, p, ol, ul, dl, dd, pre) { margin: 0; }
 .pane :is(ol, ul) { padding: 0; list-style: none; }
 .pane summary { cursor: pointer; }
 
 .stack,
 .card,
 .digests,
-.backends {
+.backends,
+.receiptBody {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -94,6 +95,19 @@
 }
 
 .nodeName[aria-pressed='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+
+.receiptBody { padding-block: 6px; }
+
+.evidenceFields > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 4px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.evidenceFields dt { color: var(--dsw-alias-label-secondary); }
 
 .json {
   max-height: 18rem;

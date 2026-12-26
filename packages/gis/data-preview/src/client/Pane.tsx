@@ -10,6 +10,7 @@ import type { AttachSelection } from './AttachSelection.tsx'
 import { QgisPane, type FetchQgis, type InteractQgis, type ManageQgis } from './QgisPane.tsx'
 import { Viewer3DPane, type FetchViewer3D } from './Viewer3DPane.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
+import type { ListWorkspaceDirectory } from './useOverlays.tsx'
 import css from './GisPreview.module.css'
 
 const datasetFormat = /\.(gpkg|geojson|fgb|tiff?)$/i
@@ -28,6 +29,7 @@ type PaneProps = {
   t: (key: GisKey) => string
   read: ReadPreview
   inspect: InspectDataset
+  listWorkspace?: ListWorkspaceDirectory | undefined
   attach: AttachSelection
   viewer3d: FetchViewer3D
   qgis: FetchQgis
@@ -40,9 +42,9 @@ function stripAddressQuery(address: string): string {
 }
 
 /** @param props - native tab hooks, localized copy, and authenticated remote callbacks. @returns the selected GIS workbench pane. */
-export function Pane({ useTabInfo, t, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, attach }: PaneProps) {
+export function Pane({ useTabInfo, t, read, inspect, listWorkspace, viewer3d, qgis, qgisInteract, qgisProject, attach }: PaneProps) {
   const { tab } = useTabInfo()
-  return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect}
+  return <PreviewPane key={tab.navigation.address} tab={tab} t={t} read={read} inspect={inspect} listWorkspace={listWorkspace}
     viewer3d={viewer3d} qgis={qgis} qgisInteract={qgisInteract} qgisProject={qgisProject} attach={attach} />
 }
 
@@ -51,6 +53,7 @@ function PreviewPane({
   t,
   read,
   inspect,
+  listWorkspace,
   viewer3d,
   qgis,
   qgisInteract,
@@ -113,6 +116,7 @@ function PreviewPane({
           attach={attach}
           signal={tab.signal}
           inspect={inspect}
+          listWorkspace={listWorkspace}
           t={t}
         />
       ) : (

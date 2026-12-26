@@ -1,5 +1,5 @@
 /** Vector map controls, overlay legend, and paginated attribute table. */
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { maxSelectionFeatures } from '../click-back.ts'
 import type { DatasetLayer, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
@@ -22,6 +22,7 @@ interface VectorPanelProps {
   setOffset: Dispatch<SetStateAction<number>>
   setWindowBounds: (bounds: PreviewWindow | null) => void
   totalRows: number | null
+  overlayControls: ReactNode
   reads: Pick<ReturnType<typeof useDatasetReads>,
     'viewport' | 'viewportLoading' | 'viewportError' | 'attributes' | 'attributesLoading' | 'attributesError'>
   selection: Pick<ReturnType<typeof useFeatureSelection>,
@@ -29,7 +30,7 @@ interface VectorPanelProps {
     | 'focusNonce' | 'fidNotice' | 'locateFid' | 'selectMapFeature' | 'toggleTableFid'>
   comparison: Pick<ReturnType<typeof useOverlays>,
     'overlays' | 'primaryVisible' | 'primaryOpacity' | 'primaryPalette' | 'layerOrder' | 'moveLayer' | 'removeOverlay'
-    | 'updateLayerProp' | 'overlayInput' | 'setOverlayInput' | 'overlayError' | 'overlayLoading' | 'addOverlay'
+    | 'updateLayerProp' | 'overlayError'
     | 'compareMode' | 'setCompareMode' | 'swipePos' | 'setSwipePos'>
   t: (key: GisKey) => string
 }
@@ -41,7 +42,7 @@ interface VectorPanelProps {
  */
 export function VectorPanel({
   datasetName, layers, selectedLayer, layer, onLayerChange, offset, setOffset, setWindowBounds,
-  totalRows, reads, selection, comparison, t,
+  totalRows, reads, selection, comparison, overlayControls, t,
 }: VectorPanelProps) {
   const { viewport, viewportLoading, viewportError, attributes, attributesLoading, attributesError } = reads
   const {
@@ -49,7 +50,7 @@ export function VectorPanel({
     focusBounds, focusNonce, fidNotice, locateFid, selectMapFeature, toggleTableFid,
   } = selection
   const {
-    moveLayer, removeOverlay, updateLayerProp, overlayInput, setOverlayInput, overlayError, overlayLoading, addOverlay,
+    moveLayer, removeOverlay, updateLayerProp, overlayError,
     compareMode, setCompareMode, swipePos, setSwipePos,
   } = comparison
   const orderedMapLayers = useOrderedMapLayers(datasetName, selectedLayer, viewport, comparison)
@@ -129,24 +130,7 @@ export function VectorPanel({
 
         <div className={css.layerList} data-testid="gis-layer-panel">
           <div className={css.controlRow}>
-            <input
-              data-testid="gis-overlay-path"
-              className={css.input}
-              style={{ flex: '1 1 200px' }}
-              placeholder={t('addOverlayPlaceholder')}
-              value={overlayInput}
-              onChange={(e) => { setOverlayInput(e.target.value) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void addOverlay() }}
-            />
-            <button
-              type="button"
-              data-testid="gis-overlay-add"
-              className={`${css.btn} ${css.btnPrimary}`}
-              disabled={overlayLoading || !overlayInput.trim()}
-              onClick={() => void addOverlay()}
-            >
-              {t('compare')}
-            </button>
+            {overlayControls}
           </div>
           {overlayError && (
             <div className={css.alert} role="alert" data-testid="gis-overlay-error">
@@ -211,7 +195,7 @@ export function VectorPanel({
         </div>
       </section>
 
-      <section className={`${css.card} ${css.attributes}`} aria-label={t('rows')}>
+      <section className={`${css.card} ${css.attributes}`} style={{ flexBasis: 'auto' }} aria-label={t('rows')}>
         <div className={css.headerTitleRow}>
           <strong>{t('rows')}</strong>
           <span className={css.muted}>{t('fullLayerOrder')}</span>
@@ -246,7 +230,7 @@ export function VectorPanel({
           </div>
         )}
         {attributes && (
-          <div className={css.tableWrap}>
+          <div className={css.tableWrap} style={{ maxBlockSize: 'max(6rem, 14cqh)', scrollPaddingBlockStart: '2rem' }}>
             <table data-testid="gis-attribute-table" className={css.table}>
               <thead>
                 <tr>

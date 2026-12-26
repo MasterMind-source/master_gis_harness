@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { authorize, credentialCard, developerNotice, doctorCard, groups, initialPolicy, invalid, launcherMessage, onboardingStep,
+import { authorize, credentialCard, developerNotice, doctorCard, groups, initialPolicy, installStatus, invalid, launcherLocale,
+  launcherMessage, onboardingStep,
   operationCard, packDetails, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
   refreshSnapshot, releaseOption, restartNotice, send, startPlan, statusPollMs, usageCard } from '../src/model.ts'
 
@@ -105,17 +106,26 @@ test('doctor respects platform, mode and chosen engine even with another ready r
 test('doctor displays copyable fixes for optional failures without blocking launch readiness', () => {
   const command = { platform: 'linux', label: 'Fedora', command: 'sudo dnf install gdal' }
   const report = { ...baseDoctor, os: 'linux', mode: 'native', ready: true,
-    capabilities: { qgis_cartography: { status: 'degraded', reason: { message: 'QGIS viewing unavailable.' }, remediation: 'Install Xpra.' },
-      geoai_gpu: { status: 'blocked', reason: { message: 'GPU unavailable.' }, remediation: 'Check CUDA passthrough.' },
-      core_vector_table: { status: 'ready', reason: { message: 'Core ready.' }, remediation: '' } },
+    capabilities: { qgis_cartography: { status: 'degraded', reason: { code: 'QGIS_VIEWER_UNAVAILABLE' } },
+      geoai_gpu: { status: 'blocked', reason: { code: 'GPU_WORKER_UNAVAILABLE' } },
+      core_vector_table: { status: 'ready', reason: { code: 'READY' } } },
     engines: [], checks: [{ name: 'gdal_translate', ok: false, required: false, remediation: [command] }] }
   const card = doctorCard(report, 'docker')
   assert.equal(card.ready, true)
   assert.equal(card.degraded, true)
   assert.equal(card.status, 'degraded')
-  assert.deepEqual(card.capabilities.map(({ status, remediation }) => [status, remediation]), [
-    ['degraded', 'Install Xpra.'], ['blocked', 'Check CUDA passthrough.'], ['ready', ''],
-  ])
+  assert.equal(card.statusLabel, '功能受限')
+  assert.deepEqual(card.capabilities.map(({ statusLabel }) => statusLabel), ['功能受限', '未就绪', '就绪'])
+  assert.match(card.capabilities[0].remediation, /安装 Xpra 和 HTML5 客户端/u)
+  assert.match(card.capabilities[1].remediation, /OCI.*CUDA/u)
+  assert.equal(card.capabilities[2].remediation, '')
+  const english = doctorCard(report, 'docker', 'en')
+  assert.equal(english.statusLabel, 'Limited functionality')
+  assert.deepEqual(english.capabilities.map(({ statusLabel }) => statusLabel), ['Limited functionality', 'Not ready', 'Ready'])
+  assert.match(english.capabilities[0].remediation, /Install Xpra and its HTML5 client/u)
+  assert.match(english.capabilities[1].remediation, /Select OCI.*verify CUDA/u)
+  assert.deepEqual(english.issues[0].remediation, [command])
+  assert.doesNotMatch(JSON.stringify([card, english]), /QGIS_VIEWER_UNAVAILABLE|GPU_WORKER_UNAVAILABLE/u)
   assert.equal(card.issues[0].required, false)
   assert.deepEqual(card.issues[0].remediation, [command])
   assert.equal(doctorCard({ ...report, capabilities: {}, checks: [] }, 'docker').status, 'ready')
@@ -189,6 +199,54 @@ test('launcher codes explain discovery, signed release and interpreter refusals 
   assert.match(launcherMessage(new Error('sensitive native details')), /操作结果未知/u)
 })
 
+test('launcher reports actionable recovery in both languages without echoing refusal codes', () => {
+  const cases = [
+    ['INCOMPLETE_RELEASE', /Reinstall the complete signed release.*refresh/u, /重新安装完整的签名发行版.*刷新/u],
+    ['CHECK_LAUNCHER_NODE', /Restore the publisher-approved binary.*digest/u, /恢复发布方指定.*核对摘要/u],
+    ['OCI_ENGINE_MISSING', /Install the selected Docker or Podman engine.*rerun/u, /安装所选的 Docker 或 Podman.*重新运行/u],
+    ['CHECK_NATIVE_CREDENTIAL', /Unlock the system credential store.*set the credential again/u, /解锁系统凭据库.*重新设置凭据/u],
+    ['POLICY_REVISION_MISMATCH', /Nothing was saved.*Reload the policy/u, /未保存.*重新载入策略/u],
+    ['POLICY_WRITE_STATE_UNKNOWN', /unknown.*Reload.*confirm the saved values/u, /结果未知.*重新载入策略核对/u],
+    ['ROLLBACK_FAILED', /previous deployment could not be restored.*switch record.*cleanup/u, /原部署恢复失败.*切换记录.*清理/u],
+    ['INVALID_WORKBENCH', /local workbench connection.*startup log and loopback/u, /本地工作台连接.*启动日志和本机回环/u],
+    ['WORKBENCH_FAILED', /instance was stopped.*system WebView.*instance log/u, /实例已停止.*系统 WebView.*实例日志/u],
+    ['WORKBENCH_RELOAD_FAILED', /pack switch finished.*instance status.*system WebView.*stop and start/u, /整合包已切换.*WebView.*重新启动实例/u],
+    ['DSH_TIMEOUT', /environment check.*startup log/u, /环境体检.*启动日志/u],
+    ['IPC_UNAVAILABLE', /result is unknown.*logs and active processes/u, /操作结果未知.*日志和残留进程/u],
+  ]
+  for (const [code, en, zh] of cases) {
+    const english = launcherMessage(new Error(code), 'en')
+    const chinese = launcherMessage(code, 'zh')
+    assert.match(english, en)
+    assert.match(chinese, zh)
+    assert.doesNotMatch(english, /\p{Script=Han}/u)
+    assert.ok(!english.includes(code) && !chinese.includes(code))
+  }
+  for (const error of ['FUTURE_REASON', 'constructor', new Error('/private/runtime/credential.txt')]) {
+    assert.match(launcherMessage(error, 'en'), /Refresh the launcher status and check the instance log/u)
+    assert.match(launcherMessage(error, 'zh'), /刷新启动器状态并检查实例日志/u)
+    assert.doesNotMatch(launcherMessage(error, 'en'), /FUTURE_REASON|constructor|private/u)
+    assert.doesNotMatch(launcherMessage(error, 'zh'), /FUTURE_REASON|constructor|private/u)
+  }
+})
+
+test('installation and credential states use the selected launcher language', () => {
+  assert.equal(launcherLocale('en-GB'), 'en')
+  assert.equal(launcherLocale('zh-TW'), 'zh')
+  assert.equal(launcherLocale(''), 'zh')
+  assert.match(installStatus('missing', 'en'), /No verified release.*--manifest-sha256.*refresh/u)
+  assert.match(installStatus('missing', 'zh'), /未找到已验签.*--manifest-sha256.*刷新/u)
+  assert.match(installStatus('failed', 'en'), /Resolve the reported issue.*refresh/u)
+  const missing = { status: 'missing', backend: 'credential-manager' }
+  assert.equal(credentialCard(missing, 'en').status, 'Setup required')
+  assert.equal(credentialCard(missing, 'zh').status, '待设置')
+  for (const locale of ['en', 'zh']) {
+    const card = credentialCard(missing, locale)
+    assert.ok(card.remediation.includes(card.button))
+    assert.equal(card.configured, false)
+  }
+})
+
 test('five-second status polls retain inventory and manual Refresh replaces choices with fresh list data', async t => {
   let inventory = { releaseCandidates: [firstRelease], packOptions: options }
   const calls = mockLauncher(t, request => request.action === 'list' ? { ...baseStatus, ...inventory }
@@ -220,7 +278,7 @@ test('renderer inventory and select projection discard POSIX and Windows paths',
   ] }))
   const snapshot = await refreshSnapshot()
   assert.deepEqual(snapshot.releaseCandidates, [firstRelease, secondRelease])
-  const labels = snapshot.releaseCandidates.map(releaseOption)
+  const labels = snapshot.releaseCandidates.map(candidate => releaseOption(candidate))
   assert.deepEqual(labels.map(({ value }) => value), [firstRelease.candidateId, secondRelease.candidateId])
   assert.match(labels[0].label, /SHA-256 aaaaaaaaaaaa/u)
   assert.doesNotMatch(JSON.stringify([snapshot, labels]), /private|directory|Users|secret/u)
@@ -240,8 +298,8 @@ test('all six signed scenarios describe their lib dependencies and keep develope
     for (const domain of details.domains) assert.ok(domains.some(entry => entry.id === domain && manifest.packs.includes(entry.packId)))
     assert.equal(details.authorization, undefined)
   }
-  assert.match(developerNotice, /GeoAI.*插件创建.*--include-dev.*单独授权.*dev-auth/u)
-  assert.equal(packDetails(options.find(option => option.id === developer)).authorization, developerNotice)
+  assert.match(developerNotice(), /GeoAI.*插件创建.*--include-dev.*单独授权.*dev-auth/u)
+  assert.equal(packDetails(options.find(option => option.id === developer)).authorization, developerNotice())
 })
 
 test('policy changes require a launcher restart distinct from restarting an instance', () => {
@@ -311,9 +369,9 @@ test('preview renders signed pack and tool differences, runtime tiers, exclusion
   const card = previewCard(await send({ ...request, packs: ['gis-pack-qgis'] }))
   assert.equal(card.allowed, true)
   assert.deepEqual(card.differences, [
-    { label: '整合包', added: diff.addedPacks, removed: diff.removedPacks },
-    { label: '工具', added: diff.addedTools, removed: diff.removedTools },
-    { label: '延迟挂载工具', added: diff.addedDeferredTools, removed: diff.removedDeferredTools },
+    { kind: 'packs', label: '整合包', added: diff.addedPacks, removed: diff.removedPacks },
+    { kind: 'tools', label: '工具', added: diff.addedTools, removed: diff.removedTools },
+    { kind: 'deferred', label: '延迟挂载工具', added: diff.addedDeferredTools, removed: diff.removedDeferredTools },
   ])
   assert.deepEqual(card.runtime, ['OCI · docker', 'OCI 沙箱', 'QGIS 制图'])
   assert.deepEqual(card.exclusions, [developer + ' ↔ ' + flagship])
@@ -376,6 +434,25 @@ test('a failed operation poll retains the receipt for a later status retry', asy
   assert.match(operationCard({ ...operation, reason: 'TARGET_START_FAILED' }).message, /正在恢复原整合包/u)
   assert.equal((await pollOperation(operation)).state, 'completed')
   assert.deepEqual(calls, Array(2).fill({ action: 'operation-status', operationId: operation.operationId }))
+})
+
+test('switch recovery distinguishes automatic rollback, restored packs and manual recovery in both languages', () => {
+  const operation = { operationId: '00000000-0000-4000-8000-000000000003', reason: 'TARGET_START_FAILED' }
+  const rollingBack = { ...operation, state: 'starting' }
+  assert.match(operationCard(rollingBack, 'en').message, /Restoring the previous packs/u)
+  assert.match(operationCard(rollingBack, 'zh').message, /正在恢复原整合包/u)
+  const restored = { ...operation, state: 'rolled-back' }
+  assert.match(operationCard(restored, 'en').message, /restored.*startup log.*environment check/u)
+  assert.match(operationCard(restored, 'zh').message, /原整合包恢复.*启动日志.*环境体检/u)
+  const recovery = { ...operation, state: 'manual-recovery-required', reason: 'ROLLBACK_FAILED' }
+  const en = operationCard(recovery, 'en')
+  const zh = operationCard(recovery, 'zh')
+  assert.equal(en.active, false)
+  assert.equal(zh.recovery, true)
+  assert.match(en.reason, /previous deployment could not be restored/u)
+  assert.match(zh.reason, /原部署恢复失败/u)
+  assert.match(en.checklist.join(' '), /instance log.*remaining processes.*saved instance settings/u)
+  assert.match(zh.checklist.join(' '), /实例日志.*残留进程.*实例配置/u)
 })
 
 test('native credential setup sends only the action and explains missing OS backends', async t => {

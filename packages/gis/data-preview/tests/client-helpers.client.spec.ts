@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { GIS_ID, gisDefinition } from '../src/client/definition.ts'
+import { overlayChoices } from '../src/client/useOverlays.tsx'
 import { clearGisViewState, restoreGisViewState, saveGisViewState } from '../src/client/view-state.ts'
 
 describe('gisDefinition admission', () => {
@@ -20,6 +21,34 @@ describe('gisDefinition admission', () => {
     expect(def.canOpen?.('dsh-resource://file/session/s1/runs/a/b/viewer.html')).toBe(false)
     expect(def.canOpen?.('dsh-resource://file/session/s1/../outside.gpkg')).toBe(false)
     expect(def.canOpen?.('dsh-resource://file/workspace/ny_zones.gpkg')).toBe(false)
+  })
+})
+
+describe('workspace overlay choices', () => {
+  const listing = {
+    path: 'survey/current',
+    truncated: true,
+    entries: [
+      { name: 'round 2', type: 'directory' },
+      { name: 'primary.gpkg', type: 'file' },
+      { name: 'water.GEOJSON', type: 'file' },
+      { name: 'roads.fgb', type: 'file' },
+      { name: 'slope.TIFF', type: 'file' },
+      { name: 'preview.png', type: 'file' },
+      { name: 'broken.tif', type: 'other' },
+    ],
+  } as const
+
+  it('keeps folders and comparable workspace files in listing order', () => {
+    expect(overlayChoices(listing, 'vector', './survey/current/primary.gpkg')).toEqual([
+      { name: 'round 2', path: 'survey/current/round 2', directory: true },
+      { name: 'water.GEOJSON', path: 'survey/current/water.GEOJSON', directory: false },
+      { name: 'roads.fgb', path: 'survey/current/roads.fgb', directory: false },
+    ])
+    expect(overlayChoices(listing, 'raster', 'left.tif')).toEqual([
+      { name: 'round 2', path: 'survey/current/round 2', directory: true },
+      { name: 'slope.TIFF', path: 'survey/current/slope.TIFF', directory: false },
+    ])
   })
 })
 

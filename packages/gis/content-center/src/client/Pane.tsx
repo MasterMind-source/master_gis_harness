@@ -137,33 +137,65 @@ function AssetInspection({ row, inspectPack, t }: {
   </>
 }
 
-function ExtensionDraftControls({ row, t, useInput, inputActions, disabled }: Pick<PaneProps, 't' | 'useInput' | 'inputActions'> & {
-  row: ExtensionRow
-  disabled: boolean
-}) {
-  const composerEmpty = useInput(input => input.phase === 'plain' && input.draft === '' && input.attachmentIds.length === 0)
-  const revision = useInput(input => input.draftRev)
+function ExtensionDraftControls({ row, t, inputActions, disabled, conflictId, draftRev }:
+  Pick<PaneProps, 't' | 'inputActions'> & {
+    row: ExtensionRow
+    disabled: boolean
+    conflictId: string | undefined
+    draftRev: number | undefined
+  }) {
+  const [action, setAction] = useState<typeof extensionActions[number]>()
   const [feedback, setFeedback] = useState<Feedback>()
-  const compose = (action: typeof extensionActions[number]) => {
-    const text = extensionDraft(row, action, t(action === 'rollback' ? 'rollbackDraftRequest' : 'extensionDraftRequest',
-      { tool: extensionTool }))
-    if (text === undefined) {
+  const allowed = (verb: typeof extensionActions[number]) => row.states.installed
+    && !(row.states.revoked && (verb === 'enable' || verb === 'revoke'))
+  const args = action && allowed(action) ? extensionDraft(row, action) : undefined
+  const fields = args && action ? [
+    { label: t('draftAction'), value: t(`draftVerb.${action}`), arg: 'action', exact: args.action },
+    { label: t('draftTarget'), value: args.extension_id, arg: 'extension_id' },
+    { label: t('draftSnapshot'), value: args.expectedSnapshotId, arg: 'expectedSnapshotId' },
+    ...(args.action === 'setEnabled'
+      ? [{ label: t('draftEnabled'), value: t(args.enabled ? 'yes' : 'no'), arg: 'enabled', exact: String(args.enabled) }]
+      : []),
+  ] : undefined
+  const review = (verb: typeof extensionActions[number]) => {
+    setFeedback(undefined)
+    if (!extensionDraft(row, verb)) {
       setFeedback({ text: t('extensionReferenceUnavailable'), error: true })
       return
     }
+    setAction(verb)
+  }
+  const compose = () => {
+    if (!fields || disabled || conflictId) return
+    const instruction = t(action === 'rollback' ? 'rollbackDraftRequest' : 'extensionDraftRequest', { tool: extensionTool })
+    const text = [instruction, '', ...fields.map(({ label, value, arg, exact }) =>
+      `${label} (${arg}): ${value}${exact === undefined ? '' : ` (${exact})`}`)].join('\n')
     const span = inputActions.captureInsertion()
-    if (!composerEmpty || span.draftRev !== revision || !inputActions.insertText(text, span)) {
-      setFeedback({ text: t('extensionDraftBlocked'), error: true })
+    if (span.draftRev !== draftRev || span.start !== 0 || span.end !== 0 || !inputActions.insertText(text, span)) {
+      setFeedback({ text: t('extensionDraftChanged'), error: true })
       return
     }
+    setAction(undefined)
     setFeedback({ text: t('extensionDraftReady') })
   }
   return <>
     <div className={css.actions}>
-      {extensionActions.map(action => <Button key={action} variant="outline" size="sm"
-        disabled={disabled || !row.states.installed || (row.states.revoked && (action === 'enable' || action === 'revoke'))}
-        onClick={() => { compose(action) }}>{t(`extension.${action}`)}</Button>)}
+      {extensionActions.map(verb => <Button key={verb} variant="outline" size="sm" aria-pressed={action === verb}
+        disabled={disabled || !allowed(verb)} onClick={() => { review(verb) }}>{t(`extension.${verb}`)}</Button>)}
     </div>
+    {fields && <section className={css.detail} aria-label={t('extensionDraftPreview')}>
+      <h4>{t('extensionDraftPreview')}</h4>
+      <dl className={css.metadata}>
+        {fields.map(({ label, value, arg }) => <div key={arg}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      <div className={css.actions}>
+        <Button variant="outline" size="sm" disabled={disabled || conflictId !== undefined}
+          aria-describedby={conflictId} onClick={compose}>{t('addExtensionDraft')}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { setAction(undefined); setFeedback(undefined) }}>
+          {t('cancelExtensionDraft')}
+        </Button>
+      </div>
+    </section>}
     {feedback && <ActionNotice feedback={feedback} />}
   </>
 }
@@ -181,6 +213,10 @@ function ContentBrowser({ inventory, busyInventory, t, refresh, actions, useTabI
   const [feedback, setFeedback] = useState<{ domain: Domain; notice: Feedback }>()
   const [scan, setScan] = useState<{ inventory: GisContentInventory; result: SkillRescanResult }>()
   const sectionTitle = useId()
+  const draftConflictId = useId()
+  const composerConflict = useInput(input => input.draft !== '' || input.attachmentIds.length > 0
+    ? 'extensionDraftOccupied' : input.phase !== 'plain' ? 'extensionComposerBusy' : undefined)
+  const draftRev = useInput(input => input.draft === '' ? input.draftRev : undefined)
   const canSelectTools = useAccess('gisContentCenter/setActiveTools')
   const canInspectPack = useAccess('gisAssetRegistry/inspectPack')
   const canRescan = useAccess('gisContentCenter/rescanSkills')
@@ -249,6 +285,8 @@ function ContentBrowser({ inventory, busyInventory, t, refresh, actions, useTabI
           onClick={() => { void rescan() }}>{t('rescanSkills')}</Button>
       </div>}
       {domain === 'extensions' && <p className={css.muted}>{t('extensionApprovalHint')}</p>}
+      {domain === 'extensions' && rows.length > 0 && composerConflict && <p id={draftConflictId} role="status"
+        className={css.notice}>{t(composerConflict)}</p>}
       {domain === 'grants' && <div className={css.detail}>
         <p>{t('geoaiGrantExpiry')}</p><p>{t('devGrantExpiry')}</p><p>{t('devGrantLauncher')}</p>
       </div>}
@@ -268,7 +306,8 @@ function ContentBrowser({ inventory, busyInventory, t, refresh, actions, useTabI
             </div>}
           {item.domain === 'assets' && canInspectPack && <AssetInspection row={item} inspectPack={actions.inspectPack} t={t} />}
           {item.domain === 'extensions' && <ExtensionDraftControls key={item.snapshotId} row={item} t={t}
-            useInput={useInput} inputActions={inputActions} disabled={disabled} />}
+            conflictId={composerConflict ? draftConflictId : undefined} draftRev={draftRev}
+            inputActions={inputActions} disabled={disabled} />}
           {item.domain === 'connectors' && canControlConnector && <div className={css.actions}>
             {connectorActions.map(action => <Button key={action} variant="outline" size="sm"
               disabled={disabled || item.status === 'draining' || (action === 'disconnect' && item.status === 'disconnected')}

@@ -522,13 +522,101 @@ it('shows ordered nodes and their evidence, and jumps to the exact selected arti
   expect(await inspector.findByText('Verified facts')).toBeDefined()
   expect(inspector.getByText('content')).toBeDefined()
   expect(inspector.getByText('value')).toBeDefined()
-  expect(inspector.getByText(/"name": "bands"/u)).toBeDefined()
+  expect(inspector.getByText('bands').closest('div')?.textContent).toBe('bands1')
+  expect(inspector.queryByText(/"name": "bands"/u)).toBeNull()
   expect(inspector.getByText('Staged')).toBeDefined()
   expect(inspector.getByTitle(artifact.sha256).textContent).toBe('SHA-256 eeeeeeeeeeee…eeee')
   fireEvent.click(inspector.getByRole('button', { name: 'Jump to artifact' }))
   expect(remote.onOpenArtifact).toHaveBeenCalledExactlyOnceWith(artifact)
   fireEvent.click(button('Open canvas'))
   expect(remote.onOpenCanvas).toHaveBeenCalledExactlyOnceWith(runId)
+})
+
+it.each([
+  ['English', en, '120 ms', '0 bytes'],
+  ['Chinese', zh, '120 毫秒', '0 字节'],
+] as const)('summarizes a node receipt in %s and reveals JSON on request', async (_locale, dictionary, duration, size) => {
+  const label = 'Terrain tiles'
+  const run = snapshot('approved')
+  const { view, button, remote } = mount('approved', false, {
+    ...run, nodes: run.nodes.map(node => ({ ...node, diagnostic: 'SAMPLE_FAILED' })),
+  }, dictionary)
+  const started = '2026-12-26T12:00:00.000Z'
+  const finished = '2026-12-26T12:00:00.120Z'
+  remote.listNodeEvidence.mockResolvedValueOnce(ok({
+    runId, nodeId, version: 'evidence-version', nextOffset: null,
+    items: [{
+      status: 'current', itemKey: '', executionSeq: 5, revision: 7, receiptDigest: 'f'.repeat(64),
+      outputsDigest: digests.graphDigest, verifiedFactsDigest: digests.paramsDigest, outputPorts: ['tiles'],
+      outputArtifacts: [{ path: 'workspace/receipt.tif', sha256: artifact.sha256, sizeBytes: 0, publicationState: 'published' }],
+      verifiedFacts: [
+        { name: 'durationMs', value: 120, unit: 'ms' },
+        { name: 'startedAt', value: Date.parse(started), unit: 'ms' },
+        { name: 'finishedAt', value: Date.parse(finished), unit: 'ms' },
+      ].map(fact => ({ ...fact, definition: fact.name, formulaVersion: 'v1', sourceField: fact.name,
+        readbackHash: digests.budgetDigest, sources: ['value' as const] })),
+    }],
+  }))
+  await view.findByRole('region', { name: dictionary.nodes })
+  fireEvent.click(button(label))
+  const inspector = within(view.getByRole('region', { name: label }))
+  expect(inspector.getByText(dictionary.evidenceStatus).closest('div')?.textContent).toContain(dictionary.completed)
+  expect(inspector.getByText(dictionary.evidenceDiagnostic).closest('div')?.textContent).toContain('SAMPLE_FAILED')
+  const summary = await inspector.findByText(`${dictionary.receiptCurrent} · #5 · ${dictionary.revision.replace('{revision}', '7')}`)
+  fireEvent.click(summary)
+  const receipt = summary.closest('details')!
+  const detail = within(receipt)
+  expect(detail.getByText(dictionary.evidenceDuration).closest('div')?.textContent).toContain(duration)
+  expect(detail.getByText(started).getAttribute('datetime')).toBe(started)
+  expect(detail.getByText(finished).getAttribute('datetime')).toBe(finished)
+  expect(detail.getByText('workspace/receipt.tif')).toBeDefined()
+  expect(detail.getByText(dictionary.published)).toBeDefined()
+  expect(detail.getByText(size)).toBeDefined()
+  expect(detail.getByText(digests.graphDigest)).toBeDefined()
+  expect(detail.getByText(digests.paramsDigest)).toBeDefined()
+  expect(receipt.querySelectorAll('code[title]')).toHaveLength(1)
+  expect(receipt.querySelector('pre')).toBeNull()
+  const raw = detail.getByText(dictionary.evidenceRawJson)
+  expect(raw.closest('details')?.open).toBe(false)
+  fireEvent.click(raw)
+  expect(await detail.findByText(/"name": "durationMs"/u)).toBeDefined()
+  fireEvent.click(raw)
+  await waitFor(() => { expect(receipt.querySelector('pre')).toBeNull() })
+})
+
+it('removes superseded approval during a poll and shows only the successor review when it arrives', async () => {
+  vi.useFakeTimers()
+  const prior = snapshot('awaiting_approval')
+  const { view, button, callbacks, remote, setRun } = mount('awaiting_approval')
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(within(view.getByRole('region', { name: en.approval })).getByText('Rev #7')).toBeDefined()
+
+  const nextDigests = { ...digests, paramsDigest: 'f'.repeat(64) }
+  const next = { ...prior, ...nextDigests, revision: 8, leaseGeneration: 4, approvedBy: 'Earlier reviewer',
+    displayReason: { en: 'Read revised grid.tif', zh: '读取更新后的 grid.tif' } }
+  const pending = Promise.withResolvers<WorkflowRemoteReply<WorkflowRunSnapshotView>>()
+  remote.getRunSnapshot.mockReturnValueOnce(pending.promise)
+  setRun(next)
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+  expect(remote.getRunSnapshot).toHaveBeenCalledTimes(2)
+  expect(view.queryByRole('region', { name: en.approval })).toBeNull()
+  expect(view.queryByRole('button', { name: en.approve })).toBeNull()
+  await act(async () => { await callbacks.execute(prior, { kind: 'approve' }) })
+  expect(remote.approveRun).not.toHaveBeenCalled()
+
+  await act(async () => { pending.resolve(ok(next)) })
+  const approval = within(view.getByRole('region', { name: en.approval }))
+  expect(approval.getByText('Rev #8')).toBeDefined()
+  expect(approval.getByText('Lease gen #4')).toBeDefined()
+  expect(approval.getByText(next.displayReason.en)).toBeDefined()
+  expect(view.queryByText('Rev #7')).toBeNull()
+  expect(view.queryByText(displayReason.en)).toBeNull()
+  expect(view.queryByText(/Earlier reviewer/u)).toBeNull()
+  expect(view.queryByTitle(digests.paramsDigest)).toBeNull()
+  for (const digest of Object.values(nextDigests)) expect(approval.getByTitle(digest)).toBeDefined()
+  await act(async () => { fireEvent.click(button(en.approve)) })
+  expect(remote.approveRun).toHaveBeenCalledExactlyOnceWith(runId, nextDigests, { revision: 8, leaseGeneration: 4 })
+  expect(view.queryByRole('region', { name: en.approval })).toBeNull()
 })
 
 it('refuses approval when an updated snapshot supersedes the displayed digests', async () => {

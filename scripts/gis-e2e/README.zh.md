@@ -24,6 +24,8 @@
 
 G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。通过 Web 显式选择整合包时，传入 `--pack <id> --authorize-memory`。缺少内存授权时，运行器拒绝启动隔离代理。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
 
+G8 Web 和 [Persona 测试](persona-harness.mjs) 需要 Chromium 沙箱。真实运行 `e2e-pipeline` 时，调用者必须向测试脚本传入 `--authorize-memory`。任一真实运行失败后，脚本停止调度剩余角色和视口。启动器在报告代理故障前扣除账本中已知的占用金额。若摘要中的费用未经核实，请先检查 `ledger.json` 再重新运行。
+
 Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
 
 Web 工具任务默认使用已签名的旗舰测试发行版。将 `TMPDIR` 设为独立于证据目录和工作区的现有临时目录，并留出足够空间存放签名测试发行版及其安装副本。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。模型需要调用工具时，再传入 `--enable-tools`。[隔离启动器](live-host.mjs) 为开发 Host、插件激活、编解码器和可选的 QGIS Processing 配置同一个受信扩展存储和公钥。

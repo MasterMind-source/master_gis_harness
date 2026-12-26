@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ResourceSnapshot } from '@deepseek-ai/dsh-client-resources/client'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { DraftAttachmentId, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionInputShell } from '@deepseek-ai/dsh-client-ui-conversation/src/client/input/facade.ts'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -347,13 +347,26 @@ describe('GIS content center', () => {
       render(<Pane {...props} useInput={bindSnapshotSelector(shell.state)} inputActions={shell.actions} />)
       const extensions = category('Self-authored dev extensions')
       fireEvent.click(extensions.getByRole('button', { name: `Draft ${action}` }))
-      expect(extensions.getByRole('status').textContent).toMatch(/Review it in chat/)
+      const preview = within(extensions.getByRole('region', { name: 'Action draft preview' }))
+      const actionLabel = preview.getByText('Action').nextElementSibling?.textContent
+      expect(actionLabel).toBeTruthy()
+      expect(preview.getByText('Extension ID').nextElementSibling?.textContent).toBe('watershed')
+      expect(preview.getByText('Expected current snapshot').nextElementSibling?.textContent).toBe(revision)
+      if ('enabled' in args) expect(preview.getByText('Set enabled').nextElementSibling?.textContent).toBe(args.enabled ? 'Yes' : 'No')
+      else expect(preview.queryByText('Set enabled')).toBeNull()
+      expect(shell.state.getSnapshot().draft).toBe('')
+      fireEvent.click(preview.getByRole('button', { name: 'Add draft to chat' }))
+      expect(extensions.getByText(/Review it in chat/)).toBeTruthy()
       const draft = shell.state.getSnapshot().draft
-      const [instruction, json] = draft.split('\n\n')
+      const [instruction, details] = draft.split('\n\n')
       expect(instruction).toContain('gis_extension_manage')
       expect(instruction).toContain('tool approval')
       if (action === 'rollback') expect(instruction).toContain('previous extension snapshot')
-      expect(JSON.parse(json!)).toEqual({ ...args, extension_id: 'watershed', expectedSnapshotId: revision })
+      expect(details).toContain(`(action): ${actionLabel} (${args.action})`)
+      expect(details).toContain('(extension_id): watershed')
+      expect(details).toContain(`(expectedSnapshotId): ${revision}`)
+      if ('enabled' in args) expect(details).toContain(`(enabled): ${args.enabled ? 'Yes' : 'No'} (${args.enabled})`)
+      expect(details).not.toContain('{')
       expect(sink).not.toHaveBeenCalled()
       await act(async () => { shell.actions.submit() })
       expect(sink).toHaveBeenCalledOnce()
@@ -362,12 +375,54 @@ describe('GIS content center', () => {
     } finally { shell.dispose() }
   })
 
-  it('preserves existing chat input when an extension draft is requested', () => {
+  it('announces a conflict before drafting and re-enables insertion when the real composer clears', () => {
     const { props } = paneFixture(devInventory())
-    render(<Pane {...props} useInput={select => select({ ...emptyInput, draft: 'Existing message' })} />)
+    const shell = new SessionInputShell({ actx: new Context(), defaultSink: async () => ({ kind: 'success' }),
+      commandAttachments: { serialize: async () => [], release: () => {}, unsupportedNotice: () => '' } })
+    try {
+      shell.actions.setDraft('Existing message')
+      render(<Pane {...props} useInput={bindSnapshotSelector(shell.state)} inputActions={shell.actions} />)
+      const extensions = category('Self-authored dev extensions')
+      expect(extensions.getByRole('status').textContent).toContain('Chat already has a draft')
+      fireEvent.click(extensions.getByRole('button', { name: 'Draft uninstall' }))
+      const add = extensions.getByRole<HTMLButtonElement>('button', { name: 'Add draft to chat' })
+      expect(add.disabled).toBe(true)
+      fireEvent.click(add)
+      expect(shell.state.getSnapshot().draft).toBe('Existing message')
+      const attachment = 'test-attachment' as DraftAttachmentId
+      act(() => { shell.actions.setDraft(''); shell.actions.addAttachments([attachment]) })
+      expect(add.disabled).toBe(true)
+      expect(extensions.getByRole('status').textContent).toContain('Chat already has a draft')
+      act(() => { shell.actions.removeAttachment(attachment) })
+      expect(add.disabled).toBe(false)
+      fireEvent.click(add)
+      expect(shell.state.getSnapshot().draft).toContain('Uninstall extension (uninstall)')
+    } finally { shell.dispose() }
+  })
+
+  it('localizes the preview and blocks insertion while the composer is sending', () => {
+    const { props } = paneFixture(devInventory())
+    render(<Pane {...props} t={makeTranslate(zh)} useInput={select => select({ ...emptyInput, phase: 'sending' })} />)
+    const extensions = category('自编开发扩展')
+    expect(extensions.getByRole('status').textContent).toContain('聊天正在处理请求')
+    fireEvent.click(extensions.getByRole('button', { name: '起草停用请求' }))
+    const preview = within(extensions.getByRole('region', { name: '操作草稿预览' }))
+    expect(preview.getByText('停用扩展')).toBeTruthy()
+    expect(preview.getByText('设为启用').nextElementSibling?.textContent).toBe('否')
+    expect(preview.getByRole<HTMLButtonElement>('button', { name: '将草稿加入聊天' }).disabled).toBe(true)
+    fireEvent.click(preview.getByRole('button', { name: '取消预览' }))
+    expect(extensions.queryByRole('region', { name: '操作草稿预览' })).toBeNull()
+    expect(props.inputActions.insertText).not.toHaveBeenCalled()
+  })
+
+  it('refuses a draft revision that changes between the preview render and insertion', () => {
+    const { props } = paneFixture(devInventory())
+    render(<Pane {...props} inputActions={{ ...props.inputActions,
+      captureInsertion: () => ({ start: 0, end: 0, draftRev: 1 }) }} />)
     const extensions = category('Self-authored dev extensions')
     fireEvent.click(extensions.getByRole('button', { name: 'Draft uninstall' }))
-    expect(extensions.getByRole('alert').textContent).toContain('has a draft or is busy')
+    fireEvent.click(extensions.getByRole('button', { name: 'Add draft to chat' }))
+    expect(extensions.getByRole('alert').textContent).toContain('Check that chat is ready and empty')
     expect(props.inputActions.insertText).not.toHaveBeenCalled()
   })
 

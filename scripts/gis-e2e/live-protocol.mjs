@@ -29,7 +29,8 @@ import { readLiveTurn, sessionTransition } from './live-session.mjs'
  * @param entry - File URL of the IPC child entrypoint.
  * @param env - Runner environment to scrub in place, including aliases of the file.
  * @returns A serial proxy launcher accepting root, packs directory, mode, model and optional CLI flags.
- * Web callers keep the ephemeral local token in memory and close the proxy after the browser and Host exit.
+ * Web callers close the proxy after the browser and Host exit. A failed Web settlement blocks
+ * subsequent launches. Outstanding reservations count against the cap even on failure.
  */
 export function createLiveHostLauncher(entry,env) {
   const file = env.GIS_LAUNCHER_ENV_FILE
@@ -42,8 +43,10 @@ export function createLiveHostLauncher(entry,env) {
     GIS_E2E_INPUT_RATE:env.GIS_E2E_INPUT_RATE,GIS_E2E_OUTPUT_RATE:env.GIS_E2E_OUTPUT_RATE} : undefined
   const defaults = verified ? undefined : accounting(env)
   let remaining = defaults?.budgetCap
+  let webFailed = false
   const deployment = deploymentEnv(env)
   return async (root, directory, mode, model, args = []) => {
+    if (webFailed) throw new Error('BUDGET')
     requireMemoryGrant(mode,liveOptions(args))
     if (file && args.some(arg=>arg.includes(file))) throw new Error('STAGE_PATH')
     if (verified && (mode === 'activation' || !directory)) throw new Error('PACKS')
@@ -53,13 +56,30 @@ export function createLiveHostLauncher(entry,env) {
       GIS_E2E_V14:'1', GIS_LAUNCHER_NODE_SHA256:env.GIS_LAUNCHER_NODE_SHA256,
       GIS_LAUNCHER_PYTHON:env.GIS_LAUNCHER_PYTHON, GIS_LAUNCHER_PYTHON_SHA256:env.GIS_LAUNCHER_PYTHON_SHA256,
     } : {GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output)}
+    const cap = remaining
     const child = fork(entry, [root,directory,mode,model,...args], {
       execPath:verified ? pinnedNode(env) : process.execPath,
       env:{PATH:env.PATH,HOME:env.HOME,TMPDIR:env.TMPDIR,...deployment,GIS_LAUNCHER_ENV_FILE:file,
-        ...settings,GIS_E2E_BUDGET_CAP:remaining === null ? '' : String(remaining)},
+        ...settings,GIS_E2E_BUDGET_CAP:cap === null ? '' : String(cap)},
       execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
     })
     const exit = once(child,'exit')
+    async function settle(failure) {
+      try {
+        if (mode !== 'switch') {
+          const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
+          if (cap !== null && Number.isSafeInteger(usage?.committed) && usage.committed >= 0) {
+            remaining = Math.max(0,remaining - usage.committed)
+          }
+          checkUsage(usage,cap)
+          if (mode === 'web' && usage.pending !== 0) throw new Error('BUDGET')
+        }
+        if (failure) throw failure
+      } catch (error) {
+        if (mode === 'web') webFailed = true
+        throw failure ?? error
+      }
+    }
     async function receive() {
       const controller = new AbortController()
       const ended = ()=>controller.abort()
@@ -82,7 +102,7 @@ export function createLiveHostLauncher(entry,env) {
     catch (error) {
       if (child.connected) child.disconnect()
       await exit
-      throw error
+      return settle(error)
     }
     return {
       auth,
@@ -97,13 +117,9 @@ export function createLiveHostLauncher(entry,env) {
           await Promise.race([exit,delay(20000,null,{ref:false}).then(()=>child.kill('SIGKILL'))])
         }
         const [code] = await exit
-        if (code === 2) throw unverified()
-        if (code === 3) throw new Error('BUDGET')
-        if (code !== 0) throw new Error('HOST_CLEANUP')
-        if (mode === 'switch') return
-        const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
-        checkUsage(usage,remaining)
-        if (remaining !== null) remaining -= usage.committed
+        if (code === 2) return settle(unverified())
+        if (code === 3) return settle(new Error('BUDGET'))
+        return settle(code === 0 ? undefined : new Error('HOST_CLEANUP'))
       },
     }
   }

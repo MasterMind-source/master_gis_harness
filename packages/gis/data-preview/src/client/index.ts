@@ -3,13 +3,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-api-gateway/client'
+import type { ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
 import contribution from '@deepseek-ai/dsh-gis-data-preview/remote'
 import { createElement } from 'react'
 import { selectionAttacher } from './attach-selection.ts'
 import { Pane } from './Pane.tsx'
 import { GIS_ID, gisDefinition } from './definition.ts'
 import { en, zh, type GisKey } from './locales.ts'
+import type { ListWorkspaceDirectory } from './useOverlays.tsx'
 
 export { qgisClickBack } from '../click-back.ts'
 export { verifiedQgisPick } from './viewer-channel.ts'
@@ -58,11 +59,20 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.viewer3d(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'INPUT_CHANGED' as const }
     }
+    const workspaceFiles = () => ctx.get('remote.workspaceFiles') as
+      Partial<Pick<ClientRemote['workspaceFiles'], 'list'>> | undefined
+    const listWorkspace: ListWorkspaceDirectory = async (sessionId, path, signal) => {
+      const reply = await workspaceFiles()?.list?.(sessionId, path, signal)
+      return reply?.ok ? reply.value : null
+    }
     ctx.effect(() => ctx.sidebarRightTabs.register(gisDefinition()))
     ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
       { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
-      props => createElement(Pane, { ...props, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, attach }),
+      props => createElement(Pane, {
+        ...props, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, attach,
+        listWorkspace: workspaceFiles()?.list ? listWorkspace : undefined,
+      }),
     )))
   })
 }

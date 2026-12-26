@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
+import type { WorkspaceDirectoryListing } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { useState } from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import type { DatasetPreviewResult } from '../src/types.ts'
 import { Pane, type ReadPreview } from '../src/client/Pane.tsx'
 import type { AttachSelection } from '../src/client/AttachSelection.tsx'
 import type { InspectDataset } from '../src/client/DatasetPane.tsx'
 import { SwipeDivider } from '../src/client/SwipeDivider.tsx'
 import { en } from '../src/client/locales.ts'
+import type { ListWorkspaceDirectory } from '../src/client/useOverlays.tsx'
 import { clearGisViewState } from '../src/client/view-state.ts'
 
 it('settles a PNG once, refreshes by revision and cancels obsolete navigation', async () => {
@@ -100,27 +103,34 @@ it('attaches only a verified hit from the active Studio tab and refreshes on a p
   } finally { ui.unmount() }
 })
 
-it('attaches the active raster comparison with its swipe position and band settings', async () => {
+const crs = 'EPSG:4326'
+const leftHash = 'a'.repeat(64)
+const rightHash = 'b'.repeat(64)
+const rasterFixture: InspectDataset = async (sessionId, name, request) => {
+  const sha256 = name === 'left.tif' ? leftHash : rightHash
+  if (request.kind === 'metadata') return { ok: true, value: {
+    kind: 'metadata', schemaVersion: 2, revision: sha256, sha256, name, format: 'GTiff', bytes: 200,
+    scienceStatus: 'UNKNOWN', layers: [], totalLayers: 0,
+    raster: { width: 8, height: 6, bands: 3, crs, crsKnown: true, resolution: null, noData: null, dataType: 'Byte' },
+    source: { sessionId, callId: null, qc: null, recordedHash: null, verified: false },
+  } }
+  if (request.kind === 'raster') return { ok: true, value: {
+    kind: 'raster', crs, bounds: null, bands: request.bands ?? [1], band: request.band ?? 1,
+    histogram: [[1]], scienceStatus: 'UNKNOWN', image: 'data:image/png;base64,AA==',
+    sampledWidth: 8, sampledHeight: 6, dataType: 'Byte', noData: null, range: null, overviews: 0,
+  } }
+  throw new Error(`Unexpected read: ${request.kind}`)
+}
+
+it('attaches only the displayed raster bands, with the comparison bands and swipe position', async () => {
   const sessionId = 'raster-preview'
   const path = 'left.tif'
   const otherPath = 'right.tif'
-  const leftHash = 'a'.repeat(64)
-  const rightHash = 'b'.repeat(64)
-  const crs = 'EPSG:4326'
-  const inspect = vi.fn<InspectDataset>(async (_sessionId, name, request) => {
-    const sha256 = name === path ? leftHash : rightHash
-    if (request.kind === 'metadata') return { ok: true, value: {
-      kind: 'metadata', schemaVersion: 2, revision: sha256, sha256, name, format: 'GTiff', bytes: 200,
-      scienceStatus: 'UNKNOWN', layers: [], totalLayers: 0,
-      raster: { width: 8, height: 6, bands: 3, crs, crsKnown: true, resolution: null, noData: null, dataType: 'Byte' },
-      source: { sessionId, callId: null, qc: null, recordedHash: null, verified: false },
-    } }
-    if (request.kind === 'raster') return { ok: true, value: {
-      kind: 'raster', crs, bounds: null, bands: request.bands ?? [1], band: request.band ?? 1,
-      histogram: [[1]], scienceStatus: 'UNKNOWN', image: 'data:image/png;base64,AA==',
-      sampledWidth: 8, sampledHeight: 6, dataType: 'Byte', noData: null, range: null, overviews: 0,
-    } }
-    throw new Error(`Unexpected read: ${request.kind}`)
+  const rgb = Promise.withResolvers<undefined>()
+  const inspect = vi.fn<InspectDataset>(async (...args) => {
+    const [, name, request] = args
+    if (name === path && request.kind === 'raster' && request.bands?.length === 3) await rgb.promise
+    return rasterFixture(...args)
   })
   const attach = vi.fn<AttachSelection>().mockResolvedValue({ ok: false, code: 'EXPIRED' })
   const signal = new AbortController().signal
@@ -129,11 +139,14 @@ it('attaches the active raster comparison with its swipe position and band setti
   const slot = { useTabInfo, inspect, attach, viewer3d: vi.fn(), qgis: vi.fn() }
   const ui = render(<Pane {...slot} read={vi.fn()} t={key => en[key]} />)
   try {
-    await ui.findByTestId('gis-band-preview')
-    await act(async () => { fireEvent.change(ui.getByTestId('gis-raster-band-mode'), { target: { value: 'rgb' } }) })
+    await ui.findByTestId('gis-attach-selection')
+    expect(ui.queryByRole('button', { name: en.overlayBrowseWorkspace })).toBeNull()
+    fireEvent.change(ui.getByTestId('gis-raster-band-mode'), { target: { value: 'rgb' } })
+    expect(ui.queryByTestId('gis-attach-selection')).toBeNull()
     expect(inspect).toHaveBeenLastCalledWith(sessionId, path, expect.objectContaining({
       kind: 'raster', bands: [1, 2, 3], requestId: 'rst-2',
     }), expect.any(AbortSignal))
+    await act(async () => { rgb.resolve(undefined) })
     fireEvent.change(ui.getByTestId('gis-overlay-path'), { target: { value: otherPath } })
     fireEvent.click(ui.getByTestId('gis-overlay-add'))
     const slider = await ui.findByRole('slider', { name: en.swipePosition })
@@ -148,11 +161,145 @@ it('attaches the active raster comparison with its swipe position and band setti
       kind: 'raster', mode: 'swipe', position: 55,
       left: { ...display, path, sha256: leftHash, bands: [1, 2, 3] },
       right: { ...display, path: otherPath, sha256: rightHash, bands: [1] },
-    }, `${path} / percentile ↔ ${otherPath}`, expect.any(AbortSignal))
+    }, `${path} / Bands 1, 2, 3 / percentile ↔ ${otherPath} / Band 1`, expect.any(AbortSignal))
   } finally {
     ui.unmount()
     clearGisViewState(sessionId, path)
   }
+})
+
+it('browses workspace folders and attaches a feature from the active vector layer', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  onTestFinished(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  const sessionId = 'vector-picker'
+  const path = 'survey.gpkg'
+  const overlayPath = 'overlays/water.geojson'
+  const revision = 'c'.repeat(64)
+  const layer = { name: 'roads', crs, crsKnown: true, geometry: 'Point', bounds: null, featureCount: 1, indexed: true }
+  const inspect = vi.fn<InspectDataset>(async (_sessionId, name, request) => {
+    if (request.kind === 'metadata') return { ok: true, value: {
+      kind: 'metadata', schemaVersion: 2, revision, sha256: leftHash, name, format: 'GPKG', bytes: 100,
+      layers: [layer, { ...layer, name: 'stations' }], totalLayers: 2, raster: null, scienceStatus: 'UNKNOWN',
+      source: { sessionId, callId: null, qc: null, recordedHash: null, verified: false },
+    } }
+    if (request.kind === 'vector-attributes') return { ok: true, value: {
+      kind: request.kind, fields: [{ name: 'site', type: 'String' }], totalFields: 1, totalRows: 1, more: false,
+      rows: [{ id: request.layer === 0 ? '1' : '42', values: ['North'] }],
+    } }
+    if (request.kind === 'vector-viewport') return { ok: true, value: {
+      kind: request.kind, features: [], crs, bounds: null, renderedFeatures: 0, vertices: 0, sampleLimited: false,
+    } }
+    throw new Error(`Unexpected read: ${request.kind}`)
+  })
+  const archived = Promise.withResolvers<WorkspaceDirectoryListing | null>()
+  const listWorkspace = vi.fn<ListWorkspaceDirectory>(async (_sessionId, directory) => {
+    if (directory === 'archive') return archived.promise
+    if (directory === 'overlays') return { path: directory, truncated: false, entries: [
+      { name: 'water.geojson', type: 'file' }, { name: 'depth.tif', type: 'file' },
+    ] }
+    return { path: '', truncated: false, entries: [
+      { name: 'archive', type: 'directory' }, { name: 'overlays', type: 'directory' }, { name: path, type: 'file' },
+    ] }
+  })
+  const attach = vi.fn<AttachSelection>().mockResolvedValue({ ok: false, code: 'EXPIRED' })
+  const navigation = { address: `dsh-resource://file/session/${sessionId}/${path}`, revision: 1 }
+  const signal = new AbortController().signal
+  const useTabInfo = () => ({ tab: { navigation, signal, actions: { close: vi.fn() } } })
+  const ui = render(<Pane {...{ useTabInfo, inspect, listWorkspace, attach }}
+    viewer3d={vi.fn()} qgis={vi.fn()} read={vi.fn()} t={key => en[key]} />)
+  onTestFinished(() => { ui.unmount(); clearGisViewState(sessionId, path) })
+
+  fireEvent.click(await ui.findByRole('checkbox', { name: 'FID 1' }))
+  fireEvent.change(ui.getByTestId('gis-layer-select'), { target: { value: '1' } })
+  expect(ui.queryByTestId('gis-attach-selection')).toBeNull()
+  const row = await ui.findByTestId('gis-attr-row-42')
+  fireEvent.click(within(row).getByRole('checkbox', { name: 'FID 42' }))
+  await act(async () => { fireEvent.click(ui.getByTestId('gis-attach-selection')) })
+  expect(attach).toHaveBeenCalledExactlyOnceWith(sessionId, {
+    kind: 'vector', path, sha256: leftHash, layer: 1, revision, fids: ['42'],
+  }, 'survey.gpkg / stations · 1 feature selected', expect.any(AbortSignal))
+
+  expect(listWorkspace).not.toHaveBeenCalled()
+  fireEvent.click(ui.getByRole('button', { name: en.overlayBrowseWorkspace }))
+  const root = await ui.findByRole('combobox', { name: en.overlayWorkspaceEntry })
+  expect(listWorkspace).toHaveBeenLastCalledWith(sessionId, '.', expect.any(AbortSignal))
+  expect(within(root).queryByRole('option', { name: path })).toBeNull()
+  fireEvent.change(root, { target: { value: 'archive' } })
+  expect(listWorkspace).toHaveBeenLastCalledWith(sessionId, 'archive', expect.any(AbortSignal))
+  const archivedSignal = listWorkspace.mock.lastCall?.[2]
+  fireEvent.click(ui.getByRole('button', { name: en.overlayParentDirectory }))
+  expect(archivedSignal?.aborted).toBe(true)
+  fireEvent.change(await ui.findByRole('combobox', { name: en.overlayWorkspaceEntry }), { target: { value: 'overlays' } })
+  expect(listWorkspace).toHaveBeenLastCalledWith(sessionId, 'overlays', expect.any(AbortSignal))
+  await act(async () => {
+    archived.resolve({ path: 'archive', truncated: false, entries: [{ name: 'old.fgb', type: 'file' }] })
+  })
+  const picker = await ui.findByRole('combobox', { name: en.overlayWorkspaceEntry })
+  expect(within(picker).queryByRole('option', { name: 'depth.tif' })).toBeNull()
+  expect(within(picker).queryByRole('option', { name: 'old.fgb' })).toBeNull()
+  fireEvent.change(picker, { target: { value: overlayPath } })
+  const input = ui.getByTestId('gis-overlay-path')
+  if (!(input instanceof HTMLInputElement)) throw new Error('Expected an overlay path input')
+  expect(input.value).toBe(overlayPath)
+  fireEvent.click(ui.getByTestId('gis-overlay-add'))
+  await ui.findByTestId('gis-compare-mode-overlay')
+  expect(inspect).toHaveBeenLastCalledWith(sessionId, overlayPath, expect.objectContaining({
+    kind: 'vector-viewport', targetCrs: crs,
+  }), expect.any(AbortSignal))
+})
+
+it('ignores repeated Enter and lets a replacement overlay finish after a cancelled read', async () => {
+  const sessionId = 'overlay-request'
+  const path = 'left.tif'
+  const oldPath = 'old.tif'
+  const nextPath = 'next.tif'
+  const old = Promise.withResolvers<DatasetPreviewResult>()
+  const next = Promise.withResolvers<undefined>()
+  const inspect = vi.fn<InspectDataset>(async (...args) => {
+    const [, name, request] = args
+    if (request.kind === 'raster' && name === oldPath) return old.promise
+    if (request.kind === 'raster' && name === nextPath) await next.promise
+    return rasterFixture(...args)
+  })
+  const navigation = { address: `dsh-resource://file/session/${sessionId}/${path}`, revision: 1 }
+  const signal = new AbortController().signal
+  const useTabInfo = () => ({ tab: { navigation, signal, actions: { close: vi.fn() } } })
+  const ui = render(<Pane {...{ useTabInfo, inspect }} attach={vi.fn()} read={vi.fn()} viewer3d={vi.fn()}
+    qgis={vi.fn()} t={key => en[key]} />)
+  onTestFinished(() => { ui.unmount(); clearGisViewState(sessionId, path) })
+  await ui.findByTestId('gis-band-preview')
+  const input = ui.getByTestId('gis-overlay-path')
+  const add = ui.getByTestId('gis-overlay-add')
+  if (!(add instanceof HTMLButtonElement)) throw new Error('Expected an add overlay button')
+  const pressEnter = () => fireEvent.keyDown(input, { key: 'Enter' })
+  fireEvent.change(input, { target: { value: oldPath } })
+  await act(async () => {
+    pressEnter()
+    pressEnter()
+  })
+  pressEnter()
+  fireEvent.click(add)
+  expect(add.disabled).toBe(true)
+  expect(inspect.mock.calls.filter(([, name, request]) => name === oldPath && request.kind === 'metadata')).toHaveLength(1)
+  expect(inspect).toHaveBeenLastCalledWith(sessionId, oldPath, expect.objectContaining({ kind: 'raster' }), expect.any(AbortSignal))
+  const oldSignal = inspect.mock.lastCall?.[3]
+
+  fireEvent.change(input, { target: { value: nextPath } })
+  expect(oldSignal?.aborted).toBe(true)
+  expect(add.disabled).toBe(false)
+  await act(async () => { pressEnter() })
+  expect(inspect).toHaveBeenLastCalledWith(sessionId, nextPath, expect.objectContaining({ kind: 'raster' }), expect.any(AbortSignal))
+  await act(async () => { old.resolve({ ok: false, code: 'FORMAT' }) })
+  expect(add.disabled).toBe(true)
+  expect(ui.queryByTestId('gis-overlay-error')).toBeNull()
+  expect(ui.queryByTestId('gis-compare-raster-preview')).toBeNull()
+  await act(async () => { next.resolve(undefined) })
+  expect(ui.getByTestId('gis-compare-raster-preview')).toBeTruthy()
+  expect(add.disabled).toBe(false)
 })
 
 it('moves the labeled swipe slider by five points and stays within its bounds', () => {

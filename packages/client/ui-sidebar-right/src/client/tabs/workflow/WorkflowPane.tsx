@@ -4,7 +4,7 @@ import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   WorkflowActionErrorCode, WorkflowArtifactView, WorkflowFailure, WorkflowHardwareStatusView,
-  WorkflowNodeId, WorkflowNodeView, WorkflowRunId, WorkflowRunSnapshotView,
+  WorkflowJson, WorkflowNodeEvidencePageView, WorkflowNodeId, WorkflowNodeView, WorkflowRunId, WorkflowRunSnapshotView,
 } from '../../workflow-types.ts'
 import { approvalKeys, canSubmit, type createWorkflowPanel, type WorkflowCommand } from './panel.ts'
 import { WorkflowCanvas } from './canvas/WorkflowCanvas.tsx'
@@ -92,6 +92,10 @@ function Approval({ run, disabled, approve, t }: {
   </section>
 }
 
+function approvalKey(run: WorkflowRunSnapshotView): string {
+  return JSON.stringify([run.runId, run.revision, run.leaseGeneration, ...approvalKeys.map(key => run[key])])
+}
+
 function shortDigest(value: string): string {
   return value.length > 16 ? `${value.slice(0, 12)}…${value.slice(-4)}` : value
 }
@@ -100,8 +104,102 @@ const receiptLabels = {
   current: 'receiptCurrent',
   historical: 'receiptHistorical',
   incomplete: 'receiptIncomplete',
-  verification_failed: 'receiptVerificationFailed',
 } as const
+
+const factLabels = {
+  durationMs: 'evidenceDuration',
+  startedAt: 'evidenceStarted',
+  finishedAt: 'evidenceFinished',
+  fileBytes: 'evidenceFileSize',
+} as const
+const factLabelNames = ['durationMs', 'startedAt', 'finishedAt', 'fileBytes'] as const
+const factPreviewLimit = 12
+
+function factRecord(value: WorkflowJson): value is Readonly<Record<string, WorkflowJson>> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function RawEvidence({ data, t }: { data: WorkflowJson; t: Translate }) {
+  const [open, setOpen] = useState(false)
+  return <details onToggle={(event) => { setOpen(event.currentTarget.open) }}>
+    <summary>{t('evidenceRawJson')}</summary>
+    {open && <pre className={css.json}>{JSON.stringify(data, null, 2)}</pre>}
+  </details>
+}
+
+function FactSummary({ data, t }: { data: WorkflowJson; t: Translate }) {
+  const entries: readonly WorkflowJson[] = factRecord(data) ? Object.entries(data).map(([name, value]) => ({ name, value }))
+    : data !== null && typeof data === 'object' ? data : []
+  const rows = new Map<string, { name: string; value: string | number | boolean; unit: string; context: string }>()
+  for (const entry of entries) {
+    if (!factRecord(entry)) continue
+    const { name, value, unit, dataset, split } = entry
+    if (typeof name !== 'string' || (typeof value !== 'number' && typeof value !== 'boolean' && typeof value !== 'string')) continue
+    const context = [dataset, split].filter((part): part is string => typeof part === 'string' && part.length > 0).join(' · ')
+    rows.set(JSON.stringify([name, context, value, unit]), { name, value, unit: typeof unit === 'string' ? unit : '', context })
+    if (rows.size === factPreviewLimit) break
+  }
+  return <>
+    <p className={css.muted}>{t('evidenceFactCount', { count: entries.length })}</p>
+    {rows.size > 0 && <dl className={css.evidenceFields}>
+      {Array.from(rows, ([key, { name, value, unit, context }]) => {
+        const label = factLabelNames.find(entry => entry === name)
+        const date = (label === 'startedAt' || label === 'finishedAt') && typeof value !== 'boolean' ? new Date(value) : undefined
+        const timestamp = date && Number.isFinite(date.valueOf()) ? date.toISOString() : undefined
+        const formatted = typeof value === 'boolean' ? t(value ? 'comparisonTrue' : 'comparisonFalse')
+          : label === 'durationMs' ? t('evidenceMilliseconds', { value })
+            : label === 'fileBytes' ? t('evidenceBytes', { value }) : [value, unit].filter(part => part !== '').join(' ')
+        return <div key={key}>
+          <dt>{label ? t(factLabels[label]) : name.replace(/([a-z\d])([A-Z])/gu, '$1 $2').replace(/_/gu, ' ')}</dt>
+          <dd>{timestamp ? <time dateTime={timestamp}>{timestamp}</time> : formatted}
+            {context && <span className={css.muted}> · {context}</span>}
+          </dd>
+        </div>
+      })}
+    </dl>}
+  </>
+}
+
+function ReceiptEvidence({ item, t }: { item: WorkflowNodeEvidencePageView['items'][number]; t: Translate }) {
+  if (item.status === 'verification_failed') {
+    return <p className={css.warning}>{t('receiptVerificationFailed')} · #{item.executionSeq}</p>
+  }
+  return <details>
+    <summary>{t(receiptLabels[item.status])} · #{item.executionSeq} · {t('revision', { revision: item.revision })}
+      {item.itemKey && <> · {item.itemKey}</>}
+    </summary>
+    <div className={css.receiptBody}>
+      <dl className={css.evidenceFields}>
+        <div><dt>{t('evidenceReceiptDigest')}</dt>
+          <dd><code title={item.receiptDigest}>{t('digestAlgorithm')} {shortDigest(item.receiptDigest)}</code></dd>
+        </div>
+        {item.status === 'current' && <>
+          {item.outputsDigest && <div><dt>{t('evidenceOutputsDigest')}</dt><dd><code>{item.outputsDigest}</code></dd></div>}
+          {item.verifiedFactsDigest && <div><dt>{t('evidenceFactsDigest')}</dt><dd><code>{item.verifiedFactsDigest}</code></dd></div>}
+          {item.outputPorts.length > 0 && <div><dt>{t('evidenceOutputPorts')}</dt><dd>{item.outputPorts.join(', ')}</dd></div>}
+        </>}
+      </dl>
+      {item.status === 'current' && item.verifiedFacts.length > 0 && <>
+        <h5>{t('facts')}</h5>
+        <FactSummary data={item.verifiedFacts} t={t} />
+      </>}
+      {item.outputArtifacts.length > 0 && <>
+        <h5>{t('artifactEvidence')}</h5>
+        <ul className={css.stack}>
+          {item.outputArtifacts.map(artifact => <li key={artifact.path} className={css.artifact}>
+            <code>{artifact.path}</code>
+            <div className={css.row}>
+              <span className={css.badge}>{t(artifact.publicationState)}</span>
+              {artifact.sizeBytes !== null && <span>{t('evidenceBytes', { value: artifact.sizeBytes })}</span>}
+            </div>
+            <span title={artifact.sha256}><code>{t('digestAlgorithm')} {shortDigest(artifact.sha256)}</code></span>
+          </li>)}
+        </ul>
+      </>}
+      <RawEvidence data={{ ...item }} t={t} />
+    </div>
+  </details>
+}
 
 type InspectorControls = Pick<WorkflowPaneProps, 'inspectNode' | 'openArtifact' | 't'>
 
@@ -115,16 +213,27 @@ function NodeInspector({ runId, runVersion, node, artifacts, inspectNode, openAr
   const inspector = useMemo(() => inspectNode(runId, node.nodeId, scope), [inspectNode, runId, node.nodeId, scope, runVersion])
   const { busy, page, failure } = useSyncExternalStore(inspector.subscribe, inspector.getSnapshot)
   const facts = scope === 'current' && page?.items.length === 0 ? node.verifiedFacts : undefined
+  const state = nodeStates.find(entry => entry === node.state)
+  const progress = node.fanOutProgress
   return <section className={css.card} aria-label={node.label ?? node.nodeId}>
     <h3>{node.label ?? node.nodeId}</h3>
-    <p className={css.muted}>{node.toolName} · {t('attempt', { attempt: node.attempt })}</p>
-    {node.diagnostic && <p>{node.diagnostic}</p>}
+    <p className={css.muted}>{node.toolName}</p>
+    <dl className={css.evidenceFields}>
+      <div><dt>{t('evidenceStatus')}</dt><dd className={css.row}>
+        <span className={css.badge}>{state === undefined ? node.state : t(state)}</span>
+        <span className={css.badge}>{t(node.verified ? 'verified' : 'unverified')}</span>
+      </dd></div>
+      <div><dt>{t('evidenceAttempt')}</dt><dd>{node.attempt}</dd></div>
+      {progress && <div><dt>{t('evidenceSamples')}</dt><dd>{t('samples', progress)}</dd></div>}
+      {node.diagnostic && <div><dt>{t('evidenceDiagnostic')}</dt><dd><code>{node.diagnostic}</code></dd></div>}
+    </dl>
     {facts && <>
       <h4>{t('facts')}</h4>
       <div className={css.row}>
         {t('source')} {facts.sources.map(source => <code key={source} className={css.badge}>{source}</code>)}
       </div>
-      <pre className={css.json}>{JSON.stringify(facts.facts, null, 2)}</pre>
+      <FactSummary data={facts.facts} t={t} />
+      <RawEvidence data={facts.facts} t={t} />
     </>}
     <h4>{t('receiptEvidence')}</h4>
     <div className={css.row}>
@@ -135,22 +244,7 @@ function NodeInspector({ runId, runVersion, node, artifacts, inspectNode, openAr
     </div>
     <div aria-busy={busy}>
       {page?.items.length === 0 && <p className={css.muted}>{t('receiptEmpty')}</p>}
-      {page?.items.map(item => item.status === 'verification_failed'
-        ? <p key={item.executionSeq} className={css.warning}>{t('receiptVerificationFailed')} · #{item.executionSeq}</p>
-        : <details key={item.executionSeq}>
-          <summary>{t(receiptLabels[item.status])} · #{item.executionSeq} · {t('revision', { revision: item.revision })}
-            {item.itemKey && <> · {item.itemKey}</>}
-          </summary>
-          <code title={item.receiptDigest}>{t('digestAlgorithm')} {shortDigest(item.receiptDigest)}</code>
-          {item.status === 'current' && item.verifiedFacts.length > 0 && <>
-            <h5>{t('facts')}</h5>
-            <pre className={css.json}>{JSON.stringify(item.verifiedFacts, null, 2)}</pre>
-          </>}
-          {item.outputArtifacts.length > 0 && <>
-            <h5>{t('artifactEvidence')}</h5>
-            <pre className={css.json}>{JSON.stringify(item.outputArtifacts, null, 2)}</pre>
-          </>}
-        </details>)}
+      {page?.items.map(item => <ReceiptEvidence key={item.executionSeq} item={item} t={t} />)}
       {page && page.nextOffset !== null && <Button size="sm" variant="outline" disabled={busy}
         onClick={() => { void inspector.read(true) }}>{t('receiptLoadMore')}</Button>}
       {failure && <>
@@ -268,7 +362,7 @@ export function WorkflowPane({
   const params = navigation.params
   const canvasRunId = isCanvas && params && 'workflowRunId' in params ? params.workflowRunId : undefined
   useEffect(() => actions.bindCommands({ refresh }), [actions, refresh])
-  const { run, runId, runVersion, runs, hardware, busy, readFailure, actionFailure } = useWorkflow(state => state)
+  const { run, runId, runVersion, runs, hardware, busy, readFailure, actionFailure, approvalCurrent } = useWorkflow(state => state)
   useEffect(() => {
     if (!busy && canvasRunId && canvasRunId !== runId && runs?.some(entry => entry.runId === canvasRunId)) selectRun(canvasRunId)
   }, [busy, canvasRunId, runId, runs, selectRun])
@@ -298,7 +392,8 @@ export function WorkflowPane({
       {active?.workflow && <WorkflowCanvas key={active.runId} run={active} workflow={active.workflow} t={t}
         disabled={disabled} validateDraft={validateDraft} saveDraft={saveDraft} refresh={refresh}
         execute={(command) => { void execute(active, command) }}
-        renderApproval={blocked => <Approval t={t} run={active} disabled={blocked || !canSubmit(active, { kind: 'approve' })}
+        renderApproval={blocked => approvalCurrent && <Approval key={approvalKey(active)} t={t} run={active}
+          disabled={blocked || !canSubmit(active, { kind: 'approve' })}
           approve={() => { void execute(active, { kind: 'approve' }) }} />}
         renderEvidence={(nodeId) => {
           const node = active.nodes.find(entry => entry.nodeId === nodeId)
@@ -327,7 +422,7 @@ export function WorkflowPane({
         <span className={`${css.badge} ${run.state === 'quarantined' ? css.attention : ''}`}>{t(run.queued ? 'queued' : run.state)}</span>
         {run.state !== 'awaiting_approval' && <Counters run={run} t={t} />}
       </div>}
-      {run && (run.approvedBy || run.approvedAt) && <p className={css.muted}>
+      {run && run.state !== 'awaiting_approval' && (run.approvedBy || run.approvedAt) && <p className={css.muted}>
         {run.approvedBy && t('approvedBy', { name: run.approvedBy })}
         {run.approvedAt && <> <time dateTime={run.approvedAt}>{run.approvedAt}</time></>}
       </p>}
@@ -337,13 +432,13 @@ export function WorkflowPane({
     {navigationFailed && <p className={css.alert} role="alert">{t('navigationFailed')}</p>}
     {busy && !runs && <p className={css.muted} role="status">{t('loading')}</p>}
     {runs?.length === 0 && <p className={css.muted}>{t('empty')}</p>}
+    {run && approvalCurrent && <Approval key={approvalKey(run)} run={run} t={t}
+      disabled={disabled || !canSubmit(run, { kind: 'approve' })}
+      approve={() => { void execute(run, { kind: 'approve' }) }} />}
     {canCompare && compareRuns && runs && runs.length > 1 && <RunComparison key={sessionId} runs={runs} t={t}
       compareRuns={compareRuns} exportRunComparison={canExport ? exportRunComparison : undefined} disabled={disabled} />}
     {hardware && <Hardware status={hardware} t={t} />}
     {run && <>
-      {run.state === 'awaiting_approval' && <Approval key={run.runId} run={run} t={t}
-        disabled={disabled || !canSubmit(run, { kind: 'approve' })}
-        approve={() => { void execute(run, { kind: 'approve' }) }} />}
       <div className={css.row}>
         {commandKinds.map(kind => <Button key={kind} size="sm" variant={kind === 'run' ? 'primary' : 'outline'}
           disabled={disabled || !canSubmit(run, { kind })} onClick={() => { void execute(run, { kind }) }}>{t(kind)}</Button>)}

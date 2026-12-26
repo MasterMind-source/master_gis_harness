@@ -1,4 +1,21 @@
-/** Renderer state derived from launcher-core replies. */
+/** Renderer state and localized feedback derived from launcher-core replies. */
+
+/** Supported renderer languages. */
+export type LauncherLocale = 'en' | 'zh'
+type Copy = readonly [en: string, zh: string]
+const localize = (locale: LauncherLocale, [en, zh]: Copy) => locale === 'en' ? en : zh
+
+function lookup<T>(entries: Readonly<Record<string, T>>, key: string) {
+  return Object.hasOwn(entries, key) ? entries[key] : undefined
+}
+
+/** @param language - Preferred browser language tag.
+ * @returns The matching renderer language, with Chinese as the launcher default.
+ */
+export function launcherLocale(language: string) {
+  return /^en(?:-|$)/iu.test(language) ? 'en' : 'zh'
+}
+
 export type PackOption = {
   id: string
   kind: 'core' | 'extension' | 'flagship' | 'scenario' | 'alias'
@@ -52,7 +69,7 @@ export type Doctor = {
   freeBytes: number
   ready: boolean
   degraded: boolean
-  capabilities: Record<string, { status: Readiness; reason: { message: string }; remediation: string }>
+  capabilities: Record<string, { status: Readiness; reason: { code: string } }>
   checks: { name: string; ok: boolean; action: string; required?: boolean; remediation?: Remediation[] }[]
   engines: { engine: string; installed: boolean; ready: boolean; remediation?: Remediation[] }[]
 }
@@ -92,17 +109,20 @@ export type Setup = {
   workspace?: Omit<Instance, 'packs'>
 }
 
-const releaseSources: Record<ReleaseCandidate['source'], string> = {
-  directory: '指定目录', environment: '环境配置', resources: '应用资源', sibling: '应用同级目录', systemData: '系统数据目录',
+const releaseSources: Record<ReleaseCandidate['source'], Copy> = {
+  directory: ['Selected directory', '指定目录'], environment: ['Environment configuration', '环境配置'],
+  resources: ['App resources', '应用资源'], sibling: ['Next to the app', '应用同级目录'], systemData: ['System data directory', '系统数据目录'],
 }
 
 /** @param candidate - One verified installation from the latest list.
+ * @param locale - Renderer language.
  * @returns Path-free option text and the native selection ID.
  */
-export function releaseOption(candidate: ReleaseCandidate) {
+export function releaseOption(candidate: ReleaseCandidate, locale: LauncherLocale = 'zh') {
   return {
     value: candidate.candidateId,
-    label: (candidate.version ?? '版本未标注') + ' · ' + releaseSources[candidate.source] + ' · SHA-256 ' + candidate.digest.slice(0, 12),
+    label: [candidate.version ?? localize(locale, ['Version unavailable', '版本未标注']),
+      localize(locale, releaseSources[candidate.source]), 'SHA-256 ' + candidate.digest.slice(0, 12)].join(' · '),
   }
 }
 
@@ -166,10 +186,10 @@ export async function pollSnapshot(previous: Snapshot): Promise<Snapshot> {
 
 /** Effective defaults and accepted integer ranges, matching launcher policy. */
 export const policyFields = {
-  probeTimeoutMs: { label: '探测超时（毫秒）', default: 30_000, min: 1_000, max: 600_000 },
-  startupTimeoutMs: { label: '启动超时（毫秒）', default: 60_000, min: 1_000, max: 600_000 },
-  concurrency: { label: '并发数', default: 4, min: 1, max: Number.MAX_SAFE_INTEGER },
-  minBytes: { label: '最低可用磁盘空间（字节）', default: 1_073_741_824, min: 0, max: Number.MAX_SAFE_INTEGER },
+  probeTimeoutMs: { label: ['Probe timeout (ms)', '探测超时（毫秒）'], default: 30_000, min: 1_000, max: 600_000 },
+  startupTimeoutMs: { label: ['Startup timeout (ms)', '启动超时（毫秒）'], default: 60_000, min: 1_000, max: 600_000 },
+  concurrency: { label: ['Concurrency', '并发数'], default: 4, min: 1, max: Number.MAX_SAFE_INTEGER },
+  minBytes: { label: ['Minimum free disk space (bytes)', '最低可用磁盘空间（字节）'], default: 1_073_741_824, min: 0, max: Number.MAX_SAFE_INTEGER },
 } as const
 type PolicyField = keyof typeof policyFields
 type PolicyValues = Record<PolicyField, number>
@@ -196,38 +216,70 @@ export function policyUpdate(policy: SavedPolicy, draft: PolicyValues) {
 }
 
 /** @param snapshot - The host's saved policy response.
+ * @param locale - Renderer language.
  * @returns The restart badge and saved tariff rows for the editor.
  */
-export function policyCard(snapshot: SavedPolicy) {
+export function policyCard(snapshot: SavedPolicy, locale: LauncherLocale = 'zh') {
   return {
     effectScope: snapshot.effectScope,
-    models: Object.entries(snapshot.policy.rates).map(([model, { context, input, output }]) =>
-      model + ' · 上下文 ' + count(context) + ' · 输入 ' + count(input) + ' · 输出 ' + count(output)),
+    models: Object.entries(snapshot.policy.rates).map(([model, { context, input, output }]) => [
+      model, localize(locale, ['Context ', '上下文 ']) + count(context, locale),
+      localize(locale, ['Input ', '输入 ']) + count(input, locale),
+      localize(locale, ['Output ', '输出 ']) + count(output, locale),
+    ].join(' · ')),
   }
 }
 
-/** @param credential - Redacted native credential state.
- * @returns Localized status and remediation for the selected OS backend.
+const credentialControls = {
+  set: ['Set system credential', '设置系统凭据'],
+  update: ['Update system credential', '更新系统凭据'],
+} satisfies Record<string, Copy>
+
+const credentialStores = {
+  'secret-service': ['Linux Secret Service', 'Linux Secret Service'],
+  keychain: ['macOS login keychain', 'macOS 登录钥匙串'],
+  'credential-manager': ['Windows Credential Manager', 'Windows 凭据管理器'],
+} satisfies Record<NonNullable<Credential['backend']>, Copy>
+
+const credentialStatus = {
+  configured: ['Configured', '已配置'], missing: ['Setup required', '待设置'],
+  'invalid-input': ['Invalid credential format', '凭据格式无效'],
+  'verification-failed': ['Credential verification failed', '凭据验证失败'],
+  'backend-unavailable': ['Credential store unavailable', '系统凭据库不可用'],
+} satisfies Record<Credential['status'], Copy>
+
+const credentialStoreFix = {
+  'secret-service': ['Install libsecret tools and unlock Secret Service in a desktop session.',
+    '安装 libsecret 工具，在桌面会话中启动并解锁 Secret Service。'],
+  keychain: ['Unlock the login keychain, allow launcher access and check the bundled approved Python runtime.',
+    '解锁登录钥匙串，允许启动器访问，并检查随包提供的可信 Python。'],
+  'credential-manager': ['Sign in to Windows interactively and check Credential Manager and the bundled approved Python runtime.',
+    '交互登录 Windows，检查凭据管理器和随包提供的可信 Python。'],
+} satisfies Record<NonNullable<Credential['backend']>, Copy>
+
+/** @param credential - Redacted native credential state, if available.
+ * @param locale - Renderer language.
+ * @returns Localized card and credential setup button text.
  */
-export function credentialCard(credential: Credential) {
-  const backend = credential.backend
-  const store = backend === 'secret-service' ? 'Linux Secret Service'
-    : backend === 'keychain' ? 'macOS 登录钥匙串' : backend === 'credential-manager' ? 'Windows 凭据管理器' : '系统凭据库'
-  const status = {
-    configured: '已配置', missing: '待设置', 'invalid-input': '凭据格式无效',
-    'verification-failed': '凭据验证失败', 'backend-unavailable': '后端不可用',
-  }[credential.status]
+export function credentialCard(credential: Credential | undefined, locale: LauncherLocale = 'zh') {
+  const configured = credential?.status === 'configured'
+  const button = localize(locale, credentialControls[configured ? 'update' : 'set'])
+  if (!credential) return { store: '', status: '', remediation: '', configured, button }
+  const { backend, status } = credential
   const remediation = {
     configured: '',
-    missing: '使用「设置系统凭据」在系统弹窗中输入 DeepSeek API 密钥。',
-    'invalid-input': '重新输入由不含空格的可打印 ASCII 字符组成的有效密钥。',
-    'verification-failed': '检查系统凭据库中的条目和权限，再重新设置。',
-    'backend-unavailable': backend === 'secret-service' ? '安装 libsecret 工具，在桌面会话中启动并解锁 Secret Service。'
-      : backend === 'keychain' ? '解锁登录钥匙串，允许启动器访问，并检查随包提供的可信 Python。'
-        : backend === 'credential-manager' ? '交互登录 Windows，检查凭据管理器和随包提供的可信 Python。'
-          : '请使用支持的 Linux、macOS 或 Windows 桌面会话。',
-  }[credential.status]
-  return { store, status, remediation, configured: credential.status === 'configured' }
+    missing: launcherMessage('CREDENTIAL_UNAVAILABLE', locale),
+    'invalid-input': launcherMessage('INVALID_CREDENTIAL_INPUT', locale),
+    'verification-failed': localize(locale, ['Check the credential entry and permissions, then set the credential again.',
+      '检查系统凭据库中的条目和权限，再重新设置。']),
+    'backend-unavailable': localize(locale, backend ? credentialStoreFix[backend] : [
+      'Use a supported Linux, macOS or Windows desktop session.', '请使用支持的 Linux、macOS 或 Windows 桌面会话。',
+    ]),
+  }[status]
+  return {
+    store: localize(locale, backend ? credentialStores[backend] : ['System credential store', '系统凭据库']),
+    status: localize(locale, credentialStatus[status]), remediation, configured, button,
+  }
 }
 
 /** @param snapshot - Current authenticated pack options from the host.
@@ -241,131 +293,257 @@ export function onboardingStep(snapshot: Pick<Snapshot, 'packOptions'>, setup?: 
   return setup?.policy ? 'model' : 'policy'
 }
 
+const restartRequired = [
+  'policy.json changed. Quit and reopen the launcher to apply it. The proxy and ledger keep using the previous budget until then.',
+  'policy.json 已更改。请退出并重新打开整个启动器。单独重启实例不足以应用新策略，代理与账本仍使用原预算。',
+] as const
+
 /** @param usage - Shared policy status reported by the launcher.
+ * @param locale - Renderer language.
  * @returns Localized full-restart instructions when a policy change was detected.
  */
-export function restartNotice(usage: Pick<Usage, 'fullLauncherRestartRequired'>) {
-  return usage.fullLauncherRestartRequired
-    ? 'policy.json 已更改。请退出并重新打开整个启动器。单独重启实例不足以应用新策略，代理与账本仍使用原预算。'
-    : ''
+export function restartNotice(usage: Pick<Usage, 'fullLauncherRestartRequired'>, locale: LauncherLocale = 'zh') {
+  return usage.fullLauncherRestartRequired ? localize(locale, restartRequired) : ''
 }
 
-const messages: Record<string, string> = {
-  INVALID_INSTANCE: 'ID 用小写字母或数字开头，可含短横线和下划线，请避开设备名',
-  DUPLICATE_ID: '此 ID 已存在，请使用其他名称',
-  INVALID_SETTINGS: '请至少选择一个支持的整合包',
-  DEVELOPER_GRANT_REQUIRED: '旗舰与开发包互斥。开发包需逐次确认',
-  CHECK_RELEASE_PATHS: '无法读取指定发行目录，请核对安装位置和 GIS_LAUNCHER_RELEASE_DIR',
-  RELEASE_SELECTION_REQUIRED: '请选择一个已验签的发行版。若列表已更新，请重新选择',
-  RELEASE_CANDIDATE_UNAVAILABLE: '所选发行版已变化，请刷新安装列表后重新选择',
-  RELEASE_DIGEST_MISMATCH: '发行版与所选摘要不一致，请重新安装可信发行版并重新选择',
-  INCOMPLETE_RELEASE: '发行版缺少必需文件，请重新安装完整的签名发行版',
-  CHECK_LAUNCHER_NODE: 'Node.js 解释器未通过可信校验，请核对发布方指定的二进制文件和摘要',
-  CHECK_LAUNCHER_PYTHON: 'Python 解释器未通过可信校验，请核对发布方指定的绝对路径和摘要',
-  CHECK_LAUNCHER_PATHS: '请检查 Node.js、核心程序路径和私有目录后重启',
-  CONFIGURE_TARIFF: '请在 policy.json 中配置模型费率后重启',
-  CONFIRM_MODEL_TARIFF: '离线表没有此模型的费率，请输入并确认上下文上限和费率',
-  INVALID_MODEL: '请输入有效的模型 ID，仅可使用小写字母、数字、点和短横线',
-  INVALID_UNITS: '请检查整数费率、上下文长度和预算上限',
-  CREDENTIAL_UNAVAILABLE: '找不到可用的系统凭据。请使用「设置系统凭据」后重试',
-  CHECK_NATIVE_CREDENTIAL: '系统凭据读取或保存失败。请解锁系统凭据库并检查可信 Python',
-  CHECK_NATIVE_CREDENTIAL_PROMPT: '无法打开系统凭据弹窗。请在桌面会话中重试。Linux 需要安装 Zenity',
-  CREDENTIAL_PROMPT_CANCELLED: '已取消系统凭据设置',
-  CREDENTIAL_PROMPT_BUSY: '系统凭据窗口已打开，请先完成或取消当前设置',
-  POLICY_REVISION_MISMATCH: '策略已被其他进程修改。本次未保存，请重新载入策略并核对后再提交',
-  POLICY_LOCK_UNAVAILABLE: '策略正在被其他进程更新。稍后重新载入策略再试',
-  POLICY_WRITE_STATE_UNKNOWN: '策略写入结果未知。请重新载入策略核对保存值',
-  INVALID_TIMEOUT: '探测和启动超时必须为 1,000 至 600,000 毫秒的整数',
-  INVALID_POLICY_UNITS: '并发数须为大于等于 1 的安全整数，最低磁盘空间须为大于等于 0 的安全整数',
-  PACKS_MUTUALLY_EXCLUSIVE: 'GeoAI 开发包与全工作台互斥，请移除其中一个',
-  WORKFLOW_APPROVALS_STALE: '切换会改变部署标识。绑定旧部署的工作流审批将失效，请核对工作流并重新审批',
-  DEPLOYMENT_CHANGED: '运行中的部署已变化，请刷新状态后重新预览',
-  NOT_RUNNING: '实例已停止。请启动实例后重新预览切换',
-  WORKBENCH_RELOAD_FAILED: '切换后的工作台窗口未能打开。请检查系统 WebView 和实例状态',
-  POLICY_ALREADY_CONFIGURED: '已有 policy.json。请在宿主机核对发行目录和费率，再完整重启启动器',
-  FULL_LAUNCHER_RESTART_REQUIRED: restartNotice({ fullLauncherRestartRequired: true }),
-  PROBE_FAILED: '模型连通探测失败。重试前请检查网络、模型可用性与代理用量中的待结算费用',
-  BUDGET: '剩余预算不足以预留本次探测费用',
-  CHECK_CLEANUP_LOG: '清理结果不确定。请检查实例日志和残留进程后重启',
-  CHECK_SBOM_AND_COMPILER: '检查 Python 版本、包清单和编译器',
-  WORKBENCH_FAILED: '工作台窗口无法打开，已停止实例。请检查系统 WebView',
-  CLOSE_VIEW: '实例已停止，请手动关闭工作台窗口',
-  INSTANCE_BUSY: '实例正在运行或清理失败，请检查状态和日志',
-  USE_OCI: '此平台请选择 OCI',
-  IPC_UNAVAILABLE: '与核心的连接已中断，操作结果未知。检查实例日志、私有目录和占用情况后重启',
-  SIGNATURE_INVALID: '签名无效，请核对固定公钥和发布包',
-  HASH_INVALID: '整合包摘要不匹配，请恢复可信发布包',
-  PACK_SET_INVALID: '所选整合包不在完整签名集合内，请检查发布目录',
-  UNSAFE_RELEASE: '发行目录校验失败。请重新安装可信发行版，并使用 install 返回的原始路径',
+const installText = {
+  pending: ['Waiting for the installation check.', '等待安装检查。'],
+  ready: ['Signed release ready.', '签名发行版已就绪。'],
+  failed: ['Could not check the installation. Resolve the reported issue, then refresh the installation and packs.',
+    '未能核对安装。请按错误提示处理，然后刷新安装与整合包。'],
+  missing: [
+    'No verified release found. Use the Node.js supplied with the release to run install.mjs install --manifest-sha256 <publisher-digest> in the extracted release, then refresh the installation and packs.',
+    '未找到已验签的发行版。请在解压后的发行目录中使用随包 Node.js 运行 install.mjs install --manifest-sha256 <发布方摘要>，然后刷新安装与整合包。',
+  ],
+} satisfies Record<string, Copy>
+
+/** @param status - Current installation check state.
+ * @param locale - Renderer language.
+ * @returns Installation status with recovery instructions for missing or unverified releases.
+ */
+export function installStatus(status: keyof typeof installText, locale: LauncherLocale = 'zh') {
+  return localize(locale, installText[status])
 }
+
+const messages = {
+  INVALID_INSTANCE: ['Start the instance ID with a lowercase letter or digit. Use lowercase letters, digits, hyphens or underscores, and avoid reserved device names.',
+    'ID 用小写字母或数字开头，可含短横线和下划线，请避开设备名'],
+  DUPLICATE_ID: ['This instance ID is already in use. Choose another name.', '此 ID 已存在，请使用其他名称'],
+  INVALID_SETTINGS: ['Select at least one supported pack.', '请至少选择一个支持的整合包'],
+  DEVELOPER_GRANT_REQUIRED: ['The GeoAI development pack needs a new confirmation for this operation.', 'GeoAI 开发包需要本次操作的单独授权'],
+  CHECK_RELEASE_PATHS: ['Could not read the release directory. Check the installation location and GIS_LAUNCHER_RELEASE_DIR.',
+    '无法读取指定发行目录，请核对安装位置和 GIS_LAUNCHER_RELEASE_DIR'],
+  RELEASE_SELECTION_REQUIRED: ['Select a verified release from the current list.', '请选择一个已验签的发行版。若列表已更新，请重新选择'],
+  RELEASE_CANDIDATE_UNAVAILABLE: ['The selected release has changed. Refresh the installation and packs, then select it again.',
+    '所选发行版已变化，请刷新安装与整合包后重新选择'],
+  RELEASE_DIGEST_MISMATCH: ['The release digest does not match. Reinstall a trusted release and select it again.',
+    '发行版与所选摘要不一致，请重新安装可信发行版并重新选择'],
+  INCOMPLETE_RELEASE: ['Required runtime files are missing. Reinstall the complete signed release and refresh the installation.',
+    '发行版缺少必需文件，请重新安装完整的签名发行版，然后刷新安装'],
+  CHECK_LAUNCHER_NODE: ['The launcher could not verify Node.js. Restore the publisher-approved binary and check its expected digest, then reopen the launcher.',
+    'Node.js 解释器未通过可信校验。请恢复发布方指定的二进制文件并核对摘要，再重新打开启动器'],
+  CHECK_LAUNCHER_PYTHON: ['The launcher could not verify Python. Restore the approved Python runtime and check its absolute path and expected digest.',
+    'Python 解释器未通过可信校验。请恢复可信 Python 并核对其绝对路径和摘要'],
+  CHECK_LAUNCHER_PATHS: ['The launcher runtime could not be found or verified. Check the bundled Node.js, launcher core path and access to the private data directory, then reopen the launcher.',
+    '无法找到或验证启动器运行环境。请检查随包 Node.js、核心程序路径和私有目录权限，再重新打开启动器'],
+  CONFIGURE_TARIFF: ['Set the model tariff in policy.json and reopen the launcher.', '请在 policy.json 中配置模型费率后重启'],
+  CONFIRM_MODEL_TARIFF: ['The offline table has no tariff for this model. Enter and confirm its context limit and rates.',
+    '离线表没有此模型的费率，请输入并确认上下文上限和费率'],
+  INVALID_MODEL: ['Use lowercase letters, digits, dots or hyphens for the model ID.', '请输入有效的模型 ID，仅可使用小写字母、数字、点和短横线'],
+  INVALID_UNITS: ['Check the integer rates, context limit and budget cap.', '请检查整数费率、上下文长度和预算上限'],
+  CREDENTIAL_UNAVAILABLE: ['No usable system credential was found. Use Set system credential and try again.',
+    '找不到可用的系统凭据。请使用「设置系统凭据」后重试'],
+  CHECK_NATIVE_CREDENTIAL: ['Could not read or save the system credential. Unlock the system credential store, check the approved Python runtime, and set the credential again.',
+    '系统凭据读取或保存失败。请解锁系统凭据库并检查可信 Python，然后重新设置凭据'],
+  CHECK_NATIVE_CREDENTIAL_PROMPT: ['Could not open the credential prompt. Try again from a desktop session. On Linux, install Zenity.',
+    '无法打开系统凭据弹窗。请在桌面会话中重试。Linux 需要安装 Zenity'],
+  INVALID_CREDENTIAL_INPUT: ['Enter a valid API key made of printable ASCII characters without spaces.',
+    '请输入由不含空格的可打印 ASCII 字符组成的有效 API 密钥'],
+  CREDENTIAL_PROMPT_CANCELLED: ['System credential setup was cancelled.', '已取消系统凭据设置'],
+  CREDENTIAL_PROMPT_BUSY: ['The credential prompt is already open. Finish or cancel it first.', '系统凭据窗口已打开，请先完成或取消当前设置'],
+  POLICY_REVISION_MISMATCH: ['Another process changed the policy. Nothing was saved. Reload the policy and review it before saving again.',
+    '策略已被其他进程修改。本次未保存，请重新载入策略并核对后再提交'],
+  POLICY_LOCK_UNAVAILABLE: ['The policy is being updated. Wait, then reload it before trying again.', '策略正在被其他进程更新。稍后重新载入策略再试'],
+  POLICY_WRITE_STATE_UNKNOWN: ['The policy save result is unknown. Reload the policy and confirm the saved values before editing again.',
+    '策略写入结果未知。请重新载入策略核对保存值，再继续编辑'],
+  INVALID_POLICY: ['The launcher policy is invalid. Check policy.json and reload the policy.', '启动器策略无效。请检查 policy.json 后重新载入策略'],
+  POLICY_NOT_CONFIGURED: ['Finish first-run policy setup, then reload the policy.', '请完成首次运行的策略设置，然后重新载入策略'],
+  INVALID_TIMEOUT: ['Enter whole numbers from 1,000 to 600,000 milliseconds for both timeouts.', '探测和启动超时必须为 1,000 至 600,000 毫秒的整数'],
+  INVALID_POLICY_UNITS: ['Enter a safe integer of at least 1 for concurrency and at least 0 for minimum disk space.',
+    '并发数须为大于等于 1 的安全整数，最低磁盘空间须为大于等于 0 的安全整数'],
+  PACKS_MUTUALLY_EXCLUSIVE: ['The GeoAI development pack and full workbench pack cannot be combined. Remove one of them.',
+    'GeoAI 开发包与全工作台互斥，请移除其中一个'],
+  WORKFLOW_APPROVALS_STALE: ['Switching changes the deployment and invalidates approvals tied to the old deployment. Review and approve those workflows again.',
+    '切换会改变部署标识。绑定旧部署的工作流审批将失效，请核对工作流并重新审批'],
+  DEPLOYMENT_CHANGED: ['The running deployment changed. Refresh the instance and preview the switch again.', '运行中的部署已变化，请刷新状态后重新预览'],
+  NOT_RUNNING: ['The instance is stopped. Refresh its status and start it if you need to continue working.',
+    '实例已停止。请刷新状态，如需继续使用请启动实例'],
+  WORKBENCH_RELOAD_FAILED: ['The pack switch finished, but the workbench window could not reopen. Check instance status and the system WebView. Once the instance is idle, stop and start it to reopen the window.',
+    '整合包已切换，但工作台窗口未能重新打开。请检查实例状态和系统 WebView，待实例空闲后停止并重新启动实例'],
+  POLICY_ALREADY_CONFIGURED: ['policy.json already exists. Check the release directory and tariffs, then quit and reopen the launcher.',
+    '已有 policy.json。请在宿主机核对发行目录和费率，再完整重启启动器'],
+  FULL_LAUNCHER_RESTART_REQUIRED: restartRequired,
+  PROBE_FAILED: ['The model connection check failed. Check the network, model availability and pending usage charges before retrying.',
+    '模型连通探测失败。重试前请检查网络、模型可用性与代理用量中的待结算费用'],
+  BUDGET: ['The remaining budget cannot cover this probe. Review usage and the configured budget before retrying.',
+    '剩余预算不足以预留本次探测费用。请核对用量与预算后再试'],
+  CHECK_CLEANUP_LOG: ['Cleanup could not be confirmed. Check the instance log and remaining processes or containers before restarting.',
+    '清理结果不确定。请检查实例日志和残留进程或容器后重启'],
+  CHECK_SBOM_AND_COMPILER: ['Pack validation failed. Check the approved Python runtime, release file list and compiler before retrying.',
+    '整合包校验失败。请检查可信 Python、发行文件清单和编译器后重试'],
+  WORKBENCH_FAILED: ['The workbench window could not open and the instance was stopped. Check the system WebView and instance log before starting again.',
+    '工作台窗口无法打开，实例已停止。请检查系统 WebView 和实例日志后再启动'],
+  INVALID_WORKBENCH: ['The launcher could not establish the local workbench connection. Check the instance status, startup log and loopback access before retrying.',
+    '启动器未能建立本地工作台连接。请检查实例状态、启动日志和本机回环连接后再试'],
+  DSH_TIMEOUT: ['The workbench did not become ready in time. Run the environment check and inspect the startup log before retrying.',
+    '工作台未能及时就绪。请重新运行环境体检并查看启动日志后再试'],
+  DSH_EXITED: ['The workbench process exited during startup. Inspect the instance startup log and run the environment check before retrying.',
+    '工作台进程在启动时退出。请查看实例启动日志并重新运行环境体检后再试'],
+  DSH_HEALTH_FAILED: ['The local workbench did not pass its startup check. Check the instance log and loopback connection before starting again.',
+    '本地工作台未通过启动检查。请检查实例日志和本机回环连接后再启动'],
+  CHECK_SUPERVISOR: ['The runtime could not be prepared. Run the environment check for the selected runtime and inspect the instance log.',
+    '无法准备运行环境。请为所选运行环境执行体检，并查看实例日志'],
+  CHECK_INSTANCE_DOCTOR_SNAPSHOT: ['Could not save the instance environment check. Check free space and access to the instance directory, then rerun the check.',
+    '无法保存实例的环境体检结果。请检查可用空间和实例目录权限，再重新运行体检'],
+  CHECK_POLICY_STORAGE_AND_INSTANCE: ['The launcher could not confirm the operation. Check policy.json, available disk space and access to the instance directory.',
+    '启动器无法确认操作结果。请检查 policy.json、可用空间和实例目录权限'],
+  CLOSE_VIEW: ['The instance stopped. Close its workbench window manually.', '实例已停止，请手动关闭工作台窗口'],
+  INSTANCE_BUSY: ['The instance is busy or cleanup is pending. Check its status and log before trying again.',
+    '实例正在运行或清理失败，请检查状态和日志'],
+  USE_OCI: ['Select OCI mode on this platform and run the environment check.', '此平台请选择 OCI，然后运行环境体检'],
+  IPC_UNAVAILABLE: ['The launcher lost its core connection. The operation result is unknown. Check instance logs and active processes before reopening the launcher.',
+    '与核心的连接已中断，操作结果未知。请检查实例日志和残留进程后再重新打开启动器'],
+  SIGNATURE_INVALID: ['The release signature is invalid. Verify the publisher and reinstall the signed release.', '签名无效，请核对发布方并重新安装签名发行版'],
+  HASH_INVALID: ['The pack digest does not match. Restore a trusted signed release and refresh the installation.', '整合包摘要不匹配，请恢复可信发布包并刷新安装'],
+  PACK_SET_INVALID: ['The selected packs could not be verified as a signed set. Refresh the installation and select packs from the verified list.',
+    '所选整合包不在完整签名集合内，请刷新安装后从已验签列表中重新选择'],
+  UNSAFE_RELEASE: ['The release directory could not be verified. Reinstall a trusted release and use the default installation location.',
+    '发行目录校验失败。请重新安装可信发行版，并使用默认安装位置'],
+  OCI_ENGINE_MISSING: ['Install the selected Docker or Podman engine, add its CLI to PATH, then rerun the environment check.',
+    '请安装所选的 Docker 或 Podman，将命令行工具加入 PATH，然后重新运行环境体检'],
+  OCI_DAEMON_UNAVAILABLE: ['Start the selected engine in Linux container mode, then rerun the environment check.',
+    '请以 Linux 容器模式启动所选引擎，然后重新运行环境体检'],
+  OCI_ENDPOINT_NOT_LOCAL: ['Select a local engine connection, then rerun the environment check.',
+    '请改用本地容器引擎连接，然后重新运行环境体检'],
+  OCI_ENDPOINT_UNAVAILABLE: ['The engine connection is unavailable. Check that the local engine is running and reachable.',
+    '容器引擎连接不可用。请确认本地引擎正在运行且可以连接'],
+  OCI_BINDING: ['The selected OCI engine could not be verified. Check the instance engine and rerun the environment check.',
+    '所选 OCI 引擎未通过校验。请检查实例选择的引擎，然后重新运行环境体检'],
+  OCI_IMAGE_UNAVAILABLE: ['Import the approved CPU image into the selected engine, then rerun the environment check.',
+    '请将受信的 CPU 镜像导入所选引擎，然后重新运行环境体检'],
+  OCI_IMAGE_MISMATCH: ['The local image did not match the approved release. Import the approved CPU image and rerun the environment check.',
+    '本地镜像与可信发行版不符。请重新导入受信的 CPU 镜像并运行环境体检'],
+  OCI_GDAL_PROJ_FAILED: ['The OCI worker failed its GDAL and PROJ check. Verify the approved image and rerun the environment check.',
+    'OCI 工作进程未通过 GDAL 和 PROJ 检查。请核对受信镜像并重新运行环境体检'],
+  OCI_PROBE_TIMEOUT: ['The OCI check timed out. Check the selected engine and CPU image, then rerun the environment check.',
+    'OCI 检查超时。请检查所选引擎和 CPU 镜像，然后重新运行环境体检'],
+  OCI_PROBE_CLEANUP_FAILED: ['The OCI check could not confirm container cleanup. Inspect the engine and confirm cleanup before retrying.',
+    'OCI 检查无法确认容器已清理。请检查容器引擎，确认已完成清理后再试'],
+  OCI_PROBE_FAILED: ['The OCI check failed. Check the engine, approved CPU image and reported environment issues.',
+    'OCI 检查未通过。请检查引擎、受信的 CPU 镜像和环境体检报告'],
+  OPERATION_NOT_FOUND: ['The pack switch result is unknown. Check the switch record, instance log and remaining processes before restarting.',
+    '无法确认切换结果。请检查切换记录、实例日志和残留进程，确认当前部署后再启动'],
+  CHECK_SWITCH_JOURNAL: ['Could not confirm the pack switch record. Check it against the instance log and saved deployment before starting the instance.',
+    '无法核对切换记录。请对照实例日志和已保存的部署，确认状态后再启动实例'],
+  ROLLBACK_FAILED: ['The previous deployment could not be restored. Check the switch record and confirm cleanup before attempting to start the saved deployment.',
+    '原部署恢复失败。请检查切换记录并确认清理结果，再尝试启动已保存的部署'],
+} satisfies Record<string, Copy>
+
+const unknownFailure = [
+  'Could not confirm the operation result. Refresh the launcher status and check the instance log before trying again.',
+  '操作结果未知。请刷新启动器状态并检查实例日志后再试',
+] as const
 
 /** @param error - A core refusal code or an error raised in the renderer.
- * @returns A Chinese report without private exception details.
+ * @param locale - Renderer language.
+ * @returns A localized report without private exception details or unknown codes.
  */
-export function launcherMessage(error: unknown) {
-  const value = error instanceof Error ? error.message : error
-  const code = typeof value === 'string' && /^[A-Z_]{1,80}$/u.test(value) ? value : 'IPC_UNAVAILABLE'
-  return Object.hasOwn(messages, code) ? messages[code] : '请检查配置和实例日志 · ' + code
+export function launcherMessage(error: unknown, locale: LauncherLocale = 'zh') {
+  const code = error instanceof Error ? error.message : error
+  const message = typeof code === 'string' ? lookup(messages, code) : undefined
+  return localize(locale, message ?? unknownFailure)
 }
 
 const groupTitles = {
-  core: '核心领域', extension: '扩展', flagship: '旗舰', scenario: '场景微预设', alias: '兼容选项',
-} satisfies Record<PackOption['kind'], string>
+  core: ['Core domains', '核心领域'], extension: ['Extensions', '扩展'], flagship: ['Flagship', '旗舰'],
+  scenario: ['Scenarios', '场景微预设'], alias: ['Compatibility options', '兼容选项'],
+} satisfies Record<PackOption['kind'], Copy>
 
-const labels: Readonly<Record<string, string>> = {
-  'gis-pack-vector-data': '矢量数据', 'gis-pack-cartography': '地图制图（兼容）',
-  'gis-pack-cartography-pro': '专业制图', 'gis-pack-qgis': 'QGIS 工作室与处理',
-  'gis-pack-terrain-hydro': '地形与水文', 'gis-pack-spatial-analytics': '空间分析',
-  'gis-pack-remote-sensing': '遥感', 'gis-pack-3d-pointcloud': '三维与点云',
-  'gis-pack-geodesy-survey': '大地测量', 'gis-pack-ext-engines': '外部引擎',
-  'gis-pack-photogrammetry': '摄影测量', 'gis-pack-geoai-dev': 'GeoAI 开发 · 需授权',
-  'gis-pack-workbench-all': '全工作台 · 无自由代码执行权',
-  'gis-pack-scenario-accessibility': '可达性分析', 'gis-pack-scenario-aerial-reconstruction': '航测重建',
-  'gis-pack-scenario-change-detection': '变化检测', 'gis-pack-scenario-parcel-map': '地块制图',
-  'gis-pack-scenario-survey-model': '测量建模', 'gis-pack-scenario-watershed-map': '流域制图',
+const labels: Readonly<Record<string, Copy>> = {
+  'gis-pack-vector-data': ['Vector data', '矢量数据'], 'gis-pack-cartography': ['Cartography (compatibility)', '地图制图（兼容）'],
+  'gis-pack-cartography-pro': ['Professional cartography', '专业制图'], 'gis-pack-qgis': ['QGIS Studio and processing', 'QGIS 工作室与处理'],
+  'gis-pack-terrain-hydro': ['Terrain and hydrology', '地形与水文'], 'gis-pack-spatial-analytics': ['Spatial analysis', '空间分析'],
+  'gis-pack-remote-sensing': ['Remote sensing', '遥感'], 'gis-pack-3d-pointcloud': ['3D and point clouds', '三维与点云'],
+  'gis-pack-geodesy-survey': ['Geodesy and surveying', '大地测量'], 'gis-pack-ext-engines': ['External engines', '外部引擎'],
+  'gis-pack-photogrammetry': ['Photogrammetry', '摄影测量'], 'gis-pack-geoai-dev': ['GeoAI development · authorization required', 'GeoAI 开发 · 需授权'],
+  'gis-pack-workbench-all': ['Full workbench · restricted code execution', '全工作台 · 无自由代码执行权'],
+  'gis-pack-scenario-accessibility': ['Accessibility', '可达性分析'], 'gis-pack-scenario-aerial-reconstruction': ['Aerial reconstruction', '航测重建'],
+  'gis-pack-scenario-change-detection': ['Change detection', '变化检测'], 'gis-pack-scenario-parcel-map': ['Parcel mapping', '地块制图'],
+  'gis-pack-scenario-survey-model': ['Survey modeling', '测量建模'], 'gis-pack-scenario-watershed-map': ['Watershed mapping', '流域制图'],
 }
 
-const scenarios: Readonly<Record<string, { task: string; packs: readonly string[]; domains: readonly string[] }>> = {
-  'gis-pack-scenario-accessibility': { task: '用路网计算服务范围与出行可达性。',
+const scenarios: Readonly<Record<string, { task: Copy; packs: readonly string[]; domains: readonly string[] }>> = {
+  'gis-pack-scenario-accessibility': { task: ['Calculate service areas and travel accessibility on a road network.', '用路网计算服务范围与出行可达性。'],
     packs: ['vector-data', 'spatial-analytics'], domains: ['gis-network-build', 'gis-network-access'] },
-  'gis-pack-scenario-aerial-reconstruction': { task: '从航摄影像重建场景并处理点云或三维模型。',
+  'gis-pack-scenario-aerial-reconstruction': { task: ['Reconstruct a scene from aerial imagery and process point clouds or 3D models.', '从航摄影像重建场景并处理点云或三维模型。'],
     packs: ['photogrammetry', '3d-pointcloud'], domains: ['gis-photo-reconstruction', 'gis-pointcloud-processing'] },
-  'gis-pack-scenario-change-detection': { task: '比较多期遥感影像，定位变化并做栅格统计。',
+  'gis-pack-scenario-change-detection': { task: ['Compare satellite imagery over time to locate changes and produce raster statistics.', '比较多期遥感影像，定位变化并做栅格统计。'],
     packs: ['remote-sensing', 'terrain-hydro'], domains: ['gis-rs-change', 'gis-raster-statistics'] },
-  'gis-pack-scenario-parcel-map': { task: '叠加地块与专题数据，生成可交付地图。',
+  'gis-pack-scenario-parcel-map': { task: ['Combine parcel and thematic data to produce a deliverable map.', '叠加地块与专题数据，生成可交付地图。'],
     packs: ['vector-data', 'cartography-pro'], domains: ['gis-map-production', 'gis-map-layout'] },
-  'gis-pack-scenario-survey-model': { task: '处理测量成果，建立点云或三维模型。',
+  'gis-pack-scenario-survey-model': { task: ['Adjust survey observations and build a point cloud or 3D model.', '处理测量成果，建立点云或三维模型。'],
     packs: ['geodesy-survey', '3d-pointcloud'], domains: ['gis-survey-adjustment', 'gis-3d-modeling'] },
-  'gis-pack-scenario-watershed-map': { task: '划分流域并制作专题地图。',
+  'gis-pack-scenario-watershed-map': { task: ['Delineate watersheds and produce a thematic map.', '划分流域并制作专题地图。'],
     packs: ['terrain-hydro', 'cartography-pro'], domains: ['gis-hydro-watershed', 'gis-map-production'] },
 }
 
-/** Shown for development capabilities alongside ordinary scenarios. */
-export const developerNotice = 'GeoAI / 插件创建需要发行包在打包时指定 --include-dev。'
-  + '选择 GeoAI 开发包后，验签和启动仍须逐次单独授权（dev-auth）。'
+/** @param locale - Renderer language.
+ * @returns Authorization requirements shown alongside ordinary scenarios.
+ */
+export function developerNotice(locale: LauncherLocale = 'zh') {
+  return localize(locale, [
+    'GeoAI and plugin authoring require a release packaged with --include-dev. For the GeoAI development pack, confirm each verification and launch separately (dev-auth).',
+    'GeoAI / 插件创建需要发行包在打包时指定 --include-dev。选择 GeoAI 开发包后，验签和启动仍须逐次单独授权（dev-auth）。',
+  ])
+}
+
+function packName(id: string, locale: LauncherLocale) {
+  const label = lookup(labels, id)
+  return label ? localize(locale, label) : id
+}
 
 /** @param option - Signed pack choice from the host.
+ * @param locale - Renderer language.
  * @returns Scenario task, domain dependencies, and separated developer requirements for display.
  */
-export function packDetails(option: PackOption) {
-  const scenario = option.kind === 'scenario' ? scenarios[option.id] : undefined
+export function packDetails(option: PackOption, locale: LauncherLocale = 'zh') {
+  const scenario = option.kind === 'scenario' ? lookup(scenarios, option.id) : undefined
+  const library = scenario && [
+    localize(locale, ['lib/ domains · ', 'lib/ 领域依赖 · ']),
+    scenario.packs.map(id => packName('gis-pack-' + id, locale)).join(localize(locale, [', ', '、'])),
+    localize(locale, [' (for example, ', '（例如 ']),
+    scenario.domains.join(', '),
+    localize(locale, [')', '）']),
+  ].join('')
   return {
-    task: scenario?.task,
-    library: scenario && 'lib/ 领域依赖 · ' + scenario.packs.map(id => labels['gis-pack-' + id]).join('、')
-      + '（例如 ' + scenario.domains.join('、') + '）',
+    task: scenario && localize(locale, scenario.task),
+    library,
     packs: scenario?.packs.map(id => 'gis-pack-' + id),
     domains: scenario?.domains,
-    authorization: option.requiresSeparateAuthorization ? developerNotice : undefined,
+    authorization: option.requiresSeparateAuthorization ? developerNotice(locale) : undefined,
   }
 }
 
 /** @param options - Composable options returned by the core.
+ * @param locale - Renderer language.
  * @returns Nonempty display groups in launcher order.
  */
-export function groups(options: readonly PackOption[]) {
+export function groups(options: readonly PackOption[], locale: LauncherLocale = 'zh') {
   return Object.entries(groupTitles).flatMap(([kind, title]) => {
     const packs = options.filter(pack => pack.kind === kind)
-    return packs.length ? [{ title, packs: packs.map(pack => ({ ...pack, label: labels[pack.id] ?? pack.id })) }] : []
+    return packs.length
+      ? [{ title: localize(locale, title), packs: packs.map(pack => ({ ...pack, label: packName(pack.id, locale) })) }]
+      : []
   })
 }
 
@@ -396,11 +574,17 @@ export async function authorize(action: 'verify' | 'start', instance: Instance, 
   return { action, id: instance.id, authorizeGeoaiDev: dev }
 }
 
-const capabilityNames: Record<string, string> = {
-  core_vector_table: '核心矢量与表格', qgis_cartography: 'QGIS 制图', geoai_cpu: 'GeoAI CPU',
-  geoai_gpu: 'GeoAI GPU', oci_sandbox: 'OCI 沙箱', dev_authoring: '开发与插件创建',
+const capabilityNames: Readonly<Record<string, Copy>> = {
+  core_vector_table: ['Core vector and tables', '核心矢量与表格'], qgis_cartography: ['QGIS cartography', 'QGIS 制图'],
+  geoai_cpu: ['GeoAI CPU', 'GeoAI CPU'], geoai_gpu: ['GeoAI GPU', 'GeoAI GPU'],
+  oci_sandbox: ['OCI sandbox', 'OCI 沙箱'], dev_authoring: ['Developer and plugin authoring', '开发与插件创建'],
 }
-const capabilityName = (id: string) => Object.hasOwn(capabilityNames, id) ? capabilityNames[id] : id
+const capabilityName = (id: string, locale: LauncherLocale) => localize(locale,
+  lookup(capabilityNames, id) ?? ['Additional capability', '其他功能'])
+
+const readiness = {
+  ready: ['Ready', '就绪'], degraded: ['Limited functionality', '功能受限'], blocked: ['Not ready', '未就绪'],
+} satisfies Record<Readiness, Copy>
 
 export type SwitchPreview = {
   allowed: boolean
@@ -416,34 +600,45 @@ export type SwitchPreview = {
 }
 
 /** @param preview - The signed composition comparison, or its refusal.
+ * @param locale - Renderer language.
  * @returns The differences, runtime requirements and cautions shown before confirmation.
  */
-export function previewCard(preview: SwitchPreview) {
+export function previewCard(preview: SwitchPreview, locale: LauncherLocale = 'zh') {
   const runtime = preview.runtimeRequirements
   return {
     allowed: preview.allowed,
     exclusions: preview.mutualExclusions.map(packs => packs.join(' ↔ ')),
-    warnings: preview.warnings.map(code => code === 'DEVELOPER_GRANT_REQUIRED' ? developerNotice : launcherMessage(code)),
-    runtime: runtime && [runtime.mode === 'oci' ? 'OCI · ' + runtime.engine : 'Native · Linux',
-      ...runtime.capabilities.map(capabilityName)],
+    warnings: preview.warnings.map(code => code === 'DEVELOPER_GRANT_REQUIRED' ? developerNotice(locale) : launcherMessage(code, locale)),
+    runtime: runtime && [runtime.mode === 'oci' ? 'OCI · ' + runtime.engine : localize(locale, ['Native Linux', 'Linux 原生']),
+      ...runtime.capabilities.map(id => capabilityName(id, locale))],
     differences: [
-      { label: '整合包', added: preview.addedPacks ?? [], removed: preview.removedPacks ?? [] },
-      { label: '工具', added: preview.addedTools ?? [], removed: preview.removedTools ?? [] },
-      { label: '延迟挂载工具', added: preview.addedDeferredTools ?? [], removed: preview.removedDeferredTools ?? [] },
+      { kind: 'packs', label: localize(locale, ['Packs', '整合包']), added: preview.addedPacks ?? [], removed: preview.removedPacks ?? [] },
+      { kind: 'tools', label: localize(locale, ['Tools', '工具']), added: preview.addedTools ?? [], removed: preview.removedTools ?? [] },
+      { kind: 'deferred', label: localize(locale, ['Deferred tools', '延迟挂载工具']),
+        added: preview.addedDeferredTools ?? [], removed: preview.removedDeferredTools ?? [] },
     ],
   }
 }
 
 const operationStates = {
-  pending: { active: true, message: '切换已排队。' },
-  freezing: { active: true, message: '正在暂停新任务并检查工作台是否空闲。' },
-  stopping: { active: true, message: '正在停止旧实例并核对清理结果。' },
-  switching: { active: true, message: '正在应用已确认的整合包。' },
-  starting: { active: true, message: '正在启动并验证新实例。' },
-  completed: { active: false, message: '切换完成，实例已使用新的整合包启动。' },
-  'rejected-busy': { active: false, message: '工作台有任务在运行。请等待任务、工具和工作流结束，再重新预览并确认。' },
-  'rolled-back': { active: false, message: '新部署启动失败，实例已使用原整合包恢复。' },
-  'manual-recovery-required': { active: false, message: '切换需要人工恢复。请按以下步骤核对实例。' },
+  pending: { active: true, message: ['Pack switch queued.', '切换已排队。'] },
+  freezing: { active: true, message: ['Pausing new tasks and checking whether the workbench is idle.', '正在暂停新任务并检查工作台是否空闲。'] },
+  stopping: { active: true, message: ['Stopping the previous instance and checking cleanup.', '正在停止旧实例并核对清理结果。'] },
+  switching: { active: true, message: ['Applying the confirmed packs.', '正在应用已确认的整合包。'] },
+  starting: { active: true, message: ['Starting and checking the new instance.', '正在启动并验证新实例。'] },
+  completed: { active: false, message: ['Pack switch complete. The instance is running with the new packs.', '切换完成，实例已使用新的整合包启动。'] },
+  'rejected-busy': { active: false, message: [
+    'The workbench is busy. Wait for tasks, tools and workflows to finish, then preview and confirm the switch again.',
+    '工作台有任务在运行。请等待任务、工具和工作流结束，再重新预览并确认。',
+  ] },
+  'rolled-back': { active: false, message: [
+    'The new deployment failed to start. The previous packs were restored. Check the startup log and run the environment check before switching again.',
+    '新部署启动失败，实例已使用原整合包恢复。再次切换前，请查看启动日志并重新运行环境体检。',
+  ] },
+  'manual-recovery-required': { active: false, message: [
+    'The pack switch needs manual recovery. Follow these steps to check the instance.',
+    '切换需要人工恢复。请按以下步骤核对实例。',
+  ] },
 } as const
 export type SwitchOperation = { operationId: string; state: keyof typeof operationStates; reason?: string }
 
@@ -471,35 +666,42 @@ export function startPlan(saved: Instance | undefined, draft: Instance, operatio
   return { row: draft, save: dirty, recovery: false }
 }
 
-const recoveryReasons: Record<string, string> = {
-  FREEZE_UNCONFIRMED: '无法确认旧实例已暂停接收任务。',
-  CHECK_PREVIOUS_CLEANUP: '无法确认旧实例已清理。',
-  CHECK_TARGET_CLEANUP: '无法确认目标实例已清理。',
-  CHECK_ROLLBACK_CLEANUP: '无法确认回滚实例已清理。',
-  DEVELOPER_GRANT_REQUIRED: '恢复原 GeoAI 开发包需要新的单次授权。',
-  ROLLBACK_FAILED: '原部署恢复失败。',
-  CHECK_SWITCH_JOURNAL: '无法核对切换记录。',
-  CHECK_INSTANCE_CONFIG: '无法核对实例配置。',
-  SWITCH_INTERRUPTED: '切换中断，最终部署状态待核对。',
+const recoveryReasons: Readonly<Record<string, Copy>> = {
+  FREEZE_UNCONFIRMED: ['Could not confirm that the previous instance stopped accepting tasks.', '无法确认旧实例已暂停接收任务。'],
+  CHECK_PREVIOUS_CLEANUP: ['Could not confirm cleanup of the previous instance.', '无法确认旧实例已清理。'],
+  CHECK_TARGET_CLEANUP: ['Could not confirm cleanup of the target instance.', '无法确认目标实例已清理。'],
+  CHECK_ROLLBACK_CLEANUP: ['Could not confirm cleanup of the rollback instance.', '无法确认回滚实例已清理。'],
+  DEVELOPER_GRANT_REQUIRED: ['Restoring the previous GeoAI development pack requires a new one-time authorization.', '恢复原 GeoAI 开发包需要新的单次授权。'],
+  ROLLBACK_FAILED: messages.ROLLBACK_FAILED,
+  CHECK_SWITCH_JOURNAL: messages.CHECK_SWITCH_JOURNAL,
+  CHECK_INSTANCE_CONFIG: ['Could not confirm the instance settings.', '无法核对实例配置。'],
+  SWITCH_INTERRUPTED: ['The switch was interrupted. The final deployment still needs verification.', '切换中断，最终部署状态待核对。'],
 }
 
 /** @param operation - Latest observation for the accepted operation ID.
+ * @param locale - Renderer language.
  * @returns Polling eligibility, feedback and any required recovery steps.
  */
-export function operationCard(operation: SwitchOperation) {
+export function operationCard(operation: SwitchOperation, locale: LauncherLocale = 'zh') {
   const recovery = operation.state === 'manual-recovery-required'
   const state = operationStates[operation.state]
   const rollingBack = state.active && operation.reason === 'TARGET_START_FAILED'
+  const reason = recovery && operation.reason ? lookup(recoveryReasons, operation.reason) : undefined
   return {
-    ...state,
-    message: rollingBack ? '新部署启动失败，正在恢复原整合包与实例。' : state.message,
+    active: state.active,
+    message: localize(locale, rollingBack ? [
+      'The new deployment failed to start. Restoring the previous packs and instance.',
+      '新部署启动失败，正在恢复原整合包与实例。',
+    ] : state.message),
     recovery,
-    reason: recovery && operation.reason && Object.hasOwn(recoveryReasons, operation.reason)
-      ? recoveryReasons[operation.reason] : '',
+    reason: reason ? localize(locale, reason) : '',
     checklist: recovery ? [
-      '保留工作区和切换记录。用操作 ID 核对实例日志、目标整合包和最后确认的部署。',
-      '检查旧实例、目标实例及回滚实例的残留进程和 OCI 容器，确认它们已清理。',
-      '核对保存的实例配置和可信发行版。如需恢复 GeoAI 开发包，重新取得单次授权。确认状态后再启动。',
+      localize(locale, ['Keep the workspace and switch record. Use the operation ID to check the instance log, target packs and last verified deployment.',
+        '保留工作区和切换记录。用操作 ID 核对实例日志、目标整合包和最后确认的部署。']),
+      localize(locale, ['Check for remaining processes and OCI containers from the previous, target and rollback instances. Confirm they were cleaned up.',
+        '检查旧实例、目标实例及回滚实例的残留进程和 OCI 容器，确认它们已清理。']),
+      localize(locale, ['Check the saved instance settings and trusted release before starting again. Restoring a GeoAI development pack requires a new one-time authorization.',
+        '核对保存的实例配置和可信发行版。如需恢复 GeoAI 开发包，重新取得单次授权。确认状态后再启动。']),
     ] : [],
   }
 }
@@ -508,88 +710,131 @@ export function operationCard(operation: SwitchOperation) {
  * @returns The next observation, or the existing terminal result without another IPC call.
  */
 export function pollOperation(operation: SwitchOperation): Promise<SwitchOperation> {
-  return operationCard(operation).active ? send({ action: 'operation-status', operationId: operation.operationId })
+  return operationStates[operation.state].active ? send({ action: 'operation-status', operationId: operation.operationId })
     : Promise.resolve(operation)
 }
 
-function count(value?: number) {
-  return value != null && Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString('zh-CN') : '未上报'
+function count(value: number | undefined, locale: LauncherLocale) {
+  return value != null && Number.isSafeInteger(value) && value >= 0
+    ? value.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')
+    : localize(locale, ['Not reported', '未上报'])
 }
 
 /** Render the shared ledger without inferring tokens from charges or imposing local caps.
  * @param usage - Counters supplied by the host.
+ * @param locale - Renderer language.
  * @returns Metric labels, budget text and exceptional states.
  */
-export function usageCard(usage: Usage) {
+export function usageCard(usage: Usage, locale: LauncherLocale = 'zh') {
   const { promptTokens, completionTokens, totalTokens, committed, budgetCap, pending, overruns, failed } = usage
   const total = totalTokens ?? (promptTokens != null && completionTokens != null ? promptTokens + completionTokens : undefined)
+  const metrics = [
+    ['Requests', '请求', usage.requests], ['Prompt', '提示', promptTokens],
+    ['Completion', '生成', completionTokens], ['Total tokens', '总 Token', total],
+  ] as const
+  const budget = count(committed, locale) + (budgetCap === null
+    ? localize(locale, [' · No cap', ' · 未设上限']) : ' / ' + count(budgetCap, locale))
   return {
-    metrics: { 请求: count(usage.requests), 提示: count(promptTokens), 生成: count(completionTokens), '总 Token': count(total) },
-    budget: '已占用 ' + count(committed) + (budgetCap === null ? ' · 未设上限' : ' / ' + count(budgetCap)) + '（十亿分之一货币单位）',
+    metrics: Object.fromEntries(metrics.map(([en, zh, value]) => [localize(locale, [en, zh]), count(value, locale)])),
+    budget: localize(locale, ['Committed ', '已占用 ']) + budget + localize(locale, [' (billionths of a currency unit)', '（十亿分之一货币单位）']),
     warnings: [
-      ...(failed ? ['账本写入失败，请检查磁盘和权限'] : []),
-      ...(pending ? [count(pending) + ' 笔待结算'] : []),
-      ...(overruns ? [count(overruns) + ' 笔超出费率预留'] : []),
-      ...(budgetCap !== null && committed >= budgetCap ? ['已达宿主预算上限'] : []),
+      ...(failed ? [localize(locale, ['Could not write the ledger. Check disk space and permissions.', '账本写入失败，请检查磁盘和权限'])] : []),
+      ...(pending ? [count(pending, locale) + localize(locale, [' pending', ' 笔待结算'])] : []),
+      ...(overruns ? [count(overruns, locale) + localize(locale, [' beyond the reserved amount', ' 笔超出费率预留'])] : []),
+      ...(budgetCap !== null && committed >= budgetCap ? [localize(locale, ['The host budget cap has been reached.', '已达宿主预算上限'])] : []),
     ],
   }
 }
 
-const hints: Record<string, string> = {
-  node: '安装 Node.js 24.9 或更高版本',
-  platform: '使用 x64 或 arm64 的 Linux、Windows 或 macOS',
-  disk: '释放实例所在磁盘的空间',
-  python: '安装包含 SQLite 的 Python 3.13 或更高版本，核对受信解释器及其 SHA-256 固定摘要',
-  bwrap: '安装 bubblewrap 并启用用户命名空间',
-  gdal: '为系统 Python 安装 GDAL 绑定、矢量与栅格驱动及 PROJ 数据库',
-  gdal_translate: '宿主机命令行栅格转换需要 gdal_translate',
-  xpra: 'QGIS 交互窗口需要 Xpra',
-  'xpra-html5': '浏览器交互查看 QGIS 需要 Xpra HTML5 客户端',
-  wsl2: '执行 wsl --install，启用虚拟化并设置 WSL2，或启动 Linux 虚拟机',
-  'oci-worker': '导入受信的 CPU 镜像，确认容器沙箱中的 GDAL 和 PROJ 可用',
-  'worker.gdal_translate': '为原生 QGIS 工作进程安装 gdal_translate，以启用栅格裁剪',
+const hints: Readonly<Record<string, Copy>> = {
+  node: ['Install Node.js 24.9 or later.', '安装 Node.js 24.9 或更高版本'],
+  platform: ['Use x64 or arm64 Linux, Windows or macOS.', '使用 x64 或 arm64 的 Linux、Windows 或 macOS'],
+  disk: ['Free space on the instance disk.', '释放实例所在磁盘的空间'],
+  python: ['Install Python 3.13 or later with SQLite and verify the approved interpreter and its expected digest.',
+    '安装包含 SQLite 的 Python 3.13 或更高版本，核对受信解释器及其 SHA-256 固定摘要'],
+  bwrap: ['Install bubblewrap and enable user namespaces.', '安装 bubblewrap 并启用用户命名空间'],
+  gdal: ['Install GDAL bindings for system Python, vector and raster drivers, and the PROJ database.',
+    '为系统 Python 安装 GDAL 绑定、矢量与栅格驱动及 PROJ 数据库'],
+  gdal_translate: ['Install gdal_translate on the host for command-line raster conversion.', '宿主机命令行栅格转换需要 gdal_translate'],
+  xpra: ['Install Xpra for interactive QGIS windows.', 'QGIS 交互窗口需要 Xpra'],
+  'xpra-html5': ['Install the Xpra HTML5 client for interactive QGIS in the browser.', '浏览器交互查看 QGIS 需要 Xpra HTML5 客户端'],
+  wsl2: ['Run wsl --install, enable virtualization and set WSL2, or start a Linux VM.',
+    '执行 wsl --install，启用虚拟化并设置 WSL2，或启动 Linux 虚拟机'],
+  'oci-worker': ['Import the approved CPU image and check GDAL and PROJ in the container sandbox.',
+    '导入受信的 CPU 镜像，确认容器沙箱中的 GDAL 和 PROJ 可用'],
+  'worker.gdal_translate': ['Install gdal_translate for the native QGIS worker to enable raster clipping.',
+    '为原生 QGIS 工作进程安装 gdal_translate，以启用栅格裁剪'],
+}
+
+const capabilityHint: Readonly<Record<string, Copy>> = {
+  PACK_NOT_SELECTED: ['Select a pack that provides this capability and rerun the environment check.', '请选择提供此功能的整合包并重新运行环境体检'],
+  CORE_RUNTIME_UNAVAILABLE: ['Check the Python, GDAL and PROJ runtimes and rerun the environment check.', '请核对 Python、GDAL 和 PROJ 运行环境并重新运行环境体检'],
+  SANDBOX_UNAVAILABLE: ['Check the selected sandbox and resolve the required environment checks.', '请检查所选沙箱并处理环境体检列出的必需项'],
+  QGIS_RUNTIME_UNAVAILABLE: ['Install a supported QGIS processing runtime in the worker environment.', '请在工作进程环境中安装受支持的 QGIS 处理运行环境'],
+  QGIS_VIEWER_UNAVAILABLE: ['Install Xpra and its HTML5 client for interactive QGIS viewing.', '请安装 Xpra 和 HTML5 客户端以交互查看 QGIS'],
+  CPU_WORKER_UNAVAILABLE: ['Check the CPU worker and its Python, GDAL and PROJ dependencies in the sandbox.', '请检查沙箱中的 CPU 工作进程及其 Python、GDAL 和 PROJ 依赖'],
+  GPU_WORKER_UNAVAILABLE: ['Select OCI, import the approved GPU image and verify CUDA device access in the local engine.',
+    '请选择 OCI，导入受信的 GPU 镜像，并核对本地引擎对 CUDA 设备的访问'],
+  OCI_NOT_PROBED: ['Select OCI and rerun the environment check to verify the container engine.', '请选择 OCI 并重新运行环境体检，以校验容器引擎'],
+  DEV_AUTHORIZATION_REQUIRED: ['Select the development pack and authorize its use for this launch.', '请选择开发包并为本次启动单独授权'],
+}
+
+const doctorFallback = ['Review the environment checks and verify the selected runtime before retrying.',
+  '请核对环境体检结果并确认所选运行环境后再试'] as const
+const fixLabels: Readonly<Record<string, string>> = {
+  'Inspect architecture': '检查系统架构', 'Inspect available space': '检查可用空间',
+  'Credential Manager': '凭据管理器', Keychain: '钥匙串', 'Create Linux VM': '创建 Linux 虚拟机',
 }
 
 /** Include the selected engine even when a different installed engine passes the host check.
  * @param report - Live gis-doctor result.
  * @param engine - Selected OCI runtime.
- * @returns Host detail and specific remediation instructions.
+ * @param locale - Renderer language.
+ * @returns Localized readiness with host detail and specific remediation instructions.
  */
-export function doctorCard(report: Doctor, engine: Instance['engine']) {
+export function doctorCard(report: Doctor, engine: Instance['engine'], locale: LauncherLocale = 'zh') {
   const { checks, os, arch, mode, node, freeBytes, engines } = report
   const local = os === 'linux'
-  const issues: { name: string; required: boolean; hint: string; remediation: Remediation[] }[] = []
-  const add = (check: Doctor['checks'][number], hint = hints[check.name] ?? check.action) => {
-    issues.push({ name: check.name, required: check.required ?? true, hint, remediation: check.remediation ?? [] })
-  }
+  const issues: { required: boolean; hint: string; remediation: Remediation[] }[] = []
+  const fixCommands = (commands: Remediation[] | undefined) => (commands ?? []).map(fix => ({
+    ...fix, label: locale === 'zh' ? lookup(fixLabels, fix.label) ?? fix.label : fix.label,
+  }))
   for (const check of checks) {
-    if (check.ok) continue
+    if (check.ok || ['engine', 'vm'].includes(check.name)) continue
+    let hint = lookup(hints, check.name) ?? doctorFallback
     if (check.name === 'keyring') {
-      add(check, local ? '安装 libsecret 工具并解锁桌面密钥环' : os === 'win32'
-        ? '交互登录 Windows 后，通过系统凭据设置将密钥保存到 Windows 凭据管理器' : '解锁 macOS 登录钥匙串')
+      hint = local ? credentialStoreFix['secret-service'] : os === 'win32'
+        ? ['Sign in to Windows interactively, then set the system credential in Windows Credential Manager.',
+          '交互登录 Windows 后，通过系统凭据设置将密钥保存到 Windows 凭据管理器']
+        : credentialStoreFix.keychain
     } else if (mode === 'native' && !local && ['bwrap', 'gdal'].includes(check.name)) {
-      add(check, 'Windows 和 macOS 请切换至 OCI')
-    } else if (!['engine', 'vm'].includes(check.name)) add(check)
+      hint = messages.USE_OCI
+    }
+    issues.push({ required: check.required ?? true, hint: localize(locale, hint), remediation: fixCommands(check.remediation) })
   }
   const selected = engines.find(row => row.engine === engine)
   if (mode === 'oci' && !selected?.ready) {
     const name = engine === 'docker' ? (local ? 'Docker' : 'Docker Desktop') : 'Podman'
-    const hint = !selected?.installed ? '安装 ' + name + ' 并将命令行工具加入 PATH'
-      : local ? '启动 ' + name + ' 并检查用户权限'
-        : engine === 'docker' ? '切换 Docker Desktop 到 Linux 容器模式' : '执行 podman machine start'
-    const remediation = selected?.remediation ?? checks.find(check => check.name === 'vm')?.remediation ?? []
-    issues.push({ name: engine, required: true, hint, remediation })
+    const hint = !selected?.installed ? localize(locale, ['Install ' + name + ' and add its CLI to PATH.', '安装 ' + name + ' 并将命令行工具加入 PATH'])
+      : local ? localize(locale, ['Start ' + name + ' and check user permissions.', '启动 ' + name + ' 并检查用户权限'])
+        : engine === 'docker' ? localize(locale, ['Switch Docker Desktop to Linux container mode.', '切换 Docker Desktop 到 Linux 容器模式'])
+          : localize(locale, ['Run podman machine start.', '执行 podman machine start'])
+    const remediation = selected?.remediation ?? checks.find(check => check.name === 'vm')?.remediation
+    issues.push({ required: true, hint, remediation: fixCommands(remediation) })
   }
   const ready = report.ready && issues.every(issue => !issue.required)
   const degraded = report.degraded || issues.some(issue => !issue.required)
   const status: Readiness = ready ? degraded ? 'degraded' : 'ready' : 'blocked'
   return {
-    ready, degraded, status,
-    capabilities: Object.entries(report.capabilities).map(([id, { status, reason, remediation }]) => ({
-      id, label: capabilityName(id), status, reason: reason.message, remediation,
+    ready, degraded, status, statusLabel: localize(locale, readiness[status]),
+    capabilities: Object.entries(report.capabilities).map(([id, { status, reason }]) => ({
+      id, label: capabilityName(id, locale), status, statusLabel: localize(locale, readiness[status]),
+      remediation: status === 'ready' ? '' : localize(locale,
+        lookup(capabilityHint, reason.code) ?? lookup(messages, reason.code) ?? doctorFallback),
     })),
-    detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch, mode, 'Node ' + node,
-      (freeBytes / 2 ** 30).toFixed(1) + ' GiB 可用'].join(' · '),
+    detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch,
+      mode === 'oci' ? 'OCI' : localize(locale, ['Native', '原生']), 'Node.js ' + node,
+      (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用'])].join(' · '),
     actions: [...new Set(issues.map(issue => issue.hint))],
     issues,
   }
