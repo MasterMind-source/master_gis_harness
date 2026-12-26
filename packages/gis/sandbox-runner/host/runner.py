@@ -371,6 +371,18 @@ def pin_bytecode_cache(config, stack):
     return directory.fd
 
 
+def require_bwrap_platform():
+    require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
+
+
+def bwrap_args(system):
+    """Shared L1 namespace and read-only system mounts. Callers supply private data and environment."""
+    return ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
+            '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', str(system), '/usr',
+            '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+            '--dev', '/dev', '--proc', '/proc', '--clearenv']
+
+
 def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None, scratch_path=None, engine=None):
     check_options(config)
     env = ENV | thread_env(config.get('memoryBytes', 2 ** 31), config.get('cpuThreads', 1), config.get('gdalCacheMiB'))
@@ -389,7 +401,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
         options.extend(['-X', 'gis_phase_timing'])
     worker = ['/app/consumer.py', digest, *args]
     if config['mode'] == 'L1_BWRAP':
-        require(sys.platform == 'linux', 'BACKEND_UNAVAILABLE')
+        require_bwrap_platform()
         deployment = config.get('deployment')
         kind = deployment['kind'] if deployment else None
         system = Path('/usr')
@@ -412,10 +424,7 @@ def command(config, folder, name, qc, args, digest, profile=False, cache_fd=None
                 mounts.append((tree, '/' + relative, True))
             scratch = limits.get('scratchBytes')
             require(type(scratch) is int and 0 < scratch <= 16777216, 'CONFIG')
-        argv = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns',
-                '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--ro-bind', str(system), '/usr',
-                '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-                '--dev', '/dev', '--proc', '/proc', '--clearenv']
+        argv = bwrap_args(system)
         if kind in ('wheels', 'code'):
             argv.extend(['--size', str(temporary), '--tmpfs', '/tmp'])
         if kind == 'code':

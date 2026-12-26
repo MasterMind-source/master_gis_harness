@@ -32,6 +32,8 @@ Linux 宿主通过 `superviseGpu` 调用[固定训练监护器](host/gpu.py)。�
 
 `GIS_SANDBOX_MODE` 在 Linux 默认使用 `L1_BWRAP`，其他系统默认使用 `L1_OCI`。容器引擎通过 `GIS_OCI_ENGINE=docker` 或 `podman` 指定。默认使用本地预置的 `gis-oci-cpu:v7` 镜像，SAGA 使用 `gis-oci-saga:v7`。核准的运行库目录须与工作区分开。Linux 按适配器指定的路径只读挂载，OCI 要求镜像内预置相应资源。宿主助手确认退出并移除无网容器后才返回工作结果。OCI 仅允许 `time-cube`、`stat-pattern` 和 `stat-regression` 选择各自的 `/opt/venvs/<包名>/bin/python3`。缺少相应环境时任务失败。
 
+[QGIS 桌面管理进程](host/desktop_isolation.py)始终使用 `L1_BWRAP`。它先以只读方式检查工程副本，再用可写的私有副本启动桌面。检查进程和桌面进程均无法访问原始工作区或宿主网络。
+
 将 `image` 设为 `sci` 可使用离线镜像 `gis-oci-sci:v9` 的解释器。该配置默认选用 OCI，拒绝显式指定的 BWRAP 模式。宿主在每次启动前按固定镜像 ID 校验本地标签，随后按 ID 创建容器，禁用拉取和网络。科学工作进程成功结束时返回宿主实际使用的镜像 ID。若返回 `IMAGE_UNAVAILABLE` 或 `IMAGE_MISMATCH`，请对照 `host/runner.py` 的 `SCI_ID` 检查本地构建。
 
 在 Linux 上发现元数据时，`withSandbox` 接受带有本地镜像和截止信号的 `scientific-inspection` 请求。执行器预留内存和一个 CPU 线程，以只读方式挂载已授权的数据集和读取程序，禁用网络和镜像拉取，并在返回受限的标准输出前移除容器。调用方在建立索引前复查数据源并校验响应。

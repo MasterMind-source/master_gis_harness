@@ -12,6 +12,8 @@ For semantic map QA, `SemanticQaHost` supplies the Session’s metered model, at
 
 [QGIS Studio](../../packages/gis/qgis-studio/README.md) opens a Host-approved `ProjectBinding` in a Session-owned `ModeBWorker`. The layout bridge shares that worker. A `ProjectLease` identifies the current mode and revision. Desktop operations use its `LeaseKey` to check the Session, project and lease generation.
 
+For desktop input, `ComputerUseAcquire` pairs the page identifier in `ComputerUseController` with the project and generation in `ComputerUseDesktop`. The resulting `ComputerUseGuard` binds each `ComputerUseProposal` and `ComputerUseDecision` to one control lease. A `ComputerUseResult` reports status or a refusal code.
+
 See the [GIS product guides](../../README.md#packs) for pack selection, sandboxed execution, delivery and GeoAI. The [workflow guide](../gis/workflows.md) covers node validation, approval and readback.
 
 The GeoAI [`driverRegistry`](../../packages/gis/geoai-lab/src/driver-registry.ts) identifies approved model drivers. A [`TrainingRegistration`](../../packages/gis/geoai-lab/src/trainer.ts) binds a producer to the live Session. The producer stages its private metrics directory, publishes the verified directory on success or cancels the registration on failure.
@@ -333,6 +335,80 @@ async validateBundle(document: unknown, snapshot: BundleInventory, signal: Abort
 ```
 
 Source: [`packages/gis/bundle-manifest/src/index.ts`](../../packages/gis/bundle-manifest/src/index.ts)
+
+<a id="ctxgiscomputeruse--giscomputeruse"></a>
+
+### `ctx.gisComputerUse` — `GisComputerUse`
+
+Owner-only RPCs for one isolated desktop. Studio owns the leases, nonces and execution lifecycle.
+
+```ts cordis-catalog
+/** Read the desktop identity and controller status.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Private page identifier.
+ * @param signal - Gateway request lifetime.
+ * @returns Status with pending details only for the current controller.
+ */
+@Remote getLeaseStatus(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Acquire exclusive control of the observed desktop.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Page identifier and observed desktop.
+ * @param signal - Gateway request lifetime.
+ * @returns Status with a fresh control generation, or a refusal.
+ */
+@Remote acquireLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseAcquire, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Release control and invalidate the pending proposal.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Current page and control generation.
+ * @param signal - Gateway request lifetime.
+ * @returns Released status or a refusal while execution is in progress.
+ */
+@Remote releaseLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseGuard, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Stage one action against a displayed frame.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Controller, frame digest and bounded target.
+ * @param signal - Gateway request lifetime.
+ * @returns Status with a redacted preview and single-use nonce, or a refusal.
+ */
+@Remote proposeAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseProposal, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Consume one proposal and attempt execution on the same frame.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Controller and pending nonce.
+ * @param signal - Gateway request lifetime.
+ * @returns Status after execution or a failure including unknown outcomes.
+ */
+@Remote approveAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Discard one pending proposal without execution.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Controller and pending nonce.
+ * @param signal - Gateway request lifetime.
+ * @returns Updated status or a refusal for a stale decision.
+ */
+@Remote rejectAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Revoke control and stop the observed desktop from any owner page.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Project and desktop generation to stop.
+ * @param signal - Gateway request lifetime.
+ * @returns Stop status or an unknown outcome if cleanup failed.
+ */
+@Remote emergencyStop(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDesktop, signal: AbortSignal): Promise<ComputerUseResult>
+
+/** Read the bounded audit history for the current Session.
+ * @param workspaceFileScope - Gateway-resolved Session and workspace.
+ * @param request - Private page identifier.
+ * @param signal - Gateway request lifetime.
+ * @returns Status and redacted entries in chronological order.
+ */
+@Remote getAuditLog(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult>
+```
+
+Source: [`packages/gis/data-preview/src/index.ts`](../../packages/gis/data-preview/src/index.ts)
 
 <a id="ctxgiscontentcenter--giscontentcenter"></a>
 

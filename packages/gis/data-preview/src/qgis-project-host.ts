@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
-import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
-import type { QgisFrame, QgisPixel, QgisSelectionIdentity, QgisTicket } from './types.ts'
+import type { ComputerUseResult, QgisFrame, QgisPixel, QgisSelectionIdentity, QgisTicket } from './types.ts'
 import type { QgisExtent, QgisFrameKey, QgisInteraction, QgisInteractionValue, QgisLayer } from './qgis-interaction.ts'
 import type {
   QgisDraftIdentity, QgisDraftRecovery, QgisLayout, QgisLayoutCommand, QgisLayoutItem, QgisProjectError,
@@ -62,10 +62,37 @@ export interface Studio {
   discardDraft(key: LeaseKey, draft: QgisDraftIdentity, projectRevision: number): Promise<StudioState>
   modeA?: { probe(): Promise<{ available: boolean; fallbackMode?: 'mode-b' }> }
   desktop: {
+    origin(sessionId: WorkspaceFileScope['sessionId'], root: string, invocation: RemoteInvocation,
+      method: string, signal: AbortSignal): object | undefined
     run(sessionId: WorkspaceFileScope['sessionId'], root: string, action: 'mode_a_start' | 'mode_a_ticket',
-      projectId: string, leaseGeneration: number, peer: PeerScope, signal: AbortSignal): Promise<QgisTicket | { backend: 'xpra' | 'vnc' }>
+      projectId: string, leaseGeneration: number, invocation: RemoteInvocation, signal: AbortSignal): Promise<QgisTicket | { backend: 'xpra' | 'vnc' }>
+  }
+  computerUse: {
+    dispatch(sessionId: WorkspaceFileScope['sessionId'], root: string, invocation: RemoteInvocation,
+      method: string, request: unknown, signal: AbortSignal): Promise<ComputerUseResult>
   }
   verifySelection(sessionId: string, root: string, selection: QgisSelectionIdentity): Promise<{ path: string; sha256: string }>
+}
+
+/**
+ * Resolve direct owner calls only. A workflow continuation or delegated tool has no matching Gateway invocation.
+ * @param ctx - Call-derived Gateway context.
+ * @param scope - Resolved Session and workspace.
+ * @param deployment - Configured preview root.
+ * @param method - Receiving method, including qgisDesktop.
+ * @param signal - Exact method signal issued by the Gateway.
+ * @returns Studio and the original Host invocation, or undefined if the workspace is outside
+ * the deployment, Studio is unavailable, or the caller lacks live desktop access.
+ */
+export function desktopAccess(ctx: Context, scope: WorkspaceFileScope, deployment: string,
+  method: string, signal: AbortSignal): { studio: Studio; invocation: RemoteInvocation } | undefined {
+  const invocation = ctx.invocation
+  if (!invocation) return
+  const { sessionId, workspaceRoot } = scope
+  const workspace = relative(deployment, workspaceRoot)
+  if (workspace === '..' || workspace.startsWith('..' + sep) || isAbsolute(workspace)) return
+  const studio = ctx.get('gisQgisStudio') as Studio | undefined
+  if (studio?.desktop.origin(sessionId, workspaceRoot, invocation, method, signal)) return { studio, invocation }
 }
 
 /** Size cap for a project admitted to the preview sidebar. */

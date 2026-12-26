@@ -37,6 +37,7 @@ import {
   VIEWER_FORWARDED_EVENTS,
   assertSameViewerActions,
   readerPolicyEndpoints,
+  studioEndpointClass,
 } from '../endpoint-classification.ts'
 import { VIEWER_READ_ONLY_CODE } from '../viewer-channel.ts'
 import type { ForkRecord, ForkRegistry } from './fork-registry.ts'
@@ -243,7 +244,7 @@ function exposedCapabilities(
     if (chosenByOwner === undefined) continue
     for (const action of group[kind]) {
       // GIS management, including gisAssetRegistry/inspectPack, remains private when offered.
-      if (action.startsWith('gisContentCenter/') || action.startsWith('gisAssetRegistry/')
+      if (studioEndpointClass(action) === 'owner-only' || action.startsWith('gisContentCenter/') || action.startsWith('gisAssetRegistry/')
         || action.startsWith('gisWorkflowDag/')) continue
       if (chosenByOwner.has(action) && !POLICY_DECIDED_ACTIONS.has(action)) exposed.add(action)
     }

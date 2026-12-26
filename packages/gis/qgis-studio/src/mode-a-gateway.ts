@@ -1,7 +1,8 @@
 /** Owner-only WebSocket admission. The sandboxed viewer receives binary frames from its parent. */
-import { createHash, randomBytes } from 'node:crypto'
-import { request, type IncomingMessage } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
+import { ModeAFrameRelay, websocketAccept, type ModeAFrame } from './mode-a-frame-relay.ts'
 import type { QgisStudio } from './index.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
 import { StudioError } from './protocol.ts'
@@ -13,7 +14,8 @@ const protocol = 'binary'
  * The parent owns the authenticated socket and transfers a MessagePort to the opaque-origin frame.
  */
 export const modeAViewer = Object.freeze({
-  client: 'xpra-html5',
+  client: 'png',
+  frameFormat: 'QGF1',
   transport: 'websocket',
   subprotocol: protocol,
   sandbox: 'allow-scripts',
@@ -55,7 +57,8 @@ export interface ModeAHost {
 interface Stream {
   lease: ProjectLease
   endpoint: string
-  sockets: Set<Duplex>
+  seq: number
+  relay?: ModeAFrameRelay
   ticket?: {
     protocol: string
     peer: ModeAPeer
@@ -78,45 +81,67 @@ function reject(socket: Duplex, code: number) {
   })
 }
 
-// Rebuild both handshakes. Neither credentials nor arbitrary helper response headers cross the proxy.
-function proxy(stream: Stream, client: Duplex, head: Buffer, key: string, deadline: number) {
-  const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
-  const upstream = request({
-    socketPath: stream.endpoint, agent: false, path: '/', headers: {
-      Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key,
-      'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': protocol,
-    },
-  })
-  const timer = setTimeout(() => client.destroy(), Math.max(1, deadline - Date.now()))
-  client.once('close', () => {
-    clearTimeout(timer)
-    upstream.destroy()
-  })
-  upstream.on('error', () => client.destroy())
-  upstream.on('response', (response) => {
-    response.destroy()
-    client.destroy()
-  })
-  upstream.once('upgrade', (response, backend, initial) => {
-    clearTimeout(timer)
-    if (client.destroyed || Date.now() >= deadline || response.statusCode !== 101
-      || response.headers.upgrade?.toLowerCase() !== 'websocket' || response.headers['sec-websocket-accept'] !== accept
-      || response.headers['sec-websocket-extensions'] !== undefined
-      || (response.headers['sec-websocket-protocol'] ?? protocol) !== protocol) {
-      backend.destroy()
-      client.destroy()
+/** One binary WS message per complete frame. Big-endian QGF1 layout in bytes:
+ * ASCII QGF1 at 0, uint32 seq at 4 (starts at 1 per lease), uint32 width/height at 8/12,
+ * uint64 Unix milliseconds at 16, SHA-256 at 24..55, then raw PNG at 56 through EOF.
+ * Viewers send no data. Slow viewers may skip intermediate sequence numbers.
+ */
+export const modeAFrameHeaderBytes = 56
+
+function sendFrame(socket: Duplex, frame: ModeAFrame) {
+  const length = modeAFrameHeaderBytes + frame.png.length
+  const prefix = length < 126 ? 2 : length <= 65535 ? 4 : 10
+  const bytes = Buffer.alloc(prefix + length)
+  bytes[0] = 0x82
+  bytes[1] = prefix === 2 ? length : prefix === 4 ? 126 : 127
+  if (prefix === 4) bytes.writeUInt16BE(length, 2)
+  if (prefix === 10) bytes.writeBigUInt64BE(BigInt(length), 2)
+  bytes.write(modeAViewer.frameFormat, prefix)
+  bytes.writeUInt32BE(frame.seq, prefix + 4)
+  bytes.writeUInt32BE(frame.width, prefix + 8)
+  bytes.writeUInt32BE(frame.height, prefix + 12)
+  bytes.writeBigUInt64BE(BigInt(frame.timestamp), prefix + 16)
+  bytes.write(frame.frameDigest, prefix + 24, 'hex')
+  frame.png.copy(bytes, prefix + modeAFrameHeaderBytes)
+  socket.write(bytes)
+}
+
+function view(stream: Stream, socket: Duplex, key: string, deadline: number, signal: AbortSignal) {
+  let waiting = false
+  const publish = (frame: ModeAFrame) => {
+    if (socket.destroyed) return
+    if (!socket.writableNeedDrain) {
+      sendFrame(socket, frame)
       return
     }
-    backend.on('error', () => client.destroy())
-    backend.once('close', () => client.destroy())
-    client.once('close', () => backend.destroy())
-    client.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n'
-      + 'Sec-WebSocket-Protocol: ' + protocol + '\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
-    if (initial.length) client.write(initial)
-    if (head.length) backend.write(head)
-    backend.pipe(client).pipe(backend)
+    if (waiting) return
+    waiting = true
+    socket.once('drain', () => {
+      waiting = false
+      const latest = relay.getLatestFrame()
+      if (latest && !socket.destroyed) sendFrame(socket, latest)
+    })
+  }
+  const relay: ModeAFrameRelay = new ModeAFrameRelay(stream.endpoint, deadline, () => ++stream.seq, publish, () => {
+    delete stream.relay
+    socket.destroy()
   })
-  upstream.end()
+  stream.relay = relay
+  const stop = () => { relay.stop() }
+  signal.addEventListener('abort', stop, { once: true })
+  socket.once('close', () => {
+    signal.removeEventListener('abort', stop)
+    stop()
+  })
+  socket.once('end', stop)
+  socket.once('error', stop)
+  // Even a partial first frame is disallowed. No browser payload is ever parsed as Xpra.
+  socket.once('data', () => {
+    socket.write(Buffer.from([0x88, 2, 0x03, 0xf0])) // Policy violation (1008).
+    stop()
+  })
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n'
+    + 'Sec-WebSocket-Protocol: ' + protocol + '\r\nSec-WebSocket-Accept: ' + websocketAccept(key) + '\r\n\r\n')
 }
 
 /** One outstanding single-use ticket per desktop. Only the Host may mint one for an admitted owner. */
@@ -133,14 +158,15 @@ export class ModeAGateway {
   /** @internal Bind a ready Xpra socket to the exact generation that started it. */
   attach(lease: ProjectLease, endpoint: string): void {
     if (!matches(lease, this.studio.lease(lease.sessionId))) throw new StudioError('STALE_LEASE')
-    this.streams.set(lease.sessionId, { lease, endpoint, sockets: new Set() })
+    this.revoke(lease.sessionId)
+    this.streams.set(lease.sessionId, { lease, endpoint, seq: 0 })
   }
 
   /** @internal Destroy pending and connected transports synchronously before desktop shutdown. */
   revoke(sessionId: string): void {
     const stream = this.streams.get(sessionId)
     this.streams.delete(sessionId)
-    if (stream) for (const socket of stream.sockets) socket.destroy()
+    stream?.relay?.stop()
   }
 
   private current(key: LeaseKey) {
@@ -149,6 +175,15 @@ export class ModeAGateway {
       throw new StudioError('STALE_LEASE')
     }
     return stream
+  }
+
+  /** Read the live desktop for action approval and re-check immediately before execution.
+   * @param key - Session, project and active desktop generation.
+   * @returns A detached PNG snapshot, or undefined while disconnected or awaiting a complete image.
+   * @throws StudioError with STALE_LEASE after revocation or a generation mismatch.
+   */
+  getLatestFrame(key: LeaseKey): ModeAFrame | undefined {
+    return this.current(key).relay?.getLatestFrame()
   }
 
   /** Issue a single-use ticket for the active desktop.
@@ -211,11 +246,8 @@ export class ModeAGateway {
             return
           }
           const { peer } = admission
-          const abort = () => socket.destroy()
           const closed = Promise.withResolvers<void>()
           const done = closed.promise.then(async () => {
-            stream.sockets.delete(socket)
-            peer.signal.removeEventListener('abort', abort)
             await admission.release()
           }).catch((error: unknown) => {
             console.error('QGIS Studio peer release failed', error)
@@ -227,14 +259,18 @@ export class ModeAGateway {
             return
           }
           socket.once('close', () => { closed.resolve() })
-          stream.sockets.add(socket)
           if (peer.principal.kind !== 'owner' || peer.id !== ticket.peer.id || peer.signal.aborted) {
             reject(socket, 403)
             return
           }
           delete stream.ticket
-          peer.signal.addEventListener('abort', abort, { once: true })
-          proxy(stream, socket, head, key, ticket.expiresAt)
+          if (stream.relay || head.length) {
+            reject(socket, stream.relay ? 409 : 403)
+            return
+          }
+          const lifetime = AbortSignal.any([peer.signal, ticket.peer.signal])
+          lifetime.throwIfAborted()
+          view(stream, socket, key, ticket.expiresAt, lifetime)
         } catch {
           // Malformed requests, lost leases and unavailable Host services cannot authorize an upgrade.
           socket.destroy()
@@ -245,7 +281,7 @@ export class ModeAGateway {
       unregister()
       for (const stream of this.streams.values()) {
         delete stream.ticket
-        for (const socket of stream.sockets) socket.destroy()
+        stream.relay?.stop()
       }
       await Promise.all(releases)
     }

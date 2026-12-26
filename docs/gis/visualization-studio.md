@@ -14,6 +14,7 @@ Attach a map or table selection to the conversation, review a rendered map, or p
 - [2D map selections and visual review](#map-selection-and-visual-review)
 - [3D terrain picking with WebGL2](#webgl2-3d-terrain-picking)
 - [QGIS Mode B cartography and GeoPDF atlases](#qgis-mode-b-cartography)
+- [Automatic visual QA and optional model review](#cartography-visual-qa)
 - [Optional Mode A desktop streaming](#stream-the-optional-mode-a-desktop)
 - [Troubleshooting](#recover-from-common-errors)
 - [Runtime boundaries and next steps](#honest-boundaries-and-advanced-tips)
@@ -44,6 +45,8 @@ In the Content center, the host owner can inspect one asset pack by exact versio
 > Give me the name and feature type of the attached record.
 
 ![Sichuan settlement selected on the map and in the attribute table](../assets/manual/map-feature-selection.png)
+
+In the dataset preview, use **Browse workspace** to fill the overlay path with a compatible workspace file, then select **Add layer**. You can also enter a workspace-relative path.
 
 **Detail pages.** `selectionPolicy.maxDetailFeatures` sets the number of features per detail page (1–32, default 8). `selectionPolicy.maxDetailAttributes` caps attributes per feature (1–24, default 6). When the selection exceeds the feature limit or its details exceed the snapshot size, the attachment contains `featureCount`, `bbox`, and `detailReference` with `version` and `offset`. Choose **Attach details from feature** to attach subsequent pages. A page may be shortened to fit, and a feature may report `omittedAttributes`.
 
@@ -106,21 +109,33 @@ The Lower Manhattan map shades 799 parcels by the number of intersecting buildin
 
 ![Revised Minjiang map and links to the two GeoPDF pages](../assets/manual/watershed-map-review.png)
 
-**Automatic atlas QA.** For atlas outputs from `map.produce_cartography`, set `atlasQaPolicy.mode` to `smart` (default), `even`, or `all`. `atlasQaPolicy.maxPages` is an integer from 1 to 24, default 3. The policy applies to automatic PNG inspection. The GeoPDF steps above cover manual review and host assembly.
+<a id="cartography-visual-qa"></a>
 
-- `smart` checks up to three pages. It takes the first, middle, and last pages when at least three fit. The middle page has zero-based index `floor((N-1)/2)` for `N` total pages. A sample of one takes the first page, and a sample of two takes the first and last.
-- `even` takes `k = min(N, maxPages)` pages at zero-based indices `floor(i*(N-1)/(k-1))` for `i` from 0 to `k-1`. For `k=1`, it takes the first page.
-- `all` checks every page and ignores `maxPages`. It refuses the run with `ATLAS_QA_PAGE_LIMIT` above 24 pages or `ATLAS_QA_BUDGET_EXCEEDED` if the QA PNGs and `production.json` together exceed 128 KiB.
+### Automatic visual QA and optional model review
 
-`manifest.visualQa.atlas` records `mode`, `maxPages`, `totalPageCount`, `coverage` (`inspectedPageCount`, `ratio`, `complete`), `pages`, and `passed`. The first page uses `atlas-preview.png`. Later inspected pages use their page number, for example `atlas-qa-003.png`. `passed` applies to the inspected pages. Check `coverage.complete` to confirm every page was inspected. `visualQa.maxRounds` independently allows 1–3 rounds, default 3.
+**Deterministic checks.** `map.produce_cartography` uses up to three rounds (`visualQa.maxRounds`, default 3). It measures overlap, counts placed and unplaced labels, and checks required legends and scale bars for validity and clipping. It checks that map extents remain valid and unclipped. Atlas checks align every page by feature ID and order and compare extents, label retention, legend and scale bar integrity page by page. A regression on any page blocks that revision. Use the worst-page measurements alongside the overall pass flag.
+
+**Atlas preview files.** `atlasQaPolicy.mode` controls which PNGs are kept. `smart` (default) keeps up to the first, middle, and last pages. `even` samples evenly. Both respect `maxPages` (1–24, default 3). `all` keeps every PNG and refuses jobs above 24 pages or 128 KiB for the QA PNGs and `production.json` combined. In `manifest.visualQa.atlas`, `passed` covers every page and `coverage.complete` indicates whether every page has a saved PNG.
+
+**Opt-in semantic critique.** Map-image egress is off by default. To request vision-language model (VLM) review, set `semanticQa.allowImageEgress` to `true` in the Launcher policy, list the exact vision model in `visionModels`, set its explicit image-capable rates, and request `semanticQa.enabled`. The Host enforces time, image size, output token, and cost limits. The model reviews the PNG read-only with `tools: []` and treats map text as untrusted data. The session audit records the request and PNG reference before dispatch, then records the critique. [Launcher policy](../../packages/gis/launcher-core/README.md#host-policy)
+
+**Single-page revision and publication.** Retries for the same session and output directory share one critique and at most one candidate render. Atlas supports read-only critique. For a single page, the schema binds edits to the baseline revision and layout item IDs. It accepts only position changes up to ±20 mm, size changes up to ±10 mm, and font size changes up to ±4 pt per item. The Host independently reads back the candidate rendered in a fresh sandbox. It selects the candidate only if it preserves the checked quality metrics, then atomically publishes one complete bundle with its manifest and receipt. Check `selectedBundle` in the manifest.
+
+**Failure handling.** Review fails open to the checked deterministic result, with `semanticQaSkippedReason`, when egress is denied, vision is unavailable, the provider is offline, time or budget runs out, or the response fails schema validation. Cancellation, authentication failure, and failed artifact readback stop publication. If publication reports an unknown outcome, stop and inspect the destination before retrying.
 
 <a id="stream-the-optional-mode-a-desktop"></a>
 
 ## Optional Mode A desktop streaming
 
-Mode B provides headless PyQGIS preview and Processing. For Mode A streaming, prepare a `.qgz` project with workspace-relative layer paths and configure host QGIS, Xvfb, Xpra with HTML5 assets, and a compatible viewer. Probe helpers before handover. Save or discard pending Mode B edits before handing over the project.
+Mode B provides headless PyQGIS preview and Processing. CLI, API, and MCP remain first-class ways to work. For Mode A, prepare a `.qgz` project with workspace-relative layer paths on Linux with QGIS, Xvfb, Xpra with HTML5 assets, and Bubblewrap. Save or discard Mode B edits before handover.
 
-Mode A edits a private copy while Mode B preview and edits are suspended. Save desktop edits before committing the reviewed copy, or abort the handover to discard it. A successful commit or abort reloads Mode B at a new project revision. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)
+Mode A opens a private project copy under kernel-enforced `L1_BWRAP` isolation with private mount, PID, IPC, and network namespaces and a private display. Mode B preview and editing pause during handover. If isolation cannot start, `ISOLATION_UNAVAILABLE` blocks the launch with zero fallback to host execution. The read-only Web viewer receives one-way `QGF1` PNG frames and forwards no keyboard or pointer input.
+
+**Computer Use (Beta)** is opt-in. In the Web Workbench, open the **Floating Companion Overlay (Beta)** via **Desktop companion** after handover and acquire the exclusive lease. Only one controller can hold it. Review the pending action and redacted target before approving or rejecting a click, text entry, or hotkey. Each approval is single-use and bound to the current frame, target, and lease. The redacted audit timeline shows actions and outcomes without storing screenshots or typed text. LiveShare viewers are permanently denied access to the Mode A viewer and Computer Use controls.
+
+Select **Emergency stop** to atomically revoke the lease and approvals and block pending project commits. The Host disconnects the stream, stops the isolated desktop, and quarantines uncertain outcomes. Inspect any unconfirmed shutdown or write before resuming. To finish normally, save approved desktop edits and commit the reviewed copy, or abort to discard the copy. [Desktop handover](../../packages/gis/qgis-studio/README.md#desktop-handover)
+
+The first-party **Isolated Browser Bridge (Beta)** starts a fresh Linux Chromium instance for Host integrations. It uses its own profile under `L1_BWRAP`, preserves the Chromium sandbox, and never connects to a host Chrome DevTools Protocol (CDP) endpoint. Review screenshots and approve each action, including navigation. The default `offline-local` mode serves only supplied local pages. With explicit `authorized-network` opt-in, the Host fetches documents only from allowlisted origins and vetted public IPv4 addresses, including on redirects. Chromium stays in its private network namespace. If isolation is unavailable, launch fails closed with `ISOLATED_BROWSER_UNAVAILABLE`.
 
 QGIS Studio manages project preview and desktop streaming. The separate `qgis-desktop-mcp` connector appears under **MCP connectors** in the Content center when mounted for the session. The host owner can reconnect or disconnect it through `setConnectorState`. For both manual and automatic reconnects, MCP stops accepting new requests, waits for pending work to settle, and confirms closure of the old transport before starting a new connection. A drain timeout or unconfirmed closure stops the reconnect.
 
@@ -143,7 +158,7 @@ QGIS Studio manages project preview and desktop streaming. The separate `qgis-de
 | `OUTPUT_QC_FAILED` | Cartography outputs failed independent readback checks. | Inspect the output files and manifest before regenerating the atlas or using any result. |
 | Extent clip fails with `BACKEND_ERROR` | `gdal:cliprasterbyextent` uses `qgis_process` and may need `gdal_translate` on the native worker's `/usr/bin:/bin` PATH. | Run `gis-doctor` or the Launcher Environment check, compare the host and worker PATH results, and install the missing command. |
 | `DIRTY_PROJECT` | The Mode B preview has pending edits. | Save or discard those edits before restarting handover. |
-| `MODE_A_UNAVAILABLE` or `MODE_A_FAILED` | Missing helpers such as `xpra` typically report `MODE_A_UNAVAILABLE`. A desktop launch or later failure can report `MODE_A_FAILED`. | Check [Mode A requirements](#stream-the-optional-mode-a-desktop), including the project format and paths. If handover started, abort it to return to Mode B. |
+| `MODE_A_UNAVAILABLE`, `ISOLATION_UNAVAILABLE`, or `MODE_A_FAILED` | A helper is missing, Linux isolation could not start, or the isolated desktop failed. | Check the [Mode A requirements](#stream-the-optional-mode-a-desktop), including Bubblewrap and user namespaces. If handover started, abort it to return to Mode B. |
 | `CAS_CONFLICT` or `WRITE_UNKNOWN` | The original project changed or the result of publication is uncertain. | On conflict, abort the copy and check the original. On unknown outcome, stop editing and verify the saved file before reopening. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

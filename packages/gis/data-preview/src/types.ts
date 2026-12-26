@@ -305,3 +305,68 @@ export interface QgisTicket {
 
 /** The launch result contains no credentials. Only a ticket request can return protocols. */
 export type QgisDesktopResult = { ok: true; backend: 'xpra' | 'vnc'; ticket?: QgisTicket } | { ok: false }
+
+/** Per-page cryptographically random UUID v4. Keep it private to the controller instance. */
+export interface ComputerUseController { controllerInstanceId: string }
+
+/** Mode A project identity. Use desktopGeneration as qgisDesktop's leaseGeneration. */
+export interface ComputerUseDesktop { projectId: string; desktopGeneration: number }
+
+/** Acquire control over one observed Mode A generation. */
+export interface ComputerUseAcquire extends ComputerUseController, ComputerUseDesktop {}
+
+/** Controller identity and the distinct generation returned by acquireLease. */
+export interface ComputerUseGuard extends ComputerUseController { leaseGeneration: number }
+
+/** A single operation on the full PNG. Type sends literal single-line text up to 512 UTF-16 units. */
+export type ComputerUseTarget =
+  | { actionCategory: 'click'; x: number; y: number }
+  | { actionCategory: 'type'; text: string }
+  | { actionCategory: 'hotkey'; key: 'Escape' | 'Tab' | 'Enter' | 'Left' | 'Right' | 'Up' | 'Down' }
+
+/** Propose one target on the displayed QGF1 frame, using its lowercase hexadecimal SHA-256. */
+export interface ComputerUseProposal extends ComputerUseGuard {
+  frameDigest: string
+  target: ComputerUseTarget
+}
+
+/** Echo the pending opaque nonce to approve or reject exactly that proposal. */
+export interface ComputerUseDecision extends ComputerUseGuard { nonce: string }
+
+/** Controller-only preview. Expiry is Unix milliseconds and no text or image bytes are returned. */
+export interface ComputerUsePending {
+  nonce: string
+  expiresAt: number
+  frameDigest: string
+  targetSpecDigest: string
+  preview: Exclude<ComputerUseTarget, { actionCategory: 'type' }> | { actionCategory: 'type'; length: number }
+}
+
+/** A held lease with a null leaseGeneration belongs to another controller. */
+export interface ComputerUseStatus {
+  desktop: ComputerUseDesktop | null
+  held: boolean
+  leaseGeneration: number | null
+  revokedGeneration: number
+  emergencyStopped: boolean
+  executing: boolean
+  pending: ComputerUsePending | null
+}
+
+/** Redacted in-memory audit entry for the current Session. */
+export interface ComputerUseAudit {
+  timestamp: number
+  leaseGeneration: number | null
+  event: 'acquired' | 'released' | 'revoked' | 'proposed' | 'rejected' | 'expired' | 'stale' | 'executing'
+    | 'executed' | 'unavailable' | 'unknown' | 'stopped'
+  actionCategory: ComputerUseTarget['actionCategory'] | null
+}
+
+/** Only getAuditLog includes entries. Refresh status after a refusal and never retry a consumed decision. */
+export type ComputerUseResult =
+  | { ok: true; status: ComputerUseStatus; entries?: ComputerUseAudit[] }
+  | {
+    ok: false
+    code: 'DENIED' | 'INVALID_INPUT' | 'BUSY' | 'STALE_LEASE' | 'STALE_FRAME' | 'INVALID_APPROVAL'
+      | 'EMERGENCY_STOPPED' | 'EXECUTOR_UNAVAILABLE' | 'OUTCOME_UNKNOWN' | 'UNAVAILABLE'
+  }

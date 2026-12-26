@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
@@ -599,7 +600,7 @@ export async function runPersonaHarness({
   }
 
   if (out === undefined) {
-    out = await mkdtemp('/var/tmp/v16-persona-')
+    out = await mkdtemp(join(tmpdir(), 'v16-persona-'))
   } else {
     await mkdir(resolve(out), { recursive: true, mode: 0o700 })
     out = await realpath(out)

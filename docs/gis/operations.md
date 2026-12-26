@@ -76,12 +76,14 @@ The GIS platform workflow (`.github/workflows/gis-platform.yml`) covers these `C
 
 | Runner | Checks |
 | --- | --- |
-| `windows-latest` | Handle-pinned NTFS ACLs, Credential Manager, a digest-pinned Python interpreter, SQLite WAL, and Rust IPC. Windows OCI with a local Linux daemon remains `LIMITED`. |
-| `macos-latest` (`darwin/arm64`) | Native Node, TypeScript, Python, and Rust checks with an isolated temporary Keychain. Docker Desktop and Podman Machine require separate engine evidence. |
-| `ubuntu-24.04-arm` | Native ARM64 Node, TypeScript, Python, and Rust checks and refusal to build without a valid image lock. Signed ARM64 OCI and GPU images remain `LIMITED` pending an official signed ARM64 CPU base image. |
-| `ubuntu-24.04` (x64) | AppArmor user namespaces, ephemeral Secret Service, dev-test signed install and launch, release rejection, and Xpra/HTML5 Mode A smoke. An unavailable Mode A smoke is `PENDING`. |
+| `windows-latest` | Native NTFS ACLs verified through pinned handles, Credential Manager, digest-pinned Python, SQLite WAL, and Rust IPC. OCI remains `LIMITED` here. Run the separate OCI check with a local Linux Docker daemon on a Windows named pipe and the approved `gis-oci-cpu:v7` image. |
+| `macos-latest` (`darwin/arm64`) | Native Node, TypeScript, Python, and Rust with an isolated temporary Keychain. OCI via Docker Desktop or Podman Machine remains `LIMITED` without separate engine verification. |
+| `ubuntu-24.04-arm` | Native ARM64 Node, TypeScript, Python, and Rust, plus build and lock rejection checks. ARM64 OCI and GPU builds remain `LIMITED` until the official ARM64 CPU base image is built and signed. |
+| `ubuntu-24.04` (x64) | AppArmor user namespaces, temporary Secret Service, installation and launch with a dev-test signature, rejection of that signature by the release launcher, and isolated QGIS Mode A with the `QGF1` relay. |
 
-Physical GPU acceleration, display and WebView behavior, and production release signing remain `LIMITED`. Release sign-off requires verification on the target hardware with production-signed artifacts. The GIS workflow runs the [supply-chain check](../../scripts/gis-e2e/check-supply-chain.test.mjs) against workspace package manifests, the pnpm lockfile, and GIS delivery inputs to reject npm `dsh-whaley` and unauthorized third-party companion binaries.
+The Linux x64 Mode A check starts the isolated QGIS/Xvfb/Xpra stack, verifies owner login, decodes the first PNG and subsequent frames, and checks expiry, replay, second-tab denial, revocation, and teardown. Missing helper prerequisites yield `LIMITED`, while a failed check fails the CI step. [Mode A setup](visualization-studio.md#stream-the-optional-mode-a-desktop)
+
+Physical GPU acceleration, display and WebView behavior, live Xpra first-frame delivery on the target device, and production release signing remain `LIMITED`. Verify production-signed artifacts on the target hardware for release sign-off.
 
 Windows users with legacy DPAPI XML credentials must re-enter their key in Windows Credential Manager through the Launcher’s credential setup.
 
@@ -222,6 +224,8 @@ For developer operations, see [extension signing and activation](creation-mode.m
 <a id="recover-from-common-errors"></a>
 
 ## Troubleshooting and data recovery
+
+The desktop Launcher shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun **Environment check**. For a release digest mismatch, reinstall a trusted release and select it again.
 
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |

@@ -76,12 +76,14 @@ GIS 平台工作流（`.github/workflows/gis-platform.yml`）覆盖以下 `Cloud
 
 | 运行器 | 检查内容 |
 | --- | --- |
-| `windows-latest` | 基于固定句柄的 NTFS ACL、Credential Manager、摘要固定的 Python 解释器、SQLite WAL 和 Rust IPC。Windows 搭配本地 Linux 守护进程的 OCI 仍为 `LIMITED`。 |
-| `macos-latest`（`darwin/arm64`） | 使用隔离的临时 Keychain 检查原生 Node、TypeScript、Python 和 Rust。Docker Desktop 与 Podman Machine 需要各自的引擎证据。 |
-| `ubuntu-24.04-arm` | ARM64 原生 Node、TypeScript、Python 和 Rust 检查，以及缺少有效镜像锁时拒绝构建。签名 ARM64 OCI 镜像和 GPU 镜像仍为 `LIMITED`，有待官方签名的 ARM64 CPU 基础镜像。 |
-| `ubuntu-24.04`（x64） | AppArmor 用户命名空间、临时 Secret Service、开发测试签名包的安装与启动、发布包拒绝检查，以及 Xpra/HTML5 Mode A 冒烟检查。冒烟检查无法运行时记为 `PENDING`。 |
+| `windows-latest` | 通过固定句柄核验原生 NTFS ACL，并检查 Credential Manager、摘要固定的 Python、SQLite WAL 和 Rust IPC。此环境的 OCI 仍为 `LIMITED`。单独验证 OCI 需要通过 Windows 命名管道访问本地 Linux Docker 守护进程，并具备获准的 `gis-oci-cpu:v7` 镜像。 |
+| `macos-latest`（`darwin/arm64`） | 使用隔离的临时 Keychain 检查原生 Node、TypeScript、Python 和 Rust。Docker Desktop 或 Podman Machine 的 OCI 仍为 `LIMITED`，需单独验证对应引擎。 |
+| `ubuntu-24.04-arm` | 检查 ARM64 原生 Node、TypeScript、Python 和 Rust，并验证构建及锁文件生成的拒绝行为。ARM64 OCI 与 GPU 镜像构建仍为 `LIMITED`，有待构建并签名官方 ARM64 CPU 基础镜像。 |
+| `ubuntu-24.04`（x64） | 检查 AppArmor 用户命名空间、临时 Secret Service、开发测试签名包的安装和启动、正式启动器拒绝该签名，以及使用 `QGF1` 中继的隔离 QGIS Mode A。 |
 
-真机 GPU 加速、显示与 WebView 表现，以及正式发布签名仍为 `LIMITED`。发布验收需要在目标硬件上使用正式签名的制品完成验证。GIS 工作流运行[供应链检查](../../scripts/gis-e2e/check-supply-chain.test.mjs)，扫描工作区包清单、pnpm 锁文件和 GIS 交付输入，拒绝 npm `dsh-whaley` 和未经授权的第三方伴随二进制文件。
+Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有者登录、解码首帧和后续 PNG 帧，并检查票据过期、重放、第二个标签页被拒、撤销和清理。缺少所需助手程序时记为 `LIMITED`，检查失败则该 CI 步骤失败。[Mode A 配置](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)
+
+真机 GPU 加速、显示与 WebView 表现、目标设备上的实时 Xpra 首帧，以及正式发布签名仍为 `LIMITED`。发布验收须在目标硬件上验证正式签名的制品。
 
 使用旧版 DPAPI XML 凭据的 Windows 用户，须通过启动器的凭据设置将密钥重新录入 Windows Credential Manager。
 
@@ -222,6 +224,8 @@ GIS 平台工作流（`.github/workflows/gis-platform.yml`）覆盖以下 `Cloud
 <a id="recover-from-common-errors"></a>
 
 ## 故障排查与数据恢复
+
+桌面启动器按界面语言显示英文或简体中文恢复提示。OCI 守护进程不可用时，以 Linux 容器模式启动所选引擎，再运行**环境体检**。发行版摘要不匹配时，重新安装可信发行版并再次选择。
 
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |

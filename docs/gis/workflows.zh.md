@@ -56,7 +56,7 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 
 **运行监控。** 面板按 `refreshIntervalMs` 轮询 `gisWorkflowDag/getRunSummary(sessionId, runId)`，间隔为 1–2,147,483,647 毫秒的整数，默认 2,000 毫秒。轻量响应包含运行状态、四项审批摘要、`fence`（`expectedRevision` 和 `expectedLeaseGeneration`）、`version`、各节点状态、`attempt`、`verified`、可选的 `fanOutProgress` 及 `queued`。面板在首次加载或 `version`、`queued`、当前 `listRuns` 条目中任一项变化时调用 `getRunSnapshot`。
 
-**节点证据。** 用 `gisWorkflowDag/listNodeEvidence(sessionId, runId, nodeId, page?)` 按需查看节点。`offset` 为非负整数，默认 0。`limit` 为 1–100，默认 25。`scope` 可取 `current`（默认）或 `history`。历史按 `executionSeq` 降序排列，排除当前已完成的检查点。
+**节点证据。** 在**工作流**中选择节点，即可分项查看状态、尝试次数、已核验事实、回执和输出制品。展开**原始 JSON**可查看字段详情。API `gisWorkflowDag/listNodeEvidence(sessionId, runId, nodeId, page?)` 接受非负整数 `offset`（默认 0）、1–100 的 `limit`（默认 25），以及 `current`（默认）或 `history` 作为 `scope`。历史按 `executionSeq` 降序排列，排除当前已完成的检查点。
 
 每条记录可包含 `itemKey`、`executionSeq`、`revision`、`receiptDigest`、`outputPorts`、`outputsDigest`、`verifiedFactsDigest`、`verifiedFacts` 和 `outputArtifacts`。证据 `status` 可为 `current`、`historical`、`incomplete` 或 `verification_failed`。步骤状态另记为 `published` 或 `completed`。在 LiveShare 中，两项监控 RPC 均为 `owner-only`，仅会话所有者可调用。
 

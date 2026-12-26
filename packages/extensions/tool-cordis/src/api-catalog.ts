@@ -1738,6 +1738,61 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'gisComputerUse',
+    summary: 'Owner-only RPCs for one isolated desktop.',
+    description: 'Owner-only RPCs for one isolated desktop. Studio owns the leases, nonces and execution lifecycle.',
+    methods: [
+      {
+        signature: '@Remote getLeaseStatus(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Read the desktop identity and controller status.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Private page identifier.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Status with pending details only for the current controller.',
+      },
+      {
+        signature: '@Remote acquireLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseAcquire, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Acquire exclusive control of the observed desktop.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Page identifier and observed desktop.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Status with a fresh control generation, or a refusal.',
+      },
+      {
+        signature: '@Remote releaseLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseGuard, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Release control and invalidate the pending proposal.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Current page and control generation.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Released status or a refusal while execution is in progress.',
+      },
+      {
+        signature: '@Remote proposeAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseProposal, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Stage one action against a displayed frame.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Controller, frame digest and bounded target.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Status with a redacted preview and single-use nonce, or a refusal.',
+      },
+      {
+        signature: '@Remote approveAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Consume one proposal and attempt execution on the same frame.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Controller and pending nonce.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Status after execution or a failure including unknown outcomes.',
+      },
+      {
+        signature: '@Remote rejectAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Discard one pending proposal without execution.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Controller and pending nonce.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Updated status or a refusal for a stale decision.',
+      },
+      {
+        signature: '@Remote emergencyStop(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDesktop, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Revoke control and stop the observed desktop from any owner page.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Project and desktop generation to stop.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Stop status or an unknown outcome if cleanup failed.',
+      },
+      {
+        signature: '@Remote getAuditLog(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult>',
+        description: 'Read the bounded audit history for the current Session.',
+        parameters: [{ name: 'workspaceFileScope', description: 'Gateway-resolved Session and workspace.' }, { name: 'request', description: 'Private page identifier.' }, { name: 'signal', description: 'Gateway request lifetime.' }],
+        returns: 'Status and redacted entries in chronological order.',
+      },
+    ],
+  },
+  {
     key: 'gisContentCenter',
     summary: 'Session-scoped content inventory and delegates to the existing Skill, Lib and MCP owners.',
     description: 'Session-scoped content inventory and delegates to the existing Skill, Lib and MCP owners.',
@@ -2052,6 +2107,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'readonly desktop: DesktopCalls',
         description: 'Authenticated desktop tool dispatch for Web profiles.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly computerUse: ComputerUseHost',
+        description: 'Exclusive controller leases and per-action approval for the active Mode A desktops.',
         parameters: [],
       },
       {
@@ -6846,6 +6906,42 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CompositionRowEnablement = boolean | \'conditional\';',
   },
   {
+    name: 'ComputerUseAcquire',
+    declaration: 'export interface ComputerUseAcquire extends ComputerUseController, ComputerUseDesktop {\n}',
+  },
+  {
+    name: 'ComputerUseController',
+    declaration: 'export interface ComputerUseController {\n    controllerInstanceId: string;\n}',
+  },
+  {
+    name: 'ComputerUseDecision',
+    declaration: 'export interface ComputerUseDecision extends ComputerUseGuard {\n    nonce: string;\n}',
+  },
+  {
+    name: 'ComputerUseDesktop',
+    declaration: 'export interface ComputerUseDesktop {\n    projectId: string;\n    desktopGeneration: number;\n}',
+  },
+  {
+    name: 'ComputerUseExecution',
+    declaration: 'export interface ComputerUseExecution {\n    readonly desktop: LeaseKey;\n    readonly leaseGeneration: number;\n    readonly target: Readonly<ComputerUseTarget>;\n    readonly signal: AbortSignal;\n    check(): void;\n}',
+  },
+  {
+    name: 'ComputerUseExecutor',
+    declaration: 'export type ComputerUseExecutor = (execution: ComputerUseExecution) => Promise<void>;',
+  },
+  {
+    name: 'ComputerUseGuard',
+    declaration: 'export interface ComputerUseGuard extends ComputerUseController {\n    leaseGeneration: number;\n}',
+  },
+  {
+    name: 'ComputerUseHost',
+    declaration: 'export class ComputerUseHost {\n    constructor(private readonly studio: QgisStudio);\n    registerExecutor(executor: ComputerUseExecutor): () => void;\n    fence(key: LeaseKey): {\n        revokedGeneration: number;\n        emergencyStopped: boolean;\n    };\n    checkDesktop(key: LeaseKey): void;\n    checkPublish(key: LeaseKey): void;\n    async dispatch(sessionId: SessionId, root: string, invocation: DesktopInvocation | undefined, method: Method, request: unknown, signal: AbortSignal): Promise<ComputerUseResult>;\n}',
+  },
+  {
+    name: 'ComputerUseProposal',
+    declaration: 'export interface ComputerUseProposal extends ComputerUseGuard {\n    frameDigest: string;\n    target: ComputerUseTarget;\n}',
+  },
+  {
     name: 'ConfigureCall',
     declaration: 'export type ConfigureCall = (controls: Readonly<LlmCallControls>, model: Readonly<LlmResolvedModelInfo>) => LlmCallControls;',
   },
@@ -7215,7 +7311,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DesktopCalls',
-    declaration: 'export class DesktopCalls {\n    constructor(private readonly ctx?: Context);\n    async run(sessionId: Agent[\'id\'], root: string, action: DesktopAction, projectId: string, leaseGeneration: number, peer: ModeAPeer, signal: AbortSignal): Promise<NonNullable<DesktopCall[\'reply\']>>;\n    authorize(exec: ToolRunContext, action: DesktopAction, key: LeaseKey): DesktopCall;\n}',
+    declaration: 'export class DesktopCalls {\n    constructor(private readonly ctx?: Context);\n    origin(sessionId: Agent[\'id\'], root: string, invocation: DesktopInvocation | undefined, method: string, signal: AbortSignal): {\n        agent: Agent;\n        peer: DesktopInvocation[\'peer\'];\n    } | undefined;\n    async run(sessionId: Agent[\'id\'], root: string, action: DesktopAction, projectId: string, leaseGeneration: number, invocation: DesktopInvocation, signal: AbortSignal): Promise<NonNullable<DesktopCall[\'reply\']>>;\n    authorize(exec: ToolRunContext, action: DesktopAction, key: LeaseKey): DesktopCall;\n}',
+  },
+  {
+    name: 'DesktopInvocation',
+    declaration: 'export interface DesktopInvocation {\n    readonly peer: ModeAPeer & {\n        readonly interactions: \'answer\' | \'none\';\n    };\n    readonly signal: AbortSignal;\n    readonly service: string;\n    readonly request: {\n        readonly namespace: string;\n        readonly method: string;\n        readonly args: Readonly<Record<string, unknown>>;\n    };\n}',
   },
   {
     name: 'DeveloperMessage',
@@ -7854,6 +7954,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
   },
   {
+    name: 'InferArgs',
+    declaration: 'export type InferArgs<S> = InferProperties<S, [\n]>;',
+  },
+  {
+    name: 'InspectArgs',
+    declaration: 'export type InspectArgs = InferArgs<typeof inspectParameters>;',
+  },
+  {
     name: 'InspectOptions',
     declaration: 'export interface InspectOptions {\n    readonly registry?: Registry;\n}',
   },
@@ -8398,6 +8506,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MetadataPage {\n    items: (Metadata & {\n        recordId: string;\n        indexedAt: string;\n    })[];\n    nextCursor: string | null;\n    snapshotId: UUID;\n    returned: number;\n    total: number;\n    featureCursor: \'NOT_IMPLEMENTED\';\n}',
   },
   {
+    name: 'Method',
+    declaration: 'export type Method = InspectArgs[\'method\'];',
+  },
+  {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
   },
@@ -8410,8 +8522,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModeAConfig {\n    helpers?: ModeAHelpers | undefined;\n    ticketTtlMs?: number | undefined;\n}',
   },
   {
+    name: 'ModeAFrame',
+    declaration: 'export interface ModeAFrame {\n    readonly seq: number;\n    readonly width: number;\n    readonly height: number;\n    readonly timestamp: number;\n    readonly frameDigest: string;\n    readonly png: Buffer;\n}',
+  },
+  {
     name: 'ModeAGateway',
-    declaration: 'export class ModeAGateway {\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly ttlMs: number);\n    attach(lease: ProjectLease, endpoint: string): void;\n    revoke(sessionId: string): void;\n    mint(key: LeaseKey, peer: ModeAPeer): {\n        url: string;\n        protocols: string[];\n        expiresAt: number;\n        backend: \'xpra\';\n        viewer: typeof modeAViewer;\n    };\n    register({ webServer, connection }: ModeAHost): () => Promise<void>;\n}',
+    declaration: 'export class ModeAGateway {\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly ttlMs: number);\n    attach(lease: ProjectLease, endpoint: string): void;\n    revoke(sessionId: string): void;\n    getLatestFrame(key: LeaseKey): ModeAFrame | undefined;\n    mint(key: LeaseKey, peer: ModeAPeer): {\n        url: string;\n        protocols: string[];\n        expiresAt: number;\n        backend: \'xpra\';\n        viewer: typeof modeAViewer;\n    };\n    register({ webServer, connection }: ModeAHost): () => Promise<void>;\n}',
   },
   {
     name: 'ModeAHelpers',
@@ -9119,7 +9235,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'QgisStudio',
-    declaration: 'export class QgisStudio {\n    readonly modeA: ModeAAdapter;\n    readonly desktop: DesktopCalls;\n    constructor(config: ModeAConfig = {}, ctx?: Context);\n    async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>;\n    listProjects(root: string): Promise<{\n        projects: string[];\n        truncated: boolean;\n    }>;\n    async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker;\n    lease(sessionId: string): ProjectLease;\n    projectState(sessionId: string, root: string): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: ProjectLease;\n        preview: FrameKey & Omit<z.output<typeof wire.frame>, \'png\'> & {\n            png: Buffer;\n        };\n        draftRecovery: {\n            readonly available: false;\n        };\n    }>;\n    discardDraft(key: LeaseKey, draft: {\n        projectDigest: string;\n        revision: number;\n        lease: number;\n    }, projectRevision: number): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: ProjectLease;\n        draftRecovery: {\n          /* …truncated — full shape in source */',
+    declaration: 'export class QgisStudio {\n    readonly modeA: ModeAAdapter;\n    readonly desktop: DesktopCalls;\n    readonly computerUse: ComputerUseHost;\n    constructor(config: ModeAConfig = {}, ctx?: Context);\n    async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>;\n    listProjects(root: string): Promise<{\n        projects: string[];\n        truncated: boolean;\n    }>;\n    async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker;\n    lease(sessionId: string): ProjectLease;\n    projectState(sessionId: string, root: string): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: ProjectLease;\n        preview: FrameKey & Omit<z.output<typeof wire.frame>, \'png\'> & {\n            png: Buffer;\n        };\n        draftRecovery: {\n            readonly available: false;\n        };\n    }>;\n    discardDraft(key: LeaseKey, draft: {\n        projectDigest: string;\n        revision: number;\n        lease: number;\n    }, projectRevision: number): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: Proje /* …truncated — full shape in source */',
   },
   {
     name: 'QgisStyleEdit',

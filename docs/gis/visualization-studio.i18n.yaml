@@ -6,14 +6,14 @@
   en: 7ae9870b02d37698
   zh: ba6cdc3abcaaa31f
 /data-visualization-interaction-and-cartography:
-  en: 0f7a75e9ff966639
-  zh: 072235944b12ed90
+  en: cc8f7eae1b73e7e0
+  zh: f404abdd39f80690
 /data-visualization-interaction-and-cartography/prerequisites-and-integrated-packs:
   en: 2a8d7a502680c0d5
   zh: c2704ee11192e6e4
 /data-visualization-interaction-and-cartography/2d-map-selections-and-visual-review:
-  en: 4afd45af586815f8
-  zh: 4c90f612c420a2d0
+  en: e4f0cdd9d817567d
+  zh: f34d57e88d7a2729
 /data-visualization-interaction-and-cartography/3d-terrain-picking-with-webgl2:
   en: 2b2aab54a5dcffa5
   zh: 819905ee823c5095
@@ -24,14 +24,17 @@
   en: 6f24e63a335d218a
   zh: 5872c6add45b379a
 /data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/visual-review-and-atlas-export:
-  en: dc3ca46bf3e99af3
-  zh: cc68645ed0aa2d78
+  en: 8495fd4912140c74
+  zh: 64ad4a4a43afdc0b
+/data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/automatic-visual-qa-and-optional-model-review:
+  en: 139d93494177ce30
+  zh: b80019ca838418a6
 /data-visualization-interaction-and-cartography/optional-mode-a-desktop-streaming:
-  en: 516d218e0b545fff
-  zh: 0cc5bdd1b32084a7
+  en: 8f3fc974d246fb9e
+  zh: 65893baf204d1d1c
 /data-visualization-interaction-and-cartography/troubleshooting:
-  en: d57312662943913d
-  zh: a1b410f6534fd026
+  en: 142d0a14f9e0acbe
+  zh: b14d508be7e8c9ac
 /data-visualization-interaction-and-cartography/runtime-boundaries-and-next-steps:
   en: 92b51d09e155764c
   zh: 5aad0a80b6f3c991

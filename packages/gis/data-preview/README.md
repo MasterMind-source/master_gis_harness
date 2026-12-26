@@ -41,6 +41,8 @@ Use the layer picker to change the color ramp, classification and opacity. For v
 
 The Session owner can open and switch approved workspace projects from the project picker. The header shows the active revision and unsaved changes. Use **Save project** to publish the current edits. Expand **Print layouts** to inspect a layout, adjust its items and refresh the preview. When Studio finds a draft after an interruption, the banner shows its revision, update time and edit count. A draft that matches the saved project can be recovered or discarded. A draft from an older saved version can be discarded.
 
+Desktop and input requests require a direct call from the authenticated owner page. The Host checks the workspace against the deployment root and asks Studio to verify the live Session and caller before forwarding the request.
+
 When a newly opened project has no rendered canvas or layout frame in the project CRS, Studio uses the saved canvas extent or the full layer extent. Use **Set map extent** to render another range.
 
 `gisDataPreview.preview` accepts an authenticated `workspaceFileScope` lookup rather than a client-supplied root. Both deployment and Session roots constrain reads. The host checks for symlinks from the volume root and compares the full device and file identifiers of the path and open handle. Windows uses the sandbox’s 2 GiB memory limit for preview containers. A bounded in-memory read produces a separate mode-0600 snapshot in a private temporary directory. The snapshot is removed after success, refusal, cancellation or renderer failure. GeoPackage transaction sidecars cause refusal.

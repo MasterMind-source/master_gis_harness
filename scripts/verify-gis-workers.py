@@ -30,8 +30,44 @@ adopted_calls = {
 }
 
 
+desktop_file = 'sandbox-runner/host/desktop_isolation.py'
+desktop_command = 'command(session, workspace, project, python, helpers)'
+desktop_spawn = (f'subprocess.Popen({desktop_command}, env=LAUNCH_ENV, stdin=subprocess.PIPE, '
+                 'stdout=output, pass_fds=pass_fds)')
+desktop_argv = ("[*bwrap_args('/usr'), '--unshare-net', '--unshare-pid', '--unshare-ipc', *argv, "
+                "'--remount-ro', '/', '--chdir', '/work', '--', "
+                "python, '-I', '-B', '/app/mode_a.py', *args]")
+
+
+def isolated_desktop(tree):
+    """Both desktop phases must get their executable from the runner's fixed namespace prefix."""
+    commands = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'command']
+    imports = [item for node in tree.body if isinstance(node, ast.ImportFrom) and not node.level and node.module == 'runner'
+               for item in node.names if item.name == 'bwrap_args' and not item.asname]
+    if len(commands) != 1 or len(imports) != 1:
+        return False
+    for node in ast.walk(tree):
+        if node is commands[0] or node is imports[0]:
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            binding = node.id
+        elif isinstance(node, ast.alias):
+            binding = node.asname or node.name
+        elif isinstance(node, ast.arg):
+            binding = node.arg
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            binding = node.name
+        else:
+            continue
+        if binding in ('command', 'bwrap_args'):
+            return False
+    return [ast.unparse(node.value) if node.value else '' for node in ast.walk(commands[0])
+            if isinstance(node, ast.Return)] == [desktop_argv]
+
+
 # The runner and QGIS Studio own these Host commands. A new site requires review.
 host_calls = {
+    desktop_file: {('subprocess.Popen', desktop_command)},
     'qgis-studio/workers/mode_a.py': {('subprocess.Popen', 'args')},
     'sandbox-runner/host/runner.py': {
         ('subprocess.run', '[engine, *args]'), ('subprocess.Popen', 'argv'),
@@ -94,6 +130,9 @@ def scan(file, source, adopted):
         name = resolve(node.func)
         site = (name, ast.unparse(node.args[0])) if remaining and node.args else None
         if site in remaining and not any(kw.arg in (None, 'executable', 'shell') for kw in node.keywords):
+            if file == desktop_file and (ast.unparse(node) != desktop_spawn or not isolated_desktop(tree)):
+                deny('process')
+                continue
             remaining.remove(site)
             if site in secondary:
                 commands.append(dict(file=file, line=node.lineno, method=name))
@@ -142,6 +181,15 @@ if __name__ == '__main__':
                        'import subprocess; subprocess.Popen(args); subprocess.Popen(args)')
     for example in studio_examples:
         assert any(issue['kind'] == 'process' for issue in scan('qgis-studio/workers/mode_a.py', example, False)[0])
+    desktop = Path(desktop_file).read_text()
+    for example in (desktop.replace("bwrap_args('/usr')", "['/bin/sh']"),
+                    desktop.replace('--unshare-net', '--share-net'),
+                    desktop.replace('check_owner()\n    child', 'command = list\n    child'),
+                    desktop.replace('from runner import', 'from other import'),
+                    desktop.replace('subprocess.Popen(command(', 'subprocess.Popen(other('),
+                    desktop.replace('env=LAUNCH_ENV', 'shell=True'),
+                    desktop + '\n' + desktop_spawn):
+        assert any(issue['kind'] == 'process' for issue in scan(desktop_file, example, False)[0])
     evaluator_file = 'sandbox-runner/host/gpu.py'
     evaluator = "subprocess.Popen([*engine(), 'start', '-a', name])"
     assert all(issue['kind'].startswith('missing reviewed site')

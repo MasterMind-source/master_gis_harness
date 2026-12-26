@@ -26,6 +26,30 @@ export type ViewerEndpointClass =
   | 'plugin-offered'
   | 'owner-only'
 
+/**
+ * Optional Studio endpoints are absent from the viewer's generated Remote map.
+ * They remain private even when a plugin offers them as readable or writable.
+ */
+export const STUDIO_OWNER_ENDPOINTS = {
+  'gisDataPreview/qgisDesktop': 'owner-only',
+  'gisComputerUse/getLeaseStatus': 'owner-only',
+  'gisComputerUse/acquireLease': 'owner-only',
+  'gisComputerUse/releaseLease': 'owner-only',
+  'gisComputerUse/proposeAction': 'owner-only',
+  'gisComputerUse/approveAction': 'owner-only',
+  'gisComputerUse/rejectAction': 'owner-only',
+  'gisComputerUse/emergencyStop': 'owner-only',
+  'gisComputerUse/getAuditLog': 'owner-only',
+} as const satisfies Readonly<Record<string, 'owner-only'>>
+
+/** Classify desktop and approval calls independently of the installed plugins.
+ * @param action - Full Remote endpoint name.
+ * @returns Owner-only for all Studio controls, including future actions.
+ */
+export function studioEndpointClass(action: string): 'owner-only' | undefined {
+  return action.startsWith('gisComputerUse/') || Object.hasOwn(STUDIO_OWNER_ENDPOINTS, action) ? 'owner-only' : undefined
+}
+
 /** The classes the share-viewer policy decides; the Host derives its decided-action set from them. */
 export type ReaderEndpointClass = Extract<ViewerEndpointClass, `reader-${string}`>
 
@@ -290,7 +314,7 @@ function isReaderClass(value: ViewerEndpointClass): value is ReaderEndpointClass
 export function readerPolicyEndpoints<K extends string>(
   classes: Readonly<Record<K, ViewerEndpointClass>>,
 ): K[] {
-  return (Object.keys(classes) as K[]).filter(key => isReaderClass(classes[key]))
+  return (Object.keys(classes) as K[]).filter(key => !studioEndpointClass(key) && isReaderClass(classes[key]))
 }
 
 /**

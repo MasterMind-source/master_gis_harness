@@ -1,6 +1,7 @@
 /** One Session's serialized ownership transitions. Worker references retain the admission check. */
 import { basename, relative } from 'node:path'
 import type { z } from 'zod'
+import type { ComputerUseHost } from './computer-use-host.ts'
 import { DraftStore } from './draft.ts'
 import { ProjectLock } from './lock.ts'
 import { StudioError, type draftGuard, type draftIdentity, type wire } from './protocol.ts'
@@ -33,7 +34,7 @@ export class Project {
 
   constructor(readonly sessionId: string, readonly binding: ProjectBinding,
     private readonly notify: (lease: ProjectLease) => void, private readonly stopDesktop: () => Promise<void>,
-    private readonly minimumGeneration: number) {
+    private readonly minimumGeneration: number, private readonly computerUse: Pick<ComputerUseHost, 'fence' | 'checkPublish'>) {
     this.worker = new ModeBWorker(binding, () => {
       if (this.retired) throw new StudioError('STALE_LEASE')
       if (this.closing) throw new StudioError('CLOSED')
@@ -87,6 +88,17 @@ export class Project {
 
   private ensureOpen() {
     if (this.closing) throw new StudioError('CLOSED')
+  }
+
+  // Capture the Studio-owned generation after the normal transition has revoked its controller.
+  private publicationGuard() {
+    const key = this.snapshot()
+    const { revokedGeneration } = this.computerUse.fence(key)
+    return () => {
+      this.ensureOpen()
+      this.computerUse.checkPublish(key)
+      if (this.computerUse.fence(key).revokedGeneration !== revokedGeneration) throw new StudioError('STALE_LEASE')
+    }
   }
 
   private async run<T>(operation: () => Promise<T>) {
@@ -243,15 +255,19 @@ export class Project {
       if (state.project.dirty) {
         const draft = await this.draftStore().read()
         if (!draft || draft.projectDigest !== state.project.sha256) throw new StudioError('DRAFT_FAILED')
+        this.transition('committing')
         try {
+          const checkPublish = this.publicationGuard()
           const path = await lock.prepareModeBSave(state.project.sha256)
           const staged = await control.stage(basename(path), state.project.revision)
-          this.ensureOpen()
-          await lock.publish(staged.sha256, true)
+          checkPublish()
+          await lock.publish(staged.sha256, true, checkPublish)
           state = await this.worker[handover](true)
           if (state.project.sha256 !== staged.sha256) throw new StudioError('WRITE_UNKNOWN')
+          checkPublish()
           await this.draftStore().clear()
           await lock.finish()
+          this.transition('mode_b')
         } catch (cause) {
           if (lock.info.state === 'committing') {
             this.transition('failed')
@@ -261,6 +277,7 @@ export class Project {
             this.transition('failed')
             throw new StudioError('SAVE_FAILED', { cause: new AggregateError([cause, error]) })
           }
+          this.transition(this.computerUse.fence(this.snapshot()).emergencyStopped ? 'failed' : 'mode_b')
           throw cause
         }
       } else if ((await this.draftStore().status(state.project.sha256, false)).available) {
@@ -298,13 +315,16 @@ export class Project {
       const lock = this.active(key)
       this.transition('committing')
       try {
+        const checkPublish = this.publicationGuard()
         await this.stopDesktop()
+        checkPublish()
         const { path, sha256 } = await lock.stage()
         await this.validate(path, sha256)
-        this.ensureOpen()
-        await lock.publish(sha256)
+        checkPublish()
+        await lock.publish(sha256, false, checkPublish)
         const { project } = await this.worker[handover](true)
         if (project.sha256 !== sha256) throw new StudioError('WRITE_UNKNOWN')
+        checkPublish()
         await lock.finish()
         this.transition('mode_b')
         return { ...this.snapshot(), newSha256: sha256 }
@@ -317,7 +337,7 @@ export class Project {
           this.transition('failed')
           throw new StudioError('HANDOVER_FAILED', { cause: new AggregateError([cause, error]) })
         }
-        this.transition(cause instanceof StudioError && ['INVALID_PROJECT', 'CAS_CONFLICT'].includes(cause.code)
+        this.transition(cause instanceof StudioError && ['INVALID_PROJECT', 'CAS_CONFLICT', 'STALE_LEASE'].includes(cause.code)
           ? 'mode_a' : 'failed')
         throw cause
       }
@@ -337,7 +357,7 @@ export class Project {
           await lock.verifyBase()
           const { project } = await this.worker[handover](true)
           if (project.sha256 !== lock.info.baseSha256) throw new StudioError('CAS_CONFLICT')
-        } finally { await lock.finish() }
+        } finally { await lock.finish(this.computerUse.fence(this.snapshot()).emergencyStopped) }
         this.transition('mode_b')
         return this.snapshot()
       } catch (error) {

@@ -1959,7 +1959,7 @@ export interface EngineConfig {
 
 - `inject`: `workspaceFiles` · `typert`
 - `refs`: `input` (`zod`)
-- `source`: [`packages/gis/data-preview/src/index.ts:50`](../packages/gis/data-preview/src/index.ts)
+- `source`: [`packages/gis/data-preview/src/index.ts:54`](../packages/gis/data-preview/src/index.ts)
 
 ```ts config-catalog
 /** Explicit deployment choices; no engine selection or analysis ownership. */
@@ -3493,7 +3493,7 @@ export interface Limits {
 ## `@deepseek-ai/dsh-gis-qgis-studio`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/qgis-studio/src/index.ts:27`](../packages/gis/qgis-studio/src/index.ts)
+- `source`: [`packages/gis/qgis-studio/src/index.ts:31`](../packages/gis/qgis-studio/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for tool-authorized projects and optional desktop streaming. */

@@ -517,6 +517,23 @@ describe('plugin capabilities a share exposes', () => {
     }
   })
 
+  it.each(['view', 'write'] as const)('never grants Studio control or approvals in the %s tier', async (mode) => {
+    const { decide, offer, select, grants } = await fixture({ mode })
+    const actions = [
+      'gisDataPreview/qgisDesktop', 'gisComputerUse/getLeaseStatus', 'gisComputerUse/acquireLease',
+      'gisComputerUse/releaseLease', 'gisComputerUse/proposeAction', 'gisComputerUse/approveAction',
+      'gisComputerUse/rejectAction', 'gisComputerUse/emergencyStop', 'gisComputerUse/getAuditLog',
+      'gisComputerUse/futureApproval',
+    ] as const
+    offer([capabilityGroup(actions, actions)])
+    select([capabilityGroup(actions, actions)])
+    const granted = grants().flatMap(grant => [...grant.actions])
+    for (const action of actions) {
+      expect(granted).not.toContain(action)
+      for (const resource of VISIBLE) expect(decide(action, resource)).toEqual(deny('liveshare/read-only'))
+    }
+  })
+
   it.each(['view', 'write'] as const)('refuses new content center declarations in the %s tier', async (mode) => {
     const { decide, offer, select, grants } = await fixture({ mode })
     const action = 'gisContentCenter/futureOperation'

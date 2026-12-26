@@ -10,6 +10,14 @@ import type { LeaseKey, ProjectLease } from './project.ts'
 import { discardGuard, draftGuard, StudioError, wire } from './protocol.ts'
 import { approvedProject } from './workspace.ts'
 
+/** Gateway metadata carried by the Host, separate from the user's RPC arguments. */
+export interface DesktopInvocation {
+  readonly peer: ModeAPeer & { readonly interactions: 'answer' | 'none' }
+  readonly signal: AbortSignal
+  readonly service: string
+  readonly request: { readonly namespace: string; readonly method: string; readonly args: Readonly<Record<string, unknown>> }
+}
+
 type DesktopAction = 'mode_a_start' | 'mode_a_ticket'
 type Ticket = ReturnType<ModeAGateway['mint']>
 type Agent = NonNullable<ToolRunContext['agent']>
@@ -30,24 +38,50 @@ export class DesktopCalls {
 
   constructor(private readonly ctx?: Context) {}
 
+  /** Admit only a direct, interactive Gateway call on the original top-level Session.
+   * Agent-initiated tools and background or resumed workflows cannot inherit this authority.
+   * @param sessionId - Session resolved by the workspace lookup.
+   * @param root - Workspace from that lookup.
+   * @param invocation - Host invocation, absent for local calls.
+   * @param method - Exact receiving method.
+   * @param signal - Gateway-provided method lifetime.
+   * @returns The live Agent and originating Peer, or undefined when admission fails.
+   */
+  origin(sessionId: Agent['id'], root: string, invocation: DesktopInvocation | undefined,
+    method: string, signal: AbortSignal): { agent: Agent; peer: DesktopInvocation['peer'] } | undefined {
+    const service = method === 'qgisDesktop' ? 'gisDataPreview' : 'gisComputerUse'
+    const peer = invocation?.peer
+    if (!invocation || !peer || !peer.id || peer.principal.kind !== 'owner' || peer.interactions !== 'answer'
+      || peer.signal.aborted || signal.aborted || invocation.signal !== signal || invocation.service !== service
+      || invocation.request.namespace !== service || invocation.request.method !== method
+      || invocation.request.args.workspaceFileScopeId !== sessionId) return
+    const agents = this.ctx?.get('agents')
+    const agent = agents?.get(sessionId)
+    const session = this.ctx?.get('sessions')?.get(sessionId)
+    if (!agents || agents.currentInitiator() || !agent || agent.id !== sessionId || !session || agent.session !== session
+      || session.id !== sessionId || session.header.cwd !== root || session.header.isSeeded
+      || session.header.parentSession !== undefined || session.header.origin !== undefined
+      || (session.header.delegationDepth ?? 0) !== 0 || session.inheritedEventCount !== 0) return
+    return { agent, peer }
+  }
+
   /** Run an owner request through the Session's ordinary tool policy and executor.
    * @param sessionId - Authenticated workspace Session.
    * @param root - Workspace from the same lookup.
    * @param action - Start the desktop or request a connection.
    * @param projectId - Approved project identifier.
    * @param leaseGeneration - Generation returned by begin.
-   * @param peer - Owner from the Remote invocation.
+   * @param invocation - Direct desktop request from the Gateway.
    * @param signal - Request lifetime.
    * @returns Backend or private connection descriptor for the parent page.
    */
   async run(sessionId: Agent['id'], root: string, action: DesktopAction, projectId: string,
-    leaseGeneration: number, peer: ModeAPeer, signal: AbortSignal): Promise<NonNullable<DesktopCall['reply']>> {
+    leaseGeneration: number, invocation: DesktopInvocation, signal: AbortSignal): Promise<NonNullable<DesktopCall['reply']>> {
     const ctx = this.ctx
-    const agent = ctx?.get('agents')?.get(sessionId)
-    if (!ctx || !agent || agent.id !== sessionId || agent.session !== ctx.get('sessions')?.get(sessionId)
-      || agent.session.header.cwd !== root || peer.principal.kind !== 'owner' || peer.signal.aborted
-      || !ctx.get('webServer') || !ctx.get('connection')
+    const origin = this.origin(sessionId, root, invocation, 'qgisDesktop', signal)
+    if (!origin || !ctx?.get('webServer') || !ctx.get('connection')
       || !['mode_a_start', 'mode_a_ticket'].includes(action)) throw new StudioError('STALE_LEASE')
+    const { agent, peer } = origin
     const id = randomUUID() as ToolRunContext['callId']
     const call: DesktopCall = { id, agent, peer, action, key: { sessionId, projectId, leaseGeneration } }
     const lifetime = AbortSignal.any([signal, peer.signal])
@@ -60,7 +94,13 @@ export class DesktopCalls {
     return call.reply
   }
 
-  /** @internal Only the exact delegated call can use the admitted peer. */
+  /** Only the exact delegated call can use the admitted peer.
+   * @internal
+   * @param exec - Tool execution identity.
+   * @param action - Requested desktop operation.
+   * @param key - Desktop lease supplied to the tool.
+   * @returns The matching Host call for private replies.
+   */
   authorize(exec: ToolRunContext, action: DesktopAction, key: LeaseKey): DesktopCall {
     const call = this.active.getStore()
     if (!call || call.id !== exec.callId || call.agent !== exec.agent || call.action !== action
@@ -242,6 +282,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         }
         if (action === 'mode_a_start' || action === 'mode_a_ticket') {
           const call = studio.desktop.authorize(exec, action, key)
+          studio.computerUse.checkDesktop(key)
           if (action === 'mode_a_start') {
             call.reply = await studio.modeA.start(key)
             return call.reply

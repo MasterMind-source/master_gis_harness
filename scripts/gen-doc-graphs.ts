@@ -155,6 +155,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Read-only GIS combination manifest preflight.',
   },
   {
+    key: 'gisComputerUse',
+    pkg: 'gis-data-preview',
+    title: 'GIS desktop control',
+    mode: 'service',
+    consumers: ['gis-data-preview'],
+    note: 'Routes owner requests for desktop control and action approval to QGIS Studio.',
+  },
+  {
     key: 'gisContentCenter',
     pkg: 'gis-content-center',
     title: 'GIS content center',

@@ -1,8 +1,8 @@
 """Supervise a private X display, QGIS and Xpra until Host EOF or child exit."""
+import json
 import os
 from pathlib import Path
 import select
-import shutil
 import stat
 import struct
 import subprocess
@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mode_b import require, stamp, validate_archive
 
 
-def copy_layers(root, project, private):
-    """Reproduce the project's relative paths with independent files, never links to live data."""
-    workspace = private.parents[len(project.parts) - 1]
+def layer_paths(private):
+    """Resolve data sources against the private project without opening live data."""
+    workspace = Path("/workspace")
+    project = private.relative_to(workspace)
     original = stamp(private, workspace)
     validate_archive(private)
     with zipfile.ZipFile(private) as archive:
@@ -28,25 +29,11 @@ def copy_layers(root, project, private):
         require(layer.findtext("provider") in ("ogr", "gdal"))
         raw = layer.findtext("datasource", "").partition("|")[0]
         require(raw and not Path(raw).is_absolute())
-        source = Path(os.path.abspath(root / project.parent / raw))
-        require(source.is_relative_to(root) and source != root / project)
-        require(Path(os.path.abspath(private.parent / raw)) == workspace / source.relative_to(root))
-        sources.add(source)
-        if source.suffix.lower() == ".shp":
-            for ext in (".dbf", ".shx", ".prj", ".cpg", ".qpj"):
-                sidecar = source.with_suffix(ext)
-                if sidecar.exists():
-                    sources.add(sidecar)
-    for source in sources:
-        before = stamp(source, root)
-        target = workspace / source.relative_to(root)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        require(target.parent.resolve() == target.parent)
-        with source.open("rb") as data, target.open("xb") as copy:
-            shutil.copyfileobj(data, copy)
-        require(before == stamp(source, root))
-        target.chmod(0o400)
+        source = Path(os.path.normpath(project.parent / raw))
+        require(".." not in source.parts and source != project)
+        sources.add(str(source))
     require(original == stamp(private, workspace))
+    print(json.dumps(sorted(sources)), flush=True)
 
 
 def start_display(launch, xvfb):
@@ -54,12 +41,13 @@ def start_display(launch, xvfb):
     def field(data):
         return struct.pack(">H", len(data)) + data
 
-    auth = Path(os.environ["XAUTHORITY"])
+    auth = Path(os.environ["XDG_RUNTIME_DIR"]) / "Xauthority"
+    os.environ["XAUTHORITY"] = str(auth)
     auth.write_bytes(b"\xff\xff" + field(b"") + field(b"") + field(b"MIT-MAGIC-COOKIE-1") + field(os.urandom(16)))
     read, write = os.pipe()
     try:
         launch(xvfb, "-displayfd", str(write), "-auth", str(auth), "-nolisten", "tcp",
-               "-screen", "0", "1280x800x24", pass_fds=(write,))
+               "-extension", "GLX", "-screen", "0", "1280x800x24", pass_fds=(write,))
     finally:
         os.close(write)
     with os.fdopen(read, "rb") as pipe:
@@ -70,7 +58,10 @@ def start_display(launch, xvfb):
 
 def main():
     os.umask(0o077)
-    root, project, private, xvfb, qgis, xpra = sys.argv[1:]
+    if sys.argv[1] == "--layers":
+        layer_paths(Path(sys.argv[2]))
+        return
+    private, xvfb, qgis, xpra = sys.argv[1:]
     children = []
 
     def launch(*args, pass_fds=()):
@@ -86,14 +77,13 @@ def main():
         require(stat.S_ISSOCK(path.lstat().st_mode))
 
     try:
-        copy_layers(Path(root), Path(project), Path(private))
         start_display(launch, xvfb)
         launch(qgis, "--nologo", "--noplugins", "--profiles-path", os.environ["QGIS_CUSTOM_CONFIG_PATH"],
                "--project", private)
         runtime = Path(os.environ["XDG_RUNTIME_DIR"])
         endpoint = runtime / "desktop.sock"
         # HTTP upgrades stay on the private Unix socket, including on hosts with network binds in xpra.conf.
-        launch(xpra, "shadow", os.environ["DISPLAY"], "--daemon=no", "--systemd-run=no",
+        launch(xpra, "shadow", os.environ["DISPLAY"], "--daemon=no", "--systemd-run=no", "--readonly=yes",
                "--socket-dir=" + str(runtime), "--socket-dirs=" + str(runtime), "--socket-permissions=600",
                "--bind=" + str(endpoint), "--html=on", "--ws-upgrade=yes",
                "--bind-tcp=", "--bind-ssl=", "--bind-ws=", "--bind-wss=", "--bind-ssh=",
@@ -117,4 +107,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        # Distinguish a worker failure from bubblewrap refusing namespace setup.
+        sys.exit(65)

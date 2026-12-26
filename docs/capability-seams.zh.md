@@ -23,11 +23,12 @@ flowchart LR
   svc_gisAssetRegistry["ctx.gisAssetRegistry<br/>GIS asset registry"]
   pkg_gis_bundle_manifest["gis-bundle-manifest"]
   svc_gisBundleManifest["ctx.gisBundleManifest<br/>GIS bundle manifest"]
+  pkg_gis_data_preview["gis-data-preview"]
+  svc_gisComputerUse["ctx.gisComputerUse<br/>GIS desktop control"]
   pkg_gis_content_center["gis-content-center"]
   svc_gisContentCenter["ctx.gisContentCenter<br/>GIS content center"]
   pkg_gis_coordinate["gis-coordinate"]
   svc_gisCoordinate["ctx.gisCoordinate<br/>GIS coordinate"]
-  pkg_gis_data_preview["gis-data-preview"]
   svc_gisDataPreview["ctx.gisDataPreview<br/>GIS data preview"]
   pkg_gis_workbench_policy["gis-workbench-policy"]
   svc_gisExtensionAuthoring["ctx.gisExtensionAuthoring<br/>GIS extension authoring"]
@@ -408,6 +409,7 @@ flowchart LR
   pkg_gis_context_bridge --> svc_gisSelectionBudget
   pkg_gis_context_bridge --> svc_gisThematicActivation
   pkg_gis_coordinate --> svc_gisCoordinate
+  pkg_gis_data_preview --> svc_gisComputerUse
   pkg_gis_data_preview --> svc_gisDataPreview
   pkg_gis_data_preview --> svc_gisSelectionBudget
   pkg_gis_geoai_lab --> svc_gisTrainingMonitor
@@ -556,6 +558,7 @@ flowchart LR
   svc_fs --> pkg_tool_fs
   svc_gisAgentContext --> pkg_gis_context_bridge
   svc_gisAgentPlanning --> pkg_schedule
+  svc_gisComputerUse --> pkg_gis_data_preview
   svc_gisContentCenter --> pkg_gis_content_center
   svc_gisExtensionAuthoring --> pkg_gis_workbench_policy
   svc_gisMapSemanticQa --> pkg_gis_map_production
@@ -691,6 +694,7 @@ flowchart LR
 | `ctx.gisAgentToolDiscovery` | `service` | [`gis-agent-tool-discovery`](../packages/gis/agent-tool-discovery) | - | - | - | 按当前步骤的可用工具查询能力。 |
 | `ctx.gisAssetRegistry` | `service` | [`gis-asset-registry`](../packages/gis/asset-registry) | - | - | - | 校验数据包并发布不可变快照，供调用方按指定快照读取资产。 |
 | `ctx.gisBundleManifest` | `service` | [`gis-bundle-manifest`](../packages/gis/bundle-manifest) | - | - | - | 预检 GIS 组合清单。 |
+| `ctx.gisComputerUse` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | [`gis-data-preview`](../packages/gis/data-preview) | - | 将所有者的桌面控制和操作审批请求转发给 QGIS Studio。 |
 | `ctx.gisContentCenter` | `service` | [`gis-content-center`](../packages/gis/content-center) | - | [`gis-content-center`](../packages/gis/content-center) | - | 向浏览器提供所有者可访问的会话清单，并将变更委托给对应内容的管理方。 |
 | `ctx.gisCoordinate` | `service` | [`gis-coordinate`](../packages/gis/coordinate) | - | - | - | 在资源限制内执行坐标转换和重投影。 |
 | `ctx.gisDataPreview` | `service` | [`gis-data-preview`](../packages/gis/data-preview) | - | - | - | 在侧栏预览已授权的图像、栅格及矢量数据。 |

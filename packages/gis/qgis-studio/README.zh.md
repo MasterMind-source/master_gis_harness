@@ -91,11 +91,15 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 将 `beginModeAHandover` 返回的租约传给 `await studio.modeA.start(lease)`。Studio 将按相对路径引用的本地图层复制到私有工作区，在独立 Xvfb 显示器上用全新配置启动 QGIS，并在 `timeoutMs` 内等待 Xpra 的私有 Unix 套接字就绪。宿主在该套接字上完成 WebSocket 升级，桌面进程无需监听 TCP。若启动失败并收到 `MODE_A_FAILED`，请中止交接，检查 Xpra 安装和图层路径后重试。
 
-工具动作 `mode_a_probe` 可在交接前检查辅助程序。执行 `begin` 后，已认证的所有者页面通过 `gisDataPreview.qgisDesktop` 依次调用 `mode_a_start` 和 `mode_a_ticket`，两次均传入会话 ID、动作、工程 ID 和租约代次。服务通过工具注册表执行动作，只有父页面收到包含一次性协议值的 `ticket`。签发票据需要正在运行的 Xpra 桌面。
+模式 A 需要 Linux 和 [bubblewrap 隔离](../sandbox-runner/README.zh.md)。若启动时收到 `ISOLATION_UNAVAILABLE`，请中止交接并检查 bubblewrap 和用户命名空间是否可用。Studio 不会直接在宿主上启动桌面。
+
+工具动作 `mode_a_probe` 可在交接前检查辅助程序。执行 `begin` 后，已认证的所有者页面通过 `gisDataPreview.qgisDesktop` 依次调用 `mode_a_start` 和 `mode_a_ticket`，两次均传入会话 ID、动作、工程 ID 和租约代次。服务通过工具注册表执行动作，只有所有者页面收到包含一次性协议值的 `ticket`。签发票据需要正在运行的 Xpra 桌面。
 
 在 Web 配置中，Studio 向 Web 服务器注册 `/api/gis/qgis-studio/desktop`。宿主在获准访问工程所属会话的操作中调用 `studio.modeA.gateway.mint(lease, invocation.peer)`。每张票据替换上张未使用的票据，有效期为 `ticketTtlMs` 毫秒（默认 15000，最大 60000）。升级请求的来源必须与监听地址同源，且通过认证的所有者 Peer、会话 ID、工程 ID 和当前租约代次均须匹配。离开桌面模式、代次变化或关闭工程会撤销票据并断开串流。
 
-父页面调用 `new WebSocket(ticket.url, ticket.protocols)`。不要将一次性协议信息写入日志或传给框架内的文档。查看器 HTML 响应须使用 `ticket.viewer.headers`，iframe 须按描述设置 `sandbox` 和 `referrerPolicy`。嵌入方提供 Xpra HTML5 查看器，并通过专用 MessagePort 传递 WebSocket 二进制帧。调用 `await studio.modeA.stop(sessionId)` 可撤销连接，并在进程退出后删除运行目录。
+所有者页面使用 `ticket.url` 和 `ticket.protocols` 建立同源 WebSocket 连接。不要将一次性协议信息写入日志或帧内容。宿主读取 Xpra 更新，通过单向的 `QGF1` 帧发送完整的 PNG 图片。查看器校验每一帧后再显示。通过此连接发送输入会导致连接关闭。桌面操作须通过 `gisComputerUse` 单独审批。
+
+即使工程锁丢失，紧急停止或操作结果未知时，Studio 也会撤销控制租约、清除待审批请求，并禁止发布该代桌面的修改。Studio 调用 `await studio.modeA.stop(sessionId)` 断开查看器连接、停止进程组，并在进程退出后删除运行目录。若无法确认停止结果，请在恢复前检查隔离进程。
 
 <a id="dev-note"></a>
 ## 开发备注

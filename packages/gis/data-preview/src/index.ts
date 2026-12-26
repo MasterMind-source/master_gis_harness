@@ -9,13 +9,17 @@ import type { input } from 'zod'
 import { selectionPolicySchema } from './click-back.ts'
 import { selectionReader } from './selection.ts'
 import { selectionFailure } from './selection-errors.ts'
+import type {
+  ComputerUseAcquire, ComputerUseController, ComputerUseDecision, ComputerUseDesktop,
+  ComputerUseGuard, ComputerUseProposal, ComputerUseResult,
+} from './types.ts'
 import type { QgisDesktopResult, QgisFrameResult, QgisPixel,
   SelectionDetailReference, SelectionIntent, SelectionResult } from './types.ts'
 import type {
   QgisFrameKey, QgisInteraction, QgisInteractionResult,
 } from './qgis-interaction.ts'
 import type { QgisProjectRequest, QgisProjectResult } from './qgis-project.ts'
-import { editableFrame, projectError, runStudioProject, studioProjectMaxBytes, type Studio } from './qgis-project-host.ts'
+import { desktopAccess, editableFrame, projectError, runStudioProject, studioProjectMaxBytes, type Studio } from './qgis-project-host.ts'
 import { readPreview, withPreviewFile } from './preview.ts'
 import { previewRunner } from './runner.ts'
 import { SnapshotCache } from './snapshots.ts'
@@ -69,6 +73,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Authenticated static preview service. */
     gisDataPreview: GisDataPreview
+    /** Direct owner control and approvals for isolated Studio desktops. */
+    gisComputerUse: GisComputerUse
     gisSelectionBudget: GisSelectionBudget
   }
 }
@@ -149,6 +155,7 @@ export class GisDataPreview extends TypertRemoteService {
       throw new Error('GIS preview requires absolute python and workspaceRoot paths')
     }
     this.selectionPolicy = Object.freeze(selectionPolicySchema.parse(options.selectionPolicy))
+    new GisComputerUse(ctx, options.workspaceRoot)
   }
   /**
    * Render a workspace thumbnail within the configured resource limits.
@@ -314,11 +321,11 @@ export class GisDataPreview extends TypertRemoteService {
   async qgisDesktop(workspaceFileScope: WorkspaceFileScope, action: 'mode_a_start' | 'mode_a_ticket',
     projectId: string, leaseGeneration: number, signal: AbortSignal): Promise<QgisDesktopResult> {
     const { sessionId, workspaceRoot } = workspaceFileScope
-    const peer = this.ctx.invocation?.peer
-    const studio = this.ctx.get('gisQgisStudio') as Studio | undefined
-    if (!peer || !studio || signal.aborted) return { ok: false }
+    const access = desktopAccess(this.ctx, workspaceFileScope, this.options.workspaceRoot, 'qgisDesktop', signal)
+    if (!access) return { ok: false }
     try {
-      const result = await studio.desktop.run(sessionId, workspaceRoot, action, projectId, leaseGeneration, peer, signal)
+      const result = await access.studio.desktop.run(sessionId, workspaceRoot, action, projectId, leaseGeneration,
+        access.invocation, signal)
       return { ok: true, backend: result.backend, ...('protocols' in result ? { ticket: result } : {}) }
     } catch { return { ok: false } }
   }
@@ -404,4 +411,109 @@ export default GisDataPreview
 
 function isRequestObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null
+}
+
+/** Owner-only RPCs for one isolated desktop. Studio owns the leases, nonces and execution lifecycle. */
+export class GisComputerUse extends TypertRemoteService {
+  /** @param ctx - Owning preview plugin context.
+   * @param deployment - Configured preview root.
+   */
+  constructor(ctx: Context, private readonly deployment: string) {
+    super(ctx, 'gisComputerUse')
+  }
+
+  private call(scope: WorkspaceFileScope, method: string, request: ComputerUseController | ComputerUseDesktop,
+    signal: AbortSignal): Promise<ComputerUseResult> {
+    const access = desktopAccess(this.ctx, scope, this.deployment, method, signal)
+    if (!access) return Promise.resolve({ ok: false, code: 'DENIED' })
+    return access.studio.computerUse.dispatch(scope.sessionId, scope.workspaceRoot, access.invocation, method, request, signal)
+  }
+
+  /** Read the desktop identity and controller status.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Private page identifier.
+   * @param signal - Gateway request lifetime.
+   * @returns Status with pending details only for the current controller.
+   */
+  @Remote
+  getLeaseStatus(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'getLeaseStatus', request, signal)
+  }
+
+  /** Acquire exclusive control of the observed desktop.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Page identifier and observed desktop.
+   * @param signal - Gateway request lifetime.
+   * @returns Status with a fresh control generation, or a refusal.
+   */
+  @Remote
+  acquireLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseAcquire, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'acquireLease', request, signal)
+  }
+
+  /** Release control and invalidate the pending proposal.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Current page and control generation.
+   * @param signal - Gateway request lifetime.
+   * @returns Released status or a refusal while execution is in progress.
+   */
+  @Remote
+  releaseLease(workspaceFileScope: WorkspaceFileScope, request: ComputerUseGuard, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'releaseLease', request, signal)
+  }
+
+  /** Stage one action against a displayed frame.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Controller, frame digest and bounded target.
+   * @param signal - Gateway request lifetime.
+   * @returns Status with a redacted preview and single-use nonce, or a refusal.
+   */
+  @Remote
+  proposeAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseProposal, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'proposeAction', request, signal)
+  }
+
+  /** Consume one proposal and attempt execution on the same frame.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Controller and pending nonce.
+   * @param signal - Gateway request lifetime.
+   * @returns Status after execution or a failure including unknown outcomes.
+   */
+  @Remote
+  approveAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'approveAction', request, signal)
+  }
+
+  /** Discard one pending proposal without execution.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Controller and pending nonce.
+   * @param signal - Gateway request lifetime.
+   * @returns Updated status or a refusal for a stale decision.
+   */
+  @Remote
+  rejectAction(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDecision, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'rejectAction', request, signal)
+  }
+
+  /** Revoke control and stop the observed desktop from any owner page.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Project and desktop generation to stop.
+   * @param signal - Gateway request lifetime.
+   * @returns Stop status or an unknown outcome if cleanup failed.
+   */
+  @Remote
+  emergencyStop(workspaceFileScope: WorkspaceFileScope, request: ComputerUseDesktop, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'emergencyStop', request, signal)
+  }
+
+  /** Read the bounded audit history for the current Session.
+   * @param workspaceFileScope - Gateway-resolved Session and workspace.
+   * @param request - Private page identifier.
+   * @param signal - Gateway request lifetime.
+   * @returns Status and redacted entries in chronological order.
+   */
+  @Remote
+  getAuditLog(workspaceFileScope: WorkspaceFileScope, request: ComputerUseController, signal: AbortSignal): Promise<ComputerUseResult> {
+    return this.call(workspaceFileScope, 'getAuditLog', request, signal)
+  }
 }

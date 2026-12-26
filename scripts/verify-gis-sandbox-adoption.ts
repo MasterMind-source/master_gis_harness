@@ -89,7 +89,33 @@ const qgisProbe = "host.run('/usr/bin/bwrap', '--unshare-all', '--unshare-user',
   + "'--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', "
   + "'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', "
   + "'--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp', '--', '/usr/bin/qgis_process', '--version')"
+const desktopFile = 'qgis-studio/src/mode-a.ts'
+const desktopCall = "spawn('/usr/bin/python3', ['-I', '-B', launcher, binding.python, "
+  + 'binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args], '
+  + "{ cwd: directory, env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })"
+const browserFile = 'qgis-studio/src/isolated-browser-bridge.ts'
+const browserCall = "spawn('/usr/bin/bwrap', args, { "
+  + "cwd: '/', detached: true, env: { PATH: env.PATH, LANG: env.LANG }, stdio: ['pipe', 'pipe', 'ignore'], })"
+// The browser builds mutable argv locally. Review every statement, including the pipe mapping and environment.
+const browserLaunch = [
+  "if (process.platform !== 'linux') throw unavailable()",
+  "const args = [ '--unshare-all', '--unshare-user', '--unshare-net', '--unshare-pid', '--unshare-ipc', "
+    + "'--die-with-parent', '--cap-drop', 'ALL', '--clearenv', '--ro-bind', '/usr', '/usr', "
+    + "'--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', "
+    + "'--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind-try', '/etc/fonts', '/etc/fonts', "
+    + "'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/dev/shm', '--tmpfs', '/tmp', '--tmpfs', '/work', "
+    + "'--perms', '0700', '--dir', '/work/runtime', '--chdir', '/work', '--remount-ro', '/', ]",
+  "const env = { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: '/work', TMPDIR: '/tmp', XDG_RUNTIME_DIR: '/work/runtime', "
+    + "XDG_CONFIG_HOME: '/work/config', XDG_CACHE_HOME: '/work/cache', XDG_DATA_HOME: '/work/data', }",
+  "for (const [key, value] of Object.entries(env)) args.push('--setenv', key, value)",
+  "args.push('--', '/bin/sh', '-c', 'exec \"$@\" 3<&0 4>&1 </dev/null >/dev/null', 'browser', "
+    + "'/usr/lib/chromium/chromium', '--headless', '--remote-debugging-pipe', '--user-data-dir=/work/profile', "
+    + "'--disk-cache-dir=/work/cache', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', "
+    + "'--disable-extensions', '--disable-sync', '--disable-breakpad', '--password-store=basic', 'about:blank')",
+  'return ' + browserCall,
+]
 const helperPaths = new Map([
+  [desktopFile, ['launcher', "join(import.meta.dirname, '../../sandbox-runner/host/desktop_isolation.py')"]],
   [assetStorageFile, ['helper', "fileURLToPath(new URL('../host/extension.py', hardwareEntry()))"]],
   [containersFile, ['helper', "fileURLToPath(new URL('../host/runner.py', hardware))"]],
   [hardwareFile, ['privateHelper', "fileURLToPath(new URL('../host/files.py', import.meta.url))"]],
@@ -117,7 +143,8 @@ const hostCalls = new Map([
   ['qgis-studio/src/mode-a-probe.ts', ["execFile(path, ['--version'], { "
     + "cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, encoding: 'utf8', "
     + "timeout: 1000, maxBuffer: 4096, killSignal: 'SIGKILL', },"]],
-  ['qgis-studio/src/mode-a.ts', ["spawn(binding.python, ['-I', '-B', join(import.meta.dirname, '../workers/mode_a.py'), binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args],"]],
+  [desktopFile, [desktopCall]],
+  [browserFile, [browserCall]],
   ['qgis-studio/src/worker.ts', ["spawn(binding.python, ['-I', '-B', '-u', script, binding.workspaceRoot, binding.projectPath],"]],
 ])
 const reviewedHostCalls: Issue[] = []
@@ -168,6 +195,7 @@ function scan(file: string, source: string, violations: Issue[]) {
   const strings = new Map<string, string>()
   const helper = helperPaths.get(file)
   const fixedSites = new Set<'helper' | 'credentials'>()
+  let browserBody: ts.Block | undefined
   let checkedQgisProbe: ts.CallExpression | undefined
   let adopted = false
   let hardware = false
@@ -180,6 +208,12 @@ function scan(file: string, source: string, violations: Issue[]) {
   }
   function visit(node: ts.Node) {
     const deny = (kind: string) => violations.push({ file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind })
+    if (file === browserFile && ts.isFunctionDeclaration(node) && node.name?.text === 'launchProcess') {
+      const statements = node.body?.statements
+      if (browserBody || node.parameters.length || statements?.length !== browserLaunch.length
+        || !statements.every((statement, index) => statement.getText().replace(/\s+/g, ' ') === browserLaunch[index])) deny('process')
+      else browserBody = node.body
+    }
     if (file === doctorFile && !checkedQgisProbe && ts.isCallExpression(node)
       && node.expression.getText() === 'host.run' && node.getText().replace(/\s+/g, ' ') === qgisProbe) checkedQgisProbe = node
     if (file === credentialFile && ts.isFunctionDeclaration(node) && node.name?.text === 'nativeStore') {
@@ -225,7 +259,9 @@ function scan(file: string, source: string, violations: Issue[]) {
           || (text === '--unshare-all' && node.parent.arguments[1] === node))
       const description = file === 'sandbox-runner/hardware/index.mjs'
         && ['Passed the bwrap CPU probe', 'The GIS bwrap worker exposes no GPU devices.'].includes(text)
-      if (!validation && !probe && !hardwareProbe && !description && !ts.isLiteralTypeNode(node.parent)
+      const browserLiteral = browserBody && ts.findAncestor(node, ts.isBlock) === browserBody
+        && (text === '--unshare-all' || text === '/usr/bin/bwrap')
+      if (!browserLiteral && !validation && !probe && !hardwareProbe && !description && !ts.isLiteralTypeNode(node.parent)
         && /(?:^|[\s/])bwrap(?:\s|$)|--unshare-all/.test(text)) deny('bwrap')
     }
     if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === 'subprocess') deny('process')
@@ -242,6 +278,11 @@ function scan(file: string, source: string, violations: Issue[]) {
         || !remaining.delete(extensionAuditCall)) deny('process')
       else reviewedHostCalls.push({ file, line: tree.getLineAndCharacterOfPosition(call.getStart()).line + 1, kind: extensionAuditCall })
     }
+    if ((file === browserFile || file === desktopFile) && ts.isIdentifier(node) && node.text === 'spawn'
+      && !ts.isImportSpecifier(node.parent) && !matched.has(node.parent)) deny('process')
+    if (file === desktopFile && ts.isIdentifier(node) && node.text === 'launcher'
+      && !(ts.isVariableDeclaration(node.parent) && node.parent.name === node && ts.isSourceFile(node.parent.parent.parent.parent))
+      && !(ts.isArrayLiteralExpression(node.parent) && matched.has(node.parent.parent))) deny('process')
     if (file === credentialFile && ts.isIdentifier(node) && node.text === 'spawn'
       && !ts.isImportSpecifier(node.parent) && !ts.isMethodSignature(node.parent) && !ts.isPropertyAccessExpression(node.parent)
       && !(ts.isTypeQueryNode(node.parent) && node.parent.parent.getText() === 'ReturnType<typeof spawn>')
@@ -254,6 +295,8 @@ function scan(file: string, source: string, violations: Issue[]) {
       const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
       const requireExact = file === containersFile || launcherReleaseCalls.has(file)
       const site = [...remaining].find((site) => {
+        if (site === browserCall) return call === site && browserBody && node.parent.parent === browserBody
+        if (site === desktopCall) return call === site
         if (site === taskkillCall) return call === site && ts.isAwaitExpression(node.parent)
         if (requireExact || privateCalls.get(file)?.includes(site)) return call === site
         return call.startsWith(site)
@@ -337,6 +380,22 @@ scan('qgis-studio/src/worker.ts', `
   spawn(binding.python, ['-c', command], options)
 `, studioIssues)
 assert.deepEqual(studioIssues.map(issue => issue.kind), ['process', 'process'])
+for (const [file, before, after] of [
+  [desktopFile, 'desktop_isolation.py', 'runner.py'],
+  [desktopFile, 'launcher, binding.python', 'binding.python'],
+  [desktopFile, 'directory: string,', 'directory: string, launcher: string,'],
+  [desktopFile, 'detached: true', 'shell: true'],
+  [browserFile, '--unshare-net', '--share-net'],
+  [browserFile, '--disable-sync', '--no-sandbox'],
+  [browserFile, '/usr/bin/bwrap', '/bin/sh'],
+  [browserFile, 'return spawn(', "args.unshift('--bind', '/', '/')\n  return spawn("],
+  [browserFile, 'return spawn(', 'const launch = spawn\n  return spawn('],
+  [browserFile, 'return spawn(', browserCall + '\n  return spawn('],
+] as const) {
+  const findings: Issue[] = []
+  scan(file, read(file).replace(before, after), findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'), file + ' accepted ' + after)
+}
 const auditSource = read(extensionAuditFile)
 const auditIssues: Issue[] = []
 scan(extensionAuditFile, auditSource, auditIssues)

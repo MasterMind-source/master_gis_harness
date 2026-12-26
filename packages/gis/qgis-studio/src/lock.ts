@@ -273,9 +273,10 @@ export class ProjectLock {
 
   /** @param sha256 - Digest verified by the preflight worker.
    * @param modeB - The candidate was written directly by the preview worker.
+   * @param checkPublish - Synchronous Project fence for the generation that authorized this publication.
    * @returns Completion after durable replacement. A committing record survives an uncertain outcome.
    */
-  async publish(sha256: string, modeB = false) {
+  async publish(sha256: string, modeB: boolean, checkPublish: () => void) {
     const path = candidate(this.data)
     const staged = await snapshot(path, 'INVALID_PROJECT', undefined, modeB)
     const desktop = modeB ? undefined : await snapshot(this.privateCopyPath, 'INVALID_PROJECT')
@@ -287,6 +288,7 @@ export class ProjectLock {
       if (desktop) unchanged(this.privateCopyPath, desktop.before, 'INVALID_PROJECT')
       unchanged(path, staged.before, 'INVALID_PROJECT')
       unchanged(this.data.canonicalPath, base, 'CAS_CONFLICT')
+      checkPublish()
     } catch (error) {
       await this.save({ ...this.data, state: modeB ? 'handing_over' : 'mode_a', newSha256: null })
       throw error
@@ -307,10 +309,13 @@ export class ProjectLock {
   /** @returns Completion after removing the unpublished validation file. */
   async unstage() { await rm(candidate(this.data), { force: true }) }
 
-  /** @returns Completion after private files are removed and Mode B ownership is durable. */
-  async finish() {
+  /** @param retireGeneration - Advance past a stopped desktop after explicit discard.
+   * @returns Completion after private files are removed and Mode B ownership is durable.
+   */
+  async finish(retireGeneration = false) {
     await discard(this.data)
-    await this.save({ ...this.data, state: 'mode_b', baseSha256: null, newSha256: null, modeBSave: undefined })
+    await this.save({ ...this.data, state: 'mode_b', baseSha256: null, newSha256: null, modeBSave: undefined,
+      leaseGeneration: this.data.leaseGeneration + Number(retireGeneration) })
   }
 
   /** @returns Descriptor release after cleanup. Preserve unresolved publication intent for the next owner. */

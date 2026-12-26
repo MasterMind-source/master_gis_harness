@@ -9,6 +9,68 @@ import socket
 import sys
 import time
 import zipfile
+import struct
+import zlib
+
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def image(width, pixels):
+    header = struct.pack(">IIBBBBB", width, 1, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            chunk(b"IDAT", zlib.compress(b"\0" + pixels)) + chunk(b"IEND", b""))
+
+
+def packet(data, index=0):
+    return struct.pack(">BBBBI", 80, 0 if index else 16, 0, index, len(data)) + data
+
+
+def message(payload, opcode=0x82):
+    if len(payload) < 126:
+        return bytes([opcode, len(payload)]) + payload
+    return struct.pack(">BBH", opcode, 126, len(payload)) + payload
+
+
+def desktop(client, stream, runtime):
+    with (runtime / "controls.jsonl").open("a", buffering=1) as log:
+        def receive():
+            first = stream.read(2)
+            if not first:
+                raise EOFError
+            log.write(json.dumps(first.hex()) + "\n")
+            assert len(first) == 2 and first[0] == 130 and first[1] & 128
+            size = first[1] & 127
+            if size == 126:
+                size = int.from_bytes(stream.read(2), "big")
+            assert size <= 4096
+            mask = stream.read(4)
+            data = bytes(value ^ mask[i % 4] for i, value in enumerate(stream.read(size)))
+            log.write(json.dumps(base64.b64encode(data).decode()) + "\n")
+            return data
+
+        try:
+            assert b"5:hello" in receive()
+            greeting = packet(b";5:hello<7:version5:6.3.1\x7f\x7f")
+            window = packet(b";10:new-window\x01\x00\x00\x02\x01\x7f")
+            ping = packet(b";4:ping=12345\x7f\x7f")
+            client.sendall(message(greeting[:3], 2) + message(greeting[3:] + window + ping, 128))
+            assert b"10:map-window" in receive()
+            assert b"9:ping_echo" in receive()
+            red, blue = b"\xff\0\0\xff", b"\0\0\xff\xff"
+            first = packet(image(2, red + red), 7) + packet(b";4:draw\x01\0\0\x02\x013:png0:=81\x7f\0<\x7f\x7f")
+            client.sendall(message(first[:5]) + message(first[5:]))
+            assert b"15:damage-sequence=81" in receive()
+            pixels = image(1, blue)
+            second = b";4:draw\x01\x01\0\x01\x013:png%d/" % len(pixels) + pixels + b"=82\x7f\0<\x7f\x7f"
+            client.sendall(message(packet(second)))
+            assert b"15:damage-sequence=82" in receive()
+            while True:
+                receive()
+        finally:
+            log.write('null\n')
+
 
 if sys.argv[1:] == ["--version"]:
     assert "STUDIO_TEST_SECRET" not in os.environ
@@ -65,10 +127,8 @@ else:
             accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
             client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
                            b"Sec-WebSocket-Accept: " + accept + b"\r\nSet-Cookie: untrusted=1\r\n\r\n")
-            with client.makefile("rb") as stream:
-                frame = stream.read(8)
-                if frame:
-                    assert frame[:2] == b"\x82\x82"
-                    data = bytes(a ^ b for a, b in zip(frame[2:4], frame[6:8]))
-                    client.sendall(b"\x82\x02" + data)
-                    stream.read()
+            try:
+                with client.makefile("rb") as stream:
+                    desktop(client, stream, runtime)
+            except (ConnectionError, EOFError):
+                pass

@@ -1,6 +1,6 @@
 /** Optional desktop helper discovery and process ownership under one live handover. */
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -41,6 +41,16 @@ export async function probeModeA(config: ModeAConfig = {}): Promise<ModeAStatus>
   return (await resolveModeA(modeAConfig.parse(config).helpers)).status
 }
 
+const launcher = join(import.meta.dirname, '../../sandbox-runner/host/desktop_isolation.py')
+
+class IsolationUnavailable extends Error {
+  readonly code = 'ISOLATION_UNAVAILABLE'
+
+  constructor(cause?: unknown) {
+    super('ISOLATION_UNAVAILABLE. Check Linux bubblewrap and user namespaces before starting Mode A.', { cause })
+  }
+}
+
 /** A launch retains ownership through process exit, including cancellation during startup. */
 class Desktop {
   readonly ready = Promise.withResolvers<void>()
@@ -50,47 +60,49 @@ class Desktop {
   private stopping = false
 
   constructor(readonly lease: ProjectLease, binding: ProjectBinding, args: readonly string[], directory: string,
-    onExit: () => void) {
-    const env = {
-      PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: directory, TMPDIR: directory, QT_QPA_PLATFORM: 'xcb',
-      XAUTHORITY: join(directory, 'Xauthority'), XDG_CONFIG_HOME: join(directory, 'config'),
-      XDG_CACHE_HOME: join(directory, 'cache'), XDG_DATA_HOME: join(directory, 'data'),
-      XDG_RUNTIME_DIR: join(directory, 'runtime'), XDG_STATE_HOME: join(directory, 'state'),
-      QGIS_CUSTOM_CONFIG_PATH: join(directory, 'profile'), PROJ_NETWORK: 'OFF',
-      OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', GDAL_NUM_THREADS: '1',
-    }
-    this.endpoint = join(env.XDG_RUNTIME_DIR, 'desktop.sock')
-    mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 })
-    mkdirSync(env.QGIS_CUSTOM_CONFIG_PATH, { mode: 0o700 })
-    this.child = spawn(binding.python, ['-I', '-B', join(import.meta.dirname, '../workers/mode_a.py'),
+    private readonly revoke: () => void) {
+    this.endpoint = join(directory, 'runtime', 'desktop.sock')
+    this.child = spawn('/usr/bin/python3', ['-I', '-B', launcher, binding.python,
       binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args],
-    { cwd: directory, env, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
-    const fail = (cause?: unknown) => {
-      this.ready.reject(new StudioError('MODE_A_FAILED', { cause }))
+    { cwd: directory, env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, detached: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    const fail = (error: Error) => {
+      this.ready.reject(error)
       this.stop()
     }
-    const timer = setTimeout(fail, binding.timeoutMs)
-    this.child.once('error', fail)
-    this.child.stdin.on('error', fail)
-    this.child.stdout.on('error', fail)
+    const timer = setTimeout(() => { fail(new StudioError('MODE_A_FAILED')) }, binding.timeoutMs)
+    this.child.once('error', (cause) => { fail(new IsolationUnavailable(cause)) })
+    this.child.stdin.on('error', (cause) => { fail(new StudioError('MODE_A_FAILED', { cause })) })
+    this.child.stdout.on('error', (cause) => { fail(new StudioError('MODE_A_FAILED', { cause })) })
     this.child.stdout.setEncoding('utf8')
-    this.child.stdout.once('data', (line: string) => {
-      if (line !== 'ready\n' || this.stopping) {
-        fail()
+    let line = ''
+    this.child.stdout.on('data', (chunk: string) => {
+      if (this.stopping) return
+      line += chunk
+      if (line.length > 64) {
+        fail(new StudioError('MODE_A_FAILED'))
+        return
+      }
+      if (!line.includes('\n')) return
+      if (line !== 'ready\n') {
+        fail(line === 'ISOLATION_UNAVAILABLE\n' ? new IsolationUnavailable() : new StudioError('MODE_A_FAILED'))
         return
       }
       clearTimeout(timer)
       this.ready.resolve()
     })
     const exited = new Promise<void>((resolve, reject) => {
+      // Descendants may still hold a pipe open when the launcher exits.
+      this.child.once('exit', () => {
+        clearTimeout(this.killTimer)
+        if (!this.stopping) console.warn('QGIS Studio desktop exited. Check the helpers and abort the handover.')
+        this.stopping = true
+        this.revoke()
+        try { this.killGroup() } catch (cause) { reject(new StudioError('MODE_A_FAILED', { cause })) }
+      })
       this.child.once('close', () => {
         clearTimeout(timer)
         clearTimeout(this.killTimer)
-        this.ready.reject(new StudioError('MODE_A_FAILED'))
-        if (!this.stopping) console.warn('QGIS Studio desktop exited. Check the helpers and abort the handover.')
-        this.stopping = true
-        onExit()
-        try { this.killGroup() } catch (cause) { reject(new StudioError('MODE_A_FAILED', { cause })) }
+        this.ready.reject(new IsolationUnavailable())
         resolve()
       })
     })
@@ -116,6 +128,7 @@ class Desktop {
   stop(): void {
     if (this.stopping) return
     this.stopping = true
+    this.revoke()
     this.child.stdin.end()
     this.killTimer = setTimeout(() => {
       try { this.killGroup() } catch (error) { console.error('QGIS Studio desktop group cleanup failed', error) }
@@ -154,6 +167,7 @@ export class ModeAAdapter {
   async probe(): Promise<ModeAStatus> { return (await resolveModeA(this.config.helpers)).status }
 
   /** @param key - Current desktop generation from beginModeAHandover.
+   * @throws An error with code ISOLATION_UNAVAILABLE if L1_BWRAP cannot start.
    * @returns Xpra once its private socket is ready. A launch failure leaves handover ownership intact.
    */
   async start(key: LeaseKey): Promise<{ backend: 'xpra' }> {
@@ -175,7 +189,7 @@ export class ModeAAdapter {
         desktop = new Desktop(lease, this.binding(sessionId), tools.args, directory, () => { this.gateway.revoke(sessionId) })
       } catch (cause) {
         if (directory) await rm(directory, { recursive: true, force: true })
-        throw new StudioError('MODE_A_FAILED', { cause })
+        throw new IsolationUnavailable(cause)
       }
       launch.desktop = desktop
       void desktop.closed.then(() => { this.launches.delete(sessionId) }, (error: unknown) => {

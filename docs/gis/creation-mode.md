@@ -79,7 +79,7 @@ The Content center exposes five `owner-only` RPCs for the active session (`listC
 
 ## Extension lifecycle and lock-scoped revocation
 
-In **Content center** → **Self-authored dev extensions**, select an extension and draft an enable, disable, rollback, revoke, or uninstall request. The action fills the empty chat composer with an unsent draft. Review and send it to open a turn in which the agent can call `gis_extension_manage`. Each change requires its own single-use approval and the current `snapshot_id` as `expectedSnapshotId`.
+In **Content center** → **Self-authored dev extensions**, select an action and preview its name, extension ID, and expected snapshot. The panel flags conflicts before you add the draft. Send or clear existing text and attachments, or wait for the current request to finish. Select **Add draft to chat**, then review and send the request so the agent can call `gis_extension_manage`. Each change requires its own single-use approval and the current `snapshot_id` as `expectedSnapshotId`.
 
 | Action | Effect |
 | --- | --- |

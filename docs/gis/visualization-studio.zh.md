@@ -14,6 +14,7 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 - [2D 选区联动与附图审阅](#map-selection-and-visual-review)
 - [WebGL2 三维地形拾取](#webgl2-3d-terrain-picking)
 - [QGIS Mode B 制图与 GeoPDF 图册](#qgis-mode-b-cartography)
+- [自动视觉质检与可选模型审阅](#cartography-visual-qa)
 - [可选 Mode A 桌面串流](#stream-the-optional-mode-a-desktop)
 - [故障排查](#recover-from-common-errors)
 - [运行边界与进阶导读](#honest-boundaries-and-advanced-tips)
@@ -44,6 +45,8 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 > 请告诉我附件记录的名称和要素类型。
 
 ![地图和属性表中选中的川西居民点](../assets/manual/map-feature-selection.png)
+
+在数据集预览中，点击**浏览工作区**选取兼容文件并填入叠加路径，再点击**加载图层**。也可直接输入相对工作区的路径。
 
 **详情分页。** `selectionPolicy.maxDetailFeatures` 限制每页详情的要素数（1–32，默认 8）。`selectionPolicy.maxDetailAttributes` 限制每个要素的属性数（1–24，默认 6）。当要素数超过上限或详情超出快照大小时，附件会包含 `featureCount`、`bbox` 和带 `version`、`offset` 的 `detailReference`。选择**从第…个要素起添加详情**可附加后续页。为容纳数据，每页可能减少要素数，单个要素可能报告 `omittedAttributes`。
 
@@ -106,21 +109,33 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 ![修改后的岷江地图及两张 GeoPDF 的链接](../assets/manual/watershed-map-review.png)
 
-**图册自动质检。** 为 `map.produce_cartography` 的图册输出设置 `atlasQaPolicy.mode`，可选 `smart`（默认）、`even` 或 `all`。`atlasQaPolicy.maxPages` 为 1–24 的整数，默认 3。该策略用于自动检查 PNG。上述 GeoPDF 步骤用于人工审阅和宿主组装。
+<a id="cartography-visual-qa"></a>
 
-- `smart` 最多检查三页。可抽取至少三页时取首、中、尾页，其中中间页的零基索引为 `floor((N-1)/2)`，`N` 为总页数。抽一页取首页，抽两页取首尾页。
-- `even` 抽取 `k = min(N, maxPages)` 页，零基索引为 `floor(i*(N-1)/(k-1))`，其中 `i` 从 0 到 `k-1`。`k=1` 时取首页。
-- `all` 检查所有页面，忽略 `maxPages`。超过 24 页时以 `ATLAS_QA_PAGE_LIMIT` 拒绝运行。质检 PNG 与 `production.json` 合计超过 128 KiB 时，以 `ATLAS_QA_BUDGET_EXCEEDED` 拒绝运行。
+### 自动视觉质检与可选模型审阅
 
-`manifest.visualQa.atlas` 记录 `mode`、`maxPages`、`totalPageCount`、`coverage`（`inspectedPageCount`、`ratio`、`complete`）、`pages` 和 `passed`。首页文件名为 `atlas-preview.png`，其余受检页按实际页号命名，例如 `atlas-qa-003.png`。`passed` 适用于已检查页面。通过 `coverage.complete` 确认是否已检查所有页面。`visualQa.maxRounds` 独立控制质检轮数，范围为 1–3，默认 3。
+**确定性质检。** `map.produce_cartography` 最多执行三轮质检（`visualQa.maxRounds`，默认 3）。它测量标注重叠，统计已放置和未放置的标注，检查必需的图例和比例尺是否有效、有无裁切，并核验地图范围有效且未被裁切。图册按要素 ID 和顺序对齐每一页，逐页比较地图范围、标注保留情况、图例和比例尺的完整性。任一页退步都会拒绝该修订。查看整体通过状态时，也应查看表现最差页面的指标。
+
+**图册预览文件。** `atlasQaPolicy.mode` 决定保留哪些 PNG。`smart`（默认）最多保留首、中、尾页，`even` 均匀抽样。两者均受 `maxPages` 限制（1–24，默认 3）。`all` 保留全部 PNG，超过 24 页或质检 PNG 与 `production.json` 合计超过 128 KiB 时拒绝运行。`manifest.visualQa.atlas` 中的 `passed` 覆盖全部页面，`coverage.complete` 表示是否每页都有已保存的 PNG。
+
+**主动启用语义审阅。** 默认禁止地图图像外发。若要使用视觉语言模型（VLM）审阅，请在启动器策略中将 `semanticQa.allowImageEgress` 设为 `true`，将确切的视觉模型列入 `visionModels`，显式设置支持图像输入的费率，并在请求中启用 `semanticQa.enabled`。宿主限制耗时、图像大小、输出 token 和费用。模型以只读方式审阅 PNG（`tools: []`），并将地图文字视为不可信数据。会话审计在发送前记录请求和 PNG 引用，之后记录审阅意见。[启动器策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
+
+**单页修订与发布。** 同一会话和输出目录在多次尝试中合计只允许一次审阅，最多渲染一个候选版本。图册仅支持只读审阅。单页修订须按规定格式提交，改动绑定到基准修订号与版面项 ID，仅允许调整每项的位置、尺寸和字号，幅度分别限于 ±20 mm、±10 mm 和 ±4 pt。宿主在新沙箱渲染候选版本后独立读回核验，仅在所检查的质量指标都未退步时选用候选版本，再原子发布一套含清单和回执的完整成果。可在清单中查看 `selectedBundle`。
+
+**故障处理。** 图像外发未获授权、模型无法处理图像、提供方离线、超时、超预算或回复不符合规定格式时，保留通过读回核验的确定性成果，并记录 `semanticQaSkippedReason`。用户取消、身份验证失败或成果读回失败时停止发布。发布结果未知时，先停止并核对目标位置，再决定是否重试。
 
 <a id="stream-the-optional-mode-a-desktop"></a>
 
 ## 可选 Mode A 桌面串流
 
-Mode B 提供无界面 PyQGIS 预览与 Processing。使用 Mode A 串流时，准备图层路径相对工作区的 `.qgz` 工程，并配置宿主 QGIS、Xvfb、带 HTML5 资源的 Xpra 与兼容查看器。交接前先探测助手程序，并保存或放弃 Mode B 的待处理编辑。
+Mode B 提供无界面 PyQGIS 预览与 Processing。CLI、API 和 MCP 仍是正式支持的主要使用方式。使用 Mode A 时，在 Linux 上准备图层路径相对工作区的 `.qgz` 工程，并配置 QGIS、Xvfb、带 HTML5 资源的 Xpra 和 Bubblewrap。交接前保存或放弃 Mode B 的待处理编辑。
 
-Mode A 在私有副本上编辑，期间暂停 Mode B 的预览和编辑。保存桌面改动后提交已审阅的副本，也可取消交接并丢弃副本。提交或取消成功后，Mode B 会以新工程修订号重新载入。[桌面交接](../../packages/gis/qgis-studio/README.zh.md#desktop-handover)
+Mode A 在内核强制实施的 `L1_BWRAP` 隔离环境中打开工程的私有副本，使用独立的挂载、PID、IPC 和网络命名空间以及私有显示环境。交接期间暂停 Mode B 的预览和编辑。隔离无法启动时返回 `ISOLATION_UNAVAILABLE`，绝不回退到宿主执行。Web 查看器只接收单向 `QGF1` PNG 帧，支持只读查看，不转发键盘或指针输入。
+
+**计算机操作（测试版）**须主动启用。交接后，在 Web 工作台通过**桌面助手**打开**浮动助手面板（测试版）**并获取独占租约，同一时间只有一个控制端可持有。审批或拒绝点击、文字输入或快捷键操作前，先查看待执行动作和脱敏目标。每次审批只能使用一次，并绑定当前帧、目标和租约。脱敏审计时间线记录动作和结果，不保存截图或输入文字。LiveShare 查看者始终无权访问 Mode A 查看器和计算机操作控件。
+
+点击**紧急停止**可原子撤销租约和审批，并阻止待提交的工程写入。宿主会断开串流、停止隔离桌面，并隔离结果不明的操作。恢复前先核验未确认的关停或写入。正常结束时，先保存已审批的桌面改动，再提交已审阅的副本，也可取消交接并丢弃副本。[桌面交接](../../packages/gis/qgis-studio/README.zh.md#desktop-handover)
+
+官方提供的**隔离浏览器桥接（测试版）**供宿主集成使用，在 Linux 上启动全新的 Chromium 实例。它在 `L1_BWRAP` 中使用独立配置，保留 Chromium 沙箱，且绝不连接宿主的 Chrome DevTools Protocol（CDP）端点。查看截图后逐项审批操作，包括导航。默认的 `offline-local` 模式只提供明确传入的本地页面。显式授权 `authorized-network` 后，宿主仅从允许列表中的来源和经核验的公网 IPv4 地址获取文档，重定向也须复核。Chromium 始终使用私有网络命名空间。隔离不可用时以 `ISOLATED_BROWSER_UNAVAILABLE` 拒绝启动。
 
 QGIS Studio 负责工程预览与桌面串流。独立的 `qgis-desktop-mcp` 连接器在会话中挂载后，显示在内容中心的 **MCP 连接器**中。宿主所有者可通过 `setConnectorState` 重新连接或断开它。手动和自动重连均会停止接收新请求，等待待处理操作结束，并在确认旧传输关闭后建立新连接。等待超时或无法确认旧传输已关闭时，重连会停止。
 
@@ -143,7 +158,7 @@ QGIS Studio 负责工程预览与桌面串流。独立的 `qgis-desktop-mcp` 连
 | `OUTPUT_QC_FAILED` | 制图成果未通过独立读回核验。 | 重新生成图册或使用成果前，检查输出文件与清单。 |
 | 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或启动器环境体检，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
 | `DIRTY_PROJECT` | Mode B 预览有待处理编辑。 | 保存或放弃这些改动后重新交接。 |
-| `MODE_A_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少 `xpra` 等助手程序通常报告 `MODE_A_UNAVAILABLE`。桌面启动过程中或启动后的故障可报告 `MODE_A_FAILED`。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括工程格式和路径。若已开始交接，取消并返回 Mode B。 |
+| `MODE_A_UNAVAILABLE`、`ISOLATION_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少助手程序、Linux 隔离无法启动，或隔离桌面故障。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括 Bubblewrap 和用户命名空间。若已开始交接，取消并返回 Mode B。 |
 | `CAS_CONFLICT` 或 `WRITE_UNKNOWN` | 原工程已变化，或写入结果未知。 | 冲突时取消副本并检查原件。结果未知时停止编辑，核验已保存文件后再打开。 |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

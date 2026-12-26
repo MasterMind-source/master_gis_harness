@@ -237,40 +237,22 @@ jobs:
         run: |
           sudo apt-get install -yq dbus gnome-keyring libglib2.0-bin libsecret-tools gdal-bin python3-gdal
           sudo apt-get install -yq qgis python3-qgis xvfb xauth \
-            || echo '::warning::Legacy Mode A QGIS/Xvfb installation incomplete'
+            || echo '::warning::Mode A QGIS/Xvfb installation incomplete'
           sudo apt-get install -yq xpra || echo '::warning::Xpra installation unavailable'
           sudo apt-get install -yq xpra-html5 || echo '::warning::Standalone Xpra HTML5 package unavailable'
       - name: Build GIS verification artifacts
         id: build
         run: pnpm run build:artifacts --serial
-      - name: Probe Xpra and Xpra HTML5 assets
-        id: xpra
-        run: |
-          status=LIMITED
-          if xpra_path=$(command -v xpra) && "$xpra_path" --version; then
-            share="$(dirname "$(dirname "$(realpath "$xpra_path")")")/share"
-            for directory in "$share/xpra/www" "$share/xpra-html5" "$share/xpra-html5/www"; do
-              if [[ -s "$directory/index.html" && -r "$directory/index.html" &&
-                    -s "$directory/js/Client.js" && -r "$directory/js/Client.js" ]]; then
-                status=available
-                break
-              fi
-            done
-          fi
-          if [[ "$status" == LIMITED ]]; then
-            echo '::warning::Xpra or readable Xpra HTML5 assets unavailable'
-          fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-      - name: Run Phase 1 legacy Mode A smoke
+      - name: Verify isolated QGIS Mode A and the QGF1 relay
         id: mode-a
         run: |
           exit_code=0
-          node --import tsx/esm scripts/gis-e2e/verify-mode-a.mjs || exit_code=$?
+          GIS_BACKEND_PYTHON=/usr/bin/python3 node --import tsx/esm scripts/gis-e2e/verify-mode-a.mjs || exit_code=$?
           case "$exit_code" in
             0) echo 'status=passed' >> "$GITHUB_OUTPUT" ;;
             2)
-              echo 'status=pending (LIMITED)' >> "$GITHUB_OUTPUT"
-              echo '::warning::Phase 1 legacy Mode A is pending because a host prerequisite is unavailable'
+              echo 'status=LIMITED' >> "$GITHUB_OUTPUT"
+              echo '::warning::Isolated QGIS Mode A is unverified because a host helper prerequisite is unavailable'
               ;;
             *)
               echo 'status=failed' >> "$GITHUB_OUTPUT"
@@ -363,7 +345,6 @@ jobs:
           Runner: ubuntu-24.04 (linux/x64)
           Supply-chain policy check: ${{ steps.supply-chain.outcome }}
           Dev-test signed install launch + release rejection test: ${{ steps.signed-ipc.outcome }}
-          Xpra and Xpra HTML5 assets: ${{ steps.xpra.outputs.status || steps.xpra.outcome }}
-          Phase 1 legacy Mode A smoke: ${{ steps.mode-a.outputs.status || steps.mode-a.outcome }}
+          Isolated QGIS Mode A and QGF1 relay: ${{ steps.mode-a.outputs.status || steps.mode-a.outcome }}
           REPORT
       - *upload-report

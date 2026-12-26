@@ -4,11 +4,15 @@ import type { z } from 'zod'
 import { StudioError, draftGuard, wire, type DraftRecovery, type FrameKey } from './protocol.ts'
 import { Project, type LeaseKey, type ProjectLease } from './project.ts'
 import type { ModeBWorker, ProjectBinding } from './worker.ts'
-import { ModeAAdapter, studioConfig, type ModeAConfig } from './mode-a.ts'
+import { type ModeAAdapter, studioConfig, type ModeAConfig } from './mode-a.ts'
 import type { ModeAHost } from './mode-a-gateway.ts'
+import { InputDesktop } from './computer-use-executor.ts'
+import { ComputerUseHost } from './computer-use-host.ts'
 import { DesktopCalls, handoverTool } from './tool.ts'
 import { approvedProject, workspaceProjects } from './workspace.ts'
 
+export type * from './computer-use-protocol.ts'
+export type { ComputerUseExecution, ComputerUseExecutor } from './computer-use-host.ts'
 export { probeModeA, type ModeAConfig } from './mode-a.ts'
 export type { ModeAStatus } from './mode-a-probe.ts'
 export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts'
@@ -72,9 +76,18 @@ export class QgisStudio {
   /** Authenticated desktop tool dispatch for Web profiles. */
   readonly desktop: DesktopCalls
 
+  /** Exclusive controller leases and per-action approval for the active Mode A desktops. */
+  readonly computerUse: ComputerUseHost
+
+  private readonly disposeInput: () => void
+
   constructor(config: ModeAConfig = {}, ctx?: Context) {
     this.desktop = new DesktopCalls(ctx)
-    this.modeA = new ModeAAdapter(this, sessionId => this.project(sessionId).binding, config)
+    const desktop = new InputDesktop(this, sessionId => this.project(sessionId).binding, config)
+    this.modeA = desktop
+    this.computerUse = new ComputerUseHost(this)
+    const unregister = this.computerUse.registerExecutor(execution => desktop.execute(execution))
+    this.disposeInput = () => { unregister(); desktop.dispose() }
   }
 
   /** Reserve the Session and inspect its approved project.
@@ -94,7 +107,7 @@ export class QgisStudio {
       for (const listener of [...this.listeners]) {
         try { listener(lease) } catch (error) { console.warn('QGIS Studio lease listener failed', error) }
       }
-    }, () => this.modeA.stop(sessionId), this.generations.get(sessionId) ?? 1)
+    }, () => this.modeA.stop(sessionId), this.generations.get(sessionId) ?? 1, this.computerUse)
     this.projects.set(sessionId, project)
     try {
       return await project.open()
@@ -253,7 +266,10 @@ export class QgisStudio {
    * @param key - Session, project and generation from the stopped desktop editor.
    * @returns Reloaded Mode B revision and saved SHA-256 digest.
    */
-  async commitModeAHandover(key: LeaseKey): Promise<ProjectLease & { newSha256: string }> { return this.project(key.sessionId).commit(key) }
+  async commitModeAHandover(key: LeaseKey): Promise<ProjectLease & { newSha256: string }> {
+    this.computerUse.checkPublish(key)
+    return this.project(key.sessionId).commit(key)
+  }
 
   /** Discard the private copy and resume the preview.
    * @param key - Session, project and generation to discard.
@@ -307,6 +323,7 @@ export class QgisStudio {
     this.disposed = true
     const sessions = new Set([...this.projects.keys(), ...this.switching.keys()])
     const results = await Promise.allSettled([...sessions].map(key => this.close(key)))
+    this.disposeInput()
     this.listeners.clear()
     const errors = results.filter(result => result.status === 'rejected').map((result): unknown => result.reason)
     if (errors.length) throw new AggregateError(errors, 'QGIS Studio cleanup failed')

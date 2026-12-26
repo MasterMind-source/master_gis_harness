@@ -42,7 +42,7 @@ const owner = `
     if (stage === 'after publication' && to === canonicalPath) stop()
   }
   syncBuiltinESMExports()
-  await lock.publish(next, true)
+  await lock.publish(next, true, () => lock.check())
   await drafts.clear()
   const handle = await open(canonicalPath)
   const proto = Object.getPrototypeOf(handle)
@@ -129,4 +129,32 @@ it('retains drafts when the record is damaged and never follows links during orp
   await symlink(path, state)
   await expect(ProjectLock.claim('other', binding)).rejects.toMatchObject({ code: 'LOCK_LOST' })
   expect(await readFile(path, 'utf8')).toBe('original')
+})
+
+it.each([false, true])('refuses replacement when revoked inside verifyBase (modeB=%s)', async (modeB) => {
+  const { binding, path, state } = await fixture()
+  const lock = await ProjectLock.claim('owner', binding)
+  try {
+    const original = await stat(path)
+    if (!modeB) await lock.begin(digest('original'))
+    const target = modeB ? await lock.prepareModeBSave(digest('original')) : lock.privateCopyPath
+    await writeFile(target, 'candidate')
+    if (!modeB) await lock.stage()
+    let stopped = false
+    const verify = lock.verifyBase.bind(lock)
+    vi.spyOn(lock, 'verifyBase').mockImplementationOnce(async () => {
+      const base = await verify()
+      expect(JSON.parse(await readFile(state, 'utf8'))).toMatchObject({ state: 'committing', newSha256: digest('candidate') })
+      stopped = true
+      return base
+    })
+    const guard = vi.fn(() => {
+      if (stopped) throw new Error('revoked')
+    })
+    await expect(lock.publish(digest('candidate'), modeB, guard)).rejects.toThrow('revoked')
+    expect(guard).toHaveBeenCalledOnce()
+    expect((await stat(path)).ino).toBe(original.ino)
+    expect(await readFile(path, 'utf8')).toBe('original')
+    expect(JSON.parse(await readFile(state, 'utf8'))).toMatchObject({ state: modeB ? 'handing_over' : 'mode_a', newSha256: null })
+  } finally { await lock.close() }
 })

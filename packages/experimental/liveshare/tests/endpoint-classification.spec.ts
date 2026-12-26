@@ -5,12 +5,29 @@
  * runtime; these cases pin the diagnostics it reports when the derived action set drifts.
  */
 import { describe, expect, it } from 'vitest'
-import { VIEWER_ENDPOINT_CLASSES, assertSameViewerActions } from '../src/endpoint-classification.ts'
+import {
+  STUDIO_OWNER_ENDPOINTS, VIEWER_ENDPOINT_CLASSES, assertSameViewerActions, readerPolicyEndpoints, studioEndpointClass,
+} from '../src/endpoint-classification.ts'
 
 /** The table's keys, used as the expected set in the runtime cases. */
 const CLASSIFIED = Object.keys(VIEWER_ENDPOINT_CLASSES)
 
 describe('viewer endpoint classification', () => {
+  it.each([
+    'gisDataPreview/qgisDesktop', 'gisComputerUse/getLeaseStatus', 'gisComputerUse/acquireLease',
+    'gisComputerUse/releaseLease', 'gisComputerUse/proposeAction', 'gisComputerUse/approveAction',
+    'gisComputerUse/rejectAction', 'gisComputerUse/emergencyStop', 'gisComputerUse/getAuditLog',
+  ] as const)('reserves %s for the owner regardless of reader declarations', (endpoint) => {
+    expect(STUDIO_OWNER_ENDPOINTS[endpoint]).toBe('owner-only')
+    expect(studioEndpointClass(endpoint)).toBe('owner-only')
+    expect(readerPolicyEndpoints({ [endpoint]: 'reader-session-read' })).toEqual([])
+  })
+
+  it('reserves future computer use methods without denying unrelated preview reads', () => {
+    expect(studioEndpointClass('gisComputerUse/futureApproval')).toBe('owner-only')
+    expect(studioEndpointClass('gisDataPreview/preview')).toBeUndefined()
+  })
+
   it.each([
     'gisContentCenter/listContent', 'gisContentCenter/inspectContent', 'gisContentCenter/setActiveTools',
     'gisContentCenter/rescanSkills', 'gisContentCenter/setConnectorState', 'gisAssetRegistry/inspectPack',
