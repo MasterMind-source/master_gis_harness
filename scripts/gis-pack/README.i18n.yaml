@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write scripts/gis-pack/README.md
 /gis-business-pack-verification:
-  en: cba5c4b58ec41fa7
-  zh: bbcf127eb0b0a415
+  en: bfd531bb04814fa4
+  zh: 16e418962a252120

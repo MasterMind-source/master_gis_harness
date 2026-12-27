@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runProfile } from '../../../../apps/cli/lib/profile-boot.js'
 import { loadLayeredEnv } from '../../../boot/app-boot/lib/index.js'
@@ -26,15 +25,18 @@ test('Agent admission isolates Sessions and invalidates stale native step dispat
   process.env.DSH_HOME = join(root, 'dsh')
   await mkdir(process.env.DSH_HOME)
   const patch = join(root, 'activation.yml')
-  const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
-  await writeFile(patch, JSON.stringify([{ id: 'plugin-manager', disabled: false }, { insert: [{
-    id: 'gis-plugin-activation', name: pluginPath, entry: pluginPath,
+  await writeFile(patch, JSON.stringify([{
+    id: 'gis-plugin-activation',
     config: { schemaVersion: 1, revision: 'admission-fixture', entries: [{
       id: 'gis-probe', binding: null, optional: [], requires: [], readiness: 'not-required',
     }] },
-  }] }]))
+  }]))
   host = (await runProfile({ environment: loadLayeredEnv('dsh'), profile: 'web', patchFiles: [patch],
     args: ['--port', '0', '--no-open'] })).ctx
+  assert.equal(host.get('pluginManager'), undefined)
+  const entries = new Map([...host.loader.entries()].map(entry => [entry.options.id, entry]))
+  assert.equal(entries.get('ui-plugin-manager').disabled, true)
+  assert.equal(entries.get('tool-plugin-manager').disabled, true)
   host.effect(() => host.tools.register({
     name, description: 'Report fixture execution', parameters: { type: 'object', additionalProperties: false },
     output: { schema: { type: 'object' }, render: () => [{ type: 'text', text: 'Executed.' }] },

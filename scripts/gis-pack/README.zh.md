@@ -24,6 +24,8 @@ node "$tool" install "$STAGE" "$STORE"
 
 在 `sign` 或 `test-sign` 末尾加 `--check-runtime`，可逐包比对归档中的运行时文件与 `runtime/packages` 下的暂存副本。对于已实体化的 MCP 依赖，校验器从引用该依赖的包目录开始，逐级查找 `node_modules`，直到运行时根目录。签名工具使用自身的 Python 校验器，将暂存代码作为字节读取。发现差异时会报告包名和文件，并停止签名。安装器验证发行签名后再检查包组合和归属。
 
+从工作树暂存 dev-test 发行包时，以 `workspace:` 声明的 `@deepseek-ai` 依赖优先使用根目录副本。这样 CLI 和 Host 插件共享同一份配置重载状态和文件系统类。其他依赖仍从引用它们的包目录开始解析。
+
 以下命令检查业务包迁移和离线重装。
 
 ```sh

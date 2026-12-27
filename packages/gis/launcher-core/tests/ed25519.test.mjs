@@ -213,6 +213,30 @@ test('default staging omits the developer archive and rejects a developer runtim
   }
 })
 
+test('checkout staging shares workspace modules between the CLI and Host plugins', t => {
+  const { root, checkout } = fixture(t)
+  const boot = '@deepseek-ai/dsh-app-boot'
+  const editor = '@deepseek-ai/dsh-config-editor'
+  for (const dir of ['node_modules', 'apps/cli/node_modules']) {
+    const path = join(checkout, dir, boot)
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name: boot, main: 'index.js' }))
+    writeFileSync(join(path, 'index.js'), 'module.exports = new WeakMap()')
+  }
+  const plugin = join(checkout, 'node_modules', editor)
+  mkdirSync(plugin)
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: editor, dependencies: { [boot]: 'workspace:*' } }))
+  writeFileSync(join(checkout, 'apps/cli/package.json'), JSON.stringify({
+    dependencies: { [boot]: 'workspace:*', [editor]: 'workspace:*' },
+  }))
+  const stage = join(root, 'shared')
+  run(signer, 'stage', checkout, join(root, 'archives'), stage)
+  const runtime = join(stage, 'runtime')
+  const cli = createRequire(join(runtime, 'apps/cli/lib/bin.js'))
+  const host = createRequire(join(runtime, 'node_modules', editor, 'package.json'))
+  assert.equal(cli(boot), host(boot))
+})
+
 test('a materialized loader resolves its optional binding and nested peer after relocation', t => {
   const { root, checkout, source, store } = fixture(t)
   const modules = join(checkout, 'node_modules')

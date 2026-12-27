@@ -70,6 +70,8 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 基础包包含 `gis-workflow-dag`。每个 GIS Web 配置按所选包提供激活清单。五个预设均向 GIS 上下文桥提供 `bundleVersion` 和 `packRevision`。启动器 overlay 以组合后的选择替换该清单。
 
+GIS 配置仅向 `gis-plugin-activation` 提供 `pluginManager`。Web 网关和文件路由无法访问该服务。插件管理界面和模型工具保持禁用。
+
 Web 运行时要求三维转换配置数据集、坐标框架和表面，光谱分析配置已批准资产，三维 Web 配置输入，格式转换配置运行时清单。资产注册表要求资产目录或导入目录。通过受审配置档环境设置这些值，也可在受信任的插件配置中提供相应字段。
 
 [可信启动器](../launcher-core/README.zh.md#host-policy)将同一套本地创作存储及公钥配置交给扩展激活、格式转换，以及选中 QGIS 包时的 Processing。这些设置优先于 `GIS_PACK_CONFIG` 中的消费方信任配置。格式转换运行时清单及获批的 Processing 可执行文件仍须按各消费方的要求配置。

@@ -566,8 +566,11 @@ function sessionSteps(page,host,auth,scenario,sessionSignal,snap,recordApproval)
 async function setupPage(page,url,ws) {
   const button = (name,scope=page)=>scope.getByRole('button',{name,exact:true})
   await page.goto(url,{waitUntil:'load'})
-  const welcome = page.getByRole('dialog',{name:'预览版说明'})
-  if (await welcome.waitFor({timeout:3500}).then(()=>true,()=>false)) await button('继续',welcome).click()
+  const welcome = page.getByRole('dialog',{name:'预览版说明',exact:true})
+  await button('继续',welcome).click()
+  const error = page.getByRole('alert')
+  await welcome.filter({hasNot:error}).waitFor({state:'detached'})
+  if (await welcome.isVisible()) throw new Error('WEB_WELCOME_ACKNOWLEDGEMENT_FAILED')
   await button('添加工作区').click()
   const picker = page.getByRole('dialog',{name:'选择工作区目录'})
   await button('编辑路径',picker).click()
@@ -672,11 +675,9 @@ export async function runWeb(root,host,enableTools,scenario = {}) {
     const drive = run ?? stationSmoke(ws,enableTools,store)
     store('overlay',[{id:'llm-deepseek',config:{apiKeyEnv:'GIS_SESSION_TOKEN',baseURL:env.DEEPSEEK_BASE_URL,visionMode:'inline-only'}},
       {id:'agent-default-model',config:{provider:'deepseek-official',model}},
-      // GIS activation requires pluginManager. Keep the management UI and model tool disabled.
       ...(auth.mode === 'replay' ? [
-        {id:'session-title-llm',disabled:true},{id:'plugin-manager',disabled:false},
-        // The editor resolves tool parameters through ctx.tools when GIS activation is available.
-        {id:'gis-workflow-dag-host',inject:['gisHardwareAdvisor','tools'],
+        {id:'session-title-llm',disabled:true},
+        {id:'gis-workflow-dag-host',
           config:{databasePath:join(root,'home','gis-workflow.sqlite'),releaseDigest:replayReleaseDigest()}},
       ] : []),
       ...['llm-deepseek-account','llm-pi-ai'].map(id=>({id,disabled:true})),

@@ -68,6 +68,8 @@ Raster inspection and launcher-configured raster algebra use 1 GiB, streaming ra
 
 The foundation includes `gis-workflow-dag`. Each GIS Web profile supplies an activation inventory scoped to its selected packs. All five presets publish `bundleVersion` and `packRevision` to the GIS context bridge. Launcher overlays replace that inventory with their composed selection.
 
+GIS profiles share `pluginManager` only with `gis-plugin-activation`. The Web gateway and file routes cannot access this manager. The plugin management UI and model tool remain disabled.
+
 Web runtime guards require the configured datasets, frames and surfaces for 3D conversion, approved assets for spectral analysis, inputs for 3D Web, and a runtime manifest for format conversion. The asset registry requires an asset or import root. Set these values through the reviewed profile environment or supply the corresponding fields in the trusted plugin configuration.
 
 The [trusted launcher](../launcher-core/README.md#host-policy) supplies one local-authoring store and public key to extension activation, format conversion, and Processing when the QGIS pack is selected. These settings take precedence over consumer trust fields in `GIS_PACK_CONFIG`. Configure the format runtime manifest and approved Processing executable as required by each consumer.

@@ -274,6 +274,9 @@ test('offline Chromium submits through the workbench and the Host persists and r
   t.after(()=>adapter.close())
   await runWeb(root,adapter,true,{chromiumPath,viewport:'narrow',sessionTimeoutMs:40000,turnTimeoutMs:15000,
     async run({page,snap,turn,newSession}) {
+      const profile = await readFile(join(root,'home','profiles','gis-core','cordis.patch.yml'),'utf8')
+      assert.match(profile,/welcomeNoticeVersion:/u)
+      assert.equal(await page.getByRole('dialog',{name:'预览版说明'}).count(),0)
       const result = await turn(prompt)
       assert.equal(result.mode,'replay')
       assert.equal(result.reply.text,text)

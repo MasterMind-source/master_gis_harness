@@ -328,6 +328,8 @@
       name: '@deepseek-ai/dsh-gis-job-management'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
+      isolate:
+        pluginManager: gis-plugin-activation
       config:
         schemaVersion: 1
         revision: 43994a40864592792dd9ff36c7b2808596bea248a5b536b81cc307c7d20ddf06
@@ -491,6 +493,11 @@
           name: '@deepseek-ai/dsh-gis-qgis-studio'
         - id: gis-qgis-layout-bridge
           name: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
+- id: plugin-manager
+  disabled: !!js '!ctx.get(''profileContext'')'
+  isolate:
+    pluginManager: gis-plugin-activation
+    connection: true
 - id: compaction-basic
   disabled: false
 - id: command-compact

@@ -23,6 +23,22 @@ const profiles = compileProfiles()
 const entries = new Map(catalog.entries.map(entry => [entry.id, entry]))
 const bridgeFor = (patch) => patch.flatMap(row => row.insert ?? [row]).find(row => row.id === 'gis-context-bridge').config
 
+test('GIS profiles share Plugin Manager only with activation, including after pack selection', () => {
+  const launcher = launcherPatch(compose(packs, [all]))
+  for (const [id, { patch }] of Object.entries(profiles)) {
+    const rows = [...patch, ...id === 'gis-core' ? launcher : []].flatMap(row => row.insert ?? [row])
+    const manager = rows.findLast(row => row.id === 'plugin-manager')
+    const disabled = Function('ctx', 'return ' + manager.disabled.expression)
+    assert.equal(disabled({ get: () => undefined }), true, id)
+    assert.equal(disabled({ get: () => ({ startedBundles: ['@deepseek-ai/dsh-' + id] }) }), false, id)
+    assert.equal(manager.isolate.connection, true, id)
+    const scoped = rows.filter(row => row.isolate?.pluginManager)
+    assert.deepEqual(scoped.map(row => row.id).sort(), ['gis-plugin-activation', 'plugin-manager'], id)
+    assert.ok(scoped.every(row => row.isolate.pluginManager === 'gis-plugin-activation'), id)
+    assert.ok(!rows.some(row => ['ui-plugin-manager', 'tool-plugin-manager'].includes(row.id)), id)
+  }
+})
+
 test('every shipped GIS preset anchors the bundle version and the active pack revision', () => {
   assert.equal(Object.keys(profiles).length, 5)
   for (const [id, { patch, bundle }] of Object.entries(profiles)) {

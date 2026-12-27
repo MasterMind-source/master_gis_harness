@@ -24,6 +24,8 @@ node "$tool" install "$STAGE" "$STORE"
 
 Append `--check-runtime` to `sign` or `test-sign` to compare the runtime files in each package archive with the staged copies under `runtime/packages`. For materialized MCP dependencies, the verifier searches `node_modules` from the importing package up to the runtime root. The signer uses its own Python verifier and reads staged code as bytes. A difference reports the package and file and stops signing. The installer checks composition and ownership after authenticating the release.
 
+For dev-test checkout staging, `@deepseek-ai` dependencies declared with `workspace:` use the root copy when available. This keeps the CLI and Host plugins on the same profile reload state and filesystem classes. Other dependencies retain importer-relative resolution.
+
 Use the following commands to check business pack relocation and offline reinstallation.
 
 ```sh

@@ -361,9 +361,12 @@ function stageCheckout(root, runtime, packs, developerSelected, runner) {
     for (const [, name] of source.matchAll(sibling)) includeModule(join(dirname(path), name))
   }
   const seen = new Set()
-  function dependency(pkg, name, optional) {
+  function dependency(pkg, name, optional, spec) {
     if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(name)) throw new Error('Invalid package name')
-    for (let dir = pkg; ; dir = dirname(dir)) {
+    // Materialized workspace links must share app-boot's root Include map and filesystem class identity.
+    const shared = name.startsWith('@deepseek-ai/') && typeof spec === 'string' && spec.startsWith('workspace:')
+      && existsSync(join(root, 'node_modules', name, 'package.json'))
+    for (let dir = shared ? root : pkg; ; dir = dirname(dir)) {
       const candidate = join(dir, 'node_modules', name)
       if (existsSync(join(candidate, 'package.json'))) {
         if (realpathSync(candidate) !== candidate) throw new Error('Linked dependency. Supply a --materialized closure')
@@ -404,7 +407,7 @@ function stageCheckout(root, runtime, packs, developerSelected, runner) {
       if (optional && !metadata.dependencies?.[name] && name.startsWith('@deepseek-ai/dsh-gis-')
         && !selected.has(name.slice('@deepseek-ai/dsh-'.length))) continue
       if (!allowed(name)) throw new Error('Unselected developer dependency ' + name)
-      dependency(pkg, name, optional)
+      dependency(pkg, name, optional, deps[name])
     }
   }
   for (const path of ['package.json', 'scripts/gis-pack/business.py', 'scripts/gis-pack/probe.py',

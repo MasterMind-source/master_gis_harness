@@ -162,7 +162,7 @@ function builtInConfig(value, platform) {
   return config
 }
 
-/** @returns Map of profile IDs to generated declarations, preset and distribution metadata. */
+/** @returns Profile declarations, presets and distribution metadata with Plugin Manager scoped to GIS activation. */
 export function compileProfiles() {
   const admitted = new Set(Object.values(source.profiles).flatMap(profile => profile.modelSkills))
   if ([...extensionSkills.values()].flat().some(skill => !admitted.has(skill))) {
@@ -200,8 +200,12 @@ export function compileProfiles() {
       || (isCore && coreIds.some(plugin => plugin !== developerService && !staticIds.includes(plugin)))) {
       throw new Error('Invalid static GIS composition in ' + id)
     }
+    // Keep management RPCs out of the Web gateway and the detail-file route off the Web connection.
+    const manager = { id: 'plugin-manager', disabled: expression("!ctx.get('profileContext')"),
+      isolate: { pluginManager: 'gis-plugin-activation', connection: true } }
     hosts['gis-plugin-activation'] = {
       id: 'gis-plugin-activation', name: prefix + 'gis-plugin-activation',
+      isolate: { pluginManager: manager.isolate.pluginManager },
       config: activationConfig(selection.revision, isCore ? coreIds : [...staticIds, ...thematicIds]),
     }
     if (discovery) hosts['gis-agent-tool-discovery'].config = discovery
@@ -218,7 +222,7 @@ export function compileProfiles() {
     const { 'gis-plugin-catalog': catalog, ...otherHosts } = hosts
     const hostRows = [catalog, { id: `preset-${id}`, name: prefix + 'agent-preset', config: preset }, ...Object.values(otherHosts)]
     if (qgisHosts.length) hostRows.push({ id: qgisHostGroup, name: 'cordis:group', group: true, config: qgisHosts })
-    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }, ...gisCompactionPatch()]
+    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }, manager, ...gisCompactionPatch()]
     const bundle = {
       schema_id: 'gis-harness/bundle', schema_version: '1.0', id, name, version: source.version,
       includes_plugins: staticIds, optional_plugins: thematicIds, includes_skills: skills,

@@ -335,6 +335,8 @@
       name: '@deepseek-ai/dsh-gis-job-management'
     - id: gis-plugin-activation
       name: '@deepseek-ai/dsh-gis-plugin-activation'
+      isolate:
+        pluginManager: gis-plugin-activation
       config:
         schemaVersion: 1
         revision: effd830f85a6f8a780c65cf79c7ad3487faf321ea78a726878ff7d6d052857fa
@@ -519,6 +521,11 @@
             requires: []
             optional: []
             readiness: unknown
+- id: plugin-manager
+  disabled: !!js '!ctx.get(''profileContext'')'
+  isolate:
+    pluginManager: gis-plugin-activation
+    connection: true
 - id: compaction-basic
   disabled: false
 - id: command-compact

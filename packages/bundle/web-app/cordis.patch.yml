@@ -154,7 +154,7 @@
       name: '@deepseek-ai/dsh-schedule/workflow-dag-host'
       disabled: &outsideGisWorkbench !!js >-
         !(ctx.get('profileContext')?.startedBundles.some(id => /^@deepseek-ai\/dsh-gis-(core|terrain-hydro|remote-sensing|3d-survey|dev-authoring)$/.test(id)) ?? false)
-      inject: [gisHardwareAdvisor]
+      inject: [gisHardwareAdvisor, tools]
       config:
         databasePath: !!js dshHomePath('gis-workflow.sqlite')
 
