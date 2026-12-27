@@ -14,7 +14,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from business import (COMPILER, PREFIX, ROOT, balanced_members, build_balanced, business_closure,
-                      dependency_closure, directory, inspect_package, required_dependencies, tarball_path, validate)
+                      dependency_closure, directory, inspect_package, installed_packages, required_dependencies,
+                      tarball_path, validate)
 from probe import digest, document, write_archive
 
 
@@ -94,6 +95,27 @@ class BusinessArchive(unittest.TestCase):
             inspect_package(stream.getvalue())
 
 class BalancedArchive(unittest.TestCase):
+    def test_hoisted_mcp_dependency_requires_its_declared_name_and_unique_coordinate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary).resolve()
+            connector = runtime / "packages/mcp/mcp-qgis-desktop"
+            name = PREFIX + "mcp-client"
+            client = runtime / "node_modules" / name
+            connector.mkdir(parents=True)
+            client.mkdir(parents=True)
+            (connector / "package.json").write_bytes(document({
+                "name": PREFIX + "mcp-qgis-desktop", "version": "1.0.0", "dependencies": {name: "*"},
+            }))
+            manifest = client / "package.json"
+            manifest.write_bytes(document({"name": PREFIX + "mcp-other", "version": "1.0.0"}))
+            with self.assertRaisesRegex(ValueError, "MCP package name mismatch"):
+                installed_packages(runtime)
+            manifest.write_bytes(document({"name": name, "version": "1.0.0"}))
+            self.assertEqual(installed_packages(runtime)[name, "1.0.0"], client)
+            shutil.copytree(client, runtime / "packages/mcp/mcp-client")
+            with self.assertRaisesRegex(ValueError, "Ambiguous installed package"):
+                installed_packages(runtime)
+
     def test_developer_stage_refuses_missing_empty_or_linked_runner_before_writing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -244,7 +266,14 @@ class BalancedArchive(unittest.TestCase):
                 (runtime / relative).parent.mkdir(parents=True, exist_ok=True)
                 (runtime / relative).write_bytes(b"fixture")
             signer = Path(__file__).with_name("sign.mjs")
-            subprocess.run(["node", signer, "test-sign", output], check=True)
+            (runtime / "gis-runtime-closure.json").write_bytes(document({"format": "gis-checkout.v1"}))
+            connector = runtime / "packages/mcp/mcp-qgis-desktop"
+            for parent, package in ((connector, "mcp-client"), (runtime, "mcp-resources")):
+                destination = parent / "node_modules" / (PREFIX + package)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                (runtime / "packages/mcp" / package).rename(destination)
+            subprocess.run(["node", signer, "test-sign", output, "--check-runtime",
+                            "--build-python", Path(sys.executable).resolve()], check=True)
             installed = subprocess.check_output(["node", signer, "test-install", output, root / "store"], text=True).strip()
             subprocess.run(["node", "--input-type=module", "-e", """
 import assert from 'node:assert/strict'
@@ -273,11 +302,12 @@ assert.match(patch('gis-pack-qgis').patch, /qgis-studio[/]lib[/]layout-bridge[.]
                 self.assertIn(b"CHECK_SBOM_AND_COMPILER", rejected.stderr)
                 self.assertEqual(list((root / "store").iterdir()), [Path(installed)])
 
-            module = runtime / "packages/gis/qgis-studio/lib/index.js"
-            original = module.read_bytes()
-            module.write_bytes(b"mismatched runtime")
-            reject_resealed()
-            module.write_bytes(original)
+            for module in (runtime / "packages/gis/qgis-studio/lib/index.js",
+                           runtime / "node_modules/@deepseek-ai/dsh-mcp-resources/lib/index.js"):
+                original = module.read_bytes()
+                module.write_bytes(b"mismatched runtime")
+                reject_resealed()
+                module.write_bytes(original)
             archive = target / "gis-pack-qgis.dspack"
             _, payload = validate(archive)
             meta = json.loads(payload["manifest.json"])

@@ -11,6 +11,32 @@ import { addAuthoringFixture, fixture, run, signer } from '../../packages/gis/la
 const windowsPython = process.platform === 'win32'
   ? ['--build-python', realpathSync(process.env.GIS_BUILD_PYTHON ?? join(process.env.pythonLocation, 'python.exe'))] : []
 
+test('checkout staging includes selected preset support and materialized MCP dependencies', t => {
+  const { root, checkout } = fixture(t)
+  const connector = 'packages/mcp/mcp-qgis-desktop'
+  const client = '@deepseek-ai/dsh-mcp-client'
+  const resources = '@deepseek-ai/dsh-mcp-resources'
+  const manifests = {
+    'packages/preset/gis-context-bridge': { name: '@deepseek-ai/dsh-gis-context-bridge' },
+    [connector]: { name: '@deepseek-ai/dsh-mcp-qgis-desktop', dependencies: { [client]: '*' } },
+    [connector + '/node_modules/' + client]: { name: client, peerDependencies: { [resources]: '*' },
+      peerDependenciesMeta: { [resources]: { optional: true } } },
+    ['node_modules/' + resources]: { name: resources },
+  }
+  for (const [path, metadata] of Object.entries(manifests)) {
+    mkdirSync(join(checkout, path), { recursive: true })
+    writeFileSync(join(checkout, path, 'package.json'), JSON.stringify(metadata))
+  }
+  writeFileSync(join(checkout, 'packages/gis/bundle-manifest/packs/fixture.pack.json'), JSON.stringify({
+    id: 'gis-pack-vector-data', supportPackages: ['gis-context-bridge'], mcpConnectors: ['mcp-qgis-desktop'],
+  }))
+  const stage = join(root, 'stage')
+  run(signer, 'stage', checkout, join(root, 'archives'), stage)
+  for (const [path, metadata] of Object.entries(manifests)) {
+    assert.deepEqual(JSON.parse(readFileSync(join(stage, 'runtime', path, 'package.json'))), metadata)
+  }
+})
+
 test('developer staging requires a regular prebuilt runner and signs only the imported catalog chunks', t => {
   const { root, checkout, marker } = fixture(t)
   const trusted = join(root, 'trusted')

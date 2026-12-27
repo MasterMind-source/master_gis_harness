@@ -44,13 +44,52 @@ def required_dependencies(metadata):
     return set(metadata.get("dependencies", {})) | peers
 
 
+def mcp_dependencies(metadata):
+    return {dep for dep in dependencies(metadata) if dep.startswith(PREFIX + "mcp-")}
+
+
+def materialized_mcp_dependency(runtime, manifest, name):
+    """Match stageCheckout's nearest dependency lookup without searching above the runtime."""
+    if not IDENTIFIER.fullmatch(name.removeprefix(PREFIX)):
+        raise ValueError(f"Invalid MCP dependency {name}")
+    for parent in manifest.parents:
+        candidate = parent / "node_modules" / name / "package.json"
+        if candidate.is_file():
+            return candidate if candidate.resolve() == candidate else None
+        if parent == runtime:
+            break
+    return None
+
+
+def workspace_packages(runtime, group="*"):
+    """Index workspace manifests and the materialized dependencies of staged MCP connectors."""
+    pending = [(path, None) for path in (runtime / "packages").glob(f"{group}/*/package.json")]
+    seen = set()
+    while pending:
+        path, expected = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        metadata = json.loads(path.read_bytes())
+        if expected is not None and metadata["name"] != expected:
+            raise ValueError(f"MCP package name mismatch for {expected}")
+        yield path, metadata
+        if expected is not None or path.parent.parent == runtime / "packages/mcp":
+            for name in mcp_dependencies(metadata):
+                candidate = materialized_mcp_dependency(runtime, path, name)
+                if candidate is not None:
+                    pending.append((candidate, name))
+
+
 @cache
 def mcp_packages():
     """MCP workspace dependencies ship in the pack that owns the connector."""
     packages = {}
-    for path in sorted((ROOT / "packages/mcp").glob("*/package.json")):
-        metadata = json.loads(path.read_bytes())
-        packages[metadata["name"]] = metadata
+    for _, metadata in workspace_packages(ROOT, "mcp"):
+        name = metadata["name"]
+        entry = (metadata["version"], mcp_dependencies(metadata))
+        if packages.setdefault(name, entry) != entry:
+            raise ValueError(f"Conflicting MCP package {name}")
     pending = [PREFIX + connector for pack in directory()["packs"].values()
                for connector in pack.get("mcpConnectors", [])]
     result = {}
@@ -58,7 +97,9 @@ def mcp_packages():
         name = pending.pop()
         if name in result:
             continue
-        requires = {dep for dep in dependencies(packages[name]) if dep.startswith(PREFIX + "mcp-")}
+        if name not in packages:
+            raise ValueError(f"Missing MCP package {name}")
+        _, requires = packages[name]
         result[name] = requires
         pending.extend(requires)
     return result
@@ -175,7 +216,7 @@ def validate(archive_path, installed=None):
         metadata, files = read_package(row, payload, installed)
         if pack is not None:
             if name in mcp_packages():
-                if {dep for dep in dependencies(metadata) if dep.startswith(PREFIX + "mcp-")} != mcp_packages()[name]:
+                if mcp_dependencies(metadata) != mcp_packages()[name]:
                     raise ValueError("MCP package dependency mismatch")
             elif (name.removeprefix(PREFIX) not in pack.get("supportPackages", [])
                   and metadata.get("dshGis", {}).get("id") != name.removeprefix(PREFIX)):
@@ -368,8 +409,7 @@ def balanced_digests(target, installed=None):
 def installed_packages(runtime):
     """Index staged workspace packages by exact package coordinate."""
     installed = {}
-    for path in (runtime / "packages").glob("*/*/package.json"):
-        meta = json.loads(path.read_bytes())
+    for path, meta in workspace_packages(runtime):
         coordinate = (meta["name"], meta["version"])
         if coordinate in installed:
             raise ValueError(f"Ambiguous installed package {coordinate[0]}@{coordinate[1]}")

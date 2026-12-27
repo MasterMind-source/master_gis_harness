@@ -415,7 +415,7 @@ function stageCheckout(root, runtime, packs, developerSelected, runner) {
   if (existsSync(join(root, 'lib'))) include(join(root, 'lib'))
   for (const path of ['apps/cli', 'packages/core/agent-loop', 'packages/bundle/gis-core', 'packages/gis/launcher-core',
     'packages/gis/bundle-manifest']) collect(join(root, path))
-  for (const file of globSync(['packages/gis/*/package.json', 'packages/mcp/*/package.json'], { cwd: root })) {
+  for (const file of globSync('packages/{gis,mcp,preset}/*/package.json', { cwd: root })) {
     const metadata = JSON.parse(readFileSync(join(root, file)))
     const ids = [metadata.name?.replace(/^@deepseek-ai\/dsh-/u, ''), metadata.dshGis?.id,
       ...Object.keys(metadata.dshGisExtensions ?? {})]
