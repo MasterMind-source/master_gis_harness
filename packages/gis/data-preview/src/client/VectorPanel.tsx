@@ -1,5 +1,6 @@
 /** Vector map controls, overlay legend, and paginated attribute table. */
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { maxSelectionFeatures } from '../click-back.ts'
 import type { DatasetLayer, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
@@ -11,6 +12,14 @@ import type { CompareMode } from './view-state.ts'
 import css from './GisPreview.module.css'
 
 const maxOffset = 20000
+
+function attributeScrollDirection({ scrollWidth, clientWidth, scrollLeft }: HTMLDivElement) {
+  const end = scrollWidth - clientWidth
+  if (end <= 0) return null
+  if (scrollLeft < 0.5) return '→'
+  if (scrollLeft >= end - 0.5) return '←'
+  return '↔'
+}
 
 interface VectorPanelProps {
   datasetName: string
@@ -36,7 +45,7 @@ interface VectorPanelProps {
 }
 
 /**
- * Render the map and attributes of the active vector layer.
+ * Render the active vector map and attributes, with a directional hint when columns overflow.
  * @param props - Layer, current reads, feature selection, and comparison controls.
  * @returns Vector map and attribute table sections.
  */
@@ -60,6 +69,20 @@ export function VectorPanel({
   const hasMorePages = offset < Math.min(maxOffset, lastOffset)
   const shownPage = Math.floor(offset / pageSize) + 1
   const shownRange = attributes?.rows.length ? `${fmtNum(offset + 1)}–${fmtNum(offset + attributes.rows.length)}` : attributes ? '0' : ''
+  const attributeScroller = useRef<HTMLDivElement>(null)
+  const [scrollDirection, setScrollDirection] = useState<ReturnType<typeof attributeScrollDirection>>(null)
+
+  useEffect(() => {
+    const scroller = attributeScroller.current
+    const table = scroller?.firstElementChild
+    if (!scroller || !table) return
+    const measure = () => { setScrollDirection(attributeScrollDirection(scroller)) }
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroller)
+    observer.observe(table)
+    measure()
+    return () => { observer.disconnect() }
+  }, [attributes])
 
   return (
     <>
@@ -146,7 +169,7 @@ export function VectorPanel({
                 onChange={(e) => { updateLayerProp(spec.id, { visible: e.target.checked }) }}
               />
               <span className={css.swatch} style={{ background: paletteSwatch(spec.palette) }} />
-              <span className={css.layerName}>{spec.label}</span>
+              <span className={css.layerName} title={spec.label}>{spec.label}</span>
               <label className={css.fieldLabel}>
                 <span>{t('opacity')}</span>
                 <input
@@ -229,8 +252,18 @@ export function VectorPanel({
             <span>{errorMessage(attributesError, t)} ({attributesError})</span>
           </div>
         )}
+        {attributes && scrollDirection && (
+          <span className={css.muted} data-testid="gis-attribute-scroll-hint">
+            <span aria-hidden="true">{scrollDirection}</span> {t('attributeScrollHint')}
+          </span>
+        )}
         {attributes && (
-          <div className={css.tableWrap} style={{ maxBlockSize: 'max(6rem, 14cqh)', scrollPaddingBlockStart: '2rem' }}>
+          <div
+            ref={attributeScroller}
+            className={css.tableWrap}
+            style={{ maxBlockSize: 'max(6rem, 14cqh)', scrollPaddingBlockStart: '2rem' }}
+            onScroll={(e) => { setScrollDirection(attributeScrollDirection(e.currentTarget)) }}
+          >
             <table data-testid="gis-attribute-table" className={css.table}>
               <thead>
                 <tr>

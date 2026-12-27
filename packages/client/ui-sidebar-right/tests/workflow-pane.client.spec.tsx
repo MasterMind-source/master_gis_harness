@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob } from 'node:buffer'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, assert, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { allowAllAccess, bindSnapshotSelector, contextMenuHook, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
@@ -149,6 +149,28 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it.each([
+  { dictionary: en, changed: 'Changed', recompute: 'Needs recompute', unverified: 'Unverified' },
+  { dictionary: zh, changed: '已变更', recompute: '待重算', unverified: '未核验' },
+])('shows the changed node state and recompute flag separately as $changed and $recompute', async ({
+  dictionary, changed, recompute, unverified,
+}) => {
+  const run = snapshot('awaiting_approval')
+  const [node] = run.nodes
+  assert.isDefined(node, 'The workflow snapshot must include a node to mark as changed')
+  const { view } = mount(run.state, false, {
+    ...run, nodes: [{ ...node, state: 'dirty', verified: false }],
+  }, dictionary)
+  const nodes = within(await view.findByRole('region', { name: dictionary.nodes }))
+  expect(nodes.getByText(changed)).toBeTruthy()
+  expect(nodes.getByText(recompute)).toBeTruthy()
+  expect(nodes.getByText(unverified)).toBeTruthy()
+  expect(nodes.queryByText('dirty', { exact: true })).toBeNull()
+  fireEvent.click(nodes.getByRole('button', { name: 'Terrain tiles' }))
+  const inspector = within(await view.findByRole('region', { name: 'Terrain tiles' }))
+  expect(inspector.getByText(changed)).toBeTruthy()
 })
 
 function comparison(runIds: readonly string[]): WorkflowComparison {

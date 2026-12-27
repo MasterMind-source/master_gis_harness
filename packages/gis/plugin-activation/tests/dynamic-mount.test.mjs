@@ -211,6 +211,40 @@ test('revoke during import cancels the transaction before plugin startup', async
   assert.equal(ctx.tools.get(tool(base), agent), undefined)
 })
 
+test('map.produce mounts the cartography QA provider privately and respects a Host override', async t => {
+  const map = 'gis-map-production'
+  const { ctx, agent, other, open, activation } = await fixture(t, { [map]: [], [target]: [] })
+  const name = 'gisMapSemanticQa'
+  const providers = () => Object.getOwnPropertySymbols(ctx.reflect.store)
+    .map(key => ctx.reflect.store[key]).filter(impl => impl.name === name)
+  const owner = open({ async load(specifier, entry) {
+    if (entry.id !== map) return { plugin: { apply(child) { child.provide(name, {}) } } }
+    return { plugin: await import(specifier), config: {
+      cartography: true, python: '/usr/bin/python3', trustedRoots: [process.cwd()], qgisPrefix: '/usr', qgisVersion: '3.44',
+      maxFileBytes: 1024, maxZones: 10, maxOutputBytes: 512 * 1024, memoryBytes: 2 ** 30, timeoutMs: 30000,
+    } }
+  } })
+  await assert.rejects(owner.stage([tool(target)]), { code: 'INVALID_MAPPING' })
+  await owner.stage(['map.produce'])
+  const step = await resolveStep(ctx, agent)
+  assert.equal(owner.admits('map.produce', step), true)
+  assert.equal(owner.admits('map.produce_cartography', step), false)
+  assert.equal(providers().length, 1)
+  assert.equal(typeof providers()[0].value.resolve, 'function')
+  assert.equal(ctx.get(name), undefined)
+  assert.equal(other.ctx.get(name), undefined)
+  assert.equal(activation.serviceFor(agent, name), undefined)
+  await owner.stage([])
+  assert.equal(providers().length, 0)
+  const host = { resolve: () => undefined }
+  ctx.provide(name, host)
+  await owner.stage(['map.produce'])
+  assert.equal(owner.admits('map.produce', await resolveStep(ctx, agent)), true)
+  assert.equal(providers().length, 1)
+  await owner.dispose()
+  assert.equal(ctx.get(name), host)
+})
+
 test('private viewer, review and terrain recovery bindings survive another Agent unloading', async t => {
   const { ctx, agent, scope, other, open, activation } = await fixture(t, { [viewer]: [], [lab]: [], [terrain]: [] })
   const loads = []

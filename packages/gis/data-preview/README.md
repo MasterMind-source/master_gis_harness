@@ -9,9 +9,11 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Both GIS profiles let you preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF files in the Session Sidebar through the native Gateway without adding a model Tool or execution engine. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare two workspace files in the same CRS.
+Both GIS profiles preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF in the Session Sidebar. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare files in the same CRS.
 
-Review a selection from the 2D map, 3D viewer or QGIS and use the suggested questions to compose a prompt. Choose **Attach selection** to add it to the draft and see its remaining lifetime.
+Vector controls sit above the map. Layer controls wrap in narrow panes, and the attribute table indicates horizontal scroll direction.
+
+Review selections from the 2D map, 3D viewer or QGIS. Draft prompts with suggested questions. Choose **Attach selection** to add the selection and see its remaining lifetime.
 
 ## Table of Contents
 
@@ -42,6 +44,8 @@ Use the layer picker to change the color ramp, classification and opacity. For v
 The Session owner can open and switch approved workspace projects from the project picker. The header shows the active revision and unsaved changes. Use **Save project** to publish the current edits. Expand **Print layouts** to inspect a layout, adjust its items and refresh the preview. When Studio finds a draft after an interruption, the banner shows its revision, update time and edit count. A draft that matches the saved project can be recovered or discarded. A draft from an older saved version can be discarded.
 
 Desktop and input requests require a direct call from the authenticated owner page. The Host checks the workspace against the deployment root and asks Studio to verify the live Session and caller before forwarding the request.
+
+The desktop companion stays hidden until the Session has an isolated desktop, controller activity or an emergency stop. If a status check then loses contact with Studio, the companion reports the failure and removes approval controls. Emergency Stop can still target the last confirmed desktop generation. A denied request or stale lease clears that target.
 
 When a newly opened project has no rendered canvas or layout frame in the project CRS, Studio uses the saved canvas extent or the full layer extent. Use **Set map extent** to render another range.
 

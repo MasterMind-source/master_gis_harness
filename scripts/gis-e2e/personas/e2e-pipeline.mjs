@@ -231,7 +231,8 @@ async function run(ctx) {
     assert.equal((await preview.getByTestId('gis-crs-badge').innerText()).trim(), crs, 'PIPELINE_PREVIEW_CRS')
     const table = preview.getByTestId('gis-attribute-table')
     for (const [fid, name] of sites) assert.match(await table.getByTestId('gis-attr-row-' + fid).innerText(), new RegExp(name, 'u'))
-    if (await table.locator('..').evaluate(el => el.scrollWidth > el.clientWidth + 1)) {
+    if (await table.locator('..').evaluate(el => el.scrollWidth > el.clientWidth) &&
+        !await preview.getByTestId('gis-attribute-scroll-hint').isVisible()) {
       observe({ key: 'attribute-table-scroll', kind: 'missing-hint', severity: 'minor',
         step: 'Inspect creek access points', message: '查看全部入口属性需要横向滚动表格。' })
     }

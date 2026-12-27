@@ -398,7 +398,9 @@ it('holds the Host lock when Qt dies during Mode A and reloads cleanly on abort'
 it('binds model handover actions to the current workspace and keeps private paths out of tool results', async () => {
   const { studio, binding } = await fixture()
   const tool = handoverTool(studio)
-  expect(tool.description).toContain('Skip project and desktop probes for standalone data files.')
+  expect(tool.description).toContain('Use only when the task requires an existing .qgz or .qgs project.')
+  expect(tool.description).toContain('Inspect standalone data with file or format-specific tools.')
+  expect(tool.description).toContain('Use mode_a_probe only when the task requests desktop editing')
   const execute = (args: object, cwd = binding.workspaceRoot) => tool.execute(args, {
     agent: { session: { id: 'owner', header: { cwd } } }, signal: new AbortController().signal,
   } as ToolRunContext)

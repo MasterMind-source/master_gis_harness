@@ -27,7 +27,7 @@ test('Agent admission isolates Sessions and invalidates stale native step dispat
   await mkdir(process.env.DSH_HOME)
   const patch = join(root, 'activation.yml')
   const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
-  await writeFile(patch, JSON.stringify([{ insert: [{
+  await writeFile(patch, JSON.stringify([{ id: 'plugin-manager', disabled: false }, { insert: [{
     id: 'gis-plugin-activation', name: pluginPath, entry: pluginPath,
     config: { schemaVersion: 1, revision: 'admission-fixture', entries: [{
       id: 'gis-probe', binding: null, optional: [], requires: [], readiness: 'not-required',

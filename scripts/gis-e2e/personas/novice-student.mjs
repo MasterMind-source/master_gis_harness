@@ -119,15 +119,22 @@ async function run(ctx) {
         const property = name => card.locator('dl > div').filter({ has: page.getByText(name, { exact: true }) })
           .locator('dd').innerText()
         attributes = { site: await property('site'), turbidity_ntu: await property('turbidity_ntu') }
-        const scroller = pane.getByTestId('gis-attribute-table').locator('..')
-        if (await scroller.evaluate(el => el.scrollWidth > el.clientWidth + 1)) {
-          observe({ key: 'attribute-table-scroll', kind: 'missing-hint', severity: 'minor',
-            step: 'Inspect station attributes', message: '查看全部属性列需要横向滚动表格。' })
-        }
         advance('feature')
         action = 'attach-feature'
       },
-      beforeAttach: () => snap('feature-attributes'),
+      async beforeAttach(pane) {
+        await snap('feature-attributes')
+        const scroller = pane.getByTestId('gis-attribute-table').locator('..')
+        if (!await scroller.evaluate(el => el.scrollWidth > el.clientWidth)) return
+        const hint = pane.getByTestId('gis-attribute-scroll-hint')
+        if (await hint.isVisible()) {
+          await hint.scrollIntoViewIfNeeded()
+          await snap('attribute-scroll-hint')
+        } else {
+          observe({ key: 'attribute-table-scroll', kind: 'missing-hint', severity: 'minor',
+            step: 'Inspect station attributes', message: '查看全部属性列需要横向滚动表格。' })
+        }
+      },
     })
     advance('attached')
     action = 'ask-about-turbidity'

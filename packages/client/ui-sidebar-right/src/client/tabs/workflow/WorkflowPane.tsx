@@ -25,6 +25,12 @@ const nodeStates = ['draft', 'awaiting_approval', 'approved', 'pending', 'ready'
 const failureCodes = ['STALE_REVISION_OR_LEASE', 'APPROVAL_DIGEST_MISMATCH', 'SESSION_BUSY', 'POLICY_DENIED',
   'GPU_QUARANTINED', 'TRANSPORT'] as const satisfies readonly (WorkflowActionErrorCode | 'TRANSPORT')[]
 
+function nodeStatusLabel(state: WorkflowNodeView['state'], t: Translate) {
+  if (state === 'dirty') return t('nodeDirty')
+  const key = nodeStates.find(entry => entry === state)
+  return key === undefined ? state : t(key)
+}
+
 function FailureNotice({ failure, t, read }: {
   failure: WorkflowFailure
   t: Translate
@@ -213,14 +219,13 @@ function NodeInspector({ runId, runVersion, node, artifacts, inspectNode, openAr
   const inspector = useMemo(() => inspectNode(runId, node.nodeId, scope), [inspectNode, runId, node.nodeId, scope, runVersion])
   const { busy, page, failure } = useSyncExternalStore(inspector.subscribe, inspector.getSnapshot)
   const facts = scope === 'current' && page?.items.length === 0 ? node.verifiedFacts : undefined
-  const state = nodeStates.find(entry => entry === node.state)
   const progress = node.fanOutProgress
   return <section className={css.card} aria-label={node.label ?? node.nodeId}>
     <h3>{node.label ?? node.nodeId}</h3>
     <p className={css.muted}>{node.toolName}</p>
     <dl className={css.evidenceFields}>
       <div><dt>{t('evidenceStatus')}</dt><dd className={css.row}>
-        <span className={css.badge}>{state === undefined ? node.state : t(state)}</span>
+        <span className={css.badge}>{nodeStatusLabel(node.state, t)}</span>
         <span className={css.badge}>{t(node.verified ? 'verified' : 'unverified')}</span>
       </dd></div>
       <div><dt>{t('evidenceAttempt')}</dt><dd>{node.attempt}</dd></div>
@@ -314,7 +319,6 @@ function RunNodes({ run, runVersion, disabled, execute, inspectNode, openArtifac
       <h3>{t('nodes')}</h3>
       <ol className={css.stack}>
         {run.nodes.map((node) => {
-          const state = nodeStates.find(state => state === node.state)
           const command: WorkflowCommand = { kind: 'node', nodeId: node.nodeId }
           const label = node.label ?? node.nodeId
           const progress = node.fanOutProgress
@@ -326,7 +330,7 @@ function RunNodes({ run, runVersion, disabled, execute, inspectNode, openArtifac
                 disabled={disabled || !canSubmit(run, command)} onClick={() => { execute(command) }}>{t('runNode')}</Button>
             </div>
             <div className={css.row}>
-              <span className={css.badge}>{state === undefined ? node.state : t(state)}</span>
+              <span className={css.badge}>{nodeStatusLabel(node.state, t)}</span>
               {node.dirty && <span className={`${css.badge} ${css.attention}`}>{t('dirty')}</span>}
               <span className={css.badge}>{t(node.verified ? 'verified' : 'unverified')}</span>
               {progress && <span className={css.muted}>{t('samples', { completed: progress.completed, total: progress.total })}</span>}

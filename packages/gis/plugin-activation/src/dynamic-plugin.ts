@@ -39,8 +39,11 @@ function isolatedService(entry: GisCatalogEntry): GisIsolatedService | undefined
 export async function preparePlugin(parent: Context, entry: GisCatalogEntry, loaded: { plugin: Plugin; config?: unknown }) {
   const registrations = new Map<string, Registration>()
   const service = isolatedService(entry)
+  // Cartography inherits the Host policy or owns a private fallback. Neither is exported through serviceFor.
+  const provision = entry.id === 'gis-map-production' && parent.get('gisMapSemanticQa') === undefined
+    ? 'gisMapSemanticQa' : service
   let realm = parent.isolate('tools')
-  if (service) realm = realm.isolate(service)
+  if (provision) realm = realm.isolate(provision)
   await using lifetime = new AsyncDisposableStack()
   let sealed = false
   function register(definition: ToolDefinition, options: ToolRegistrationOptions = {}) {
@@ -68,7 +71,7 @@ export async function preparePlugin(parent: Context, entry: GisCatalogEntry, loa
   // subtree audit also covers services installed through nested Cordis APIs.
   const bounded = realm.extend({
     provide(this: Context, name: string, value: unknown) {
-      if (name !== service) throw new ActivationError('INVALID_MAPPING')
+      if (name !== provision) throw new ActivationError('INVALID_MAPPING')
       return this.reflect.provide(name, value)
     },
   })
@@ -77,7 +80,7 @@ export async function preparePlugin(parent: Context, entry: GisCatalogEntry, loa
   await child.await()
   sealed = true
   if (child.state !== FIBER_ACTIVE || leakedServices(parent, child).length ||
-    (service && child.ctx.get(service) === undefined) || registrations.size !== entry.tools.length) {
+    (provision && child.ctx.get(provision) === undefined) || registrations.size !== entry.tools.length) {
     throw new ActivationError('NOT_READY')
   }
   return { child, service, registrations, lifetime: lifetime.move() }

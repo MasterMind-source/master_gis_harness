@@ -18,6 +18,9 @@ import type {
 
 // These graphs have no extensions. Keep the Node-only release key loader out of jsdom.
 vi.mock('../../../gis/sandbox-runner/src/index.ts', async () => ({ trustDomain: (await import('zod')).z.never() }))
+vi.mock('../../../gis/sandbox-runner/hardware/index.mjs', () => ({
+  hardwareFacts() { throw new Error('Canvas graphs cannot probe Host hardware') },
+}))
 
 const workflow: GisWorkflowV2 = {
   schemaVersion: 'gis-workflow.v2', workflowId: 'survey', name: 'Survey', revision: 1, assetSnapshotDigest: 'none',

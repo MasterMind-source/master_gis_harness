@@ -487,6 +487,18 @@ export function MapView({
 
   return (
     <div data-testid="gis-map" className={css.body}>
+      {!sideBySide && (
+        <div className={css.mapToolbar}>
+          <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"
+            onClick={() => { setScale(v => Math.min(64, v * 1.35)) }}>+</button>
+          <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomOut')} data-testid="gis-map-zoom-out"
+            onClick={() => { setScale(v => Math.max(0.2, v / 1.35)) }}>−</button>
+          <button type="button" className={css.btn} data-testid="gis-map-reset" onClick={resetView}>{t('resetView')}</button>
+          {onLoadWindow && (
+            <button type="button" className={css.btn} data-testid="gis-map-load-window" onClick={emitVisibleWindow}>{t('loadWindow')}</button>
+          )}
+        </div>
+      )}
       {effectiveCompareMode === 'side-by-side' ? (
         <div className={css.sideBySideGrid} data-testid="gis-map-side-by-side">
           <div className={css.sideBySidePanel}>
@@ -545,16 +557,6 @@ export function MapView({
               })}
             />
           )}
-          <div className={css.mapToolbar}>
-            <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"
-              onClick={() => { setScale(v => Math.min(64, v * 1.35)) }}>+</button>
-            <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomOut')} data-testid="gis-map-zoom-out"
-              onClick={() => { setScale(v => Math.max(0.2, v / 1.35)) }}>−</button>
-            <button type="button" className={css.btn} data-testid="gis-map-reset" onClick={resetView}>{t('resetView')}</button>
-            {onLoadWindow && (
-              <button type="button" className={css.btn} data-testid="gis-map-load-window" onClick={emitVisibleWindow}>{t('loadWindow')}</button>
-            )}
-          </div>
           <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
           <div className={css.mapScaleBar} data-testid="gis-scale-bar">
             <span>{scaleBar.label}</span>

@@ -76,6 +76,22 @@ const failureLabels: Record<Extract<ComputerUseResult, { ok: false }>['code'], G
   OUTCOME_UNKNOWN: 'companionOutcomeUnknown', UNAVAILABLE: 'companionRequestFailed',
 }
 
+type CompanionState = ComputerUseStatus | { error: GisKey; stopTarget: ComputerUseDesktop | null } | null
+
+function observe(previous: CompanionState, result: ComputerUseResult | undefined): CompanionState {
+  if (result?.ok) {
+    const status = result.status
+    return status.desktop || status.held || status.pending || status.executing || status.emergencyStopped ? status : null
+  }
+  if (!previous && result?.code !== 'EMERGENCY_STOPPED') return null
+  // Lock loss makes lease reads unavailable. Only Emergency Stop can use the last confirmed desktop generation.
+  const target = previous && ('error' in previous ? previous.stopTarget : !previous.emergencyStopped && previous.desktop)
+  return {
+    error: result ? failureLabels[result.code] : 'companionRequestFailed',
+    stopTarget: target && (!result || result.code === 'UNAVAILABLE') ? target : null,
+  }
+}
+
 function ActionDiff({ pending, t, formatTime }: { pending: ComputerUsePending; t: Props['t']; formatTime: Intl.DateTimeFormat }) {
   const { preview } = pending
   const target = preview.actionCategory === 'click' ? t('companionCoordinates', { x: preview.x, y: preview.y })
@@ -107,7 +123,7 @@ function AuditTimeline({ entries, t, formatTime }: {
 }
 
 /** @param props - The active Session, authenticated RPC adapter and localized labels.
- * @returns A floating companion pill and its approval and audit drawer.
+ * @returns Desktop controls and failures for this Session, hidden until a desktop or controller is observed.
  */
 export function CompanionOverlay(props: Props) {
   return <SessionCompanion key={props.sessionId} {...props} />
@@ -119,9 +135,8 @@ function SessionCompanion({ sessionId, request, t }: Props) {
   const toggle = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const [status, setStatus] = useState<ComputerUseStatus | null>(null)
+  const [state, setState] = useState<CompanionState>(null)
   const [entries, setEntries] = useState<ComputerUseAudit[]>()
-  const [readError, setReadError] = useState<GisKey>()
   const [commandError, setCommandError] = useState<GisKey>()
   const [running, setRunning] = useState<Mutation>()
   const [refresh, setRefresh] = useState(0)
@@ -130,20 +145,27 @@ function SessionCompanion({ sessionId, request, t }: Props) {
   const lifetime = useRef<AbortController>()
   const operation = useRef<{ method: Mutation }>()
   const revision = useRef(0)
+  const visible = !!state || !!running || !!commandError
+  const status = state && !('error' in state) ? state : null
+  const failure = state && 'error' in state ? state : null
+  const readError = failure?.error
 
   useEffect(() => {
     const abort = new AbortController()
     lifetime.current = abort
+    return () => { abort.abort() }
+  }, [])
+
+  useEffect(() => {
     const element = content.current
     if (element?.showPopover) {
       element.setAttribute('popover', 'manual')
       element.showPopover()
     }
     return () => {
-      abort.abort()
       element?.removeAttribute('popover')
     }
-  }, [])
+  }, [visible])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -154,15 +176,9 @@ function SessionCompanion({ sessionId, request, t }: Props) {
       const result = await request(sessionId, method, companionController(), abort.signal).catch(() => undefined)
       if (abort.signal.aborted) return
       if (before === revision.current) {
-        if (result?.ok) {
-          setStatus(result.status)
-          if (result.entries) setEntries(result.entries)
-          setReadError(undefined)
-        } else {
-          setStatus(null)
-          setReadError(result ? failureLabels[result.code] : 'companionRequestFailed')
-          if (result?.code === 'DENIED' || result?.code === 'STALE_LEASE') setEntries(undefined)
-        }
+        setState(previous => observe(previous, result))
+        if (result?.ok && result.entries) setEntries(result.entries)
+        if (result?.ok === false && (result.code === 'DENIED' || result.code === 'STALE_LEASE')) setEntries(undefined)
       }
       timer = setTimeout(() => { void read() }, pollIntervalMs)
     }
@@ -175,6 +191,11 @@ function SessionCompanion({ sessionId, request, t }: Props) {
 
   useEffect(() => {
     if (!open) return
+    if (!visible) {
+      setOpen(false)
+      setEntries(undefined)
+      return
+    }
     close.current?.focus()
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !content.current?.contains(event.target)) setOpen(false)
@@ -191,7 +212,7 @@ function SessionCompanion({ sessionId, request, t }: Props) {
       document.removeEventListener('pointerdown', dismiss)
       document.removeEventListener('keydown', escape)
     }
-  }, [open])
+  }, [open, visible])
 
   const desktop = status?.desktop
   const generation = status?.held && status.leaseGeneration !== null && status.leaseGeneration > status.revokedGeneration
@@ -206,6 +227,7 @@ function SessionCompanion({ sessionId, request, t }: Props) {
     return () => { clearTimeout(timer) }
   }, [nonce, expiresAt])
 
+  if (!visible) return null
   const pending = proposal && nonce !== decided && nonce !== expired && proposal.expiresAt > Date.now() ? proposal : null
   const label = !status ? readError ? 'companionUnavailable' : 'companionChecking'
     : status.emergencyStopped ? 'companionStopped' : status.executing ? 'companionExecuting'
@@ -229,7 +251,7 @@ function SessionCompanion({ sessionId, request, t }: Props) {
     operation.current = undefined
     revision.current += 1
     setRunning(undefined)
-    setStatus(result?.ok ? result.status : null)
+    setState(previous => observe(previous, result))
     if (result && !result.ok && (result.code === 'DENIED' || result.code === 'STALE_LEASE')) setEntries(undefined)
     const unknownOutcome = !result || (!result.ok && result.code === 'OUTCOME_UNKNOWN')
     if (method === 'emergencyStop' && (unknownOutcome || (result.ok && !result.status.emergencyStopped))) {
@@ -245,7 +267,7 @@ function SessionCompanion({ sessionId, request, t }: Props) {
   const guard = generation !== null ? { ...companionController(), leaseGeneration: generation } : undefined
   const acquire = available && !status.held && !running ? desktop : undefined
   const release = available && !running ? guard : undefined
-  const stopDesktop = desktop && !status.emergencyStopped && running !== 'emergencyStop' ? desktop : undefined
+  const stopDesktop = running === 'emergencyStop' || status?.emergencyStopped ? undefined : desktop ?? failure?.stopTarget
   const stop = () => { if (stopDesktop) void run('emergencyStop', stopDesktop) }
   const decide = (method: 'approveAction' | 'rejectAction') => {
     if (guard && pending && pending.expiresAt > Date.now()) void run(method, { ...guard, nonce: pending.nonce })

@@ -224,6 +224,7 @@ export const zh = {
 
   datasetView: '图层与属性', datasetCap: '数据集超出当前预览大小上限（GeoJSON 32 MiB，其余启用格式 256 MiB）',
   geometry: '几何类型', band: '波段', rows: '属性记录', previous: '上一页', next: '下一页', loadWindow: '读取当前范围',
+  attributeScrollHint: '横向滚动可查看更多列',
   fullExtent: '恢复全图', currentLayer: '当前图层', crs: '坐标系', featureTotal: '图层要素总数',
   mapSample: '交互地图', sampledFeatures: '个样本要素', sampleLimited: '已达到采样限制', sampleBounds: '视图范围',
   recordsShown: '显示记录', fullLayerOrder: '整层属性分页与视口采样独立请求，点击任意行可按 FID 精确查几何并缩放定位。', pageLimit: '最多浏览记录数', emptyView: '当前范围没有可绘制的样本。',
@@ -492,6 +493,7 @@ export const en: Record<GisKey, string> = {
 
   datasetView: 'Layers and attributes', datasetCap: 'Dataset exceeds preview size cap (32 MiB GeoJSON, 256 MiB other formats)',
   geometry: 'Geometry', band: 'Band', rows: 'Attributes', previous: 'Previous', next: 'Next', loadWindow: 'Load extent',
+  attributeScrollHint: 'Scroll horizontally for more columns',
   fullExtent: 'Full extent', currentLayer: 'Layer', crs: 'CRS', featureTotal: 'Features',
   mapSample: 'Interactive map', sampledFeatures: 'sampled features', sampleLimited: 'Sample limit reached', sampleBounds: 'Viewport',
   recordsShown: 'Rows', fullLayerOrder: 'Attribute pagination is decoupled from map viewport; click any row to query exact FID geometry and zoom.', pageLimit: 'Max browsable rows', emptyView: 'No drawable features in this extent.',
