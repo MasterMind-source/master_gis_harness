@@ -1,6 +1,9 @@
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
 import { defineConfig } from 'tsdown'
+
+const require = createRequire(import.meta.url)
 
 export default defineConfig(({ env }) => env?.DSH_BUILD_FACE === 'client' ? { entry: '' } : {
   entry: ['src/index.ts'],
@@ -12,7 +15,7 @@ export default defineConfig(({ env }) => env?.DSH_BUILD_FACE === 'client' ? { en
   clean: false,
   copy: [
     'src/backend.py', 'src/backend-profile.json', 'src/viewer.html', 'src/viewer.css',
-    { from: 'node_modules/three/LICENSE', rename: 'three-LICENSE.txt' },
+    { from: join(dirname(require.resolve('three')), '..', 'LICENSE'), rename: 'three-LICENSE.txt' },
   ],
   hooks: {
     async 'build:done'({ options }) {
