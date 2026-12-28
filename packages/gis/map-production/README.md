@@ -63,6 +63,8 @@ Visual QA checks the print PNG and every atlas page. Sampling determines which p
 
 Image review is off by default. Configure the [launcher policy](../launcher-core/README.md#host-policy) before requesting it. The Host flushes the prepared request and attachment reference to the Session before dispatch. A separate `map/semantic-qa` result stores the untrusted text. The manifest exposes its `semanticCritiqueSha256` digest. Retries for the same Session and output directory share one critique and one candidate while the plugin is loaded.
 
+For end-to-end comparisons, the test Host can set `GIS_E2E_MAP_CAPTURE=1` with a private, Host-owned `TMPDIR`. For declarative layouts, the logged review request pairs the existing item UUIDs with fixed component roles and font adjustment eligibility. Before cleanup, a successful second render writes both checked PNGs and QPTs and the revision to a new private comparison directory there. Capture errors stop publication. The Host removes the scratch tree after collecting evidence.
+
 ## Publication and recovery
 
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.

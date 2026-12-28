@@ -47,10 +47,12 @@ function uninstall(temp, profile, stages) {
 
 /** @param temp Private temporary home. @param command Fixed Node arguments. @returns Bounded stdout. */
 export function sandbox(temp, command) {
+  const checkoutManifest = join(root, 'packages/llm/llm/package.json')
+  const llmManifest = existsSync(checkoutManifest) ? checkoutManifest : join(root, 'node_modules/@deepseek-ai/dsh-llm/package.json')
   const args = ['--unshare-all', '--unshare-user', '--unshare-net', '--disable-userns', '--new-session', '--die-with-parent',
     '--cap-drop', 'ALL', '--clearenv', '--ro-bind', '/usr/lib64', '/usr/lib64', '--symlink', 'usr/lib64', '/lib64',
     '--ro-bind', process.execPath, '/bin/node', '--proc', '/proc', '--dev', '/dev',
-    '--ro-bind', join(root, 'packages/llm/llm/package.json'), '/home/package.json',
+    '--ro-bind', llmManifest, '/home/package.json',
     '--ro-bind', temp, '/home/trial', '--ro-bind', join(here, 'probe.mjs'), '/probe.mjs',
     '--ro-bind', join(here, 'inspect.mjs'), '/inspect.mjs',
     '--size', '33554432', '--tmpfs', '/tmp', '--size', '8388608', '--tmpfs', '/work',

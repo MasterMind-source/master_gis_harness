@@ -9,8 +9,10 @@ import {delimiter,dirname,join} from 'node:path'
 import test from 'node:test'
 import {DatabaseSync} from 'node:sqlite'
 import {crc32,deflateSync} from 'node:zlib'
-import {createReplayAdapter,executedTools,extensionApprovalMatches,resolveChromiumPath,resolveViewport,reviewMatches,
-  runWeb,stableScreenshot,WEB_VIEWPORTS,webCliOptions,webLaunch,webTurnPlan} from './g8-web.mjs'
+import {approvalRecorder,createReplayAdapter,executedTools,extensionApprovalMatches,resolveChromiumPath,resolveViewport,reviewMatches,
+  runWeb,session2Operator,stableScreenshot,WEB_VIEWPORTS,webCliOptions,webLaunch,webTurnPlan} from './g8-web.mjs'
+import {accounting,checkUsage,initializeMatrixBudget,matrixBudget,MATRIX_BUDGET,reserveMatrixLaunch} from './live-accounting.mjs'
+import {launchMetadata,requireMemoryGrant,visionPolicy} from './live-options.mjs'
 import {isolateLiveHost,liveOptions,sessionEvidence,toolOutcomes,webReply,webRequest,webTurn} from './live-host.mjs'
 import {projectLiveTurn,readLiveTurn,sessionTransition} from './live-session.mjs'
 import {logPath} from '../../packages/session/session-persistence-jsonl/lib/types/format.js'
@@ -25,6 +27,135 @@ const endTurn = turn=>event('turn/end',{turn,reason:{kind:'completed'}})
 const toolCall = (callId,name,args)=>event('tool/call',{callId,name,arguments:JSON.stringify(args),turn:1,step:1})
 const toolResult = (toolCallId,receipt)=>event('tool/result',{turn:1,step:1,
   message:{toolCallId,isError:false,content:[{type:'text',text:JSON.stringify(receipt)}]}})
+
+test('G8 offline grants select the actual core profile and physical packs',async()=>{
+  const {flags} = webCliOptions(['--enable-tools','--authorize-memory','--session-2','--include-dev',
+    '--authorize-geoai-dev','--pack=qgis','--viewport=narrow'])
+  const options = liveOptions(flags)
+  requireMemoryGrant('web',options,true)
+  for (const key of ['authorizeMemory','enableTools','session2','authorizeGeoaiDev','includeDev']) assert.equal(options[key],true)
+  const launch = launchMetadata(options.packs,options.authorizeGeoaiDev)
+  assert.equal(launch.cliProfile,'gis-core')
+  assert.deepEqual(launch.selectedPacks,['gis-pack-qgis','gis-pack-geoai-dev'])
+  assert.deepEqual(launch.mountedPacks,['gis-pack-foundation','gis-pack-geoai-dev','gis-pack-qgis'])
+  assert.deepEqual(launchMetadata([]).mountedPacks,['gis-pack-foundation'])
+  assert.deepEqual(launchMetadata(['gis-pack-cartography']).mountedPacks,['gis-pack-cartography-pro','gis-pack-foundation'])
+  assert.throws(()=>liveOptions([...flags,'--pack=workbench-all']),/PACK_SET_INVALID/)
+  assert.throws(()=>requireMemoryGrant('web',liveOptions()),{code:'MEMORY_GRANT_REQUIRED'})
+  assert.throws(()=>requireMemoryGrant('web',liveOptions(flags.filter(flag=>flag !== '--authorize-memory'))),
+    {code:'MEMORY_GRANT_REQUIRED'})
+  assert.throws(()=>requireMemoryGrant('web',liveOptions(['--session-2','--authorize-memory'])),/WEB_TURNS_REQUIRE_TOOLS/)
+  const env = {GIS_E2E_V14:'1',GIS_LAUNCHER_ENV_FILE:'/fixture/never-opened',API_KEY:'unused'}
+  const open = isolateLiveHost(env)
+  assert.deepEqual(env,{GIS_E2E_V14:'1'})
+  await assert.rejects(open('unused','packs','web','deepseek-flash',['--enable-tools']),{code:'MEMORY_GRANT_REQUIRED'})
+})
+
+test('G8 offline vision requires an explicit priced route and a trusted semantic QA envelope',async t=>{
+  const {root,env} = await fixture(t)
+  const model = 'deepseek-flash'
+  const args = ['--enable-tools','--authorize-memory','--vision-model',model]
+  const options = liveOptions(args)
+  const policy = {model,provider:'deepseek-official',allowImageEgress:true,timeoutMs:30000,maxPngBytes:2000000,
+    maxPixels:9000000,maxDimension:3000,maxOutputTokens:512,maxCostNanoUsd:293601280}
+  const envelope = {policy,reservationNanoUsd:293601280}
+  const settings = {GIS_E2E_V14:'1',GIS_MAP_SEMANTIC_QA:JSON.stringify(envelope)}
+  const vision = visionPolicy(settings,model,options)
+  assert.deepEqual(vision.policy,{visionModels:[model],semanticQa:policy})
+  assert.deepEqual(visionPolicy({},model,liveOptions()),{policy:{},env:{}})
+  assert.deepEqual(visionPolicy({GIS_E2E_V14:'1'},model,options),{policy:{visionModels:[model]},env:{}})
+  const launch = {...launchMetadata(['gis-pack-cartography-pro']),verified:true,semanticQaEnabled:true,
+    enableTools:true,authorizeMemory:true,visionModels:[model]}
+  const auth = {model,token:'local',port:12345,launch,semanticQa:vision.env.GIS_MAP_SEMANTIC_QA,
+    deployment:{GIS_RESOURCE_BROKER_DB:env.GIS_RESOURCE_BROKER_DB,GIS_LAUNCHER_ENV_FILE:'excluded'}}
+  const child = webLaunch(root,auth)
+  assert.equal(child.args[child.args.indexOf('--profile')+1],launch.cliProfile)
+  assert.equal(child.env.GIS_SANDBOX_MODE,'L1_BWRAP')
+  assert.deepEqual(JSON.parse(child.env.GIS_MAP_SEMANTIC_QA),envelope)
+  assert(!Object.hasOwn(child.env,'GIS_LAUNCHER_ENV_FILE'))
+  const image = {type:'image',source:{type:'base64',media_type:'image/png',data:'AQ=='}}
+  const body = content=>JSON.stringify({model,messages:[{role:'user',content}]})
+  assert.equal(webRequest(body([image]),true).request,body([image]))
+  const remote = {type:'image',source:{type:'url',url:'https://example.invalid'}}
+  for (const content of [[remote],[{type:'tool_result',content:[remote]}]]) {
+    assert.throws(()=>webRequest(body(content),true),/INLINE_IMAGE_REQUIRED/)
+  }
+  assert.throws(()=>webLaunch(root,{...auth,semanticQa:'bad'}),/VISION_POLICY/)
+  for (const extra of [['--vision-model','other'],[...args,'--vision-model',model]]) {
+    assert.throws(()=>liveOptions(extra),/VISION_POLICY/)
+  }
+  for (const overrides of [{enableTools:false},{authorizeMemory:false},{visionModels:[]}]) {
+    assert.throws(()=>visionPolicy(settings,model,{...options,...overrides}),/VISION_POLICY/)
+  }
+  assert.throws(()=>visionPolicy({},model,options),/VISION_POLICY/)
+  assert.throws(()=>visionPolicy(settings,'other',options),/VISION_POLICY/)
+  for (const invalid of ['unexpected-private-value',JSON.stringify({...envelope,reservationNanoUsd:1}),
+    ...[{allowImageEgress:false},{model:'other'},{provider:'other'},{maxOutputTokens:0},{maxCostNanoUsd:123},{extra:'no'}]
+      .map(patch=>JSON.stringify({...envelope,policy:{...policy,...patch}}))]) {
+    assert.throws(()=>visionPolicy({...settings,GIS_MAP_SEMANTIC_QA:invalid},model,options),{message:'VISION_POLICY'})
+  }
+})
+
+function bill(budgetCap,requests) {
+  const rows = Array.from({length:requests},()=>({requestId:randomUUID(),status:'settled',model:'deepseek-flash',
+    promptTokens:0,completionTokens:1048576,totalTokens:1048576,estimatedCost:293601280,reserved:293601280}))
+  return {rows,usage:{budgetCap,requests,committed:293601280*requests,pending:0,overruns:0,failed:false,
+    promptTokens:0,completionTokens:1048576*requests,totalTokens:1048576*requests}}
+}
+
+test('G8 offline matrix serializes launches across processes and stops below one reservation',async t=>{
+  const {home,root} = await fixture(t)
+  await mkdir(root,{mode:0o700})
+  const db = join(home,'matrix.sqlite')
+  assert.deepEqual(MATRIX_BUDGET,{total:3_000_000_000,launch:1_174_405_120,floor:293_601_280})
+  assert.equal(accounting({GIS_E2E_V14:'1'},'deepseek-flash').budgetCap,MATRIX_BUDGET.launch)
+  for (const cap of ['',null,'0','293601279','1174405121','1.0']) {
+    assert.throws(()=>accounting({GIS_E2E_V14:'1',GIS_E2E_BUDGET_CAP:cap},'deepseek-flash'),/BUDGET/)
+  }
+  assert.throws(()=>isolateLiveHost({GIS_E2E_MATRIX_DB:db}),/BUDGET/)
+  assert.throws(()=>matrixBudget(db),/BUDGET/)
+  initializeMatrixBudget(db)
+  assert.throws(()=>initializeMatrixBudget(db),/BUDGET/)
+  assert.throws(()=>reserveMatrixLaunch(db,home),/BUDGET/)
+  const first = reserveMatrixLaunch(db,root)
+  assert.equal(first.budgetCap,MATRIX_BUDGET.launch)
+  const source = new URL('./live-accounting.mjs',import.meta.url)
+  const other = spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict'
+    import {reserveMatrixLaunch} from '${source.href}'
+    assert.throws(()=>reserveMatrixLaunch(process.argv[1],process.argv[2]),{code:'BUDGET'})
+  `,db,root],{env:{},timeout:10000,encoding:'utf8'})
+  assert.equal(other.status,0,other.stderr)
+  first.settle(bill(first.budgetCap,4))
+  assert.throws(()=>first.settle(bill(first.budgetCap,4)),/BUDGET/)
+  const second = reserveMatrixLaunch(db,root)
+  second.settle(bill(second.budgetCap,4))
+  const last = reserveMatrixLaunch(db,root)
+  assert.equal(last.budgetCap,3_000_000_000-2*1_174_405_120)
+  last.settle(bill(last.budgetCap,2))
+  assert.deepEqual(matrixBudget(db),{committed:2_936_012_800,remaining:63_987_200})
+  assert.throws(()=>reserveMatrixLaunch(db,root),/BUDGET/)
+})
+
+test('G8 offline matrix retains a durable stop on missing, unknown or inconsistent debits',async t=>{
+  const {home,root} = await fixture(t)
+  await mkdir(root)
+  const cap = MATRIX_BUDGET.floor
+  for (const patch of [{pending:1},{overruns:1},{failed:true},{committed:undefined},{committed:cap+1},{budgetCap:null}]) {
+    assert.throws(()=>checkUsage({...bill(cap,1).usage,...patch},cap),/BUDGET/)
+  }
+  for (const patch of [{status:'unknown'},{status:'reserved'},{estimatedCost:null},{estimatedCost:1},{model:'other'}]) {
+    const db = join(home,randomUUID()+'.sqlite')
+    initializeMatrixBudget(db)
+    const claim = reserveMatrixLaunch(db,root,cap)
+    const ledger = bill(cap,1)
+    Object.assign(ledger.rows[0],patch)
+    assert.throws(()=>claim.settle(ledger),/BUDGET/)
+    assert.throws(()=>claim.settle(bill(cap,1)),/BUDGET/)
+    assert.throws(()=>matrixBudget(db),/BUDGET/)
+    assert.throws(()=>reserveMatrixLaunch(db,root),/BUDGET/)
+  }
+})
 
 test('Web browser flags compose with the original live flags in either value form',()=>{
   const live = ['--enable-tools','--stage-data=/public cache','--stage-layout','assets','--session-2']
@@ -404,6 +535,75 @@ test('extension approvals require the pending native call, explicit action, and 
   check('rollback','rollback',{action:'rollback',expectedSnapshotId:digest,snapshotId:digest},{expectedSnapshotId:digest,snapshotId:digest})
 })
 
+test('G8 offline uninstall binds the requested snapshot and removal to the native call and localized card',async()=>{
+  const expected = {action:'uninstall',extensionId:'local',decision:'allow',expectedSnapshotId:digest,removesSelection:true}
+  const call = {name:'gis_extension_manage',toolCallId:'one',
+    arguments:{extension_id:'local',action:'uninstall',expectedSnapshotId:digest}}
+  const details = {binding:'b'.repeat(64),expectedSnapshotId:digest,removesSelection:true}
+  const request = metadata=>({id:'ask',callId:'one',toolName:call.name,
+    reason:'GIS extension uninstall local — approve uninstall? '+JSON.stringify(metadata)})
+  const card = metadata=>'是否批准 GIS 扩展 local 的uninstall操作？'+JSON.stringify(metadata)
+  const plan = approval=>webTurnPlan(JSON.stringify([{prompt:'remove',approval}]),false)
+  await plan(expected)({turn:(_prompt,{approval})=>{
+    assert.deepEqual(extensionApprovalMatches(card(details),request(details),call,approval),details)
+    return {native:{toolCalls:[{result:{}}]}}
+  },snap:()=>{}})
+  for (const patch of [{removesSelection:false},{removesSelection:undefined},{removesSelection:'true'},
+    {expectedSnapshotId:undefined},{expectedSnapshotId:'invalid'}]) {
+    assert.throws(()=>plan({...expected,...patch}),/EXTENSION_APPROVAL_SPEC/)
+    assert.equal(extensionApprovalMatches(card(details),request(details),call,{...expected,...patch}),undefined)
+  }
+  const stale = {expectedSnapshotId:'c'.repeat(64)}
+  assert.equal(extensionApprovalMatches(card(details),request(details),call,{...expected,...stale}),undefined)
+  assert.equal(extensionApprovalMatches(card(details),request(details),{...call,arguments:{...call.arguments,...stale}},expected),undefined)
+  for (const patch of [stale,{removesSelection:false},{removesSelection:undefined},{irreversible:true}]) {
+    const altered = {...details,...patch}
+    assert.equal(extensionApprovalMatches(card(altered),request(altered),call,expected),undefined)
+    assert.equal(extensionApprovalMatches(card(altered),request(details),call,expected),undefined)
+  }
+})
+
+test('G8 offline extension and workflow click receipts retain automated attribution across outcomes',()=>{
+  const history = []
+  const record = approvalRecorder(entries=>history.push(entries))
+  for (const [toolCallId,extra] of [['one',{approvalRequestId:'ask'}],['two',{}],['three',{}]]) {
+    const entry = {sessionId:'first',turnIndex:1,toolCallId,...extra,decision:'allow',approvalActor:'human'}
+    record(entry)
+    record({...entry,outcome:extra.approvalRequestId ? 'allowed-once' : 'executed'})
+  }
+  record({sessionId:'second',turnIndex:1,toolCallId:'two',decision:'deny',outcome:'refused'})
+  assert.equal(history.at(-1).length,4)
+  for (const entry of history.flat()) {
+    assert.equal(entry.approvalActor,'automated-e2e-harness')
+    assert.equal(entry.method,'automated-ui-click')
+  }
+})
+
+test('G8 offline Session 2 requires verified discovery then sandbox readback for the newly signed operator',()=>{
+  const id = 'local'
+  const identity = {snapshot_id:digest,manifest_sha256:'b'.repeat(64)}
+  const author = {extension_id:id,candidate:{kind:'operator'}}
+  const first = projectLiveTurn([startTurn(1),toolCall('one','gis_extension_author',author),
+    toolResult('one',{success:true,readback:{...identity,extension_id:id,accepted:true,enabled:true,publication:'published'}}),
+    endTurn(1)],1).toolCalls
+  const inventory = {status:'verified',items:[{id,kind:'operator',...identity}]}
+  const result = {...identity,extension_id:id,sandbox:{backend:'L1_BWRAP',network:'none',exitCode:0,readback_verified:true}}
+  const second = projectLiveTurn([startTurn(1),toolCall('two','gis_discover_capabilities',{}),
+    toolResult('two',{status:'OK',approvedExtensions:inventory}),
+    toolCall('three','gis_extension_run_operator',{extension_id:id}),toolResult('three',result),endTurn(1)],1).toolCalls
+  assert.deepEqual(session2Operator(first,second),{extensionId:id,snapshotId:digest,manifestSha256:identity.manifest_sha256,
+    authorCallId:'one',discoveryCallId:'two',operatorCallId:'three'})
+  assert.throws(()=>session2Operator([],second),/SESSION_2_OPERATOR/)
+  assert.throws(()=>session2Operator(first,second.toReversed()),/SESSION_2_OPERATOR/)
+  for (const mutate of [calls=>{calls[0].result.receipt.approvedExtensions.status='unknown'},
+    calls=>{calls[1].result.receipt.snapshot_id='c'.repeat(64)},calls=>{calls[1].result.isError=true},
+    calls=>{calls[1].result.receipt.sandbox.readback_verified=false}]) {
+    const calls = structuredClone(second)
+    mutate(calls)
+    assert.throws(()=>session2Operator(first,calls),/SESSION_2_OPERATOR/)
+  }
+})
+
 test('the CLI plan forwards the exact Session 2 prompt and requires an explicit transition',async()=>{
   const second = '请用新会话完成这个文件任务。'
   const steps = [{prompt:'请处理文件。'},{prompt:second,session:2}]
@@ -578,7 +778,7 @@ test('Web proxy stages before launch and passes only trusted deployment values a
   const canary = randomUUID()
   await writeFile(file,'DEEPSEEK_API_KEY='+canary,{mode:0o600})
   await writeFile(join(src,'sites.csv'),'x,y')
-  const host = await isolateLiveHost(env)(root,'','web','deepseek-flash',['--stage-data',src])
+  const host = await isolateLiveHost(env)(root,'','web','deepseek-flash',['--authorize-memory','--stage-data',src])
   try {
     const child = webLaunch(root,host.auth)
     assert.equal(child.env.GIS_QGIS_PROCESSING_SHA256,digest)
@@ -596,6 +796,10 @@ test('Web proxy stages before launch and passes only trusted deployment values a
       {sessionId:'test-session',turnIndex:1})
   } finally { await host.close({code:0,signal:null}) }
   const ledger = JSON.parse(await readFile(join(root,'ledger.json')))
+  const launch = JSON.parse(await readFile(join(root,'launch.json')))
+  assert.deepEqual(launch,host.auth.launch)
+  assert.equal(launch.cliProfile,'gis-core')
+  assert.deepEqual(launch.mountedPacks,['gis-pack-foundation'])
   assert.equal(ledger.usage.requests,0)
   assert.equal(ledger.code,0)
   const session = JSON.parse(await readFile(join(root,'session.json')))
@@ -618,9 +822,9 @@ test('two isolated Web launches share durable broker guards and leave the defaul
   const path = env.GIS_RESOURCE_BROKER_DB
   const open = isolateLiveHost(env)
   env.GIS_RESOURCE_BROKER_DB = defaultPath
-  const first = await open(root,'','web','deepseek-flash')
+  const first = await open(root,'','web','deepseek-flash',['--authorize-memory'])
   proxies.push(first)
-  const next = await open(second,'','web','deepseek-flash')
+  const next = await open(second,'','web','deepseek-flash',['--authorize-memory'])
   proxies.push(next)
   const one = webLaunch(root,first.auth).env
   const two = webLaunch(second,next.auth).env
@@ -713,7 +917,7 @@ test('a revoked Web credential stops the next loopback request with UNVERIFIED',
   const {root,file,env} = await fixture(t)
   await mkdir(root)
   await writeFile(file,'DEEPSEEK_API_KEY='+randomUUID(),{mode:0o600})
-  const host = await isolateLiveHost(env)(root,'','web','deepseek-flash')
+  const host = await isolateLiveHost(env)(root,'','web','deepseek-flash',['--authorize-memory'])
   try {
     await rm(file)
     const response = await fetch('http://127.0.0.1:'+host.auth.port+'/v1/messages',{
@@ -730,7 +934,7 @@ test('a revoked Web credential stops the next loopback request with UNVERIFIED',
 test('Web CLI refuses missing credentials before staging, release preparation or browser startup',async t=>{
   const {root,file,env} = await fixture(t)
   const result = spawnSync(process.execPath,['--import','tsx/esm',join(import.meta.dirname,'g8-web.mjs'),
-    '--enable-tools','--include-dev','--authorize-geoai-dev','--stage-data','unavailable'],{
+    '--authorize-memory','--enable-tools','--include-dev','--authorize-geoai-dev','--stage-data','unavailable'],{
     env,encoding:'utf8',timeout:30000,
   })
   assert.equal(result.signal,null)

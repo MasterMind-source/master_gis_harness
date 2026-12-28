@@ -353,7 +353,9 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
             path, ...(path.toLowerCase().endsWith('.gpkg') ? ['-wal', '-shm', '-journal'].map(suffix => path + suffix) : []),
             ...(/\.tiff?$/iu.test(path) ? ['.msk', '.aux.xml', '.ovr'].map(suffix => path + suffix) : []),
           ]).map(path => join(root, path))
-          const staging = await host.mkdtemp(join(await realpath(tmpdir()), 'gis-cartography-'))
+          const scratch = await realpath(tmpdir())
+          const captureComparison = process.env.GIS_E2E_MAP_CAPTURE === '1'
+          const staging = await host.mkdtemp(join(scratch, 'gis-cartography-'))
           const frozenRoot = join(staging, 'inputs')
           const baselineFolder = join(staging, 'baseline')
           const candidateFolder = join(staging, 'candidate')
@@ -511,8 +513,22 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
                 if (!preview) return qc()
                 const layout: SemanticQaInput['layout'] = atlas ? { kind: 'atlas' }
                   : baselineLayout(bundle.itemIds, qpt?.sha256 ?? qc(), bundle.manifest.visualQa.selectedRound)
+                // Only declarative text labels support font changes in the QPT revision worker.
+                const attributes = []
+                if (captureComparison && args.layout && layout.kind === 'single-page') {
+                  const data = await readArtifact(baselineFolder, layoutName, qpt ?? qc(), job.signal)
+                  for (const [tag] of data.toString('utf8').matchAll(/<LayoutItem\s[^>]*>/gu)) {
+                    const itemId = /\suuid="\{([a-f0-9-]{36})\}"/u.exec(tag)?.[1]
+                    const role = /\sid="dsh-(title|metadata|legend|scaleBar|northArrow|neatline|map-)[^"]*"/u.exec(tag)?.[1]
+                    if (role && itemId && layout.itemIds.includes(itemId)) {
+                      attributes.push({ itemId, role: role === 'map-' ? 'map' : role,
+                        fontSizeDeltaPtAllowed: role === 'title' || role === 'metadata' })
+                    }
+                  }
+                }
                 const semantic = await task.critique(qa.host, qaPolicy, {
                   layout,
+                  ...(attributes.length && { mapData: { attributes } }),
                   signal: job.signal,
                   async readPng(maxBytes, active) {
                     if (preview.bytes > maxBytes) return
@@ -576,6 +592,19 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
                     return qc()
                   }
                   audit.candidateEvidence = candidate.evidence
+                  // The E2E host owns the private scratch tree through teardown, including failed captures.
+                  if (captureComparison) {
+                    const owner = await lstat(scratch)
+                    if (!owner.isDirectory() || owner.uid !== process.getuid?.() || (owner.mode & 0o077)) return qc()
+                    const capture = await mkdtemp(join(scratch, 'gis-map-comparison-'))
+                    for (const [prefix, bundle] of [['before', baseline], ['after', candidate]] as const) {
+                      for (const file of ['layout.png', layoutName]) {
+                        const data = await readArtifact(bundle.folder, file, bundle.outputs[file] ?? qc(), signal)
+                        await writeFile(join(capture, prefix + file.slice('layout'.length)), data, { flag: 'wx', mode: 0o600, signal })
+                      }
+                    }
+                    await stageJson(capture, 'revision.json', Buffer.from(revision.payload), signal)
+                  }
                   if (preservesLayoutQuality(baseline.evidence.metrics, candidate.evidence.metrics)) {
                     const winner = await publication(candidate, { ...audit, selectedBundle: 'candidate' }, baseline.manifest.visualQa)
                     return { ...winner, sources: baseline.sources }

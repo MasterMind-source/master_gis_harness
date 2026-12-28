@@ -22,7 +22,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 
 将运行中的实例切换到配方所需的场景整合包前，用启动器的切换预览（`preview-pack-switch`）核对整合包与工具的变化。切换（`switch-packs`）完成后，在内容中心核对当前整合包和工具可用性，再执行配方。
 
-[成果核验与故障排查](#recover-from-common-errors) · [科学边界与运行限制](#honest-boundaries-and-advanced-tips)
+[成果核验与故障排查](#recover-from-common-errors) · [GDAL/OGR 配方排障](#gdal-ogr-error-guidance) · [科学边界与运行限制](#honest-boundaries-and-advanced-tips)
 
 <a id="vector-and-spatial-sql"></a>
 
@@ -234,6 +234,21 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | 点云与航测 | 对照源元数据核对点数、范围与 CRS，按回执核对 DSM 校验值。GLB 核对三角面数、框架、原点和单位。核对航片输入清单、引擎回执与覆盖范围。 | LAS 检查器拒绝压缩输入时，改用获准 LAZ 读取器并生成 DSM。JPEG 请求总量超过 16 MiB 时分批提交并保留 EXIF。引擎检查未通过时保留相机和匹配报告，配置所需的 COLMAP 或 OpenDroneMap 引擎。WebGL2 或 GLB 审批失败、选点过期的处理参见[三维预览故障排查](visualization-studio.zh.md#recover-from-common-errors)。 |
 | 测量与 GNSS | 核对基准点、待求点与观测数、权重、带符号残差与各项闭合容差。核对测站标识、GPS 时间、扫描范围及解算与未解算历元比例。 | 定位无法启动时，配置固定版本 GeoRinex 或 RTKLIB，核对测站标识、RINEX 版本及观测与星历文件配对。 |
 | QGIS Processing | 核对获批可执行文件与配方摘要，逐个重开输出 GeoPackage 检查 CRS、几何与计数。 | 自定义任务返回 `EXTENSION_NOT_ACTIVE` 或 `EXTENSION_REVOKED` 时，检查快照状态。选用已启用并获批的快照，或停用已撤销快照并审核替代版本。[扩展生命周期与撤销](creation-mode.zh.md#lifecycle-and-revocation) |
+
+<a id="gdal-ogr-error-guidance"></a>
+
+### GDAL/OGR 配方排障
+
+调用 `gis_ext_gdal_ogr.run` 时，根据报错类别确定要修改的内容。文件路径相对于会话工作区，使用正斜杠。
+
+| 报错类别 | 处理方法 |
+| --- | --- |
+| 路径 | 使用已有的输入文件，例如 `data/input.gpkg`。写入时，在工作区已有目录中选择未被占用的文件名，例如 `out/result.gpkg`。 |
+| 格式 | 按配方要求使用单文件 GeoTIFF（`.tif` 或 `.tiff`）或 GeoPackage（`.gpkg`）。写入时，输出扩展名须与请求的格式匹配，例如 `GTiff` 和 `out/result.tif`。 |
+| 图层 | 将 `layer` 设为现有矢量图层的准确名称。按图层裁剪栅格时，将 `cutlineLayer` 设为非空的面图层，该图层须声明 CRS，并位于 `data/mask.gpkg` 一类文件中。 |
+| 参数 | 核对配方要求的参数名、类型与取值范围。设置裁剪范围时，`west` 须小于 `east`，`south` 须小于 `north`。 |
+
+回执保留工作区相对文件路径，并将 CRS 名称等元数据中的宿主绝对路径替换为 `[redacted]`。[GDAL/OGR 适配器与配方](../../packages/gis/ext-gdal-ogr/README.zh.md#troubleshoot-a-call)
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 

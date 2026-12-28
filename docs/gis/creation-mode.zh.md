@@ -26,10 +26,10 @@ description: "离线试跑 GIS 本地扩展，审批并签名确切候选版本�
 ## 隔离开发实例与签名密钥
 
 1. 使用暂存时指定了 `--include-dev` 的可信开发发行版。直接选用 `gis-pack-geoai-dev.dspack`，验签与启动时分别授予 `--authorize-geoai-dev`。即使授予该权限，开发整合包仍与 `gis-pack-workbench-all.dspack` 互斥。使用 QGIS 脚本或模型时加装 `gis-pack-qgis.dspack`。[整合包选择](operations.zh.md#activate-domain-tools)
-2. 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`，逐包比对归档运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本。校验器只读字节，不执行未签名代码。按报告修正差异并重新暂存后再签名。[发行暂存与签名](../../scripts/gis-pack/README.zh.md)
+2. 构建发布者签名的开发发行版时，使用实体化暂存，并在两个暂存命令中均传入 `--include-dev`。签名工具报告运行时不一致时，重新构建并暂存。[发布者签名](operations.zh.md#sign-a-release)
 3. 使用已核验的私有存储启动获授权的开发实例。宿主创建或重开实例隔离的密钥目录，其中仅有一个 Ed25519 私钥。POSIX 宿主上的密钥目录和私钥权限分别为 `0700` 和 `0600`。公钥、快照存储、撤销日志与检查点均位于密钥目录及会话工作区之外。插件启用、自定义编解码器和可选的 QGIS Processing 共用同一信任配置。[开发存储策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
 
-Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核验权限时，拒绝访问并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。Windows 仍标为 `LIMITED`，待真机验收。[平台验证矩阵](operations.zh.md#platform-maturity)
+Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核验权限时，拒绝访问并返回 `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED`。[平台验证矩阵](operations.zh.md#platform-maturity)
 
 发布者发行版、开发测试整合包与本地签名扩展各属一个信任域，分别使用独立的 Ed25519 密钥。测试密钥仅供测试发行使用。可执行扩展须单独试跑并审批。不可变样式与规则数据使用独立的资产固定机制。[资产固定](#pin-hot-plug-assets)
 

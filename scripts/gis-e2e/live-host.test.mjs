@@ -1,7 +1,8 @@
 /** Linux-only live launch, cache and release checks with no provider traffic. */
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
-import {chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile} from 'node:fs/promises'
+import {spawnSync} from 'node:child_process'
+import {generateKeyPairSync, randomUUID} from 'node:crypto'
+import {chmod, link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile} from 'node:fs/promises'
 import {homedir, tmpdir} from 'node:os'
 import {join, sep} from 'node:path'
 import test from 'node:test'
@@ -9,6 +10,11 @@ import {launcherPatch} from '../../packages/gis/bundle-manifest/compile.mjs'
 import {compilePacks, compose} from '../../packages/gis/bundle-manifest/packs.mjs'
 import profiles from '../../packages/gis/bundle-manifest/profiles.json' with {type:'json'}
 import {accounting,bindSpatialCatalog,deploymentEnv,isolateLiveHost,liveOptions,readSpatialCatalog,stageData,webPackConfig,writePackConfig} from './live-host.mjs'
+import {switchPacks} from './g8-host.mjs'
+import {initializeMatrixBudget, MATRIX_BUDGET, reserveMatrixLaunch} from './live-accounting.mjs'
+import {guardMatrixDatabases, saveEvidence, saveMatrixSummary, scan, scanIsolated} from './live-evidence.mjs'
+import {launchMetadata,requireMemoryGrant} from './live-options.mjs'
+import {liveTable} from './table-runner.mjs'
 import {initializeDevExtensionStorage} from '../../packages/gis/launcher-core/src/dev-extensions.ts'
 
 test('GIS Host rejects missing, shared, linked and workspace-local broker paths',async t=>{
@@ -32,11 +38,217 @@ test('GIS Host rejects missing, shared, linked and workspace-local broker paths'
   assert.deepEqual(deploymentEnv({GIS_RESOURCE_BROKER_DB:broker},session),{GIS_RESOURCE_BROKER_DB:broker})
 })
 
+async function matrixFixture(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(),'gis-matrix-evidence-')))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const summary = join(root,'summary')
+  const journeys = [{id:'maps',root:join(root,'scenario')},{id:'terrain',root:join(root,'scenario-two')}]
+  const batch = join(root,'scenario-batch')
+  await Promise.all([summary,batch,...journeys.map(journey=>journey.root)].map(dir=>mkdir(dir,{mode:0o700})))
+  const env = {GIS_RESOURCE_BROKER_DB:join(batch,'broker.sqlite'),GIS_E2E_MATRIX_DB:join(batch,'matrix.sqlite')}
+  return {root,summary,journeys,batch,env}
+}
+
+function matrixBill(budgetCap,requestId,requests) {
+  const rows = Array.from({length:requests},(_,index)=>({requestId:`${requestId}-${index}`,model:'deepseek-flash',
+    status:'settled',reserved:MATRIX_BUDGET.floor,promptTokens:0,completionTokens:1048576,totalTokens:1048576,
+    estimatedCost:MATRIX_BUDGET.floor}))
+  return {journal:'wal',rows,usage:{budgetCap,requests,committed:MATRIX_BUDGET.floor*requests,pending:0,overruns:0,
+    failed:false,promptTokens:0,completionTokens:1048576*requests,totalTokens:1048576*requests}}
+}
+
+async function settleMatrix({env,journeys}) {
+  const matrix = env.GIS_E2E_MATRIX_DB
+  initializeMatrixBudget(matrix)
+  for (const [index,{id,root}] of journeys.entries()) {
+    const launch = launchMetadata([index === 0 ? 'gis-pack-cartography-pro' : 'gis-pack-terrain-hydro'])
+    await saveEvidence(root,'launch.json',launch)
+    const ledger = matrixBill(MATRIX_BUDGET.launch,id,index+1)
+    await saveEvidence(root,'ledger.json',ledger)
+    // Each launch settles from a separate process and exits before the summary opens the batch.
+    const accounting = new URL('./live-accounting.mjs',import.meta.url)
+    const worker = spawnSync(process.execPath,['--input-type=module','-e',`
+      import { readFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { reserveMatrixLaunch } from ${JSON.stringify(accounting.href)};
+      const [matrix, root] = process.argv.slice(1);
+      const ledger = JSON.parse(readFileSync(join(root, 'ledger.json'), 'utf8'));
+      reserveMatrixLaunch(matrix, root).settle(ledger);
+    `,matrix,root],{env:{},timeout:10000,encoding:'utf8'})
+    assert.ifError(worker.error)
+    assert.equal(worker.signal,null)
+    assert.equal(worker.status,0,worker.stderr)
+  }
+}
+
+test('matrix summary reconciles settled launch processes and records the observed profile and mounts',async t=>{
+  const fixture = await matrixFixture(t)
+  await settleMatrix(fixture)
+  const {summary} = fixture
+  const cost = MATRIX_BUDGET.floor
+  const expected = {budgetCap:MATRIX_BUDGET.total,committed:3*cost,remaining:MATRIX_BUDGET.total-3*cost,journeys:[
+    {id:'maps',cliProfile:'gis-core',mountedPacks:['gis-pack-cartography-pro','gis-pack-foundation'],committed:cost},
+    {id:'terrain',cliProfile:'gis-core',mountedPacks:['gis-pack-foundation','gis-pack-terrain-hydro'],committed:2*cost},
+  ]}
+  assert.deepEqual(await saveMatrixSummary(summary,fixture),expected)
+  const path = join(summary,'matrix-summary.json')
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),expected)
+  assert.equal((await stat(path)).mode & 0o777,0o600)
+  assert.deepEqual(JSON.parse(await readFile(join(summary,'private-key-scan.json'),'utf8')),
+    {scope:'private-keys-only',files:5,hits:0})
+})
+
+test('matrix summary refuses nonfinal counters, omitted spend and an active claim',async t=>{
+  const fixture = await matrixFixture(t)
+  await settleMatrix(fixture)
+  const {summary,journeys,env} = fixture
+  const root = journeys[0].root
+  const ledger = matrixBill(MATRIX_BUDGET.launch,journeys[0].id,1)
+  for (const usage of [{pending:1},{overruns:1},{failed:true},{failed:undefined}]) {
+    await saveEvidence(root,'ledger.json',{...ledger,usage:{...ledger.usage,...usage}})
+    await assert.rejects(saveMatrixSummary(summary,fixture),{code:'BUDGET'})
+  }
+  await saveEvidence(root,'ledger.json',{...ledger,journal:'delete'})
+  await assert.rejects(saveMatrixSummary(summary,fixture),{code:'MATRIX_EVIDENCE'})
+  const extra = {id:'extra',root:join(fixture.root,'extra')}
+  await mkdir(extra.root,{mode:0o700})
+  for (const journey of [...journeys,extra]) {
+    await saveEvidence(journey.root,'ledger.json',matrixBill(MATRIX_BUDGET.launch,journey.id,4))
+  }
+  await saveEvidence(extra.root,'launch.json',launchMetadata([]))
+  await assert.rejects(saveMatrixSummary(summary,{...fixture,journeys:[...journeys,extra]}),{code:'MATRIX_EVIDENCE'})
+  for (const [index,journey] of journeys.entries()) {
+    await saveEvidence(journey.root,'ledger.json',matrixBill(MATRIX_BUDGET.launch,journey.id,index+1))
+  }
+  await assert.rejects(saveMatrixSummary(summary,{...fixture,journeys:journeys.slice(0,1)}),{code:'MATRIX_EVIDENCE'})
+  reserveMatrixLaunch(env.GIS_E2E_MATRIX_DB,root)
+  await assert.rejects(saveMatrixSummary(summary,fixture),{code:'BUDGET'})
+  await assert.rejects(stat(join(summary,'matrix-summary.json')),{code:'ENOENT'})
+})
+
+test('matrix scan counts literal leaks in the final text summary and binary sidecars',async t=>{
+  const fixture = await matrixFixture(t)
+  await settleMatrix(fixture)
+  const {summary} = fixture
+  const secret = randomUUID()
+  const binary = Buffer.concat([Buffer.alloc(65530,0xff),Buffer.from(secret)])
+  await writeFile(join(summary,'final-sidecar.bin'),binary)
+  await assert.rejects(saveMatrixSummary(summary,{...fixture,secrets:new Set([secret,'"id": "maps"'])}),/LEAK/)
+  assert.deepEqual(JSON.parse(await readFile(join(summary,'scan.json'),'utf8')),
+    {scope:'credentials+private-keys',files:6,hits:2})
+})
+
+test('evidence and summary scans detect private keys even without credential needles',async t=>{
+  const {summary,journeys} = await matrixFixture(t)
+  const evidence = journeys[0].root
+  const {privateKey,publicKey} = generateKeyPairSync('ed25519')
+  const der = privateKey.export({format:'der',type:'pkcs8'})
+  const pem = privateKey.export({format:'pem',type:'pkcs8'})
+  const release = join(evidence,'release')
+  const authoring = join(summary,'local-authoring')
+  await mkdir(release)
+  await mkdir(authoring)
+  await writeFile(join(release,'ed25519-public.pem'),publicKey.export({format:'pem',type:'spki'}))
+  await writeFile(join(authoring,'receipt.json'),JSON.stringify({domain:'local-authoring'}))
+  await scan(summary,new Set(),[evidence])
+  assert.deepEqual(JSON.parse(await readFile(join(summary,'private-key-scan.json'),'utf8')),
+    {scope:'private-keys-only',files:2,hits:0})
+  for (const [directory,name,bytes] of [
+    [release,'notes.txt',pem],
+    [authoring,'artifact.bin',Buffer.concat([Buffer.alloc(65528,0xff),der])],
+    [summary,'payload.json',JSON.stringify({data:der.toString('base64')})],
+    [release,'retained.KEY','redacted fixture'],
+    [authoring,'local-authoring.pem','redacted fixture'],
+    [summary,'release-signing.der','redacted fixture'],
+  ]) await writeFile(join(directory,name),bytes)
+  await assert.rejects(scan(summary,new Set(),[evidence]),/LEAK/)
+  assert.deepEqual(JSON.parse(await readFile(join(summary,'private-key-scan.json'),'utf8')),
+    {scope:'private-keys-only',files:9,hits:6})
+})
+
+test('a private-key-only scan preserves the isolated credential report',async t=>{
+  const {root,summary,journeys} = await matrixFixture(t)
+  const credential = join(root,'fixture.env')
+  const key = randomUUID()
+  await writeFile(credential,'DEEPSEEK_API_KEY='+key,{mode:0o600})
+  const scanPath = join(summary,'scan.json')
+  const evidence = journeys[0].root
+  await saveEvidence(summary,'matrix-summary.json',{status:'PASS'})
+  await scanIsolated(summary,credential,'deepseek-flash',[evidence])
+  assert.deepEqual(JSON.parse(await readFile(scanPath,'utf8')),{scope:'credentials+private-keys',files:1,hits:0})
+  await saveEvidence(summary,'matrix-summary.json',{credential})
+  await saveEvidence(evidence,'journey-result.json',{key})
+  await assert.rejects(scanIsolated(summary,credential,'deepseek-flash',[evidence]),/LEAK/)
+  const report = await readFile(scanPath,'utf8')
+  assert.deepEqual(JSON.parse(report),{scope:'credentials+private-keys',files:3,hits:2})
+  await scan(summary,['',Buffer.alloc(0)],[evidence])
+  assert.deepEqual(JSON.parse(await readFile(join(summary,'private-key-scan.json'),'utf8')),
+    {scope:'private-keys-only',files:3,hits:0})
+  assert.equal(await readFile(scanPath,'utf8'),report)
+  await assert.rejects(scanIsolated(summary,credential,'deepseek-flash',[root]),/MATRIX_SCAN/)
+  assert.equal(await readFile(scanPath,'utf8'),report)
+})
+
+test('both batch databases stay outside canonical scenario roots and use private paths',async t=>{
+  const {root,journeys,batch,env} = await matrixFixture(t)
+  const roots = journeys.map(journey=>journey.root)
+  const alias = join(root,'second-alias')
+  await symlink(roots[1],alias)
+  const scenarioRoots = [roots[0],alias]
+  const [broker,matrix] = [env.GIS_RESOURCE_BROKER_DB,env.GIS_E2E_MATRIX_DB]
+  assert.deepEqual(guardMatrixDatabases(env,scenarioRoots),env)
+  assert.deepEqual(guardMatrixDatabases(env,[join(root,'next-scenario')]),env)
+  for (const [name,code] of [['GIS_RESOURCE_BROKER_DB','E2E_BROKER_PATH'],['GIS_E2E_MATRIX_DB','E2E_MATRIX_PATH']]) {
+    for (const path of [undefined,'relative.sqlite',join(roots[0],'state.sqlite'),join(roots[1],'state.sqlite'),
+      join(alias,'state.sqlite'),batch+'/../scenario/state.sqlite']) {
+      assert.throws(()=>guardMatrixDatabases({...env,[name]:path},scenarioRoots),{code})
+    }
+  }
+  assert.throws(()=>guardMatrixDatabases({...env,GIS_E2E_MATRIX_DB:broker},scenarioRoots),{code:'E2E_MATRIX_PATH'})
+  assert.throws(()=>guardMatrixDatabases({...env,GIS_E2E_MATRIX_DB:broker+'-wal'},scenarioRoots),{code:'E2E_MATRIX_PATH'})
+  const target = join(roots[0],'state.sqlite')
+  await writeFile(target,'private',{mode:0o600})
+  await symlink(target,broker+'-wal')
+  assert.throws(()=>guardMatrixDatabases(env,scenarioRoots),{code:'E2E_BROKER_PATH'})
+  await rm(broker+'-wal')
+  await link(target,matrix)
+  assert.throws(()=>guardMatrixDatabases(env,scenarioRoots),{code:'E2E_MATRIX_PATH'})
+  await rm(matrix)
+  await chmod(batch,0o755)
+  assert.throws(()=>guardMatrixDatabases(env,scenarioRoots),{code:'E2E_BROKER_PATH'})
+  assert.throws(()=>guardMatrixDatabases({...env,GIS_RESOURCE_BROKER_DB:join(root,'broker.sqlite')},scenarioRoots),
+    {code:'E2E_MATRIX_PATH'})
+})
+
 test('explicit Web pack startup refuses to fork without a memory grant',async()=>{
   const open = isolateLiveHost({})
   const args = ['--pack','foundation']
   await assert.rejects(open('unused','','web','deepseek-flash',args),{code:'MEMORY_GRANT_REQUIRED'})
   assert.equal(liveOptions([...args,'--authorize-memory']).authorizeMemory,true)
+})
+
+test('verified table and switch launchers forward the operator memory grant',async t=>{
+  const {root} = await matrixFixture(t)
+  const previous = process.env.GIS_SANDBOX_MODE
+  t.after(()=>{
+    if (previous === undefined) delete process.env.GIS_SANDBOX_MODE
+    else process.env.GIS_SANDBOX_MODE = previous
+  })
+  const stop = new Error('offline launch probe')
+  const table = (open,path,flags)=>liveTable(open,[],'deepseek-flash',1,path,flags)
+  for (const [mode,sandbox,invoke] of [
+    ['native','L1_BWRAP',table],['oci','L1_OCI',table],
+    ['switch','L1_BWRAP',(open,path,flags)=>switchPacks(path,'packs',flags,open)],
+  ]) {
+    process.env.GIS_SANDBOX_MODE = sandbox
+    const open = async (_root,_directory,actualMode,_model,flags)=>{
+      assert.equal(actualMode,mode)
+      requireMemoryGrant(actualMode,liveOptions(flags),true)
+      throw stop
+    }
+    await assert.rejects(invoke(open,join(root,mode+'-denied'),[]),{code:'MEMORY_GRANT_REQUIRED'})
+    await assert.rejects(invoke(open,join(root,mode),['--authorize-memory']),error=>error === stop)
+  }
 })
 
 test('activation forks the live entrypoint and scans final evidence for leaked credentials',async t=>{
@@ -55,7 +267,9 @@ test('activation forks the live entrypoint and scans final evidence for leaked c
   assert.deepEqual(Object.keys(env).sort(),['GIS_E2E_BUDGET_CAP','HOME','PATH'])
   const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
   assert.equal(usage.requests,0)
-  assert.equal(JSON.parse(await readFile(join(root,'scan.json'),'utf8')).hits,1)
+  const report = JSON.parse(await readFile(join(root,'scan.json'),'utf8'))
+  assert.equal(report.scope,'credentials+private-keys')
+  assert.equal(report.hits,1)
 })
 
 test('only the separate developer release and explicit launch grant admit authoring',()=>{

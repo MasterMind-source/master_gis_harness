@@ -3,10 +3,16 @@ import { constants, existsSync, lstatSync, realpathSync } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { compilePacks, compose } from '../../packages/gis/bundle-manifest/packs.mjs'
+import profiles from '../../packages/gis/bundle-manifest/profiles.json' with {type:'json'}
+import { policySettings } from '../../packages/gis/launcher-core/lib/types/policy-store.js'
+import { reservation, resolveModelRate } from '../../packages/gis/launcher-core/lib/types/pricing.js'
 import { safePath } from '../../packages/gis/metadata-index/lib/types/source.js'
 
 const developerPack = 'gis-pack-geoai-dev'
+/** The CLI profile used by both the launcher supervisor and Web automation. */
+export const liveProfile = 'gis-core'
 const developerPartners = new Set(['gis-pack-terrain-hydro','gis-pack-remote-sensing','gis-pack-qgis'])
 /** Accepted live Session IDs. */
 export const identifier = /^[a-zA-Z0-9_-]{1,128}$/u
@@ -23,7 +29,10 @@ export function liveOptions(args = []) {
     'enable-tools':{type:'boolean'}, 'authorize-memory':{type:'boolean'}, 'stage-data':{type:'string'}, 'stage-layout':{type:'string'},
     pack:{type:'string',multiple:true}, 'pack-config':{type:'string'},
     'session-2':{type:'boolean'}, 'spatial-db-catalog':{type:'string'},
+    'vision-model':{type:'string',multiple:true},
   }})
+  const visionModels = values['vision-model'] ?? []
+  if (visionModels.length && !isDeepStrictEqual(visionModels,['deepseek-flash'])) throw new Error('VISION_POLICY')
   const includeDev = values['include-dev'] === true
   const authorizeGeoaiDev = values['authorize-geoai-dev'] === true
   if (includeDev !== authorizeGeoaiDev) throw new Error('Pair --include-dev with --authorize-geoai-dev')
@@ -61,7 +70,42 @@ export function liveOptions(args = []) {
   if (spatialCatalog !== undefined && (!enableTools || !spatialCatalog.trim() ||
       !packs.some(id=>id === 'gis-pack-vector-data' || id === 'gis-pack-workbench-all'))) throw new Error('SPATIAL_DB_CATALOG')
   return {includeDev,authorizeGeoaiDev,authorizeMemory:values['authorize-memory'] === true,
-    enableTools,session2,spatialCatalog,stageData,stageLayout,explicitPack,packs,packConfig}
+    enableTools,session2,visionModels,spatialCatalog,stageData,stageLayout,explicitPack,packs,packConfig}
+}
+
+/** @param selectedPacks - Actual launch patch choices, empty for the unpatched core profile.
+ * @param authorizeGeoaiDev - Separate launch grant.
+ * @returns The single CLI profile, requested packs and expanded physical mounts including foundation.
+ */
+export function launchMetadata(selectedPacks,authorizeGeoaiDev = false) {
+  const {enabledPacks,revision} = compose(compilePacks(profiles.deferredRemote),selectedPacks,authorizeGeoaiDev)
+  return {cliProfile:liveProfile,selectedPacks:[...selectedPacks],mountedPacks:enabledPacks,packRevision:revision}
+}
+
+/** @param env - Verified runner settings with an optional Host map review envelope.
+ * @param model - Exact priced route. @param options - Explicit image and memory grants.
+ * @returns Launcher policy fields and the canonical Web Host environment. No image grant by default.
+ */
+export function visionPolicy(env,model,options) {
+  const {visionModels} = options
+  const source = env.GIS_MAP_SEMANTIC_QA
+  if (!visionModels.length && source === undefined) return {policy:{},env:{}}
+  if (!verifiedMode(env) || !options.authorizeMemory || model !== 'deepseek-flash' ||
+      !isDeepStrictEqual(visionModels,[model])) throw new Error('VISION_POLICY')
+  const rate = resolveModelRate(model)
+  const reservationNanoUsd = reservation(rate)
+  try {
+    const envelope = source === undefined ? undefined : JSON.parse(source)
+    const {semanticQa} = policySettings({rates:{[model]:rate},visionModels,semanticQa:envelope?.policy})
+    if (source === undefined) return {policy:{visionModels},env:{}}
+    const canonical = {policy:semanticQa,reservationNanoUsd}
+    if (!semanticQa || !options.enableTools || semanticQa.maxCostNanoUsd < reservationNanoUsd ||
+        !isDeepStrictEqual(envelope,canonical)) throw new Error('VISION_POLICY')
+    return {policy:{visionModels,semanticQa},env:{GIS_MAP_SEMANTIC_QA:JSON.stringify(canonical)}}
+  } catch (_invalidPolicy) {
+    // A parser diagnostic can contain operator input.
+    throw new Error('VISION_POLICY')
+  }
 }
 
 function isObject(value) {
@@ -240,10 +284,13 @@ export function unverified() {
   return Object.assign(new Error('UNVERIFIED: check external model credentials and provider availability'), {code:'UNVERIFIED'})
 }
 
-/** @param mode - Requested live mode. @param options - Parsed per-launch choices. */
-export function requireMemoryGrant(mode,options) {
-  if (mode === 'web' && options.explicitPack && !options.authorizeMemory) {
-    throw Object.assign(new Error('Pass --authorize-memory for an explicit live Web pack'),{code:'MEMORY_GRANT_REQUIRED'})
+/** @param mode - Requested live mode. @param options - Parsed per-launch choices.
+ * @param verified - Whether this launch uses the verified USD tariff and release.
+ */
+export function requireMemoryGrant(mode,options,verified = false) {
+  if ((verified || mode === 'web' || options.includeDev || options.visionModels.length) && !options.authorizeMemory) {
+    throw Object.assign(new Error('Pass --authorize-memory for the live launch'),{code:'MEMORY_GRANT_REQUIRED'})
   }
+  if (options.session2 && !options.enableTools) throw new Error('WEB_TURNS_REQUIRE_TOOLS')
   if (mode !== 'web' && (options.session2 || options.spatialCatalog !== undefined)) throw new Error('WEB_OPTIONS_REQUIRED')
 }

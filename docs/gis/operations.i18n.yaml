@@ -6,26 +6,29 @@
   en: 7e7b3e44696375ba
   zh: 002a820ed9186f2e
 /gis-quick-start-and-environment-setup:
-  en: bc9dd574579354ca
-  zh: fb1080d3524625c1
+  en: 67a037a654e171aa
+  zh: eb28af109134949a
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
-  en: 581bc042b543ae86
-  zh: 3d01bc3d24bf1377
+  en: 8da7d1f70d54d6fb
+  zh: 5c08b5220867b325
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs/platform-verification-matrix:
-  en: 54f2fb3c77e3146f
-  zh: 9a0272ad37d4478b
+  en: eaa71ef994ea4739
+  zh: 88d51b000c62717e
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs/integrated-pack-selection:
-  en: 637c47d81bd058e7
-  zh: 4198f66e0fd9752b
-/gis-quick-start-and-environment-setup/installation-and-four-step-setup:
-  en: 49f6641510cbd8bc
-  zh: 44d6cd32f20bb464
-/gis-quick-start-and-environment-setup/installation-and-four-step-setup/policy-edits-and-guided-pack-switching:
-  en: 5cd53ea676626dd4
-  zh: ca0ddf774766028d
+  en: 872e1e8784db759c
+  zh: d36ee76fc6145eac
+/gis-quick-start-and-environment-setup/install-and-start-the-workbench:
+  en: 10a948e51f660b64
+  zh: b089257fdab01fb7
+/gis-quick-start-and-environment-setup/install-and-start-the-workbench/policy-edits-and-guided-pack-switching:
+  en: 0dc207d88ef165c5
+  zh: c01c518197652b9f
+/gis-quick-start-and-environment-setup/install-and-start-the-workbench/stage-and-sign-a-publisher-release:
+  en: 851c6fe982b844de
+  zh: 710c5c02a392a2f8
 /gis-quick-start-and-environment-setup/spatial-data-preflight-and-reprojection:
-  en: f6b7351e8e50293e
-  zh: f50e1f8789e61fea
+  en: c216d7d5ca86a5d6
+  zh: a0d0b54785a57f58
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks:
   en: 029a170dcf3d763c
   zh: 25a3865d29def38d
@@ -36,11 +39,11 @@
   en: 70fda400a0d6e30b
   zh: 36c89752ddbc1233
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery:
-  en: 090166fd21291852
-  zh: 72b8d35492c82de7
+  en: 7b9283931a51b341
+  zh: 09b6c6afe65529ca
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery/new-york-terrain-and-parcel-recovery:
   en: 9d8e35d43bc5d21f
   zh: a11eac47bb8de945
 /gis-quick-start-and-environment-setup/runtime-boundaries-and-next-steps:
-  en: 3125a524e4945722
-  zh: b81db884d5329271
+  en: 4e9059f199aedbc0
+  zh: 82ec784c911f566e

@@ -22,11 +22,11 @@
 
 在 `L1_BWRAP` 下逐行运行 [G7 场景](g7.json)。将 `GIS_G7_INPUTS` 指向[固定样本](g7-inputs.json)中 assets 目录的上级，将 `GIS_G7_WHEELS` 指向匹配器与 COLMAP 的 wheel 目录，将 `GIS_ODM_RUNTIME` 指向含 `code` 和 `usr` 的已批准 ODM 根目录。检查按调用记录核对原生产物与输入摘要。对 COLMAP 还会从 SQLite 数据库核对逐图关键点数、通过验证的影像对数和内点数。
 
-G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs` 验证切包，再分别运行同目录的 `g8-web.mjs`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。通过 Web 显式选择整合包时，传入 `--pack <id> --authorize-memory`。缺少内存授权时，运行器拒绝启动隔离代理。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
+G8 将 `GIS_TEST_PACKS` 指向已签名测试包，每次运行将 `GIS_E2E_EVIDENCE` 指向新路径。用 `node --import tsx/esm scripts/gis-e2e/g8-host.mjs --authorize-memory` 验证切包，再分别运行同目录的 `g8-web.mjs --authorize-memory`、`g8-batch.mjs` 和 `g8-author.mjs` 验证 Chromium 点选、中断批次恢复和沙箱试运行。各项均调用真实模型。通过 Web 选择整合包时，再传入 `--pack <id>`。缺少内存授权时，运行器拒绝启动隔离代理。批处理父进程通过同一代理请求草稿和恢复后的总结，两次请求共用一个预算上限。工作进程以空环境启动，通过进程间通信接收草稿。晋升只在测试会话内生效。
 
 G8 Web 和 [Persona 测试](persona-harness.mjs) 需要 Chromium 沙箱。真实运行 `e2e-pipeline` 时，调用者必须向测试脚本传入 `--authorize-memory`。任一真实运行失败后，脚本停止调度剩余角色和视口。启动器在报告代理故障前扣除账本中已知的占用金额。若摘要中的费用未经核实，请先检查 `ledger.json` 再重新运行。
 
-Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
+Web 冒烟测试默认关闭模型工具调用，核验站点点选结果。要运行自然语言任务，设置 `GIS_E2E_PROMPT` 并运行 `node --import tsx/esm scripts/gis-e2e/g8-web.mjs --authorize-memory --enable-tools --stage-data <srcDir>`。在提示中用 `data/<filename>` 引用输入。模型必须调用工具，且后续请求中必须包含与该调用匹配的成功结果。产物文件需另行核验。未提供提示时，默认任务要求核实站点文件大小和 SHA-256 摘要。
 
 Web 工具任务默认使用已签名的旗舰测试发行版。将 `TMPDIR` 设为独立于证据目录和工作区的现有临时目录，并留出足够空间存放签名测试发行版及其安装副本。要选择独立的 GeoAI 与插件创作开发发行版并仅为本次启动授权，同时传入 `--include-dev --authorize-geoai-dev`。模型需要调用工具时，再传入 `--enable-tools`。[隔离启动器](live-host.mjs) 为开发 Host、插件激活、编解码器和可选的 QGIS Processing 配置同一个受信扩展存储和公钥。
 
@@ -52,9 +52,23 @@ find scripts/gis-e2e -maxdepth 1 -name '*.test.mjs' ! -name 'lazy-activation.tes
 node --import tsx/esm scripts/gis-e2e/table-runner.mjs --mock scripts/gis-e2e/w4.json
 ```
 
-获准在 Linux 真实运行后，先构建仓库，将 `GIS_TEST_PACKS` 指向已签名的均衡整合包目录，`GIS_E2E_EVIDENCE` 指向仓库外尚未创建的私有目录。将 `--mock` 换为 `--live`，在末尾追加模型名和提供方要求的单次响应 Token 长度。启动器独立进程验签旗舰包、认证本地工作台，并通过宿主专用代理发送每次 Messages 请求。运行真实测试表、G8 和延迟激活时，将 `GIS_LAUNCHER_ENV_FILE` 设为证据目录外普通文件的规范绝对路径。仅代理读取密钥。缺少凭据或凭据不可用时，运行停止并报告 `UNVERIFIED`。测试表宿主在同一工作区执行工具，直接调用预览服务。串行测试表的账本默认上限为 8,388,608 个测试单位，可用 `GIS_E2E_BUDGET_CAP` 调低。按货币计费时，同时设置该上限以及每个 Token 的 `GIS_E2E_INPUT_RATE` 和 `GIS_E2E_OUTPUT_RATE`，均以十亿分之一货币单位的整数表示。上限不得超过按较高单价预留四次完整上下文的费用。保留工作区、JSONL 会话、请求耗时、调用记录、扫描计数及 SQLite 数据库供独立核验。测试单位不能用于估算提供方费用。模拟运行使用合成响应并移除临时文件。两种模式均串行运行，失败时返回非零退出码。
+获准在 Linux 真实运行后，先构建仓库，将 `GIS_TEST_PACKS` 指向已签名的均衡整合包目录，`GIS_E2E_EVIDENCE` 指向仓库外尚未创建的私有目录。将 `--mock` 换为 `--live`，在末尾追加 `<model> <max-response-tokens> --authorize-memory`。启动器独立进程验签旗舰包、认证本地工作台，并通过宿主专用代理发送每次 Messages 请求。运行真实测试表、G8 和延迟激活时，将 `GIS_LAUNCHER_ENV_FILE` 设为证据目录外普通文件的规范绝对路径。仅代理读取密钥。缺少凭据或凭据不可用时，运行停止并报告 `UNVERIFIED`。测试表宿主在同一工作区执行工具，直接调用预览服务。串行测试表的账本默认上限为 8,388,608 个测试单位，可用 `GIS_E2E_BUDGET_CAP` 调低。按货币计费时，同时设置该上限以及每个 Token 的 `GIS_E2E_INPUT_RATE` 和 `GIS_E2E_OUTPUT_RATE`，均以十亿分之一货币单位的整数表示。上限不得超过按较高单价预留四次完整上下文的费用。保留工作区、JSONL 会话、请求耗时、调用记录、扫描计数及 SQLite 数据库供独立核验。测试单位不能用于估算提供方费用。模拟运行使用合成响应并移除临时文件。两种模式均串行运行，失败时返回非零退出码。
 
 场景 3 使用 `GIS_E2E_V14=1` 和独立核验的 `GIS_LAUNCHER_NODE_SHA256`，在签名测试发行版中启用发现与摘要绑定。自选 Python 时同时设置 `GIS_LAUNCHER_PYTHON` 和 `GIS_LAUNCHER_PYTHON_SHA256`。代理按模型 ID 使用版本化离线美元费率，拒绝显式输入输出费率。`GIS_E2E_BUDGET_CAP` 以十亿分之一美元为单位，默认允许四次完整上下文预留。`launcher-verification.json` 记录已核验的摘要、计价版本和费率。
+
+工作区依赖使用软链接时，将真实矩阵的 `--release-install` 指向整合包生成器的输出目录，其中须有 `balanced/` 和 `runtime/gis-runtime-closure.json`。隔离启动器校验物化运行时，并将其安装为签名的 `dev-test` 发行版。
+
+旅程 C 通过计费图像通道内联发送基线 PNG。用 `image-replies.json` 中的请求 ID 关联 `ledger.json`。账本按 base64 编码后的字节计量，PNG 摘要按解码后的字节计算。对比通过需要有效评语、已应用的单页修订和两次核验过的渲染。测试程序在发布包之外留存 `before.png`、`after.png`、相应的 QPT 和 `revision.json`。在 `journey-result.json` 中查看像素差异和最终选用的制图包。
+
+旅程 D 固定经过验证的资产快照，并将四项摘要的审批绑定到签名部署。重投影检查点完成后，运行器在缓冲节点调度前注入已退出的进程作为 SQLite 租约持有者。在 `journey-result.json` 中查看接管后的租约、原检查点凭据、各节点唯一一次完成的执行记录，以及关联产物摘要的独立 OGR 读回结果。
+
+旅程 E 使用带预构建试跑器的物化开发版，将本地创作密钥存放在证据目录之外的私有暂存区。在 `session-2-operator.json` 中检查会话 2 对会话 1 发布快照的发现和执行。隔离的 stdio MCP 测试服务暂扣请求时，运行器在内容中心点击重新连接。放行请求前检查旧连接代次处于 `draining`，随后核验新代次。查看者拒绝检查覆盖本地宿主网关。
+
+重试未完成的旅程时，指定单个旅程、`--retry` 和同一 `--out`。运行器核验结算状态和可用预算后，将已扫描的证据保存在 `batch/attempts/`，并复用原矩阵账本。
+
+使用 `--verify --out <dir>` 核对已完成旅程、归档尝试和账本，并检查扫描结果，无需启动旅程。
+
+五个旅程全部通过后执行 `--summarize --out <dir>`。`summary/matrix-summary.json` 记录实际整合包覆盖和批次费用。通过 `--env-file <path>` 提供旅程使用的凭据文件，可扫描整个输出目录中的凭据和私钥。隔离扫描进程将结果写入 `summary/scan.json`。省略 `--env-file` 时，私钥扫描结果写入 `summary/private-key-scan.json`。
 
 ## 准备公开场景输入
 

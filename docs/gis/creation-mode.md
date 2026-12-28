@@ -26,10 +26,10 @@ Use Creation Mode to trial a Python operator, custom codec, or QGIS Processing a
 ## Isolated development instance and signing keys
 
 1. Use a trusted developer release staged with `--include-dev`. Select `gis-pack-geoai-dev.dspack` directly and grant `--authorize-geoai-dev` separately for verification and startup. The developer pack and `gis-pack-workbench-all.dspack` are mutually exclusive even with this grant. Add `gis-pack-qgis.dspack` for QGIS scripts and models. [Integrated pack selection](operations.md#activate-domain-tools)
-2. Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command to compare archive runtime files with the staged `lib/` copies under `runtime/packages`. The verifier reads bytes without executing unsigned code. Restage any reported differences before signing. [Release staging and signing](../../scripts/gis-pack/README.md)
+2. When producing the publisher-signed developer release, use materialized staging with `--include-dev` on both staging commands. Rebuild and restage if the signer reports a runtime mismatch. [Publisher signing](operations.md#sign-a-release)
 3. Start the authorized developer instance with verified private storage. The host creates or reopens an instance-isolated key directory with exactly one Ed25519 private key. On POSIX hosts the directory and key use `0700` and `0600` respectively. The public key, snapshot store, revocation log, and checkpoint sit outside the key directory and the session workspaces. The same trust configuration covers plugin activation, custom codecs, and optional QGIS Processing. [Developer storage policy](../../packages/gis/launcher-core/README.md#host-policy)
 
-Windows uses handle-pinned NTFS ownership and ACL checks for private storage and refuses access with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` when it cannot verify permissions. Windows remains `LIMITED` pending hardware sign-off. [Platform verification matrix](operations.md#platform-maturity)
+Windows uses handle-pinned NTFS ownership and ACL checks for private storage and refuses access with `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` when it cannot verify permissions. [Platform verification matrix](operations.md#platform-maturity)
 
 Publisher releases, developer-test integrated packs, and locally signed extensions are three trust domains with separate Ed25519 keys. Test keys are for test releases only. Executable extensions require their own trial and approval. Immutable styles and rule data have a separate asset pin. [Asset pinning](#pin-hot-plug-assets)
 

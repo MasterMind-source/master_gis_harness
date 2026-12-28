@@ -41,7 +41,7 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 | Model training and scoring | Select `gis-pack-geoai-dev.dspack` in a separate instance on a host that verifies POSIX private-key ownership and permissions. Native Windows cannot satisfy that check. `gis-pack-geoai-dev` and `gis-pack-workbench-all` are mutually exclusive. |
 | Compute runtimes | Vision training uses an NVIDIA CUDA GPU and an approved local GPU runtime. Tabular fitting and independent scoring use an approved offline CPU runtime. [Runtime requirements](../../packages/gis/sandbox-runner/README.md) |
 
-To stage a trusted developer release, pass `--include-dev` to the `stage` action of `scripts/gis-pack/sign.mjs`. Its `sign` and `test-sign` actions accept `--check-runtime` to check the staged runtime.
+For a trusted developer release, pass `--include-dev` to both materialized staging commands before signing. This includes the developer pack and its prebuilt offline trial runner. [Publisher signing](operations.md#sign-a-release)
 
 For the developer instance, pass `--authorize-geoai-dev` to both Launcher `verify` and Launcher `start`, or confirm both actions in the Launcher. A missing grant or a conflicting pack selection raises `DEVELOPER_GRANT_REQUIRED`.
 

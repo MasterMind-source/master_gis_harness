@@ -24,8 +24,9 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 - [Prerequisites and integrated packs](#choose-and-verify-packs)
 - [Platform verification matrix](#platform-maturity)
 - [Integrated pack selection](#activate-domain-tools)
-- [Installation and four-step setup](#set-up-the-workbench)
+- [Install and start the workbench](#set-up-the-workbench)
 - [Policy edits and guided pack switching](#policy-and-pack-switch)
+- [Stage and sign a publisher release](#sign-a-release)
 - [Spatial data preflight and reprojection](#data-preflight-and-reprojection)
 - [Approval basics and deliverable checks](#use-the-workbench-and-review-approvals)
 - [Troubleshooting and data recovery](#recover-from-common-errors)
@@ -37,7 +38,7 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 
 The Launcher requires trusted Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, choose Native with Bubblewrap and local GIS libraries, or OCI with a local container engine and the required Linux images. On Windows and macOS, the Launcher blocks startup if the required OCI sandbox is unavailable. [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
 
-Prepare a provider key for the system credential store and a writable instance workspace. Run the Launcher’s **Environment check** or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. [Host policy and Doctor](../../packages/gis/launcher-core/README.md)
+Prepare a provider key for the system credential store and a writable instance workspace. Open **Environment check** under **Settings & Diagnostics**, or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. [Host policy and Doctor](../../packages/gis/launcher-core/README.md)
 
 For a source checkout, run the standalone environment check. The Launcher's `gis-doctor` subcommand uses the instance mode above.
 
@@ -64,26 +65,15 @@ With the required checks passing, the core can start when optional QGIS or GPU s
 
 ### Platform verification matrix
 
-Use the [verification evidence manifest](../../scripts/gis-doctor/evidence-schema.mjs) to record the tier, OS, architecture, engine, commit, check results, missing evidence, and artifact digest. The manifest is separate from the six-tier Doctor v2 readiness report and its 64 KiB output limit.
+Run the environment check on the host and runtime mode you intend to use. Check QGIS and GPU readiness before choosing packs that require those capabilities.
 
-| Evidence tier | What it covers |
+| Platform | Runtime and credential setup |
 | --- | --- |
-| `Cloud OS Runner` | Checks exercised on the hosted OS and architecture. |
-| `Virtualized` | End-to-end behavior in a named VM or virtualized container engine, including its local Linux daemon, image, and container lifecycle. |
-| `Physical Hardware` | End-to-end behavior on the target device, including GPU acceleration, display, and signed release acceptance where applicable. |
+| Windows | Use private NTFS storage, Credential Manager and a local Linux container engine. Check the engine and the approved image before starting. |
+| macOS | Use Keychain and a Linux container engine such as Docker Desktop or Podman Machine. Check the selected engine and image from the Launcher. |
+| Linux | Use Secret Service for credentials. In Native mode, verify Bubblewrap and any AppArmor user namespace restrictions. In OCI mode, use an approved image matching the target architecture. |
 
-The GIS platform workflow (`.github/workflows/gis-platform.yml`) covers these `Cloud OS Runner` checks. Read each result at the tier and configuration recorded in its evidence.
-
-| Runner | Checks |
-| --- | --- |
-| `windows-latest` | Native NTFS ACLs verified through pinned handles, Credential Manager, digest-pinned Python, SQLite WAL, and Rust IPC. OCI remains `LIMITED` here. Run the separate OCI check with a local Linux Docker daemon on a Windows named pipe and the approved `gis-oci-cpu:v7` image. |
-| `macos-latest` (`darwin/arm64`) | Native Node, TypeScript, Python, and Rust with an isolated temporary Keychain. OCI via Docker Desktop or Podman Machine remains `LIMITED` without separate engine verification. |
-| `ubuntu-24.04-arm` | Native ARM64 Node, TypeScript, Python, and Rust, plus build and lock rejection checks. ARM64 OCI and GPU builds remain `LIMITED` until the official ARM64 CPU base image is built and signed. |
-| `ubuntu-24.04` (x64) | AppArmor user namespaces, temporary Secret Service, installation and launch with a dev-test signature, rejection of that signature by the release launcher, and isolated QGIS Mode A with the `QGF1` relay. |
-
-The Linux x64 Mode A check starts the isolated QGIS/Xvfb/Xpra stack, verifies owner login, decodes the first PNG and subsequent frames, and checks expiry, replay, second-tab denial, revocation, and teardown. Missing helper prerequisites yield `LIMITED`, while a failed check fails the CI step. [Mode A setup](visualization-studio.md#stream-the-optional-mode-a-desktop)
-
-Physical GPU acceleration, display and WebView behavior, live Xpra first-frame delivery on the target device, and production release signing remain `LIMITED`. Verify production-signed artifacts on the target hardware for release sign-off.
+For optional Linux QGIS desktop streaming, check QGIS, Xvfb and Xpra availability. [Mode A setup](visualization-studio.md#stream-the-optional-mode-a-desktop)
 
 Windows users with legacy DPAPI XML credentials must re-enter their key in Windows Credential Manager through the Launcher’s credential setup.
 
@@ -92,6 +82,10 @@ Windows users with legacy DPAPI XML credentials must re-enter their key in Windo
 ### Integrated pack selection
 
 Select signed `.dspack` files by task. GIS tools start unloaded and are discovered and mounted on demand from the authorized composition. The foundation accompanies every GIS selection. Scenario, flagship, and alias packs reference physical packs. Selection grants eligibility for discovery. The host separately grants file access and configures the required engines. [Pack declarations](../../packages/gis/bundle-manifest/packs/)
+
+`gis_set_active_tools` takes the complete desired list of deferred tool names and replaces the selection atomically. The host rechecks route authorization for every requested tool after loading and immediately before committing the change. If any tool fails validation, preparation or authorization, the previous selection stays in effect. A successful replacement is available from the next step. An empty list revokes all thematic tools and lets running calls finish.
+
+A refusal returns `UNAVAILABLE` with `unavailableTools`, `suggestedPacks` and `guidance`. Reported tools carry a reason such as `UNKNOWN_TOOL_NAME`, `NOT_DEFERRED_IN_PROFILE`, `ROUTE_DENIED` or the generic `UNAVAILABLE`. Pack suggestions identify owners in the official library catalog. Check installation and readiness separately. Use `gis_discover_capabilities` to check exact names and current availability. Retry only after correcting the full list or after availability changes. [Tool selection](../../packages/preset/gis-context-bridge/README.md)
 
 | Kind | Integrated pack | Use or composition |
 | --- | --- | --- |
@@ -120,31 +114,15 @@ The full catalog contains 12 physical packs, 6 scenarios, 1 flagship, and 1 alia
 
 <a id="set-up-the-workbench"></a>
 
-## Installation and four-step setup
+## Install and start the workbench
 
 Verify the platform archive SHA-256 against the publisher’s authenticated digest and extract it into a clean directory with permissions preserved. Use the bundled Node to run `install.mjs install` with `--manifest-sha256` and the publisher’s manifest digest. The offline installer verifies the archive contents and publishes a verified, frozen `releases/<sha256>` copy in your private per-user application data directory. It requires no GIS environment variables. [Release tooling](../../scripts/gis-pack/README.md)
 
-**Archive contents.** `scripts/gis-pack/distribute.mjs` assembles the prebuilt native Launcher, pinned Node and Python runtimes, trusted Launcher files, and the signed release. The release uses a materialized, zero-symlink runtime closure (`gis-runtime-closure.v1`). Tauri bundling is disabled (`bundle.active = false`). On macOS the assembler lays out the `.app`.
+1. Open the Launcher and confirm the shared API budget in USD. It selects the release automatically when exactly one verified release is installed. With multiple candidates, select one under **Settings & Diagnostics**. Use **Review release, budget and rates** to adjust the default $3.00 cap or leave the amount blank for no shared cap. Known model rates are prefilled. For an unlisted model, enter and confirm its rates and context limit.
+2. Select the **API key** button and enter your key in the native OS password dialog. The key goes to the system credential store through the native host. The WebView shows credential status only and never accepts or receives the plaintext key. Select **Check API key and rates** to check offline. The optional **Test connection (billable)** sends a billable request.
+3. Choose a pack and select **Start workbench**. The Launcher names a new workspace from the selected pack and saves and verifies the selection during launch. The Web workbench opens in that workspace with the configured model. Keep inputs and outputs in the workspace.
 
-**Bundled Python.** Tauri’s `verify_bundled_python` checks the separate `python-runtime.json` manifest (`gis-python-runtime.v1`) against a build-time digest. The check verifies the target, bundled interpreter, and file inventory before the Launcher passes the interpreter to its private host process. [Launcher configuration](../../apps/gis-launcher-desktop/README.md#host-setup)
-
-**Signed release selection.** Open the Launcher and select an installed, verified candidate. Desktop setup uses an opaque `candidateId`. The Launcher resolves the path privately, pins the directory and digest, and checks them again on verification and startup.
-
-If the Launcher reports `RELEASE_SELECTION_REQUIRED`, select a verified candidate. For `RELEASE_DIGEST_MISMATCH`, check the selected directory against the intended digest. For `UNSAFE_RELEASE`, `CHECK_RELEASE_PATHS`, or `SIGNATURE_INVALID`, check the trusted installation and restore a verified release before retrying.
-
-**Offline pricing.** Desktop onboarding prefills rates from `list.usage.offlinePricing` (`schemaVersion: 1`, `version: 1`, `currency: "USD"`). Rates are in billionths of a US dollar per token. You can override the context size and both rates with positive integers. Unknown models require explicit tariff confirmation (`CONFIRM_MODEL_TARIFF`). A missing tariff returns `CONFIGURE_TARIFF`.
-
-| Model | Context (tokens) | Input rate | Output rate |
-| --- | --- | --- | --- |
-| `deepseek-flash` | 1,048,576 | 140 | 280 |
-| `deepseek-v4-pro` | 1,048,576 | 1,740 | 3,480 |
-
-1. **Policy and budget (策略与预算).** Select a verified release candidate, choose the model, review the prefilled rates, and set an optional shared spending cap.
-2. **Model credential (模型凭据).** Enter the key in the native prompt. The Launcher sends it over private stdin to initialize the system credential store. Run the offline check. The separate connection probe sends a billable request.
-3. **Workspace (工作区).** Enter the instance ID, select Native or OCI, and choose the container engine for OCI. Keep inputs and outputs inside the resulting workspace.
-4. **Scenario preset (场景预设).** Choose one scenario and click **Create workspace (创建工作区)**. If the release has no scenarios, open the instance editor from the wizard. Use the editor to adjust packs and resolve required failures in **Environment check (环境体检)**. Click **Save and verify signature (保存并验签)**, then **Start workbench (启动工作台)**. [Host policy](../../packages/gis/launcher-core/README.md#host-policy)
-
-**Expected result.** The Web workbench opens on the instance workspace with Flash selected.
+**Settings & Diagnostics** starts collapsed. Open it to change the workspace ID before its first launch, runtime mode, container engine or pack combination, or to review diagnostics and usage. A failed environment check disables launch and shows **Retry environment check**. Resolve the reported issue and retry. Required capability failures block launch. Optional gaps such as missing Xpra appear as notices when the required checks pass. [Launcher guide](../../apps/gis-launcher-desktop/README.md#quick-start)
 
 ![Configured Web workspace with Flash selected](../assets/showcase/workspace.png)
 
@@ -160,6 +138,14 @@ On a running instance, choose a scenario or edit its pack selection. Review `pre
 
 The Launcher verifies cleanup before starting the target. If startup fails and cleanup is verified, it attempts to restore the prior deployment. Uncertain cleanup, failed rollback, or the need for fresh developer authorization can lead to `manual-recovery-required`. Follow the recovery reason before retrying. After a successful switch or rollback, the desktop reloads the workbench through a native handoff using an HttpOnly cookie.
 
+<a id="sign-a-release"></a>
+
+### Stage and sign a publisher release
+
+Build the checkout and pack archives for the target platform and architecture with the same Node version and ABI used by the signer. Run `scripts/gis-pack/stage.mjs` with the checkout, balanced packs and a fresh output directory plus `--materialized`. It copies the balanced archives and produces a runtime with zero symlinks and a SHA-256 inventory in `gis-runtime-closure.json` (`gis-runtime-closure.v1`). Package manifests stay byte-for-byte intact.
+
+Use the independently distributed `sign.mjs` from `release-build` to run `stage --materialized --build-python` on that output and `sign --build-python` in the `release` trust domain. The signer checks the inventoried files and target binaries, compares archived runtime files with staged bytes without executing target code, and verifies that every required `release-spki.txt` matches the trusted publisher SPKI, including copies for hoisted sandbox runners. Use the same trusted tool to `verify` and `install` the signed release. [Release commands](../../scripts/gis-pack/README.md)
+
 <a id="ask-the-ai-directly"></a>
 
 <a id="data-preflight-and-reprojection"></a>
@@ -174,6 +160,8 @@ The Launcher verifies cleanup before starting the target. If startup fails and c
 > Check the CRS of the entrances, flood polygons, and DEM. Save separate `EPSG:4326` copies of the two vector layers and report their paths.
 
 **Expected result.** Both `EPSG:4326` outputs open independently with 3 valid entrance points, 1 valid flood polygon, and preserved Chinese attributes.
+
+For GDAL/OGR path, format, layer or parameter errors, see [GDAL/OGR recipes](domain-recipes.md#gdal-ogr-error-guidance).
 
 <a id="review-map-inputs"></a>
 
@@ -225,7 +213,7 @@ For developer operations, see [extension signing and activation](creation-mode.m
 
 ## Troubleshooting and data recovery
 
-The desktop Launcher shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun **Environment check**. For a release digest mismatch, reinstall a trusted release and select it again.
+The desktop Launcher shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun **Environment check**. If selection is required, choose a verified release. If the signature, digest or path check fails, restore a trusted installation and select it again.
 
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |
@@ -236,7 +224,7 @@ The desktop Launcher shows recovery hints in English or Simplified Chinese accor
 | Expired map or table selection | The draft refers to a timed-out selection. | Clear the attachment, reselect the feature, and attach it again. [Selection recovery](visualization-studio.md#recover-from-common-errors) |
 | Stale or unknown readiness | Current environment check is missing. | Rerun **Environment check** or `gis-doctor` and follow the reported remediation. |
 | `EXTENSION_REVOKED` or missing store root | The snapshot was revoked under lock or the extension store could not be resolved (`unknown`). | Confirm revocation or restore the trusted store root. Approve a replacement for a revoked snapshot. [Extension recovery](creation-mode.md#recover-from-common-errors) |
-| Pack runtime mismatch before signing | The archive runtime files differ from the staged `lib/` copies under `runtime/packages`. | Append `--check-runtime` to the release signing tool’s `sign` or `test-sign` command. It compares bytes without executing unsigned code. A clean host rebuild clears stale JavaScript chunks. Rebuild and restage the reported files before signing. |
+| Pack runtime mismatch before signing | The archive runtime files differ from the staged `lib/` copies under `runtime/packages`. | Rebuild the affected runtime and pack archives, then stage into fresh directories. [Publisher signing](#sign-a-release) |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` or POSIX private-file errors | The host could not verify private access to developer storage, signing keys, snapshots, or revocation records. | On Windows, use private NTFS storage with verified ownership and ACLs. On POSIX hosts, remove symbolic links and check the expected owner UID, `0700` key directories, and `0600` private keys. |
 | Heavy raster refused admission | Available RAM falls below the threshold or another job holds the exclusive lease. | Check available RAM and wait for the active lease to clear. [Runtime limits](#boundaries-and-advanced-tips) |
 
@@ -259,6 +247,6 @@ The desktop Launcher shows recovery hints in English or Simplified Chinese accor
 - **Model-visible skills.** The union of model-visible skills in the launcher’s pack-scoped profiles contains 13 skills. Across all profiles, that union contains 26, with at most 10 in any single profile. `skill-gis-environment-diagnosis` is operator-only.
 - **Memory tiers.** Standard tiers are 1, 2, and 4 GiB. The explicitly selected 6 GiB tier requires the `sci` image in OCI, reserves an exclusive lease, and requires 1 GiB of additional free host RAM.
 - **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` and `gis-pack-workbench-all.dspack` are mutually exclusive even with developer authorization. [Developer storage and authorization](creation-mode.md#isolated-dev-keys)
-- **Remote sensing and cloud connectors.** Fifteen deferred remote-sensing domains lack live readback evidence. The two cloud connectors appear separately from the local integrated packs. Google Earth Engine is a disabled candidate. OGC requires separate authorization and service setup. Its verified scope is synchronous Processes over loopback HTTPS. WPS remains unverified.
+- **Remote sensing and cloud connectors.** Deferred remote-sensing domains are outside the reviewed tool set. The two cloud connectors appear separately from the local integrated packs. Google Earth Engine is disabled. OGC requires separate authorization and service setup. Use synchronous Processes over loopback HTTPS.
 
 Continue with [visualization and cartography](visualization-studio.md), [Creation Mode](creation-mode.md), [workflows and delivery](workflows.md), [GeoAI](geoai.md), or [domain recipes](domain-recipes.md).

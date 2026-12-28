@@ -24,8 +24,9 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 - [前提与整合包](#choose-and-verify-packs)
 - [平台验证矩阵](#platform-maturity)
 - [整合包选择](#activate-domain-tools)
-- [安装与四步配置](#set-up-the-workbench)
+- [安装并启动工作台](#set-up-the-workbench)
 - [策略编辑与整合包切换向导](#policy-and-pack-switch)
+- [暂存与签发发布者发行版](#sign-a-release)
 - [数据预检与坐标转换](#data-preflight-and-reprojection)
 - [审批基础与成果核验](#use-the-workbench-and-review-approvals)
 - [故障排查与数据恢复](#recover-from-common-errors)
@@ -37,7 +38,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 启动器需要可信的 Node.js 24.9+ 与带 SQLite 的 Python 3.13+。Linux 可选 Native（Bubblewrap 与本地 GIS 库）或 OCI（本地容器引擎与所需的 Linux 镜像）。Windows 与 macOS 必须具备可用的 OCI 沙箱，缺失时启动器会阻止启动。[启动器宿主环境配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
 
-准备可存入系统凭据库的提供方密钥与可写的实例工作区。运行启动器的**环境体检**，或使用与实例模式匹配的 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。[宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
+准备可存入系统凭据库的提供方密钥与可写的实例工作区。在**设置与诊断**中打开**环境体检**，或使用与实例模式匹配的 `{"mode":"native"}` 或 `{"mode":"oci"}` 调用 `gis-doctor`。[宿主策略与环境体检](../../packages/gis/launcher-core/README.zh.md)
 
 从源码部署时，运行独立的环境诊断命令。启动器的 `gis-doctor` 子命令使用上文所示的实例模式。
 
@@ -64,26 +65,15 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 ### 平台验证矩阵
 
-用[验证证据清单](../../scripts/gis-doctor/evidence-schema.mjs)记录证据层级、操作系统、架构、引擎、提交、检查结果、证据缺失原因和制品摘要。该清单独立于六层 Doctor v2 就绪报告，后者的输出上限为 64 KiB。
+在计划使用的宿主和运行模式下执行环境体检。选择依赖 QGIS 或 GPU 的整合包前，先确认这些能力已就绪。
 
-| 证据层级 | 覆盖范围 |
+| 平台 | 运行时与凭据配置 |
 | --- | --- |
-| `Cloud OS Runner`（云端系统运行器） | 在托管操作系统和架构上实际运行的检查。 |
-| `Virtualized`（虚拟化环境） | 指定虚拟机或虚拟化容器引擎中的端到端表现，包括本地 Linux 守护进程、镜像和容器生命周期。 |
-| `Physical Hardware`（真机） | 目标设备上的端到端表现，按需覆盖 GPU 加速、显示和签名发布包验收。 |
+| Windows | 使用私有 NTFS 存储、Credential Manager 和本地 Linux 容器引擎。启动前检查引擎及获准的镜像。 |
+| macOS | 使用 Keychain 和 Linux 容器引擎，例如 Docker Desktop 或 Podman Machine。在启动器中检查所选引擎及镜像。 |
+| Linux | 使用 Secret Service 保存凭据。Native 模式下检查 Bubblewrap 及 AppArmor 对用户命名空间的限制。OCI 模式下使用与目标架构匹配的获准镜像。 |
 
-GIS 平台工作流（`.github/workflows/gis-platform.yml`）覆盖以下 `Cloud OS Runner` 检查。以证据中记录的层级和配置解读每项结果。
-
-| 运行器 | 检查内容 |
-| --- | --- |
-| `windows-latest` | 通过固定句柄核验原生 NTFS ACL，并检查 Credential Manager、摘要固定的 Python、SQLite WAL 和 Rust IPC。此环境的 OCI 仍为 `LIMITED`。单独验证 OCI 需要通过 Windows 命名管道访问本地 Linux Docker 守护进程，并具备获准的 `gis-oci-cpu:v7` 镜像。 |
-| `macos-latest`（`darwin/arm64`） | 使用隔离的临时 Keychain 检查原生 Node、TypeScript、Python 和 Rust。Docker Desktop 或 Podman Machine 的 OCI 仍为 `LIMITED`，需单独验证对应引擎。 |
-| `ubuntu-24.04-arm` | 检查 ARM64 原生 Node、TypeScript、Python 和 Rust，并验证构建及锁文件生成的拒绝行为。ARM64 OCI 与 GPU 镜像构建仍为 `LIMITED`，有待构建并签名官方 ARM64 CPU 基础镜像。 |
-| `ubuntu-24.04`（x64） | 检查 AppArmor 用户命名空间、临时 Secret Service、开发测试签名包的安装和启动、正式启动器拒绝该签名，以及使用 `QGF1` 中继的隔离 QGIS Mode A。 |
-
-Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有者登录、解码首帧和后续 PNG 帧，并检查票据过期、重放、第二个标签页被拒、撤销和清理。缺少所需助手程序时记为 `LIMITED`，检查失败则该 CI 步骤失败。[Mode A 配置](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)
-
-真机 GPU 加速、显示与 WebView 表现、目标设备上的实时 Xpra 首帧，以及正式发布签名仍为 `LIMITED`。发布验收须在目标硬件上验证正式签名的制品。
+如需在 Linux 上使用可选的 QGIS 桌面串流，请确认 QGIS、Xvfb 和 Xpra 可用。[Mode A 配置](visualization-studio.zh.md#stream-the-optional-mode-a-desktop)
 
 使用旧版 DPAPI XML 凭据的 Windows 用户，须通过启动器的凭据设置将密钥重新录入 Windows Credential Manager。
 
@@ -92,6 +82,10 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 ### 整合包选择
 
 按任务选用签名 `.dspack` 文件。GIS 工具默认未加载，由工作台从已授权组合中按需发现并挂载。每个 GIS 组合均包含基础整合包。场景、旗舰与别名整合包引用实体整合包。选用后工具可被发现，宿主还需单独授予文件访问权限并配置所需引擎。[整合包声明](../../packages/gis/bundle-manifest/packs/)
+
+`gis_set_active_tools` 接受完整的目标延迟加载工具名称列表，并原子替换当前选择。宿主在加载后、提交变更前重新核对每个所请求工具的路由授权。任一工具校验、准备或授权失败时，原选择继续生效。替换成功后，新选择从下一步起可用。传入空列表会撤销所有专题工具，并等待正在运行的调用完成。
+
+拒绝时返回 `UNAVAILABLE`，包含 `unavailableTools`、`suggestedPacks` 和 `guidance`。列出的工具附带原因，例如 `UNKNOWN_TOOL_NAME`、`NOT_DEFERRED_IN_PROFILE`、`ROUTE_DENIED` 或通用的 `UNAVAILABLE`。整合包建议指明官方库目录中的归属，安装和就绪状态须另行核实。用 `gis_discover_capabilities` 核对准确名称与当前可用性。仅在修正完整列表或可用性变更后重试。[工具选择](../../packages/preset/gis-context-bridge/README.zh.md)
 
 | 类型 | 整合包 | 用途或组成 |
 | --- | --- | --- |
@@ -120,31 +114,15 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 
 <a id="set-up-the-workbench"></a>
 
-## 安装与四步配置
+## 安装并启动工作台
 
 对照发布者经认证的 SHA-256 摘要核对平台归档，解压到干净目录并保留权限。使用随附的 Node 运行 `install.mjs install`，通过 `--manifest-sha256` 传入发布者提供的清单摘要。离线安装程序核验归档内容，将经核验并冻结的 `releases/<sha256>` 副本安装到当前用户的私有应用数据目录。安装无需设置 GIS 环境变量。[发行版工具](../../scripts/gis-pack/README.zh.md)
 
-**归档内容。** `scripts/gis-pack/distribute.mjs` 打包预构建的原生启动器、固定版本与摘要的 Node 和 Python 运行时、可信启动器文件和签名发行版。发行版使用实体化且无符号链接的运行时闭包（`gis-runtime-closure.v1`）。Tauri 自带打包已禁用（`bundle.active = false`）。macOS 的 `.app` 目录布局由归档工具生成。
+1. 打开启动器，确认以美元计价的共享 API 预算。仅有一个已核验的发行版时，启动器会自动选中。若有多个候选项，在**设置与诊断**中选择。通过**查看发行版、预算与费率**调整默认的 3.00 美元上限，留空则不设共享上限。已知模型的费率会预填，使用未列出的模型时须填写并确认费率和上下文上限。
+2. 点击 **API 密钥**按钮，在操作系统原生密码对话框中输入密钥。密钥经原生宿主存入系统凭据库。WebView 只显示凭据状态，始终不会接收明文密钥，也不提供明文录入框。选择**检查密钥与费率**可离线检查。可选的**测试连接（计费）**会发送计费请求。
+3. 选择整合包，点击**启动工作台**。启动器按所选整合包为新工作区命名，并在启动时保存并核验所选配置。Web 工作台会在该工作区打开并使用已配置的模型。将输入和输出保存在工作区内。
 
-**随附 Python。** Tauri 通过 `verify_bundled_python` 用构建期固定的摘要校验独立的 `python-runtime.json` 清单（`gis-python-runtime.v1`）。核验目标平台、随附解释器与文件清单后，启动器将解释器传给私有宿主进程。[启动器配置](../../apps/gis-launcher-desktop/README.zh.md#host-setup)
-
-**签名发行版选择。** 打开启动器，从已安装且核验通过的发行版中选择。桌面配置使用不透明的 `candidateId`。启动器在内部解析路径、固定目录和摘要，并在验签与启动时重新核对。
-
-若返回 `RELEASE_SELECTION_REQUIRED`，请选择验签通过的候选项。若返回 `RELEASE_DIGEST_MISMATCH`，请核对所选目录与预期摘要。若返回 `UNSAFE_RELEASE`、`CHECK_RELEASE_PATHS` 或 `SIGNATURE_INVALID`，请检查可信安装并恢复已核验的发行版后再试。
-
-**离线费率。** 桌面配置向导从 `list.usage.offlinePricing`（`schemaVersion: 1`、`version: 1`、`currency: "USD"`）预填费率，单位为每 token 十亿分之一美元。上下文大小和两项费率可用正整数手动覆盖。未知模型须明确确认费率（`CONFIRM_MODEL_TARIFF`），缺少费率返回 `CONFIGURE_TARIFF`。
-
-| 模型 | 上下文（token） | 输入费率 | 输出费率 |
-| --- | --- | --- | --- |
-| `deepseek-flash` | 1,048,576 | 140 | 280 |
-| `deepseek-v4-pro` | 1,048,576 | 1,740 | 3,480 |
-
-1. **策略与预算。** 选择验签通过的发行版候选项和模型，核对预填费率，按需设置共享费用上限。
-2. **模型凭据。** 在原生提示框中输入密钥。启动器通过私有标准输入传递密钥，初始化系统凭据库。执行离线检查。单独的连接探测会发送计费请求。
-3. **工作区。** 填写实例 ID 并选择 Native 或 OCI，使用 OCI 时选择容器引擎。输入和输出均留在创建后的工作区内。
-4. **场景预设。** 单选一个场景并点击**创建工作区**。若发行版没有场景预设，从向导打开实例编辑器。在编辑器中调整整合包，处理**环境体检**中的必需项失败。点击**保存并验签**，再点击**启动工作台**。[宿主策略](../../packages/gis/launcher-core/README.zh.md#host-policy)
-
-**预期结果。** Web 工作台在实例工作区打开并选中 Flash。
+**设置与诊断**默认折叠。展开后可在首次启动前修改工作区 ID，也可调整运行模式、容器引擎或整合包组合，并查看诊断与用量。环境体检报错时，启动按钮会禁用，并显示**重试环境体检**。处理所报问题后重试。必需能力检查未通过时无法启动。必需项通过时，缺少 Xpra 等可选能力只显示提示。[启动器指南](../../apps/gis-launcher-desktop/README.zh.md#quick-start)
 
 ![已配置且选中 Flash 的 Web 工作区](../assets/showcase/workspace.png)
 
@@ -160,6 +138,14 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 
 启动器确认清理完成后才启动目标部署。若启动失败且清理得到验证，则尝试恢复上一部署。清理结果不确定、回滚失败或需要新的开发授权时，可能进入 `manual-recovery-required`。重试前按报告原因处理。切换或回滚成功后，桌面端通过原生交接与 HttpOnly Cookie 重新加载工作台。
 
+<a id="sign-a-release"></a>
+
+### 暂存与签发发布者发行版
+
+按目标平台和架构构建检出目录及整合包归档，暂存和签名使用相同的 Node 版本与 ABI。将检出目录、balanced 整合包目录和新的输出目录传给 `scripts/gis-pack/stage.mjs`，并加上 `--materialized`。工具复制 balanced 归档，生成无符号链接的运行时，并将 SHA-256 清单写入 `gis-runtime-closure.json`（`gis-runtime-closure.v1`）。包清单逐字节保留。
+
+使用 `release-build` 生成并独立分发的 `sign.mjs`，先对上述输出执行 `stage --materialized --build-python`，再执行 `sign --build-python`，在 `release` 信任域签名。签名工具核验清单文件和目标二进制文件，在不执行目标代码的情况下比对归档与暂存的运行时文件，并核对所有必需的 `release-spki.txt` 是否与可信发布者的 SPKI 一致，包括依赖提升后各沙箱运行器位置的副本。用同一可信工具执行 `verify` 和 `install`。[发行版命令](../../scripts/gis-pack/README.zh.md)
+
 <a id="ask-the-ai-directly"></a>
 
 <a id="data-preflight-and-reprojection"></a>
@@ -174,6 +160,8 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 > 检查入口点、洪水面和 DEM 的坐标参考系。将两个矢量图层分别另存为 `EPSG:4326`，并报告输出路径。
 
 **预期结果。** 两份 `EPSG:4326` 副本均可独立打开，包含 3 个有效入口点和 1 个有效洪水面，中文属性完整保留。
+
+GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配方排障](domain-recipes.zh.md#gdal-ogr-error-guidance)。
 
 <a id="review-map-inputs"></a>
 
@@ -225,7 +213,7 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 
 ## 故障排查与数据恢复
 
-桌面启动器按界面语言显示英文或简体中文恢复提示。OCI 守护进程不可用时，以 Linux 容器模式启动所选引擎，再运行**环境体检**。发行版摘要不匹配时，重新安装可信发行版并再次选择。
+桌面启动器按界面语言显示英文或简体中文恢复提示。OCI 守护进程不可用时，以 Linux 容器模式启动所选引擎，再运行**环境体检**。提示须选择发行版时，选用已核验的版本。签名、摘要或路径检查失败时，恢复可信安装并再次选择。
 
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
@@ -236,7 +224,7 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 | 地图或属性表选区过期 | 草稿引用了超时选区。 | 移除旧附件，重新选取要素并附加。[选区恢复](visualization-studio.zh.md#recover-from-common-errors) |
 | 环境就绪状态过期或未知 | 缺少当前环境检查。 | 重新运行**环境体检**或 `gis-doctor`，按报告提示处理。 |
 | `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
-| 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 在发行签名工具的 `sign` 或 `test-sign` 命令末尾加 `--check-runtime`。工具按字节比对，不执行未签名代码。干净的宿主构建会清理旧 JavaScript 分片。重新构建并暂存所报文件后再签名。 |
+| 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 重新构建受影响的运行时和整合包归档，然后暂存到新目录。[发布者签名](#sign-a-release) |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` 或 POSIX 私有文件错误 | 宿主无法确认开发存储、签名密钥、快照或撤销记录的访问权限为私有。 | Windows 使用属主和 ACL 已核验的私有 NTFS 存储。POSIX 宿主须移除符号链接，核对预期属主 UID、`0700` 密钥目录与 `0600` 私钥权限。 |
 | 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
 
@@ -259,6 +247,6 @@ Linux x64 的 Mode A 检查启动隔离的 QGIS、Xvfb 和 Xpra，验证所有�
 - **模型可见技能。** 启动器按整合包限定的配置档中，模型可见技能的并集为 13 项。全部配置档的并集为 26 项，单一配置档最多 10 项。`skill-gis-environment-diagnosis` 仅供操作员使用。
 - **内存档位。** 常规档位为 1、2 和 4 GiB。须显式选择 6 GiB 档，并在 OCI 中使用 `sci` 镜像。该档位占用独占租约，另需 1 GiB 可用宿主内存。
 - **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。[开发存储与授权](creation-mode.zh.md#isolated-dev-keys)
-- **遥感与云连接器。** 15 个暂缓开放的遥感领域缺少实际回读证据。两个云连接器与本地整合包分列。Google Earth Engine 是禁用候选。OGC 需单独授权并配置服务，仅验证了通过回环 HTTPS 调用同步 Processes，WPS 尚未验证。
+- **遥感与云连接器。** 暂缓开放的遥感领域不在已审核的工具集内。两个云连接器与本地整合包分列。Google Earth Engine 已禁用。OGC 需单独授权并配置服务，请通过回环 HTTPS 调用同步 Processes。
 
 继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。

@@ -21,8 +21,8 @@ export function save(file,value) {
   writeFileSync(file,text,{mode:0o600})
 }
 
-export async function conversation(root,run,openHost=isolateLiveHost()) {
-  const host = await openHost(root,'','activation','deepseek-flash')
+export async function conversation(root,run,openHost=isolateLiveHost(),flags=[]) {
+  const host = await openHost(root,'','activation','deepseek-flash',flags)
   const transcript = []
   try {
     save(join(root,'auth.json'),host.auth)
@@ -47,10 +47,16 @@ export async function repeatFacts(send,facts,messages=[]) {
   return {requestId:data.requestId,facts,observed,zeroDeviation:true}
 }
 
-async function switchPacks(root,directory) {
+/**
+ * @param root - Fresh private evidence path.
+ * @param directory - Signed test packs directory.
+ * @param flags - Launcher flags supplied by the operator.
+ * @param openHost - Serial launcher shared by switching and the facts conversation.
+ * @returns Completion of pack switching and the facts check.
+ */
+export async function switchPacks(root,directory,flags,openHost=isolateLiveHost()) {
   mkdirSync(root,{mode:0o700})
-  const openHost = isolateLiveHost()
-  const host = await openHost(root,directory,'switch','deepseek-flash')
+  const host = await openHost(root,directory,'switch','deepseek-flash',flags)
   const after = []
   const stages = []
   try {
@@ -121,7 +127,7 @@ async function switchPacks(root,directory) {
     }
   }
   const facts = {catalog:catalogDirectory.entries.length,vectorPlugins:stages[0].selected.plugins.length,mapPlugins:stages[1].selected.plugins.length}
-  await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)),openHost)
+  await conversation(root,async send=>save(join(root,'facts.json'),await repeatFacts(send,facts)),openHost,flags)
 }
 
-if (import.meta.main) await switchPacks(liveEvidenceRoot(),process.env.GIS_TEST_PACKS || '')
+if (import.meta.main) await switchPacks(liveEvidenceRoot(),process.env.GIS_TEST_PACKS || '',process.argv.slice(2))

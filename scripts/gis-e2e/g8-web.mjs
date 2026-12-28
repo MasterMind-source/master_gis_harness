@@ -13,12 +13,14 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {isDeepStrictEqual} from 'node:util'
 import {ToolNames} from '../../packages/llm/llm-deepseek/lib/types/tool-names.js'
 import {deploymentEnv,isolateLiveHost,liveEvidenceRoot,liveOptions,toolOutcomes,webReply,webRequest,webTurn} from './live-host.mjs'
-import {identifier} from './live-options.mjs'
+import {identifier,liveProfile,visionPolicy} from './live-options.mjs'
 import {readLiveTurn,sessionTransition} from './live-session.mjs'
 import {save,sha} from './g8-host.mjs'
 
 const repo = resolve(import.meta.dirname,'../..')
 const model = 'deepseek-flash'
+/** Actor attributed to all Web automation, including approvals and denials. */
+export const WEB_ACTOR = 'automated-e2e-harness'
 
 /** Named CSS viewports for the Web workbench. */
 export const WEB_VIEWPORTS = Object.freeze({
@@ -116,21 +118,29 @@ function replayReleaseDigest() {
  * @param root - Private evidence directory.
  * @param auth - Local proxy grant, batch broker and verified release paths from the isolated launcher.
  * @param sandboxMode - Scenario sandbox, defaulting to L1_BWRAP.
+ * @param hostPatch - Optional private CLI overlay for trusted test fixtures.
  * @returns Web command and allowlisted instance environment.
  */
-export function webLaunch(root,auth,sandboxMode = 'L1_BWRAP') {
+export function webLaunch(root,auth,sandboxMode = 'L1_BWRAP',hostPatch) {
   if (!['L1_BWRAP','L1_OCI'].includes(sandboxMode)) throw new Error('SANDBOX_MODE')
+  const {launch} = auth
+  if (launch && (launch.cliProfile !== liveProfile || auth.model !== model ||
+      launch.semanticQaEnabled !== (auth.semanticQa !== undefined))) throw new Error('WEB_LAUNCH')
+  if (auth.semanticQa !== undefined && !launch) throw new Error('VISION_POLICY')
+  const vision = launch && visionPolicy({GIS_E2E_V14:launch.verified ? '1' : undefined,
+    GIS_MAP_SEMANTIC_QA:auth.semanticQa},auth.model,launch)
   const ws = join(root,'work')
   const {PATH,HOME,TMPDIR} = process.env
-  const env = {PATH,HOME:auth.mode === 'replay' ? join(root,'home') : HOME,TMPDIR,
-    ...deploymentEnv(auth.deployment ?? {},resolve(root)),DSH_HOME:join(root,'home'),DSH_TELEMETRY_DISABLED:'1',
+  const env = {PATH,HOME:auth.mode === 'replay' || hostPatch ? join(root,'home') : HOME,TMPDIR,
+    ...deploymentEnv(auth.deployment ?? {},resolve(root)),...vision?.env,DSH_HOME:join(root,'home'),DSH_TELEMETRY_DISABLED:'1',
     DSH_FS_READ_ROOTS:ws,GIS_WORKSPACE_ROOT:ws,GIS_SANDBOX_MODE:sandboxMode,
     GIS_SESSION_TOKEN:auth.token,DEEPSEEK_BASE_URL:'http://127.0.0.1:'+auth.port}
   const runtime = auth.runtime ?? repo
   const args = ['--no-global-search-paths','--import',join(runtime,'packages/gis/launcher-core/lib/bridge.js'),
-    join(runtime,'apps/cli/lib/bin.js'),'--profile','gis-core',
+    join(runtime,'apps/cli/lib/bin.js'),'--profile',liveProfile,
     ...(auth.runtime ? ['--patch',join(root,'packs.yml')] : []),
     ...(auth.mode === 'replay' && auth.packPatch ? ['--patch',auth.packPatch] : []),
+    ...(hostPatch ? ['--patch',hostPatch] : []),
     '--patch',join(repo,'apps/web/tests/pin-browse-picker.overlay.yml'),'--patch',join(root,'overlay.json'),
     '--host','127.0.0.1','--no-open','--port','0']
   return {args,env,ws}
@@ -382,9 +392,14 @@ export function reviewMatches(text,review) {
   })
 }
 
-const extensionActions = ['author','setEnabled','rollback','revoke']
+const extensionActions = ['author','setEnabled','rollback','revoke','uninstall']
 const extensionIdPattern = /^[a-z][a-z0-9_-]{0,95}$/u
 const sha256 = value=>typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
+
+function extensionTarget({action,extensionId,expectedSnapshotId,removesSelection}) {
+  return extensionActions.includes(action) && typeof extensionId === 'string' && extensionIdPattern.test(extensionId) &&
+    (action !== 'uninstall' || sha256(expectedSnapshotId) && removesSelection === true)
+}
 
 function extensionReason(text,prefix) {
   if (typeof text !== 'string' || !text.startsWith(prefix)) return
@@ -400,7 +415,7 @@ function extensionReason(text,prefix) {
  */
 export function extensionApprovalMatches(text,request,call,expected) {
   const {action,extensionId} = expected
-  if (!extensionActions.includes(action) || typeof extensionId !== 'string' || !extensionIdPattern.test(extensionId)) return
+  if (!extensionTarget(expected)) return
   const author = action === 'author'
   const name = author ? 'gis_extension_author' : 'gis_extension_manage'
   const args = call?.arguments
@@ -418,12 +433,26 @@ export function extensionApprovalMatches(text,request,call,expected) {
         !['candidateDigest','descriptor_sha256','payload_sha256','keyFingerprint'].every(key=>sha256(target[key]))) return
   } else {
     if (!sha256(expectedSnapshotId) || expectedSnapshotId !== args.expectedSnapshotId) return
+    if (action === 'uninstall' && (expectedSnapshotId !== expected.expectedSnapshotId ||
+        !isDeepStrictEqual(target,{removesSelection:true}))) return
     if (action === 'revoke' && !isDeepStrictEqual(target,{irreversible:true})) return
     if (action === 'setEnabled' && (typeof args.enabled !== 'boolean' || !isDeepStrictEqual(target,{enabled:args.enabled}))) return
     if (action === 'rollback' && (Object.keys(target).length !== 1 || !sha256(target.snapshotId) ||
         (args.snapshotId !== undefined && target.snapshotId !== args.snapshotId))) return
   }
   return {binding,expectedSnapshotId,...target}
+}
+
+/** @param saveEntries - Persist the current click receipts after each click and observed outcome.
+ * @returns A recorder scoped to one Web run, including workflow calls without a native request ID.
+ */
+export function approvalRecorder(saveEntries) {
+  const approvals = new Map()
+  return entry=>{
+    const key = JSON.stringify([entry.sessionId,entry.turnIndex,entry.toolCallId,entry.approvalRequestId])
+    approvals.set(key,{...entry,actor:WEB_ACTOR,approvalActor:WEB_ACTOR,method:'automated-ui-click'})
+    saveEntries([...approvals.values()])
+  }
 }
 
 async function answerApproval(conversation,approval,readTurn,signal,recordApproval) {
@@ -450,33 +479,65 @@ async function answerApproval(conversation,approval,readTurn,signal,recordApprov
     const outcomes = toolOutcomes(turn.attempts)
     const pending = turn.attempts.flatMap(a=>a.approvals ?? [])
       .filter(review=>!outcomes.has(review.toolCallId) && reviewMatches(text,review))
-    if (pending.length === 1) return {key,toolCallId:pending[0].toolCallId}
+    if (pending.length === 1) return {key,toolCallId:pending[0].toolCallId,toolName:'gis.workflow.approve',details:pending[0]}
   })
   const {key,toolCallId} = match
   assert.match(key,/^approval:\d+$/u)
   const card = conversation.locator('[data-approval-key='+JSON.stringify(key)+']')
   const name = decision === 'allow' ? /^(Allow once|允许一次)$/iu : /^(Deny|Reject|拒绝)$/iu
   await within(signal,()=>card.getByRole('button',{name}).click())
-  if (extension) recordApproval({...match,decision,actor:'web-runner',method:'automated-ui-click'})
+  recordApproval({...match,decision})
   await within(signal,()=>card.waitFor({state:'hidden'}))
   await until(signal,async()=>{
     const turn = await readTurn()
     if (extension) {
       const outcome = turn.native?.approvals.find(request=>request.id === match.approvalRequestId)?.outcome
       if (!outcome && !turn.native?.reason) return
-      recordApproval({...match,decision,outcome,actor:'web-runner',method:'automated-ui-click'})
+      recordApproval({...match,decision,outcome})
       assert.equal(outcome,decision === 'allow' ? 'allowed-once' : 'rejected','Host approval result')
       return true
     }
     const outcome = toolOutcomes(turn.attempts).get(toolCallId)
     if (!outcome && !turn.reply) return
+    recordApproval({...match,decision,outcome})
     assert.equal(outcome,decision === 'allow' ? 'executed' : 'refused','Host approval result')
     return true
   })
   return toolCallId
 }
 
-function sessionSteps(page,host,auth,scenario,sessionSignal,snap,recordApproval) {
+/** @param first - Native calls in Session 1, in order. @param second - Native calls in the clean Session 2.
+ * @returns Evidence of publication, verified discovery and sandbox execution of the same signed operator.
+ */
+export function session2Operator(first,second) {
+  const receipt = call=>call.result?.isError === false && call.result.receipt
+  for (const author of first) {
+    if (author.name !== 'gis_extension_author' || author.arguments?.candidate?.kind !== 'operator') continue
+    const published = receipt(author)
+    const row = published?.readback
+    if (published?.success !== true || row?.publication !== 'published' || row.accepted !== true || row.enabled !== true ||
+        !sha256(row.snapshot_id) || !sha256(row.manifest_sha256) || row.extension_id !== author.arguments.extension_id ||
+        typeof row.extension_id !== 'string' || !extensionIdPattern.test(row.extension_id)) continue
+    const matches = item=>item.snapshot_id === row.snapshot_id && item.manifest_sha256 === row.manifest_sha256
+    let discovery
+    for (const call of second) {
+      const result = receipt(call)
+      if (call.name === 'gis_discover_capabilities' && result?.status === 'OK' &&
+          result.approvedExtensions?.status === 'verified' && Array.isArray(result.approvedExtensions.items) &&
+          result.approvedExtensions.items.some(item=>
+            item.kind === 'operator' && item.id === row.extension_id && matches(item))) discovery = call
+      if (discovery && call.name === 'gis_extension_run_operator' && result?.extension_id === row.extension_id &&
+          matches(result) && result.sandbox?.backend === 'L1_BWRAP' && result.sandbox.network === 'none' && result.sandbox.exitCode === 0 &&
+          result.sandbox.readback_verified === true) {
+        return {extensionId:row.extension_id,snapshotId:row.snapshot_id,manifestSha256:row.manifest_sha256,
+          authorCallId:author.toolCallId,discoveryCallId:discovery.toolCallId,operatorCallId:call.toolCallId}
+      }
+    }
+  }
+  throw new Error('SESSION_2_OPERATOR')
+}
+
+function sessionSteps(page,host,auth,scenario,sessionSignal,snap,recordApproval,recordTurn) {
   const conversation = page.locator('[data-conversation-session]:visible')
   const composer = conversation.locator('[data-composer-input][contenteditable="true"]').first()
   const userTurns = conversation.locator('[data-chat-flow-kind="user"][data-chat-turn]')
@@ -554,6 +615,7 @@ function sessionSteps(page,host,auth,scenario,sessionSignal,snap,recordApproval)
             return !turn.pending && turn.reply && turn.native?.settled ? turn : undefined
           })
           await conversation.locator('[data-turn-tail="'+turnIndex+'"][data-actions-reveal]').waitFor({state:'attached'})
+          recordTurn(sessionId,observation.native.toolCalls)
           if (hostResult) await hostResult({page,cursor,observation,toolCallId:approvedCall,signal})
           lastCursor = cursor
           return observation
@@ -629,9 +691,7 @@ export function webTurnPlan(text,session2) {
       assert(session2 && step.session === 2 && index > 0 && ++transitions === 1,'SESSION_2_ENTRY')
     }
     if (step.approval !== undefined) {
-      const {action,extensionId,decision} = step.approval ?? {}
-      assert(extensionActions.includes(action) && typeof extensionId === 'string' && extensionIdPattern.test(extensionId) &&
-        ['allow','deny'].includes(decision),'EXTENSION_APPROVAL_SPEC')
+      assert(extensionTarget(step.approval ?? {}) && ['allow','deny'].includes(step.approval.decision),'EXTENSION_APPROVAL_SPEC')
     }
   }
   assert(transitions === (session2 ? 1 : 0),'SESSION_2_ENTRY')
@@ -648,6 +708,7 @@ export function webTurnPlan(text,session2) {
 /** @param root - Private evidence directory. @param host - Open live host or replay adapter for this root.
  * @param enableTools - Whether the smoke expects a real tool result. @param scenario - Optional Web steps, signal and limits.
  * Set chromiumPath or GIS_E2E_CHROMIUM for a specific browser and viewport or GIS_E2E_VIEWPORT for its CSS dimensions.
+ * A trusted test scenario may supply a local hostPatch for fixture plugins.
  * A scenario run receives attach, turn, newSession, snap, page and signal. A turn can wait for a scenario-specific
  * Host result after the assistant reply. Optional captureWebP runs after the stable PNG under the session deadline.
  */
@@ -665,13 +726,10 @@ export async function runWeb(root,host,enableTools,scenario = {}) {
     const viewport = resolveViewport(scenario.viewport ?? process.env.GIS_E2E_VIEWPORT)
     const executablePath = resolveChromiumPath(chromium,scenario.chromiumPath)
     const auth = typeof host.auth === 'function' ? await within(signal,()=>host.auth()) : host.auth
-    const {args,env,ws} = webLaunch(root,auth,sandboxMode)
+    const {args,env,ws} = webLaunch(root,auth,sandboxMode,scenario.hostPatch)
+    if (scenario.captureMapComparison && env.GIS_MAP_SEMANTIC_QA) env.GIS_E2E_MAP_CAPTURE = '1'
     const store = (file,data)=>save(join(root,file+'.json'),data)
-    const approvals = new Map()
-    const recordApproval = entry=>{
-      approvals.set(entry.approvalRequestId,entry)
-      store('web-approvals',[...approvals.values()])
-    }
+    const recordApproval = approvalRecorder(entries=>store('web-approvals',entries))
     const drive = run ?? stationSmoke(ws,enableTools,store)
     store('overlay',[{id:'llm-deepseek',config:{apiKeyEnv:'GIS_SESSION_TOKEN',baseURL:env.DEEPSEEK_BASE_URL,visionMode:'inline-only'}},
       {id:'agent-default-model',config:{provider:'deepseek-official',model}},
@@ -694,7 +752,8 @@ export async function runWeb(root,host,enableTools,scenario = {}) {
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) throw new Error('Host startup failed')
       return output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+/)?.[0]
     })
-    store('auth',{port:Number(new URL(url).port),proxyPort:auth.port,pid:child.pid,...(auth.mode === 'replay' && {mode:'replay'})})
+    store('auth',{port:Number(new URL(url).port),proxyPort:auth.port,pid:child.pid,clickActor:WEB_ACTOR,
+      approvalActor:WEB_ACTOR,...(auth.mode === 'replay' && {mode:'replay'})})
     launching = chromium.launch({chromiumSandbox:true,env:{PATH:env.PATH,HOME:env.HOME,TMPDIR:env.TMPDIR},timeout:10000,
       executablePath,args:['--disable-background-networking','--disable-dev-shm-usage','--disable-sync']})
     browser = await within(signal,()=>launching)
@@ -708,7 +767,19 @@ export async function runWeb(root,host,enableTools,scenario = {}) {
         if (animated && captureWebP) await within(signal,()=>captureWebP({page,signal,path:join(root,name+'.webp')}))
       }
       await setupPage(page,url,ws)
-      await drive(sessionSteps(page,host,auth,{maxTurns,turnTimeoutMs},signal,snap,recordApproval))
+      const verifyOperator = auth.session2 && auth.launch?.mountedPacks.includes('gis-pack-geoai-dev')
+      const sessions = new Map()
+      const recordTurn = (id,calls)=>{
+        if (!verifyOperator) return
+        if (!sessions.has(id)) sessions.set(id,[])
+        sessions.get(id).push(...calls)
+      }
+      await drive(sessionSteps(page,host,auth,{maxTurns,turnTimeoutMs},signal,snap,recordApproval,recordTurn))
+      if (verifyOperator) {
+        assert.equal(sessions.size,2,'SESSION_2_ENTRY')
+        const [[previousSessionId,first],[sessionId,second]] = sessions
+        store('session-2-operator',{previousSessionId,sessionId,...session2Operator(first,second)})
+      }
     })
   } catch (error) {
     webExit.timedOut = error.name === 'TimeoutError' || error.cause?.name === 'TimeoutError'

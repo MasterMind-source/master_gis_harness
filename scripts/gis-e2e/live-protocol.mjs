@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { lstatSync, readFileSync } from 'node:fs'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { trustedPython } from '../../packages/gis/launcher-core/lib/types/common.js'
+import { readPrivate, trustedPython } from '../../packages/gis/launcher-core/lib/types/common.js'
 import { credentials, requireCredential } from '../../packages/gis/launcher-core/lib/types/credentials.js'
 import { Ledger, reservation } from '../../packages/gis/launcher-core/lib/types/ledger.js'
 import { offlinePricing } from '../../packages/gis/launcher-core/lib/types/pricing.js'
@@ -15,11 +16,11 @@ import { listen } from '../../packages/gis/launcher-core/lib/types/proxy.js'
 import { upstream } from '../../packages/gis/launcher-core/lib/types/transport.js'
 import { MESSAGES_TOOL_CHANGES_BETA } from '../../packages/llm/llm-deepseek/lib/types/messages-api.js'
 import { ToolNames } from '../../packages/llm/llm-deepseek/lib/types/tool-names.js'
-import { accounting, checkUsage } from './live-accounting.mjs'
+import { accounting, checkUsage, reserveMatrixLaunch } from './live-accounting.mjs'
 import { saveEvidence, saveLedgerEvidence, scan, webTurn } from './live-evidence.mjs'
 import {
-  bindSpatialCatalog, deploymentEnv, identifier, invalidBrokerPath, liveOptions, readSpatialCatalog,
-  requireMemoryGrant, stageData, unverified, verifiedMode, webPackConfig, writePackConfig,
+  bindSpatialCatalog, deploymentEnv, identifier, invalidBrokerPath, launchMetadata, liveOptions, readSpatialCatalog,
+  requireMemoryGrant, stageData, unverified, verifiedMode, visionPolicy, webPackConfig, writePackConfig,
 } from './live-options.mjs'
 import { pinnedNode, prepareTestRelease } from './live-release.mjs'
 import { readLiveTurn, sessionTransition } from './live-session.mjs'
@@ -29,26 +30,35 @@ import { readLiveTurn, sessionTransition } from './live-session.mjs'
  * @param entry - File URL of the IPC child entrypoint.
  * @param env - Runner environment to scrub in place, including aliases of the file.
  * @returns A serial proxy launcher accepting root, packs directory, mode, model and optional CLI flags.
- * Web callers close the proxy after the browser and Host exit. A failed Web settlement blocks
- * subsequent launches. Outstanding reservations count against the cap even on failure.
+ * An initialized GIS_E2E_MATRIX_DB serializes verified Web runs across processes. Only the runner
+ * can settle its claim after proxy exit. The Web Host receives the map quote and a loopback grant.
  */
 export function createLiveHostLauncher(entry,env) {
   const file = env.GIS_LAUNCHER_ENV_FILE
+  const matrix = env.GIS_E2E_MATRIX_DB
   for (const [name,value] of Object.entries(env)) {
     if (/KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|ENV_FILE|^DEEPSEEK_|^API_/i.test(name) ||
         (file && value?.includes(file))) delete env[name]
   }
   const verified = verifiedMode(env)
+  if (matrix !== undefined && (!verified || !matrix || matrix === file || matrix === env.GIS_RESOURCE_BROKER_DB)) {
+    throw new Error('BUDGET')
+  }
   const pricing = verified ? {GIS_E2E_V14:'1',GIS_E2E_BUDGET_CAP:env.GIS_E2E_BUDGET_CAP,
     GIS_E2E_INPUT_RATE:env.GIS_E2E_INPUT_RATE,GIS_E2E_OUTPUT_RATE:env.GIS_E2E_OUTPUT_RATE} : undefined
+  const visionEnv = {GIS_E2E_V14:env.GIS_E2E_V14,GIS_MAP_SEMANTIC_QA:env.GIS_MAP_SEMANTIC_QA}
   const defaults = verified ? undefined : accounting(env)
   let remaining = defaults?.budgetCap
-  let webFailed = false
+  let failed = false
   const deployment = deploymentEnv(env)
   return async (root, directory, mode, model, args = []) => {
-    if (webFailed) throw new Error('BUDGET')
-    requireMemoryGrant(mode,liveOptions(args))
-    if (file && args.some(arg=>arg.includes(file))) throw new Error('STAGE_PATH')
+    if (failed) throw new Error('BUDGET')
+    if (file && [root,directory,mode,model,...args].some(arg=>arg.includes(file))) throw new Error('STAGE_PATH')
+    const options = liveOptions(args)
+    requireMemoryGrant(mode,options,verified)
+    const vision = visionPolicy(visionEnv,model,options)
+    if (matrix && (mode !== 'web' || model !== 'deepseek-flash' ||
+        ['ledger.json','host'].some(name=>lstatSync(join(root,name),{throwIfNoEntry:false})))) throw new Error('BUDGET')
     if (verified && (mode === 'activation' || !directory)) throw new Error('PACKS')
     const {rate,budgetCap} = defaults ?? accounting(pricing,model)
     if (remaining === undefined) remaining = budgetCap
@@ -56,27 +66,38 @@ export function createLiveHostLauncher(entry,env) {
       GIS_E2E_V14:'1', GIS_LAUNCHER_NODE_SHA256:env.GIS_LAUNCHER_NODE_SHA256,
       GIS_LAUNCHER_PYTHON:env.GIS_LAUNCHER_PYTHON, GIS_LAUNCHER_PYTHON_SHA256:env.GIS_LAUNCHER_PYTHON_SHA256,
     } : {GIS_E2E_INPUT_RATE:String(rate.input),GIS_E2E_OUTPUT_RATE:String(rate.output)}
-    const cap = remaining
+    const execPath = verified ? pinnedNode(env) : process.execPath
+    const claim = matrix && reserveMatrixLaunch(matrix,root,budgetCap)
+    const cap = claim ? claim.budgetCap : remaining
+    if (verified && cap < reservation(rate)) throw new Error('BUDGET')
+    const scanBatch = options.includeDev && matrix === join(dirname(root),'batch','matrix.sqlite')
     const child = fork(entry, [root,directory,mode,model,...args], {
-      execPath:verified ? pinnedNode(env) : process.execPath,
+      execPath,
       env:{PATH:env.PATH,HOME:env.HOME,TMPDIR:env.TMPDIR,...deployment,GIS_LAUNCHER_ENV_FILE:file,
-        ...settings,GIS_E2E_BUDGET_CAP:cap === null ? '' : String(cap)},
+        ...settings,...vision.env,GIS_E2E_BUDGET_CAP:cap === null ? '' : String(cap),
+        ...(scanBatch && {GIS_E2E_SCAN_BATCH:'1'})},
       execArgv:[],stdio:['ignore','ignore','ignore','ipc'],
     })
     const exit = once(child,'exit')
     async function settle(failure) {
       try {
         if (mode !== 'switch') {
-          const {usage} = JSON.parse(await readFile(join(root,'ledger.json'),'utf8'))
-          if (cap !== null && Number.isSafeInteger(usage?.committed) && usage.committed >= 0) {
-            remaining = Math.max(0,remaining - usage.committed)
+          const path = join(root,'ledger.json')
+          if (claim) {
+            const ledger = JSON.parse(readPrivate(path,'BUDGET'))
+            const history = Ledger.history(join(root,'host'),cap)
+            if (ledger.journal !== 'wal' || ['committed','requests','pending','overruns','promptTokens','completionTokens']
+              .some(key=>ledger.usage?.[key] !== history[key])) throw new Error('BUDGET')
+            claim.settle(ledger)
+          } else {
+            const ledger = JSON.parse(await readFile(path,'utf8'))
+            checkUsage(ledger.usage,cap)
+            if (cap !== null) remaining -= ledger.usage.committed
           }
-          checkUsage(usage,cap)
-          if (mode === 'web' && usage.pending !== 0) throw new Error('BUDGET')
         }
         if (failure) throw failure
       } catch (error) {
-        if (mode === 'web') webFailed = true
+        failed = true
         throw failure ?? error
       }
     }
@@ -165,6 +186,14 @@ function toolOutcome(block) {
  */
 export function webRequest(body, enableTools) {
   const payload = JSON.parse(body)
+  for (const message of [...payload.messages,{content:payload.system}]) {
+    for (const part of messages(message.content)) {
+      for (const block of part?.type === 'tool_result' ? messages(part.content) : [part]) {
+        if (block?.type === 'image' && (block.source?.type !== 'base64' ||
+            typeof block.source.data !== 'string' || !block.source.data)) throw new Error('INLINE_IMAGE_REQUIRED')
+      }
+    }
+  }
   if (enableTools !== true) {
     delete payload.tools
     delete payload.tool_choice
@@ -220,7 +249,7 @@ export function runLiveHost([root,directory,mode,model,...args]) {
   const abort = new AbortController()
   const attempts = []
   const turns = []
-  let app, ready, closing, release, options, webFailure, webExit, spatialCatalog
+  let app, ready, closing, release, options, webFailure, webExit, spatialCatalog, authoringRoot
 
   async function webTransport(body,key,signal,beta,{requestId,sessionId}) {
     const item = {requestId,sessionId,results:[]}
@@ -231,6 +260,14 @@ export function runLiveHost([root,directory,mode,model,...args]) {
     }
     const {request,item:observed,userHashes,historyHashes,latestToolCallIds} = webRequest(body,options.enableTools)
     Object.assign(item,observed)
+    if (process.env.GIS_MAP_SEMANTIC_QA && options.visionModels.includes(model)) {
+      const input = JSON.parse(request).messages
+      const parts = input.length === 1 ? messages(input[0].content) : []
+      const png = parts.find(part=>part.type === 'image' && part.source.media_type === 'image/png')
+      if (png && parts.some(part=>part.type === 'text' && part.text.includes('<untrusted-map>'))) {
+        item.mapPngSha256 = createHash('sha256').update(Buffer.from(png.source.data,'base64')).digest('hex')
+      }
+    }
     const cursor = turns.at(-1)
     if (cursor?.sessionId === sessionId) {
       const current = webTurn(attempts,cursor)
@@ -276,11 +313,20 @@ export function runLiveHost([root,directory,mode,model,...args]) {
   }
 
   // The activation benchmark boots its own built profile and needs the Messages tool-change header.
-  async function standaloneProxy(rates, budgetCap) {
+  async function standaloneProxy(rates, budgetCap, visionModels) {
     const ledger = new Ledger(join(root,'host'),budgetCap)
     let proxy
     try {
-      proxy = await listen(ledger,{rates,concurrency:1,credential,...(mode === 'web' && {transport:webTransport})})
+      proxy = await listen(ledger,{rates,visionModels,concurrency:1,credential:async name=>{
+        // Admission is serial. A pending debit before the next reservation has no known outcome.
+        try { checkUsage(ledger.summary(),budgetCap) }
+        catch (error) {
+          webFailure = Object.assign(error,{code:'BUDGET'})
+          throw webFailure
+        }
+        if (webFailure) throw webFailure
+        return credential(name)
+      },...(mode === 'web' && {transport:webTransport})})
     } catch (error) {
       ledger.close()
       throw error
@@ -310,8 +356,10 @@ export function runLiveHost([root,directory,mode,model,...args]) {
   async function start() {
     if (!process.send || !['native','oci','activation','switch','web'].includes(mode)) throw new Error('HOST')
     options = liveOptions(args)
-    requireMemoryGrant(mode,options)
     const verified = verifiedMode(process.env)
+    requireMemoryGrant(mode,options,verified)
+    const vision = visionPolicy(process.env,model,options)
+    const {rate,budgetCap} = accounting(process.env,model)
     if (verified) {
       if (mode === 'activation' || !directory) throw new Error('PACKS')
       pinnedNode(process.env)
@@ -339,10 +387,16 @@ export function runLiveHost([root,directory,mode,model,...args]) {
     } finally {
       delete process.env.GIS_LAUNCHER_ENV_FILE
     }
-    const {rate,budgetCap} = accounting(process.env,model)
     const rates = {[model]:rate}
     if (mode==='activation') return standaloneProxy(rates,budgetCap)
     const deployment = deploymentEnv(process.env,await realpath(root))
+    async function recordLaunch(packs) {
+      const launch = {...launchMetadata(packs,options.authorizeGeoaiDev),mode,model,verified,budgetCap,
+        visionModels:options.visionModels,semanticQaEnabled:!!vision.policy.semanticQa,
+        enableTools:options.enableTools,authorizeMemory:options.authorizeMemory,session2:options.session2}
+      await save('launch.json',launch)
+      return launch
+    }
     async function install() {
       if (!directory) throw new Error('PACKS')
       release = await prepareTestRelease(resolve(import.meta.dirname,'../..'),resolve(directory),options)
@@ -367,17 +421,26 @@ export function runLiveHost([root,directory,mode,model,...args]) {
           if (resolve(options.spatialCatalog) === file) throw new Error('SPATIAL_DB_CATALOG')
           spatialCatalog = await readSpatialCatalog(options.spatialCatalog)
         }
-        const configPath = await writePackConfig(root,webPackConfig(root,options))
+        if (options.includeDev) {
+          const scratch = await realpath(tmpdir())
+          if (scratch === root || scratch.startsWith(root+sep)) throw new Error('UNSAFE_DEV_EXTENSION_STORAGE')
+          authoringRoot = await mkdtemp(join(scratch,'gis-e2e-author-'))
+        }
+        const instance = authoringRoot ?? root
+        const configPath = await writePackConfig(instance,webPackConfig(root,options))
         const selection = await install()
-        const {verified,overlay} = release.prepare(selection,options.packs,options.authorizeGeoaiDev,'dev-test',
-          configPath,root,'launch')
-        runtime = verified.runtime
+        const {verified:installed,overlay,devExtensions} = release.prepare(selection,options.packs,options.authorizeGeoaiDev,'dev-test',
+          configPath,instance,'launch')
+        if (options.includeDev && (devExtensions?.extensions.trustDomain !== 'local-authoring' ||
+            devExtensions.keyDirectory !== join(instance,'dev-extensions','keys'))) throw new Error('UNSAFE_DEV_EXTENSION_STORAGE')
+        runtime = installed.runtime
         await writeFile(join(root,'packs.yml'),overlay.patch,{mode:0o600,flag:'wx'})
       }
-      const auth = await standaloneProxy(rates,budgetCap)
-      return {...auth,token:ready.token,runtime,deployment,session2:options.session2}
+      const launch = await recordLaunch(runtime ? options.packs : [])
+      const auth = await standaloneProxy(rates,budgetCap,vision.policy.visionModels)
+      return {...auth,token:ready.token,runtime,deployment,session2:options.session2,launch,semanticQa:vision.env.GIS_MAP_SEMANTIC_QA}
     }
-    const policy = {...await install(),concurrency:1,rates,budgetCap}
+    const policy = {...await install(),concurrency:1,rates,budgetCap,...vision.policy}
     if (!verified) await save('policy.json',policy)
     app = await release.testLauncher(root,true,{credential,transport:upstream})
     if (verified) await app.dispatch({action:'configure',policy})
@@ -387,7 +450,7 @@ export function runLiveHost([root,directory,mode,model,...args]) {
     await writePackConfig(instance,options.packConfig)
     if (options.stageData) await stageData(options.stageData,join(instance,'workspace'),file,options.stageLayout)
     ready = await app.dispatch({action:'start',id,authorizeGeoaiDev:options.authorizeGeoaiDev})
-    return {model,...await authenticate()}
+    return {model,...await authenticate(),launch:await recordLaunch(options.packs)}
   }
 
   async function authenticate() {
@@ -419,6 +482,7 @@ export function runLiveHost([root,directory,mode,model,...args]) {
     if (mode === 'web') {
       if (webFailure) throw webFailure
       const usage = await app.dispatch({action:'usage'})
+      if (usage.failed !== false || usage.overruns !== 0) throw Object.assign(new Error('BUDGET'),{code:'BUDGET'})
       const cursor = turns.at(-1)
       if (body.beginTurn) {
         const {sessionId,turnIndex,prompt,session2} = body.beginTurn
@@ -480,7 +544,15 @@ export function runLiveHost([root,directory,mode,model,...args]) {
 
   function shutdown() {
     // Scan the final evidence before removing the staged release, even if closing the Host fails.
-    closing ??= close().finally(()=>scan(root,secrets)).finally(()=>release?.cleanup()).catch(()=>{ process.exitCode = 1 }).finally(()=>{
+    closing ??= close().finally(async()=>{
+      if (!authoringRoot) return
+      for (const entry of await readdir(authoringRoot,{recursive:true,withFileTypes:true})) {
+        if (entry.isDirectory()) await chmod(join(entry.parentPath,entry.name),0o700)
+      }
+      await rm(authoringRoot,{recursive:true,force:true})
+    })
+      .finally(()=>scan(root,secrets,process.env.GIS_E2E_SCAN_BATCH === '1' ? [dirname(root)] : []))
+      .finally(()=>release?.cleanup()).catch(()=>{ process.exitCode = 1 }).finally(()=>{
       if (process.connected) process.disconnect()
     })
     return closing

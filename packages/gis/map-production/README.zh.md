@@ -64,6 +64,8 @@ kind: package-bundle
 
 图像评审默认关闭。请求前先配置[启动器策略](../launcher-core/README.zh.md#host-policy)。宿主在派发前将准备好的请求和附件引用写入会话并等待刷盘。独立的 `map/semantic-qa` 结果记录保存不可信原文，清单仅提供 `semanticCritiqueSha256` 摘要。插件加载期间，同一会话和输出目录的重试共用一次评审和一次候选导出额度。
 
+端到端测试宿主可设置 `GIS_E2E_MAP_CAPTURE=1` 并指定宿主独占的私有 `TMPDIR`。对于声明式版式，记入会话的评审请求会附上已有项目 UUID 对应的固定组件类型及是否支持字号调整。第二次渲染成功后，流程在清理前将两次核验过的 PNG、QPT 和修订记录写入该目录下新建的私有对比目录。留存失败时停止发布。宿主收集证据后删除临时目录树。
+
 <a id="publication-and-recovery"></a>
 ## 发布与恢复
 

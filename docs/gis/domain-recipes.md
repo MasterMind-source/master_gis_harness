@@ -22,7 +22,7 @@ Choose the recipe for your source data and computation. Each recipe lists the in
 
 Before switching a running instance to a recipe's scenario pack, review pack and tool changes with the Launcher preview (`preview-pack-switch`). After the switch (`switch-packs`) completes, check the active pack and tool availability in the Content center before running the recipe.
 
-[Output verification and troubleshooting](#recover-from-common-errors) · [Scientific and runtime boundaries](#honest-boundaries-and-advanced-tips)
+[Output verification and troubleshooting](#recover-from-common-errors) · [GDAL/OGR recipe errors](#gdal-ogr-error-guidance) · [Scientific and runtime boundaries](#honest-boundaries-and-advanced-tips)
 
 <a id="vector-and-spatial-sql"></a>
 
@@ -234,6 +234,21 @@ Check result cards for project, layer name, geometry type, feature count, CRS, u
 | Point clouds and photogrammetry | Match point counts, bounds, and CRS to source metadata and the DSM checksum to the receipt. For GLB, check triangle count, frame, origin, and units. Verify aerial input lists, engine receipts, and coverage. | If the LAS inspector rejects compressed input, use the approved LAZ reader and generate a DSM. If a JPEG request exceeds 16 MiB total, split it into smaller groups preserving EXIF. If the engine check stops the run, retain camera and match reports and provision the required COLMAP or OpenDroneMap engine. Resolve WebGL2 or GLB approval errors and expired picks in [3D preview troubleshooting](visualization-studio.md#recover-from-common-errors). |
 | Surveying and GNSS | Verify benchmark, unknown and observation counts, weights, signed residuals, and each closure tolerance. Check station ID, GPS time, scan scope, and solved/unsolved epoch ratios. | If positioning cannot start, provision pinned GeoRinex or RTKLIB and check station ID, RINEX version, and observation/navigation pairing. |
 | QGIS Processing | Verify the approved binary and recipe digest, and reopen each output GeoPackage to check CRS, geometry, and count. | For `EXTENSION_NOT_ACTIVE` or `EXTENSION_REVOKED` on custom runs, check snapshot status. Select an active approved snapshot or stop using the revoked snapshot and approve a replacement. [Extension lifecycle and revocation](creation-mode.md#lifecycle-and-revocation) |
+
+<a id="gdal-ogr-error-guidance"></a>
+
+### GDAL/OGR recipe errors
+
+For `gis_ext_gdal_ogr.run`, use the message category to identify what to fix. File paths are relative to the session workspace and use forward slashes.
+
+| Message category | What to fix |
+| --- | --- |
+| Path | Use an existing input such as `data/input.gpkg`. For writes, choose a fresh name such as `out/result.gpkg` in an existing workspace directory. |
+| Format | Match the dataset to the recipe. Use a single GeoTIFF (`.tif` or `.tiff`) or GeoPackage (`.gpkg`) as required. For writes, match the requested format and the output extension, for example `GTiff` and `out/result.tif`. |
+| Layer | Set `layer` to an exact existing vector layer name. For raster cutlines, set `cutlineLayer` to a nonempty polygon layer with a declared CRS in a file such as `data/mask.gpkg`. |
+| Parameters | Check the recipe's names, types and ranges. For clip bounds, set `west` below `east` and `south` below `north`. |
+
+Receipts keep workspace-relative file paths and replace absolute host paths in metadata such as CRS names with `[redacted]`. [GDAL/OGR adapter and recipes](../../packages/gis/ext-gdal-ogr/README.md#troubleshoot-a-call)
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 

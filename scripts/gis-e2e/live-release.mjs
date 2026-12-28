@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { trustedPython } from '../../packages/gis/launcher-core/lib/types/common.js'
 import { offlinePricing } from '../../packages/gis/launcher-core/lib/types/pricing.js'
 import { liveOptions, verifiedMode } from './live-options.mjs'
 
@@ -23,7 +24,8 @@ export function pinnedNode(env) {
 /**
  * Install the dev-test version in private scratch storage under the host temporary directory, which honors TMPDIR.
  * @param checkout - Built checkout to stage.
- * @param archives - Clean balanced archives and checksum index.
+ * @param archives - Clean balanced archives and checksum index. A sibling materialized runtime
+ * with a closure inventory supplies the runtime payload for the signed test release.
  * @param options - Explicit developer release selection and launch grant.
  * @returns Installed policy directory, explicit test launcher and scratch cleanup.
  */
@@ -52,8 +54,11 @@ export async function prepareTestRelease(checkout, archives, options = liveOptio
   }
   try {
     node(resolve(import.meta.dirname, '../gis-pack/sign.mjs'), 'test-build', trusted)
-    node(tool, 'stage', checkout, archives, source, ...(options.includeDev === true ? ['--include-dev'] : []))
-    node(tool, 'test-sign', source)
+    const runtime = join(dirname(archives), 'runtime')
+    const materialized = lstatSync(join(runtime, 'gis-runtime-closure.json'), { throwIfNoEntry: false }) !== undefined
+    node(tool, 'stage', materialized ? runtime : checkout, archives, source,
+      ...(materialized ? ['--materialized'] : []), ...(options.includeDev === true ? ['--include-dev'] : []))
+    node(tool, 'test-sign', source, ...(materialized ? ['--build-python', trustedPython()] : []))
     node(tool, 'test-verify', source)
     const directory = node(tool, 'test-install', source, store)
     const entry = pathToFileURL(join(trusted, 'packages/gis/launcher-core/src/test-launcher.ts'))

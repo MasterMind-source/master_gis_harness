@@ -41,7 +41,7 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 | 模型训练与评分 | 在能验证 POSIX 私钥属主和权限的宿主上另建实例，选用 `gis-pack-geoai-dev.dspack`。原生 Windows 无法通过此检查。`gis-pack-geoai-dev` 与 `gis-pack-workbench-all` 互斥。 |
 | 计算运行时 | 视觉训练需兼容 CUDA 的 NVIDIA GPU 与获准本地 GPU 运行时。表格拟合与独立评分使用获准离线 CPU 运行时。[运行时要求](../../packages/gis/sandbox-runner/README.zh.md) |
 
-暂存可信开发发行版时，向 `scripts/gis-pack/sign.mjs` 的 `stage` 操作传入 `--include-dev`。该脚本的 `sign` 与 `test-sign` 操作支持传入 `--check-runtime` 检查已暂存的运行时。
+构建可信开发发行版时，在签名前的两个实体化暂存命令中均传入 `--include-dev`，以纳入开发整合包及其预构建的离线试跑程序。[发布者签名](operations.zh.md#sign-a-release)
 
 对开发实例运行启动器的 `verify` 与 `start` 时，分别传入 `--authorize-geoai-dev`，也可在启动器中分别确认两项操作。缺少授权或所选整合包冲突时返回 `DEVELOPER_GRANT_REQUIRED`。
 

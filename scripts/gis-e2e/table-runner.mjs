@@ -22,12 +22,21 @@ const response = z.object({
   ])),
 })
 
-async function liveTable(openHost, rows, model, maxTokens, root) {
+/**
+ * @param openHost - Launcher for a serial GIS Host.
+ * @param rows - Ordered table cases.
+ * @param model - Requested provider model.
+ * @param maxTokens - Maximum model response size in tokens.
+ * @param root - Fresh private evidence path.
+ * @param flags - Launcher flags supplied by the operator.
+ * @returns The table results after the Host closes.
+ */
+export async function liveTable(openHost, rows, model, maxTokens, root, flags) {
   const { GIS_TEST_PACKS, GIS_SANDBOX_MODE } = process.env
   const mode = {L1_BWRAP:'native',L1_OCI:'oci'}[GIS_SANDBOX_MODE]
   if (!mode || !model || !Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error('MODEL_CONFIGURATION')
   await mkdir(root,{mode:0o700})
-  const host = await openHost(root,GIS_TEST_PACKS || '',mode,model)
+  const host = await openHost(root,GIS_TEST_PACKS || '',mode,model,flags)
   try {
     const {auth} = host
     await writeFile(join(root,'auth.json'),JSON.stringify(auth)+'\n')
@@ -252,7 +261,7 @@ export const mockModel = {
 
 if (import.meta.main) {
   try {
-    const [mode, table, model, tokens] = process.argv.slice(2)
+    const [mode, table, model, tokens, ...flags] = process.argv.slice(2)
     const root = mode === '--live' ? liveEvidenceRoot() : undefined
     const openHost = isolateLiveHost()
     if (!['--mock','--live'].includes(mode)) throw new Error('MODE')
@@ -262,14 +271,14 @@ if (import.meta.main) {
     const results = []
     for (const batch of batches) {
       const report = mode === '--mock' ? await runTable(batch,mockModel,(lane,after)=>smokeHost(lane,after,undefined,batch))
-        : await liveTable(openHost,batch,model,Number(tokens),batches.length>1 ? join(root,batch[0].id) : root)
+        : await liveTable(openHost,batch,model,Number(tokens),batches.length>1 ? join(root,batch[0].id) : root,flags)
       results.push(...report)
       if (report.some(r=>!r.leakFree || r.failure==='HOST')) break
     }
     console.log(JSON.stringify(results,null,2))
     if (results.some(r=>!r.passed)) process.exitCode = 1
   } catch (error) {
-    if (error.code === 'UNVERIFIED') console.error(error.message)
+    if (['UNVERIFIED','MEMORY_GRANT_REQUIRED'].includes(error.code)) console.error(error.message)
     else if (error.message === 'BUDGET') console.error('GIS E2E budget unavailable. Check the cap and configured prices.')
     else console.error('GIS E2E setup or session failed. Check table, deployment and adapter configuration.')
     process.exitCode = 1
