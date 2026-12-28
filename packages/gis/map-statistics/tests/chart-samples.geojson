@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [116.1, 39.9] }, "properties": { "海拔": 120, "气温": 23, "地貌": "平原" } },
+    { "type": "Feature", "geometry": null, "properties": { "海拔": 400, "气温": 17, "地貌": "山地" } },
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [116.2, 40] }, "properties": { "海拔": 230, "气温": 22, "地貌": "平原" } },
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [116, 40.1] }, "properties": { "海拔": 580, "气温": 14, "地貌": "山地" } }
+  ]
+}

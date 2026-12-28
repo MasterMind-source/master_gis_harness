@@ -29,6 +29,8 @@ The `text` field matches one case-insensitive substring of a tool name, skill na
 
 Exact extension lookups use the same verified inventory before display filters and limits. An exact extension ID can disambiguate a shared tag. An incomplete official index, an unverified or unconfigured extension store, or an ambiguous tag can leave a query `unknown`. Only a confirmed `missing` result supports requesting creation mode.
 
+In OCI mode, Doctor checks the CPU image. Exact lookups for `map.statistics.chart` and explicit `sci` extensions report `unknown` with `scientific-image-unverified` when execution still needs to verify the `gis-oci-sci` image and its digest. A degraded or blocked OCI sandbox yields `unavailable` with the Doctor reason. In native mode, charts use the core vector/table tier and require the owning cartography pack. Explicit `sci` extensions require OCI.
+
 ## Host discovery
 
 The optional service patch starts disabled. The Host API `discover(agent, toolSet, request, signal)` intersects the step's admitted definitions with up to 128 labelled tools with up to 16 distinct capability tuples per tool and declaration digest. Each label supplies `name`, `schemaSha256`, `domain`, `capability`, `inputKind` and `outputKind`. Calculate the digest with `toolSchemaSha256` against the native declaration. Query by name, exact facets and input fields. Matching preserves each tuple. Use a tool offset and a limit of 1–20. Call `reverify` with a new admission to check the signed binding and activation. Candidates retain `executable: UNKNOWN`. The Host `expectedSnapshotRef` validates only within the same step. Discovery confers no dispatch grants.

@@ -39,6 +39,8 @@ type Decision = (
   | { status: 'available'; mode: 'activation'; target: AvailableCapability & { source: 'lib'; packId: string } }
   | { status: 'forbidden'; reason: 'policy' | 'separate-authorization'; canonicalId: string }
   | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured' | 'runtime-tier' }
+  | { status: 'unknown'; reason: 'scientific-image-unverified'; message: string }
+  | { status: 'unavailable'; reason: 'backend-unready'; runtime: RuntimeHint }
   | { status: 'missing' }
 ) & { runtime?: RuntimeHint }
 
@@ -49,6 +51,7 @@ export type CapabilityGap = Decision & { capability: string }
 export type ApprovedExtension = {
   extension_id: string
   kind: 'operator' | 'codec'
+  image_profile: 'cpu' | 'sci'
   contract: { kind?: unknown }
   capability_tags: readonly string[]
   schema: Readonly<Record<string, unknown>>
@@ -85,6 +88,8 @@ type GapView = {
 const catalog = new Map(gisCatalogEntries.map(row => [row.id, row]))
 const authoringId = 'gis-agent-plugin-creation'
 const authoringTool = 'gis_author_trial'
+const statisticsId = 'gis-map-statistics'
+const chartTool = 'map.statistics.chart'
 const geoaiPack = 'gis-pack-geoai-dev'
 const geoaiEntries = gisCatalogEntries.filter(row => row.source === 'lib' && row.id.startsWith('gis-geoai-')
   && row.requiresSeparateAuthorization)
@@ -108,6 +113,7 @@ const recoveryByReason = new Map([
   ['QGIS_VIEWER_UNAVAILABLE', 'Install Xpra and its HTML5 client for interactive viewing and rerun Doctor.'],
   ['OCI_NOT_PROBED', 'Select OCI and rerun Doctor to verify the local engine and CPU image.'],
   ['OCI_PROBE_CLEANUP_FAILED', 'Confirm probe container cleanup on the selected engine before retrying Doctor.'],
+  ['SCIENTIFIC_OCI_REQUIRED', 'Select OCI and stage the approved scientific image.'],
 ])
 
 function projectCapability({ status, reasonCode, affectedPacks }: DoctorCapability): ProjectedCapability {
@@ -133,6 +139,10 @@ function viewerOnly(capability: DoctorCapability): boolean {
   return capability.status === 'degraded' && capability.reasonCode === 'QGIS_VIEWER_UNAVAILABLE'
 }
 
+function selectedTierBlocked(capability: DoctorCapability): boolean {
+  return capability.status !== 'ready' && capability.reasonCode !== 'PACK_NOT_SELECTED'
+}
+
 /**
  * Find the Doctor tier that limits the specified tools.
  * @param doctor - Current, sanitized Doctor observation, if available.
@@ -145,10 +155,10 @@ export function runtimeIssue(doctor: Doctor | null, entryId: string, tools: read
   if (!tiers) return undefined
   if (doctor.mode === 'oci' && tiers.oci_sandbox.status !== 'ready') return runtimeHint('oci_sandbox', tiers.oci_sandbox)
   if (tiers.core_vector_table.status !== 'ready') return runtimeHint('core_vector_table', tiers.core_vector_table)
-  if (entryId === authoringId && tiers.dev_authoring.status !== 'ready') return runtimeHint('dev_authoring', tiers.dev_authoring)
-  if (entryId === 'gis-geoai-lab' && tiers.geoai_cpu.status !== 'ready') return runtimeHint('geoai_cpu', tiers.geoai_cpu)
+  if (entryId === authoringId && selectedTierBlocked(tiers.dev_authoring)) return runtimeHint('dev_authoring', tiers.dev_authoring)
+  if (entryId === 'gis-geoai-lab' && selectedTierBlocked(tiers.geoai_cpu)) return runtimeHint('geoai_cpu', tiers.geoai_cpu)
   const qgis = tiers.qgis_cartography
-  if ((qgisEntries.has(entryId) || tools.includes('map.styling.export')) && qgis.status !== 'ready'
+  if ((qgisEntries.has(entryId) || tools.includes('map.styling.export')) && selectedTierBlocked(qgis)
     && (!viewerOnly(qgis) || tools.includes('gis.qgis.handover'))) {
     return runtimeHint('qgis_cartography', qgis)
   }
@@ -166,6 +176,11 @@ function forbidden(canonicalId: string, reason: 'policy' | 'separate-authorizati
 
 const incomplete = { status: 'unknown', reason: 'index-incomplete' } as const
 const unready = { status: 'unknown', reason: 'backend-unready' } as const
+const unavailable = { status: 'unavailable', reason: 'backend-unready' } as const
+const scientificImageUnverified = {
+  status: 'unknown', reason: 'scientific-image-unverified',
+  message: 'Execution verifies the availability and digest of the gis-oci-sci image.',
+} as const
 
 /**
  * Assess requests in order using all declarations, the current admission and the signed extension store.
@@ -182,7 +197,7 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
   const deferred = new Set(bridge?.deferredTools)
   const enabledPacks = new Set(bridge?.enabledPacks)
   const admitted = (name: string) => routeAllowed(name) && !!ctx.tools.executable(name, agent, toolSet)
-  const doctor: Doctor | null = sources.doctor.value
+  const doctor: Doctor | null = sources.doctor.freshness === 'fresh' ? sources.doctor.value : null
   const backendReady = doctor?.ready
   const installations = new Map(sources.installation.value?.map(row => [row.id, row]))
   const observedCatalog = new Map(sources.catalog.value?.map(row => [row.id, row]))
@@ -229,11 +244,22 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     if (entry.source === 'cloud') return forbidden(entry.id)
     const installation = installations.get(entry.id)
     if (installation?.loader === 'disabled') return forbidden(entry.id)
-    const runtime = runtimeIssue(doctor, entry.id, tools)
-    if (runtime && !viewerOnly(runtime)) return { ...unready, runtime }
-    const advice = runtime && { runtime }
-    if (entry.source === 'lib' && !library) return incomplete
     const projected = library?.domains.get(entry.id)
+    if (entry.id === statisticsId) {
+      if (!projected || !bridge?.enabledPacks) return incomplete
+      if (!enabledPacks.has(projected.packId)) return forbidden(entry.id)
+    }
+    const chart = tools.includes(chartTool)
+    const chartOnOci = chart && doctor?.mode === 'oci'
+    const runtime = runtimeIssue(doctor, entry.id, tools)
+    if (runtime && !viewerOnly(runtime)) {
+      return { ...(chartOnOci && runtime.tier === 'oci_sandbox' ? unavailable : unready), runtime }
+    }
+    const core = doctor?.capabilities?.core_vector_table
+    if (chart && (backendReady !== true || !doctor.mode || !core)) return unready
+    const evidence = chart && core ? runtimeHint('core_vector_table', core) : runtime
+    const advice = evidence && { runtime: evidence }
+    if (entry.source === 'lib' && !library) return incomplete
     const target: AvailableCapability = {
       canonicalId: entry.id, source: entry.source, packId: projected?.packId ?? null,
       requiredTools: [...tools], requiredAssets: [], requiresSeparateAuthorization: entry.requiresSeparateAuthorization === true,
@@ -243,7 +269,9 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
         const blocked = activationBlock(entry, tools)
         if (blocked) return blocked
       }
-      return backendReady === false ? unready : { status: 'available', mode: 'active', target, ...advice }
+      if (backendReady === false) return unready
+      if (chartOnOci) return scientificImageUnverified
+      return { status: 'available', mode: 'active', target, ...advice }
     }
     if (entry.source === 'core') {
       if (installation?.loader === 'unconfigured' || tools.some(name =>
@@ -258,6 +286,7 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     const blocked = activationBlock(entry, tools)
     if (blocked) return blocked
     if (backendReady !== true || !admitted(activationTool)) return unready
+    if (chartOnOci) return scientificImageUnverified
     return { status: 'available', mode: 'activation', target: { ...target, source: 'lib', packId: projected.packId }, ...advice }
   }
 
@@ -268,9 +297,17 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     const owner = gisCatalogEntries.find(entry => entry.tools.includes(name))
     if (!owner) return incomplete
     if (policy(owner, [name]) || installations.get(owner.id)?.loader === 'disabled') return forbidden(row.extension_id)
+    const scientific = row.image_profile === 'sci'
+    if (scientific) {
+      if (!doctor?.mode || !doctor.capabilities) return unready
+      if (doctor.mode === 'native') return { ...unavailable, runtime: runtimeHint('oci_sandbox', {
+        status: 'blocked', reasonCode: 'SCIENTIFIC_OCI_REQUIRED', affectedPacks: [],
+      }) }
+    }
     const runtime = runtimeIssue(doctor, owner.id, [name])
-    if (runtime) return { ...unready, runtime }
+    if (runtime) return { ...(scientific && runtime.tier === 'oci_sandbox' ? unavailable : unready), runtime }
     if (!admitted(name) || backendReady === false) return unready
+    if (scientific) return scientificImageUnverified
     return { status: 'available', mode: 'active', target: {
       canonicalId: row.extension_id, source: 'approved-extension', packId: null,
       requiredTools: [name], requiredAssets: [], requiresSeparateAuthorization: false,
@@ -309,6 +346,8 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
       })
       const denied = decisions.find(decision => decision.status === 'forbidden')
       if (denied) return forbidden(request, denied.reason)
+      const blocked = decisions.find(decision => decision.status === 'unavailable')
+      if (blocked) return blocked
       const uncertain = decisions.find(decision => decision.status === 'unknown')
       if (uncertain) return uncertain
       const target = { canonicalId: request, source: 'lib' as const, packId: request, requiredTools: pack.flatMap(row => row.tools),

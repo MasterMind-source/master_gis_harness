@@ -3,26 +3,114 @@
 import hashlib
 import json
 import os
+import re
+import sys
+import tempfile
+import warnings
 from datetime import datetime, timezone
+from io import BytesIO
 from math import fsum
 from pathlib import Path
 from textwrap import fill
+from xml.etree import ElementTree as ET
+
+
+def check_png(raw):
+    """Bound the Agg canvas before loading any pixels, then check visible contrast."""
+    from PIL import Image
+
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        raise ValueError("PNG header")
+    if not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+        raise ValueError("PNG end")
+    width, height = (int.from_bytes(raw[i:i + 4], "big") for i in (16, 20))
+    if not (64 <= width <= 4096 and 64 <= height <= 4096 and width * height <= 10_000_000):
+        raise ValueError("PNG dimensions")
+    with Image.open(BytesIO(raw), formats=["PNG"]) as image:
+        if image.size != (width, height) or image.mode != "RGBA" or image.is_animated:
+            raise ValueError("Unexpected Agg canvas")
+        image.verify()
+    with Image.open(BytesIO(raw), formats=["PNG"]) as image:
+        image.load()
+        background = Image.new("RGB", image.size, "white")
+        background.paste(image, mask=image.getchannel("A"))
+        if all(high - low < 16 for low, high in background.getextrema()) or sum(background.convert("L").histogram()[:240]) < 16:
+            raise ValueError("Blank chart")
+
+
+def check_svg(raw):
+    """Accept only the static vector and editable text subset emitted by the renderer."""
+    text = raw.decode("utf-8")
+    if not text.startswith("<svg ") or "<!" in text or "<?" in text or "\0" in text:
+        raise ValueError("SVG declaration")
+    svg = "{http://www.w3.org/2000/svg}"
+    root = ET.fromstring(text)
+    elements = {svg + tag for tag in ("svg", "title", "defs", "style", "g", "path", "use", "text", "clipPath", "rect")}
+    attributes = {"id", "version", "width", "height", "viewBox", "x", "y", "d", "style"}
+    paths = list(root.iter(svg + "path"))
+    if root.tag != svg + "svg" or not paths:
+        raise ValueError("SVG chart")
+    path_ids = {path.get("id") for path in paths}
+    for node in root.iter():
+        if node.tag not in elements:
+            raise ValueError("SVG element")
+        if node.tag == svg + "style" and (len(node) or not re.fullmatch(
+                r"\*\{stroke-linejoin:\s*round;\s*stroke-linecap:\s*butt;?\}", node.text or "")):
+            raise ValueError("SVG stylesheet")
+        for name, value in node.attrib.items():
+            if name == "type" and node.tag == svg + "style" and value == "text/css":
+                continue
+            if name in ("href", "{http://www.w3.org/1999/xlink}href"):
+                if node.tag != svg + "use" or not re.fullmatch(r"#[\w.-]+", value) or value[1:] not in path_ids:
+                    raise ValueError("SVG reference")
+            elif name == "clip-path":
+                if not re.fullmatch(r"url\(#[\w.-]+\)", value):
+                    raise ValueError("SVG clip")
+            elif name == "transform":
+                if not re.fullmatch(r"(?:(?:matrix|rotate|scale|translate)\([-+0-9., eE]+\) *)+", value):
+                    raise ValueError("SVG transform")
+            elif name not in attributes or re.search(r"[()@\\/{}]", value):
+                raise ValueError("SVG attribute")
+
+
+def verify_files(directory):
+    """Bind independent decode results to the bytes in the read-only snapshot."""
+    verified = {}
+    for name, check in (("chart.png", check_png), ("chart.svg", check_svg)):
+        path = directory / name
+        if path.exists():
+            raw = path.read_bytes()
+            check(raw)
+            verified[name] = hashlib.sha256(raw).hexdigest()
+    return verified
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--verify"]:
+    try:
+        print(json.dumps(verify_files(Path("/input"))))
+    except (ValueError, OSError, SyntaxError):
+        print(json.dumps({"error": "OUTPUT_QC_FAILED"}))
+    sys.exit(0)
 
 os.environ["MPLBACKEND"] = "Agg"
-os.environ["MPLCONFIGDIR"] = "/tmp/matplotlib"
+os.environ["MPLCONFIGDIR"] = tempfile.mkdtemp(prefix="mpl-", dir="/tmp")
 
 import matplotlib as mpl
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 import numpy as np
-from scipy.stats import gaussian_kde, norm
 
 DPI = 300
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442")
 INK = "#202A35"
 AVAILABLE_FONTS = {font.name for font in font_manager.fontManager.ttflist}
-FALLBACKS = ("Droid Sans Fallback", "Noto Sans CJK SC", "Noto Sans CJK JP")
+FALLBACKS = ("Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK TC", "Droid Sans Fallback")
+if not AVAILABLE_FONTS.intersection(FALLBACKS):
+    for font in Path("/usr/share/fonts").rglob("NotoSansCJK*.ttc"):
+        font_manager.fontManager.addfont(font)
+        AVAILABLE_FONTS.add(font_manager.FontProperties(fname=font).get_name())
+warnings.filterwarnings("error", message=r"Glyph .* missing from font")
 THEME = {
     "font.family": ["DejaVu Sans", *(name for name in FALLBACKS if name in AVAILABLE_FONTS)],
     "font.size": 10,
@@ -102,7 +190,8 @@ def density_scatter(chart):
     padding = (high - low) * 0.05 if high > low else max(abs(low) * 0.05, 0.5)
     low, high = low - padding, high + padding
     cells = ax.hexbin(x, y, gridsize=38, extent=(low, high, low, high), mincnt=1, bins="log", cmap="viridis", linewidths=0)
-    fig.colorbar(cells, ax=ax, label="Observations per hexagon", shrink=0.85)
+    colorbar = fig.colorbar(cells, ax=ax, label="Observations per hexagon", shrink=0.85)
+    colorbar.solids.set_rasterized(False)
     ax.plot([low, high], [low, high], "--", color=INK, linewidth=1, label="1:1 reference")
     fitted = fit(x, y)
     if fitted:
@@ -204,6 +293,8 @@ def error_distribution(chart):
         edgecolor=COLORS[0], linewidth=0.65, label="Residuals",
     )
     if sigma > 0:
+        from scipy.stats import gaussian_kde, norm
+
         standardized = (errors - mean) / sigma
         z = np.linspace(min(-3.5, standardized.min()), max(3.5, standardized.max()), 401)
         grid = mean + sigma * z
@@ -282,6 +373,63 @@ def pdp(chart):
     return fig, ax, {"n": len(grid), "metrics": {"iceCurves": len(curves), "rugSamples": len(rug)}}
 
 
+def ordinary_summary(ax, series, handles, values_key):
+    counts = [len(item[values_key]) for item in series]
+    summary = {"n": sum(counts)}
+    if "name" in series[0]:
+        names = [item["name"] for item in series]
+        ax.legend(handles, [fill(name, 14) for name in names], loc="upper center",
+                  bbox_to_anchor=(0.5, -0.17), ncols=min(4, len(names)))
+        summary["groups"] = [{"name": name, "n": count} for name, count in zip(names, counts)]
+    return summary
+
+
+def line(chart):
+    fig, ax, _ = figure()
+    series = chart.get("series", [chart])
+    handles = []
+    styles = ("-", "--", "-.", ":")
+    for i, item in enumerate(series):
+        x, y = item["x"], item["y"]
+        handle, = ax.plot(x, y, color=COLORS[i], linestyle=styles[i % len(styles)], linewidth=1.75,
+                          marker="o" if len(x) <= 40 else None, markersize=3.5)
+        handles.append(handle)
+    ax.margins(x=0.04, y=0.09)
+    return fig, ax, ordinary_summary(ax, series, handles, "x")
+
+
+def bar(chart):
+    fig, ax, _ = figure()
+    categories = chart["categories"]
+    series = chart.get("series", [chart])
+    positions = np.arange(len(categories))
+    width = 0.78 / len(series)
+    handles = [
+        ax.bar(positions + (i - (len(series) - 1) / 2) * width, item["values"], width=width, color=COLORS[i])
+        for i, item in enumerate(series)
+    ]
+    last = len(categories) - 1
+    ticks = np.unique(np.linspace(0, last, min(12, len(categories)), dtype=int))
+    rotation = 30 if len(ticks) > 6 else 0
+    ax.set_xticks(ticks, [fill(categories[i], 12) for i in ticks], rotation=rotation, ha="right" if rotation else "center")
+    ax.axhline(0, color="#657485", linewidth=0.75)
+    ax.margins(x=0.03, y=0.10)
+    return fig, ax, ordinary_summary(ax, series, handles, "values")
+
+
+def scatter(chart):
+    fig, ax, _ = figure()
+    groups = chart.get("groups", [chart])
+    markers = ("o", "s", "^", "D", "v", "P", "X", "h")
+    handles = [
+        ax.scatter(group["x"], group["y"], s=24, color=COLORS[i], marker=markers[i], alpha=0.78, linewidths=0)
+        for i, group in enumerate(groups)
+    ]
+    ax.grid(visible=True, axis="both")
+    ax.margins(x=0.06, y=0.08)
+    return fig, ax, ordinary_summary(ax, groups, handles, "x")
+
+
 RENDERERS = {
     "density_scatter": density_scatter,
     "time_series": time_series,
@@ -289,6 +437,9 @@ RENDERERS = {
     "error_distribution": error_distribution,
     "feature_importance": feature_importance,
     "pdp": pdp,
+    "line": line,
+    "bar": bar,
+    "scatter": scatter,
 }
 
 
@@ -308,10 +459,16 @@ def render(request_path, output):
                 path = output / f"chart.{fmt}"
                 tags = {"Title": job["title"]}
                 if fmt == "svg":
+                    from matplotlib.backends.backend_svg import svgProlog
+
                     tags["Date"] = None
                 elif fmt == "pdf":
                     tags["CreationDate"] = None
                 fig.savefig(path, format=fmt, dpi=DPI, metadata=tags)
+                if fmt == "svg":
+                    # Omit Matplotlib's external DTD and RDF links. Keep the title and editable labels.
+                    svg = path.read_text(encoding="utf-8").removeprefix(svgProlog)
+                    path.write_text(re.sub(r"<metadata>.*?</metadata>", "", svg, count=1, flags=re.S), encoding="utf-8")
                 with path.open("rb") as file:
                     digest = hashlib.file_digest(file, "sha256").hexdigest()
                 files.append({"format": fmt, "sha256": digest, "sizeBytes": path.stat().st_size})
@@ -332,4 +489,9 @@ def render(request_path, output):
 
 
 if __name__ == "__main__":
-    render(Path("/input/chart-request.json"), Path("/output"))
+    try:
+        render(Path("/input/chart-request.json"), Path("/output"))
+    except ModuleNotFoundError as error:
+        if error.name != "scipy":
+            raise
+        print(json.dumps({"error": "CHART_SCIPY_REQUIRED"}))

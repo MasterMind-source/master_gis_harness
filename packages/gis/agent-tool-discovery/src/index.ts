@@ -153,18 +153,16 @@ type RuntimeCapabilities = Record<keyof RuntimeTiers, RuntimeTiers[keyof Runtime
   affectedPacks: []
 }>
 
-function projectDoctor(doctor: Doctor | null) {
-  if (!doctor?.capabilities) return { doctor, runtimeCapabilities: undefined }
+function projectDoctorCapabilities(doctor: Doctor | null): RuntimeCapabilities | undefined {
+  if (!doctor?.capabilities) return undefined
   const tiers = projectRuntimeCapabilities(doctor.capabilities)
   const runtimeCapabilities: RuntimeCapabilities = { ...tiers }
   for (const tier of Object.keys(tiers) as (keyof RuntimeTiers)[]) {
     const { reasonCode } = tiers[tier]
     if (reasonCode !== 'PACK_NOT_SELECTED' && !(doctor.mode === 'native' && reasonCode === 'OCI_NOT_PROBED')) continue
     runtimeCapabilities[tier] = { status: 'not-applicable', reasonCode, affectedPacks: [] }
-    // The runtime checks only use these statuses to find blockers for tools.
-    tiers[tier] = { status: 'ready', reasonCode, affectedPacks: [] }
   }
-  return { doctor: { ...doctor, capabilities: tiers }, runtimeCapabilities }
+  return runtimeCapabilities
 }
 
 /** Matching tools and skills with their current admission status. */
@@ -429,12 +427,12 @@ export default class GisAgentToolDiscovery extends Service {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const { doctor, runtimeCapabilities } = projectDoctor(sources.doctor.value)
+    const doctor = sources.doctor.freshness === 'fresh' ? sources.doctor.value : null
+    const runtimeCapabilities = projectDoctorCapabilities(doctor)
     const capabilityGaps = requested?.length ? classifyCapabilityGaps({
-      ctx: this.ctx, agent, presetId, toolSet, routeAllowed, library: index.value, extensions,
-      sources: { ...sources, doctor: { ...sources.doctor, value: doctor } },
+      ctx: this.ctx, agent, presetId, toolSet, routeAllowed, library: index.value, extensions, sources,
     }, requested).map((gap): CapabilityGap => {
-      if (gap.runtime && runtimeCapabilities?.[gap.runtime.tier].status === 'not-applicable') {
+      if (gap.runtime && gap.capability === gap.runtime.tier && runtimeCapabilities?.[gap.runtime.tier].status === 'not-applicable') {
         return { capability: gap.capability, status: 'unknown', reason: 'runtime-tier' }
       }
       return gap

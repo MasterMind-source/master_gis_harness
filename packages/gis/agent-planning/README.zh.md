@@ -29,6 +29,8 @@ kind: package-bundle
 
 A trusted Host consumer can validate a versioned GIS plan and compute which steps need reconsideration after a change. The optional bundle starts disabled. It uses the native Agent and Tool services.
 
+发现结果为 `unavailable` 时，`planCapabilityGap` 返回 `refuse-creation-mode`，并保留该状态和原因。
+
 <a id="prepare-a-plan"></a>
 ## 准备计划
 

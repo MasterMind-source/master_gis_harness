@@ -17,12 +17,14 @@ const library = JSON.parse(await readFile(libraryPath, 'utf8'))
 const workflow = gisCatalogEntries.find(row => row.id === 'gis-workflow-dag')
 const target = library.domains.find(row => row.id === 'gis-3d-analysis')
 const geoai = library.domains.find(row => row.id === 'gis-geoai-vision-guide')
+const statistics = library.domains.find(row => row.id === 'gis-map-statistics')
+const chart = 'map.statistics.chart'
 const missing = 'gis-new-capability'
 const selector = 'gis_set_active_tools'
 const operator = 'gis_extension_run_operator'
 const pins = { snapshot_id: 'a'.repeat(64), manifest_sha256: 'b'.repeat(64) }
 const extension = (id, tags = [id]) => ({
-  extension_id: id, kind: 'operator', contract: {}, schema: {}, capability_tags: tags, ...pins,
+  extension_id: id, kind: 'operator', image_profile: 'cpu', contract: {}, schema: {}, capability_tags: tags, ...pins,
 })
 
 async function fixture(t, libraryIndexPath) {
@@ -71,7 +73,7 @@ async function fixture(t, libraryIndexPath) {
       },
     } } }
     yield { options: { id: 'gis-plugin-activation' }, fiber: { state: FiberState.ACTIVE, effectiveConfig: {
-      entries: [target.id, geoai.id, 'gis-geoai-lab', 'gis-geoai-tabular-ml', 'gis-hardware-advisor'].map(id => ({
+      entries: [target.id, geoai.id, statistics.id, 'gis-geoai-lab', 'gis-geoai-tabular-ml', 'gis-hardware-advisor'].map(id => ({
         id, requires: id === geoai.id ? state.dependencies : [], readiness: 'unknown',
       })),
     } } }
@@ -174,6 +176,135 @@ test('Doctor applicability holds for cards, exact requests and the six runtime t
   assert.equal(expired.backendReady, null)
   assert.equal(expired.mode, undefined)
   assert.equal(expired.runtimeCapabilities, undefined)
+})
+
+const blockedTier = (reasonCode, pack = 'gis-pack-foundation') => ({ status: 'blocked', reasonCode, affectedPacks: [pack] })
+const chartCapabilities = {
+  core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: ['gis-pack-foundation'] },
+  qgis_cartography: blockedTier('QGIS_RUNTIME_UNAVAILABLE', 'gis-pack-qgis'),
+  oci_sandbox: blockedTier('OCI_NOT_PROBED'),
+  geoai_cpu: blockedTier('PACK_NOT_SELECTED', 'gis-pack-geoai-dev'),
+  geoai_gpu: blockedTier('PACK_NOT_SELECTED', 'gis-pack-geoai-dev'),
+  dev_authoring: blockedTier('PACK_NOT_SELECTED', 'gis-pack-geoai-dev'),
+}
+
+function discoverChart(f, { mode = 'native', capabilities = chartCapabilities, expired = false, requests = [chart] } = {}) {
+  return f.discover(requests, { text: statistics.id }, undefined, async () => ({
+    doctor: { value: { profile: f.state.profile, ready: true, mode, capabilities },
+      observedAt: expired ? 0 : Date.now(), ttlMs: 60_000 },
+  }))
+}
+
+test('selected charts use the native CPU tier for deferred activation and live admission', async t => {
+  const f = await fixture(t)
+  f.state.packs.add(statistics.packId)
+  for (const tool of statistics.tools) f.state.deferred.add(tool)
+
+  const deferred = await discoverChart(f)
+  assert.equal(deferred.mode, 'native')
+  assert.equal(deferred.backendReady, true)
+  assert.equal(deferred.runtimeCapabilities.oci_sandbox.status, 'not-applicable')
+  assert.equal(deferred.candidateCapabilities[0].runtime, undefined)
+  const [activation] = deferred.capabilityGaps
+  assert.equal(activation.status, 'available')
+  assert.equal(activation.mode, 'activation')
+  assert.equal(activation.target.packId, 'gis-pack-cartography-pro')
+  assert.deepEqual(activation.runtime, { tier: 'core_vector_table', ...chartCapabilities.core_vector_table })
+
+  f.register(chart)
+  const [active] = (await discoverChart(f)).capabilityGaps
+  assert.deepEqual(active, { ...activation, mode: 'active' })
+})
+
+test('admitted charts require fresh Doctor evidence and an available CPU runtime', async t => {
+  const f = await fixture(t)
+  f.state.packs.add(statistics.packId)
+  f.register(chart)
+  const unverified = { capability: chart, status: 'unknown', reason: 'backend-unready' }
+  const expired = await discoverChart(f, { expired: true })
+  assert.equal(expired.backendReady, null)
+  assert.equal(expired.mode, undefined)
+  assert.deepEqual(expired.capabilityGaps, [unverified])
+  assert.deepEqual((await f.discover([chart])).capabilityGaps, [unverified]) // Legacy readiness has no sandbox tier.
+  f.state.ready = null
+  assert.deepEqual((await f.discover([chart])).capabilityGaps, [unverified])
+
+  for (const reasonCode of ['CORE_RUNTIME_UNAVAILABLE', 'SANDBOX_UNAVAILABLE']) {
+    const core_vector_table = blockedTier(reasonCode)
+    const blocked = await discoverChart(f, { capabilities: { ...chartCapabilities, core_vector_table } })
+    assert.equal(blocked.backendReady, false)
+    const [gap] = blocked.capabilityGaps
+    assert.equal(gap.runtime.tier, 'core_vector_table')
+    assert.equal(gap.runtime.status, 'blocked')
+    assert.equal(gap.runtime.reasonCode, reasonCode)
+    assert.deepEqual(blocked.candidateCapabilities[0].runtime, gap.runtime)
+    const { runtime, ...status } = gap
+    assert.deepEqual(status, unverified)
+  }
+})
+
+test('foundation cannot advertise chart activation or availability without its owning pack', async t => {
+  const f = await fixture(t)
+  const forbidden = { capability: chart, status: 'forbidden', reason: 'policy', canonicalId: statistics.id }
+  const unselected = await discoverChart(f)
+  assert.deepEqual(unselected.capabilityGaps, [forbidden])
+  assert.equal(unselected.candidateCapabilities[0].status, 'RESERVED')
+
+  f.state.deferred.add(chart)
+  assert.deepEqual((await discoverChart(f)).capabilityGaps, [forbidden])
+  f.register(chart)
+  assert.deepEqual((await discoverChart(f)).capabilityGaps, [forbidden])
+})
+
+test('scientific image readiness for charts and explicit extensions is separate from CPU OCI readiness', async t => {
+  const f = await fixture(t)
+  const sci = { ...extension('scientific-operator'), image_profile: 'sci' }
+  const cpu = extension('cpu-operator')
+  f.state.extensions.push(sci, cpu)
+  f.state.packs.add(statistics.packId)
+  f.register(operator)
+  f.register(chart)
+  const requests = [chart, sci.extension_id]
+  const native = await discoverChart(f, { requests })
+  assert.equal(native.capabilityGaps[0].status, 'available')
+  assert.equal(native.capabilityGaps[1].status, 'unavailable')
+  assert.equal(native.capabilityGaps[1].reason, 'backend-unready')
+  assert.equal(native.capabilityGaps[1].runtime.tier, 'oci_sandbox')
+  assert.equal(native.capabilityGaps[1].runtime.status, 'blocked')
+  assert.equal(native.capabilityGaps[1].runtime.reasonCode, 'SCIENTIFIC_OCI_REQUIRED')
+
+  // Doctor's OCI probe runs with gis-oci-cpu.
+  const oci = { mode: 'oci', capabilities: { ...chartCapabilities,
+    oci_sandbox: { status: 'ready', reasonCode: 'READY', affectedPacks: ['gis-pack-foundation'] } } }
+  const healthy = await discoverChart(f, { ...oci, requests: [...requests, cpu.extension_id] })
+  assert.equal(healthy.backendReady, true)
+  const unverified = {
+    status: 'unknown', reason: 'scientific-image-unverified',
+    message: 'Execution verifies the availability and digest of the gis-oci-sci image.',
+  }
+  assert.deepEqual(healthy.capabilityGaps.slice(0, 2), requests.map(capability => ({ capability, ...unverified })))
+  assert.equal(healthy.capabilityGaps[2].status, 'available')
+
+  for (const oci_sandbox of [blockedTier('OCI_ENGINE_MISSING'),
+    { ...blockedTier('OCI_PROBE_FAILED'), status: 'degraded' }]) {
+    const failed = await discoverChart(f, { mode: 'oci', requests, capabilities: { ...chartCapabilities, oci_sandbox } })
+    assert.equal(failed.backendReady, false)
+    for (const gap of failed.capabilityGaps) {
+      assert.equal(gap.status, 'unavailable')
+      assert.equal(gap.reason, 'backend-unready')
+      assert.equal(gap.runtime.tier, 'oci_sandbox')
+      assert.equal(gap.runtime.status, oci_sandbox.status)
+      assert.equal(gap.runtime.reasonCode, oci_sandbox.reasonCode)
+      assert.deepEqual(planCapabilityGap(gap), {
+        capability: gap.capability, tier: null, action: 'refuse-creation-mode', status: 'unavailable', reason: 'backend-unready',
+      })
+    }
+  }
+
+  f.state.admitted.delete(chart)
+  f.state.deferred.add(chart)
+  const deferred = await discoverChart(f, oci)
+  assert.deepEqual(deferred.capabilityGaps, [{ capability: chart, ...unverified }])
 })
 
 test('exact requests bypass the four-tool card and card-list limits', async t => {

@@ -30,6 +30,8 @@ GIS 工作台组合包挂载 `gis_discover_capabilities`，逻辑 ID 为 `gis.di
 
 精确查询使用同一份已验证清单，不受卡片筛选和数量上限影响。可用精确的扩展 ID 消除共享标签的歧义。官方索引不完整、扩展存储未通过验证或未配置，或者标签有歧义时，查询可能返回 `unknown`。只有确认缺失并返回 `missing` 才支持请求创建模式。
 
+在 OCI 模式下，Doctor 检查 CPU 镜像。若 `gis-oci-sci` 镜像及其摘要仍需在执行时核验，精确查询 `map.statistics.chart` 或显式 `sci` 扩展会返回 `unknown`，原因为 `scientific-image-unverified`。OCI 沙箱降级或受阻时返回 `unavailable` 并附上 Doctor 原因。在原生模式下，图表依赖核心矢量和表格运行环境，并要求选中其所属制图包。显式 `sci` 扩展要求使用 OCI。
+
 <a id="host-discovery"></a>
 ## 宿主发现
 

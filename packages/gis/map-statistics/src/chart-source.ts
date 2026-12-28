@@ -1,4 +1,4 @@
-/** Normalize a bounded JSON or CSV snapshot to the inline chart data model. */
+/** Normalize a bounded CSV, JSON or GeoJSON snapshot to the inline chart data model. */
 import { chartData, maxSamples, type ChartSource } from './chart-contract.ts'
 
 /** Maximum original artifact size. */
@@ -23,6 +23,9 @@ const objectFields = {
   error_distribution: ['residuals'],
   feature_importance: ['features', 'method', 'top_k', 'signed'],
   pdp: ['grid_values', 'average', 'std', 'ice_curves', 'rug_values'],
+  line: ['x', 'y', 'series'],
+  bar: ['categories', 'values', 'series'],
+  scatter: ['x', 'y', 'groups'],
 } as const satisfies Record<ChartType, readonly string[]>
 const rowFields = {
   density_scatter: ['x', 'y'],
@@ -31,6 +34,9 @@ const rowFields = {
   error_distribution: ['residual'],
   feature_importance: ['name', 'importance', 'std', 'ci_low', 'ci_high'],
   pdp: ['grid_values', 'average', 'std', 'rug_values'],
+  line: ['x', 'y', 'series'],
+  bar: ['category', 'value', 'series'],
+  scatter: ['x', 'y', 'group'],
 } as const satisfies Record<ChartType, readonly string[]>
 
 function isRecord(value: unknown): value is RecordRow {
@@ -49,6 +55,21 @@ function select(value: unknown, path: ChartSource['selector']) {
     if (value === undefined) throw new ChartSourceError('Select an existing JSON object or table.')
   }
   return value
+}
+
+function geoJsonRows(value: unknown): RecordRow[] {
+  if (!isRecord(value) || own(value, 'type') !== 'FeatureCollection') {
+    throw new ChartSourceError('Select a GeoJSON FeatureCollection.')
+  }
+  const features = own(value, 'features')
+  if (!Array.isArray(features) || features.length === 0 || features.length > maxSamples) {
+    throw new ChartSourceError(`Use a GeoJSON FeatureCollection with 1 to ${maxSamples} features.`)
+  }
+  return features.map((feature, index) => {
+    const properties = isRecord(feature) && own(feature, 'type') === 'Feature' ? own(feature, 'properties') : undefined
+    if (!isRecord(properties)) throw new ChartSourceError(`Use a GeoJSON Feature with object properties at index ${index}.`)
+    return properties
+  })
 }
 
 function csvRows(text: string, columns: readonly string[], aliases: ChartSource['fields']) {
@@ -127,27 +148,58 @@ function tableData(rows: readonly RecordRow[], source: ChartSource, csv: boolean
       return { grid_values: column('grid_values'), average: column('average'),
         ...(std.some(value => value !== undefined) && { std }), ...(rugValues.length && { rug_values: rugValues }) }
     }
+    case 'line':
+    case 'scatter': {
+      const key = source.type === 'line' ? 'series' : 'group'
+      if (rows.every(row => read(row, key) === undefined)) return { x: column('x'), y: column('y') }
+      const series = group(rows, row => read(row, key)).map(([name, records]) => ({
+        name, x: records.map(row => number(row, 'x')), y: records.map(row => number(row, 'y')),
+      }))
+      return source.type === 'line' ? { series } : { groups: series }
+    }
+    case 'bar': {
+      const category = (row: RecordRow) => {
+        const label = read(row, 'category')
+        return typeof label === 'string' ? label.trim() : label
+      }
+      const categories = [...new Set(rows.map(category))]
+      const series = group(rows, row => read(row, 'series')).map(([name, records]) => {
+        const byCategory = new Map(records.map(row => [category(row), number(row, 'value')]))
+        if (byCategory.size !== categories.length || records.length !== categories.length) {
+          throw new ChartSourceError('Use exactly one bar row per category in each series.')
+        }
+        return { name, values: categories.map(label => byCategory.get(label)) }
+      })
+      const [first] = series
+      return first && series.length === 1 && first.name === undefined
+        ? { categories, values: first.values }
+        : { categories, series }
+    }
   }
 }
 
 /**
- * Read a chart-shaped JSON object or project JSON/CSV rows into chart data.
+ * Read chart-shaped JSON or project CSV rows, JSON rows or GeoJSON properties into chart data.
+ * GeoJSON rows follow feature order and use only the properties object.
  * @param bytes - Confined artifact snapshot with its original digest already verified.
  * @param source - Chart type, artifact selector and field aliases.
  * @returns The same validated chart data accepted by the inline API.
  * @throws {ChartSourceError} The selected data cannot be rendered as the requested chart.
  */
 export function sourceChart(bytes: Uint8Array, source: ChartSource) {
-  const csv = source.path.toLowerCase().endsWith('.csv')
+  const path = source.path.toLowerCase()
+  const csv = path.endsWith('.csv')
   let value: unknown
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     value = csv ? csvRows(text, rowFields[source.type], source.fields) : JSON.parse(text)
   } catch (error) {
     if (error instanceof ChartSourceError) throw error
-    throw new ChartSourceError('Use valid UTF-8 JSON or CSV.', { cause: error })
+    throw new ChartSourceError('Use valid UTF-8 CSV, JSON or GeoJSON.', { cause: error })
   }
-  const selected = select(value, source.selector)
+  const selection = select(value, source.selector)
+  const selected = path.endsWith('.geojson') || (isRecord(selection) && own(selection, 'type') === 'FeatureCollection')
+    ? geoJsonRows(selection) : selection
   const table = Array.isArray(selected)
   const columns: readonly string[] = table ? rowFields[source.type] : objectFields[source.type]
   for (const [key, alias] of Object.entries(source.fields ?? {})) {

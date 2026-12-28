@@ -21,7 +21,7 @@ Render statistical charts offline and classify numeric observations for thematic
 
 ## Usage
 
-The following reference includes deployment and verification details.
+`map.statistics.chart` comes with the `cartography-pro` pack. The `parcel-map` pack includes `cartography-pro`. Select one of these packs to use charts from a `gis-core` profile with `foundation`.
 
 `gis-map-statistics@0.1.0` registers `map.statistics.area_legend`. It builds a choropleth legend from published land or water area attributes for the 50 states, the District of Columbia and Puerto Rico.
 
@@ -55,7 +55,11 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 
 ### Render a statistical chart
 
-`map.statistics.chart` uses the pinned local `gis-oci-sci:v9` image with Matplotlib 3.10.8, the headless Agg backend and networking disabled. Use a writable Session with a canonical `workspaceRoot`, an existing `runs/` directory and an unused run name. Workflow publication records the workspace-relative output paths under `runs/`. Provide a title and axis labels with units and select one or more distinct formats from `png`, `svg` and `pdf`. Optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` (positive bytes) set sandbox resource allowances.
+Native Linux mode renders offline in the CPU `L1_BWRAP` sandbox. Explicit `L1_OCI` mode renders offline with the pinned local `gis-oci-sci:v9` image. The `sci` image requires OCI. Use Matplotlib 3.10.x with the headless Agg backend, NumPy and Pillow. Install a supported CJK font such as Noto Sans CJK in the rendering environment for Chinese, Japanese or Korean labels. Discovery uses a fresh Doctor result to report core CPU sandbox readiness. The renderer checks its own dependencies during execution.
+
+The renderer loads SciPy only for the Gaussian KDE and fitted normal curve in `error_distribution` with nonconstant residuals. That case returns `CHART_SCIPY_REQUIRED` when SciPy is missing.
+
+Use a writable Session with a canonical `workspaceRoot` and an unused `runs/<name>` output path. On Linux the tool creates `runs/` if needed, rejects symlinked directories and refuses to overwrite an existing output. Provide inline `chart` data or a workspace `source`, a title and axis labels with units, and one or more distinct formats from `png`, `svg` and `pdf`. Optional `memoryTierGiB` (1, 2 or 4) and `stagingBytes` (positive bytes) set sandbox resource allowances.
 
 ```json
 {"chart":{"type":"density_scatter","x":[1,2,3],"y":[1.2,1.9,3.1]},"title":"Temperature agreement","xLabel":"Reference (K)","yLabel":"Estimate (K)","formats":["png","svg","pdf"],"output":"runs/temperature-agreement"}
@@ -63,6 +67,9 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 
 | Chart type | Input and interpretation |
 | --- | --- |
+| `line` | Aligned numeric `x` and `y` arrays or named `series`, each with its own `x` and `y`. Points connect in input order. |
+| `bar` | Ordered `categories` and aligned `values` or named `series`, each with `values` for every category. |
+| `scatter` | Aligned numeric `x` and `y` arrays or named `groups`, each with its own `x` and `y`. |
 | `density_scatter` | At least two aligned `x` reference and `y` estimate values in the same units. A log-scaled Viridis hexbin shows sample counts, with a 1:1 reference and a least-squares fit where x varies. Pearson R and R² are null when either series is constant. Bias, RMSE and ubRMSE use residuals `y − x`. |
 | `time_series` | One to eight named series. Each has strictly time-ordered `points` containing `date` and `value` (null leaves a gap), optional `band: {lower, upper}` and optional `climatology`. Dates are ISO calendar dates or timestamps with an offset, displayed in UTC. Set `trend: true` on a series to fit a line over its observed values. Supply up to eight `breakpoints` with `date` and optional `name`. |
 | `box_plot` | One to twelve named `groups` of `values` in display order. Boxes show quartiles and median, whiskers extend to the last observations within 1.5 IQR and labels show sample counts. Enable `jitter` to show individual points or `showMean` to mark group means. |
@@ -72,16 +79,19 @@ Null, absent, nonfinite and configured nodata observations are excluded. A colum
 
 The chart takes up to 10,000 observations. A PDP counts the grid and ICE predictions toward that limit and accepts up to 10,000 rug values separately. Numeric values are finite and have magnitude at most `1e100`. Names must be distinct within each series, group or feature list. Bias is the mean residual. ubRMSE is the root mean square of residuals after subtracting bias.
 
-The figures use Okabe–Ito colors and Viridis. PNG is rendered at 300 DPI, SVG keeps editable text and PDF embeds fonts. The tool reads back the staged files and verifies their signatures, byte counts and SHA-256 digests before publishing the requested `chart.<format>` files, `chart.json` and `receipt.json` as one directory. The receipt identifies the chart metadata, output hashes and byte counts. Errors before publication leave the target absent. If publication or cleanup is uncertain, the tool reports that inspection is required.
+The figures use Okabe–Ito colors and Viridis. PNG is rendered at 300 DPI, SVG keeps editable text and PDF embeds fonts. Before publishing, a separate offline verification run decodes PNG with a 10 million pixel limit and checks SVG for static content without scripts, external references or XML entity declarations. The tool also checks PDF signatures, output byte counts and SHA-256 digests, and verifies the read-back summary against the input. It publishes the requested `chart.<format>` files, `chart.json` and `receipt.json` as one directory. The receipt records output hashes and byte counts. Errors before publication leave the target absent. If publication or cleanup is uncertain, the tool reports that inspection is required.
 
 #### Read observations from a workspace artifact
 
-Supply `source` in place of `chart` to read a UTF-8 JSON or CSV artifact on Linux. Give the chart `type`, a workspace-relative `path`, and the expected lowercase `sha256` when available. The tool accepts regular files up to 8 MiB and rejects traversal, symlinks in any path component and hard links. It hashes the original bytes and records the relative path, digest and byte count under `sourceArtifact` in `chart.json` and the receipt.
+Supply `source` in place of inline `chart` to read a UTF-8 CSV, JSON or GeoJSON artifact on Linux. Give the chart `type`, a workspace-relative `path`, and the expected lowercase `sha256` when available. The tool accepts regular files up to 8 MiB and rejects traversal, symlinks in any path component and hard links. It hashes the original bytes and records the relative path, digest and byte count under `sourceArtifact` in `chart.json` and the receipt.
 
-For JSON, `selector` lists exact keys and zero-based array indexes that lead to a chart-shaped object or a table of object rows. CSV uses comma-separated headers and supports quoted cells, up to 256 columns. Use `fields` to map canonical chart keys to literal upstream object keys or headers. Unmapped keys retain their canonical names. A table uses the following columns.
+For JSON or GeoJSON, `selector` lists exact keys and zero-based array indexes that lead to a chart-shaped object, a table of object rows or a GeoJSON `FeatureCollection`. A `FeatureCollection` supplies one row per feature's `properties` object, in feature order. CSV uses comma-separated headers and supports quoted cells, up to 256 columns. Use `fields` to map canonical chart keys to literal object keys or CSV headers. Unmapped keys retain their canonical names. A table uses the following columns.
 
 | Chart type | Row columns |
 | --- | --- |
+| `line` | `x`, `y`, optionally `series` |
+| `bar` | `category`, `value`, optionally `series`. Use one row per category in each series. |
+| `scatter` | `x`, `y`, optionally `group` |
 | `density_scatter` | `x`, `y` |
 | `time_series` | `date`, `value`, optionally `series`, `lower` and `upper`, and `climatology`. Without a series column, rows form one series in file order. |
 | `box_plot` | `group`, `value` |

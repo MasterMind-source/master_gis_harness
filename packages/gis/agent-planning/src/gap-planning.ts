@@ -15,7 +15,7 @@ export interface GapPlanningTarget {
 export type GapPlanningInput<Target extends GapPlanningTarget = GapPlanningTarget> = { capability: string } & (
   | { status: 'available'; mode: 'active'; target: Target }
   | { status: 'available'; mode: 'activation'; target: Target & { source: 'lib'; packId: string } }
-  | { status: 'forbidden' | 'unknown'; reason: string }
+  | { status: 'forbidden' | 'unknown' | 'unavailable'; reason: string }
   | { status: 'missing' }
 )
 
@@ -24,13 +24,14 @@ export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTa
   | { tier: 'core'; action: 'use'; target: Target }
   | { tier: 'lib'; action: 'activate'; target: Target & { source: 'lib'; packId: string } }
   | { tier: 'creation'; action: 'request-creation-mode'; profile: 'gis-dev-authoring'; requiresSeparateAuthorization: true }
-  | { tier: null; action: 'refuse-creation-mode'; status: 'forbidden' | 'unknown'; reason: string }
+  | { tier: null; action: 'refuse-creation-mode'; status: 'forbidden' | 'unknown' | 'unavailable'; reason: string }
 )
 
 /**
  * Turn a current discovery result into advice without changing the draft or granting authorization.
  * @param gap - A trusted assessment from the complete capability lookup.
- * @returns One action. Creation advice requires confirmed absence and a separate grant in the authoring profile.
+ * @returns One action. Unavailable capabilities keep their status in refusal advice. Creation advice requires confirmed
+ * absence and a separate grant in the authoring profile.
  */
 export function planCapabilityGap<Target extends GapPlanningTarget>(gap: GapPlanningInput<Target>): GapPlanningGuidance<Target> {
   const { capability } = gap
@@ -43,6 +44,7 @@ export function planCapabilityGap<Target extends GapPlanningTarget>(gap: GapPlan
         profile: 'gis-dev-authoring', requiresSeparateAuthorization: true }
     case 'forbidden':
     case 'unknown':
+    case 'unavailable':
       return { capability, tier: null, action: 'refuse-creation-mode', status: gap.status, reason: gap.reason }
     default:
       return assertNever(gap)

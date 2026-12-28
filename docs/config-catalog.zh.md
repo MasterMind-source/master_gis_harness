@@ -2895,7 +2895,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/map-statistics/src/index.ts:83`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:84`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
 /** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */

@@ -59,6 +59,7 @@ const messages = {
   OUTCOME_UNKNOWN: 'Worker exit or publication could not be verified. Inspect the workspace before retrying.',
   INVALID_VECTOR: 'Supply an approved GeoJSON FeatureCollection and a numeric property column.',
   INVALID_CHART: 'Check the chart observations, labels, requested formats and destination.',
+  CHART_SCIPY_REQUIRED: 'Gaussian KDE for nonconstant residuals requires SciPy. Select the offline scientific OCI runtime.',
   CHART_QC_FAILED: 'The staged chart failed readback. Check the metadata and requested formats.',
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
 } as const
@@ -134,17 +135,40 @@ async function stat(path: string) {
 
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
-async function openChartSource(path: string) {
+async function openChartDirectory(path: string) {
   const directoryFlags = readFlags | constants.O_DIRECTORY
   let parent = await open('/', directoryFlags)
   try {
-    for (const part of dirname(path).split('/').filter(Boolean)) {
+    for (const part of path.split('/').filter(Boolean)) {
       const previous = parent
       parent = await open(join('/proc/self/fd', String(previous.fd), part), directoryFlags)
       await previous.close()
     }
+    return parent
+  } catch (error) {
+    await parent.close()
+    throw error
+  }
+}
+
+async function openChartSource(path: string) {
+  const parent = await openChartDirectory(dirname(path))
+  try {
     return await open(join('/proc/self/fd', String(parent.fd), basename(path)), readFlags)
   } finally { await parent.close() }
+}
+
+async function createChartRuns(root: string) {
+  const workspace = await openChartDirectory(root)
+  try {
+    if (await pinnedPath(workspace, root) !== root) fail('PATH_DENIED')
+    try {
+      await mkdir(join('/proc/self/fd', String(workspace.fd), 'runs'), { mode: 0o700 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    if (await pinnedPath(workspace, root) !== root) fail('PATH_DENIED')
+  } finally { await workspace.close() }
 }
 
 async function readSnapshot(path: string, expectedHash: string | undefined, signal: AbortSignal, maxBytes: number,
@@ -262,17 +286,22 @@ class Runner {
     if ('input' in request && !approved) return fail('PATH_DENIED')
     const parent = join(root, 'runs')
     const target = basename(request.output)
-    const parentIdentity = await stat(parent)
+    const isChart = 'chart' in request || 'source' in request
+    let parentIdentity = await stat(parent)
+    if (isChart && !parentIdentity && process.platform === 'linux') {
+      await createChartRuns(root).catch(() => fail('PATH_DENIED'))
+      parentIdentity = await stat(parent)
+    }
     if (!parentIdentity?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
     if (await stat(join(parent, target))) return fail('OUTPUT_CONFLICT')
     const timeout = AbortSignal.timeout(limits.timeoutMs)
     const signal = AbortSignal.any([timeout, exec.signal, this.lifetime.signal])
     const stage = await this.stage()
-    const isChart = 'chart' in request || 'source' in request
     try {
       if (isChart) {
         const resolved = 'source' in request ? await this.resolveChartSource(root, request.source, signal) : { chart: request.chart }
         const rendered = await renderChart({ ...request, ...resolved }, join(app, 'chart-worker.py'), stage, signal)
+        if ('error' in rendered) return fail(rendered.error)
         const { metadata, chartMetadata, outputs, products } = rendered
         const { n, metrics, groups, method } = metadata.summary
         const { sourceArtifact } = metadata
@@ -283,7 +312,7 @@ class Runner {
           summary: { n, ...(metrics && { metrics }), ...(groups && { groups }), ...(method && { method }) },
           inputSha256: metadata.inputSha256,
           ...(sourceArtifact && { sourceArtifact }),
-          renderer: { ...metadata.renderer, image: 'gis-oci-sci:v9', network: 'none' },
+          renderer: { ...metadata.renderer, ...rendered.execution, network: 'none' },
           qc: { status: 'PASSED', readbackPassed: true }, receiptRef: request.output + '/receipt.json',
         }
         await this.publish(root, parentIdentity, request.output, { ...products, 'receipt.json': jsonBytes(result) }, signal, async () => {

@@ -1,10 +1,10 @@
-/** Render a validated chart in the scientific sandbox and verify its staged files for publication. */
-import { runStaged, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
+/** Render an offline chart and independently verify its staged files for publication. */
+import { runStaged, SandboxError, usesOci } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { createHash } from 'node:crypto'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { chartFormats, chartSourceArtifact, chartTypes, type ChartRenderRequest } from './chart-contract.ts'
+import { chartFormats, chartSourceArtifact, chartSummary, chartTypes, matchesChartSummary, type ChartRenderRequest } from './chart-contract.ts'
 
 const mediaTypes = { png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf' } as const
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -16,31 +16,18 @@ const metadataSpec = z.strictObject({
   chartType: z.enum(chartTypes), title: z.string(), xLabel: z.string(), yLabel: z.string(),
   inputSha256: sha256,
   sourceArtifact: chartSourceArtifact.optional(),
-  renderer: z.strictObject({ matplotlib: z.literal('3.10.8'), backend: z.literal('Agg'), dpi: z.literal(300) }),
-  summary: z.strictObject({
-    n: z.int().positive(),
-    method: z.string().optional(),
-    metrics: z.record(z.string(), z.number().nullable()).optional(),
-    groups: z.array(z.strictObject({ name: z.string(), n: z.int().positive() })).optional(),
-  }),
+  renderer: z.strictObject({ matplotlib: z.string().regex(/^3\.10\.(?:0|[1-9]\d*)$/u), backend: z.literal('Agg'), dpi: z.literal(300) }),
+  summary: chartSummary,
   files: z.array(z.strictObject({ format: z.enum(chartFormats), sha256, sizeBytes: z.int().positive() })).max(chartFormats.length),
 })
 
-function signature(bytes: Buffer, format: (typeof chartFormats)[number]) {
-  switch (format) {
-    case 'png': return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-    case 'svg': return /<svg(?:\s|>)/u.test(bytes.toString('utf8', 0, 1024))
-    case 'pdf': return bytes.toString('ascii', 0, 5) === '%PDF-'
-  }
-}
-
 /**
- * Run the pinned offline renderer. The caller owns staging cleanup and atomic workspace publication.
+ * Run the selected offline renderer. The caller owns staging cleanup and atomic workspace publication.
  * @param request - Validated chart data, labels, formats and resource allowances.
  * @param worker - Absolute path of the packaged Python worker.
  * @param stage - Private directory with input and result subdirectories.
  * @param signal - Invocation deadline and cancellation.
- * @returns Verified metadata and bytes for the complete artifact group.
+ * @returns Verified metadata and files, or the missing SciPy diagnostic for KDE.
  */
 export async function renderChart(request: ChartRenderRequest, worker: string, stage: string, signal: AbortSignal) {
   const { chart, title, xLabel, yLabel, formats, memoryTierGiB, stagingBytes, output, sourceArtifact } = request
@@ -48,11 +35,16 @@ export async function renderChart(request: ChartRenderRequest, worker: string, s
   const result = join(stage, 'result')
   const job = Buffer.from(JSON.stringify({ chart, title, xLabel, yLabel, formats, ...(sourceArtifact && { sourceArtifact }) }))
   await writeFile(join(root, 'chart-request.json'), job, { flag: 'wx', mode: 0o400, signal })
-  await runStaged({
-    worker, root, output: result, image: 'sci', stdoutBytes: 4096, outputBytes,
+  const oci = usesOci()
+  const sandbox = {
+    worker, image: oci ? 'sci' : 'gis-oci-cpu', stdoutBytes: 4096, outputBytes,
     ...(memoryTierGiB !== undefined && { memoryTierGiB }),
     stagingBytes: stagingBytes ?? outputBytes,
-  }, signal)
+  } as const
+  const stdout = await runStaged({ ...sandbox, root, output: result }, signal)
+  if (stdout.trim()) {
+    return z.strictObject({ error: z.literal('CHART_SCIPY_REQUIRED') }).parse(JSON.parse(stdout))
+  }
 
   const entries = new Set(await readdir(result))
   const names = formats.map(format => 'chart.' + format)
@@ -66,7 +58,17 @@ export async function renderChart(request: ChartRenderRequest, worker: string, s
       metadata.title !== title || metadata.xLabel !== xLabel || metadata.yLabel !== yLabel ||
       reported?.path !== sourceArtifact?.path || reported?.sha256 !== sourceArtifact?.sha256 ||
       reported?.sizeBytes !== sourceArtifact?.sizeBytes ||
-      metadata.files.length !== formats.length) throw new SandboxError('OUTPUT_QC_FAILED')
+      metadata.files.length !== formats.length || !matchesChartSummary(chart, metadata.summary)) {
+    throw new SandboxError('OUTPUT_QC_FAILED')
+  }
+
+  let verified: Record<string, string> = {}
+  if (formats.some(format => format !== 'pdf')) {
+    const report = await runStaged({ ...sandbox, root: result, args: ['--verify'] }, signal)
+    const parsed = z.record(z.string(), sha256).safeParse(JSON.parse(report))
+    if (!parsed.success) throw new SandboxError('OUTPUT_QC_FAILED')
+    verified = parsed.data
+  }
 
   const products: Record<string, Buffer> = { [metadataName]: metadataBytes }
   const outputs = []
@@ -74,12 +76,14 @@ export async function renderChart(request: ChartRenderRequest, worker: string, s
     if (file.format !== formats[index]) throw new SandboxError('OUTPUT_QC_FAILED')
     const name = 'chart.' + file.format
     const bytes = await readFile(join(result, name), { signal })
-    if (bytes.length !== file.sizeBytes || !signature(bytes, file.format) || digest(bytes) !== file.sha256) {
+    const valid = file.format === 'pdf' ? bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) : verified[name] === file.sha256
+    if (bytes.length !== file.sizeBytes || !valid || digest(bytes) !== file.sha256) {
       throw new SandboxError('OUTPUT_QC_FAILED')
     }
     products[name] = bytes
     outputs.push({ ...file, path: output + '/' + name, mediaType: mediaTypes[file.format] })
   }
   const chartMetadata = { path: output + '/' + metadataName, sha256: digest(metadataBytes), sizeBytes: metadataBytes.length }
-  return { metadata, chartMetadata, outputs, products }
+  const execution = oci ? { image: 'gis-oci-sci:v9' } : { sandbox: 'L1_BWRAP' }
+  return { metadata, chartMetadata, outputs, products, execution }
 }
