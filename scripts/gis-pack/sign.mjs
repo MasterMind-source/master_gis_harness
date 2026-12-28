@@ -3,13 +3,14 @@ import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { hostEnv, record } from '../../packages/gis/launcher-core/src/common.ts'
 import { publisher } from '../../packages/gis/launcher-core/src/release-pin.ts'
 import { installRelease, signingPayload, verifyRelease } from '../../packages/gis/launcher-core/src/release.ts'
 
 const anchor = 'packages/gis/sandbox-runner/hardware/release-spki.txt'
+const system = '@deepseek-ai/node-addon-system'
 const developer = 'gis-pack-geoai-dev'
 const hash = data => createHash('sha256').update(data).digest('hex')
 const closure = 'gis-runtime-closure.json'
@@ -61,9 +62,9 @@ function checkTarget(spec, target) {
     || spec.platform + '-' + spec.arch !== target) throw new Error('Closure platform or architecture mismatch')
 }
 
-// The target builder supplies exact package coordinates and SHA-256 for every runtime file except this
-// descriptor and the publisher-owned release key. Never resolve dependencies or run target code here.
-function validateClosure(root, spec, paths, target, digest) {
+// The unsigned inventory excludes its own descriptor and the publisher's keys. Only the
+// independent tool writes those keys. The signed inventory covers all of them.
+function validateClosure(root, spec, paths, target, digest, staged = false) {
   if (spec.format !== 'gis-runtime-closure.v1') throw new Error('Expected a materialized runtime closure')
   checkTarget(spec, target)
   if (spec.nodeVersion !== process.versions.node || spec.nodeAbi !== process.versions.modules) {
@@ -79,24 +80,79 @@ function validateClosure(root, spec, paths, target, digest) {
     if (!names.has(name)) throw new Error('Missing runtime file ' + name)
   }
   const pending = new Set(Object.keys(packages))
+  const anchors = new Set([anchor])
+  const subEntries = []
+  const suppliedKeys = []
+  const nativeEntries = []
   for (const name of paths) {
-    if (name === closure || name === anchor) continue
+    if (name === closure) continue
+    if (/(?:^|\/)release-spki\.txt$/iu.test(name)) {
+      suppliedKeys.push(name)
+      continue
+    }
     const actual = digest(name)
+    if (!Object.hasOwn(files, name) || files[name] !== actual) throw new Error('Runtime digest mismatch ' + name)
     if (name === 'package.json' || name.endsWith('/package.json')) {
       const bytes = readFileSync(join(root, name))
       if (actual !== hash(bytes)) throw new Error('Package changed during validation ' + name)
       const pkg = record(JSON.parse(bytes))
-      // Nested module scopes can declare only the module type.
-      if (pkg.name !== undefined || pkg.version !== undefined || name === 'package.json'
-        || /^(?:apps\/[^/]+|packages\/[^/]+\/[^/]+)\/package\.json$/u.test(name)
-        || /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(name)) {
-        validatePackage(name, pkg, packages[name], spec)
-        pending.delete(name)
+      if (!validatePackage(name, pkg, packages[name], spec)) {
+        subEntries.push([name, pkg])
+        continue
+      }
+      pending.delete(name)
+      const dir = posix.dirname(name)
+      if (pkg.name === '@deepseek-ai/dsh-gis-sandbox-runner' || dir.endsWith('/@deepseek-ai/dsh-gis-sandbox-runner')) {
+        anchors.add(posix.join(dir, 'hardware/release-spki.txt'))
+      }
+      if (pkg.name === '@deepseek-ai/dsh-gis-launcher-core') {
+        anchors.add(posix.join(posix.dirname(dir), 'sandbox-runner/hardware/release-spki.txt'))
+      }
+      if (pkg.name === system) nativeEntries.push(dir)
+    }
+  }
+  if (pending.size || Object.hasOwn(files, closure)) throw new Error('Invalid closure inventory')
+  for (const [name, pkg] of subEntries) validateSubEntry(name, pkg, packages)
+  for (const name of suppliedKeys) {
+    if (!staged || !anchors.has(name) || Object.hasOwn(files, name)) {
+      throw new Error('Unexpected publisher key ' + name)
+    }
+  }
+  if (staged) for (const name of anchors) {
+    if (!names.has(name) || digest(name) !== hash(publisher + '\n')) throw new Error('Publisher key mismatch ' + name)
+  }
+  // The POSIX runtime requires the addon independently of payload dependency declarations.
+  if (spec.platform !== 'win32') validateNative(root, spec, nativeEntries, target)
+  return anchors
+}
+
+// Follow the entry's nearest inventoried platform package without consulting the signer's
+// node_modules or loading a target addon.
+function validateNative(root, spec, entries, target) {
+  if (!entries.length) throw new Error('Missing native entry ' + system)
+  const native = system + '-' + target
+  const linux = spec.platform === 'linux'
+  const libc = linux && process.report.getReport().header.glibcVersionRuntime ? 'glibc' : 'musl'
+  for (const entry of entries) {
+    for (const file of ['lib/index.js', 'lib/flock.js']) {
+      if (!spec.files[posix.join(entry, file)]) throw new Error('Missing built native entry ' + entry)
+    }
+    let dir = posix.join(entry, 'lib')
+    let manifest
+    for (;;) {
+      manifest = posix.join(dir, 'node_modules', native, 'package.json')
+      if (spec.packages[manifest] || dir === '.') break
+      dir = posix.dirname(dir)
+    }
+    if (spec.packages[manifest]?.name !== native) throw new Error('Missing target native package ' + native)
+    for (const binary of linux ? ['landlock-run', libc + '/system.node'] : ['system.node']) {
+      const name = posix.join(posix.dirname(manifest), 'bin', binary)
+      const stat = spec.files[name] && lstatSync(join(root, name))
+      if (!stat?.size || (binary === 'landlock-run' && !(stat.mode & 0o111))) {
+        throw new Error('Missing or unusable target native binary ' + name)
       }
     }
-    if (!Object.hasOwn(files, name) || files[name] !== actual) throw new Error('Runtime digest mismatch ' + name)
   }
-  if (pending.size || Object.hasOwn(files, closure) || Object.hasOwn(files, anchor)) throw new Error('Invalid closure inventory')
 }
 
 function validVersion(value) {
@@ -108,13 +164,15 @@ function validVersion(value) {
 }
 
 function validatePackage(name, pkg, pin, spec) {
-  if (typeof pkg.name !== 'string' || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(pkg.name)
-    || !validVersion(pkg.version) || pin?.name !== pkg.name || pin.version !== pkg.version) {
-    throw new Error('Package version or name mismatch ' + name)
-  }
-  if (pkg.main !== undefined) {
-    if (typeof pkg.main !== 'string') throw new Error('Invalid package entry ' + name)
-    safePath(pkg.main.replace(/^\.\//u, '').replace(/\/$/u, ''))
+  const root = pkg.version !== undefined || name === 'package.json'
+    || /^(?:apps\/[^/]+|packages\/[^/]+\/[^/]+|vendor\/[^/]+|native\/system(?:\/packages\/[^/]+)?|benchmarks|website|python\/sdk-runtime)\/package\.json$/u.test(name)
+    || /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(name)
+  if (root) {
+    if (typeof pkg.name !== 'string' || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(pkg.name)
+      || !validVersion(pkg.version) || pin?.name !== pkg.name || pin.version !== pkg.version) {
+      throw new Error('Package version or name mismatch ' + name)
+    }
+    validateEntry(name, pkg.main)
   }
   for (const [key, value] of [['os', spec.platform], ['cpu', spec.arch]]) {
     if (pkg[key] === undefined) continue
@@ -123,6 +181,74 @@ function validatePackage(name, pkg, pin, spec) {
       || (list.some(item => !item.startsWith('!')) && !list.includes(value))) {
       throw new Error('Package target mismatch ' + name)
     }
+  }
+  return root
+}
+
+function validateEntry(name, field, subpath) {
+  if (field === undefined || field === '' || field === false) return
+  if (typeof field !== 'string' || posix.isAbsolute(field)) throw new Error('Invalid package entry ' + name)
+  const entry = field.replace(/^\.\//u, '').replace(/\/$/u, '')
+  if (!subpath) return safePath(entry)
+  for (const part of entry.split('/')) {
+    if (part !== '..' && part !== '.') safePath(part)
+  }
+  const normalized = posix.join(subpath, entry)
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../')
+    || normalized.toLowerCase().split('/').includes('node_modules') || field.includes('%')) {
+    throw new Error('Escaping nested package entry ' + name)
+  }
+  safePath(normalized)
+}
+
+const subEntryFields = new Set(['name', 'type', 'sideEffects', 'main', 'module', 'browser', 'exports', 'types', 'typings', 'typesVersions'])
+
+// The nearest pinned ancestor owns a legacy sub-entry. Every pin must independently
+// match a versioned manifest, regardless of directory enumeration order.
+function validateSubEntry(name, pkg, packages) {
+  const dir = posix.dirname(name)
+  let owner = posix.dirname(dir)
+  while (owner !== '.' && !packages[owner + '/package.json']) owner = posix.dirname(owner)
+  const subpath = dir.slice(owner.length + 1)
+  if (owner === '.' || subpath.split('/').includes('node_modules') || Object.keys(pkg).some(key => !subEntryFields.has(key))
+    || ![undefined, 'module', 'commonjs'].includes(pkg.type)
+    || (pkg.sideEffects !== undefined && typeof pkg.sideEffects !== 'boolean')) {
+    throw new Error('Invalid nested package entry ' + name)
+  }
+  if (pkg.name !== undefined) {
+    const parent = packages[owner + '/package.json'].name
+    const streams = parent === 'web-streams-polyfill' && /^(?:ponyfill(?:\/es(?:6|2018))?|es(?:6|2018))$/u.test(subpath)
+    const expected = streams ? 'web-streams-' + (subpath.startsWith('ponyfill') ? '' : 'polyfill-') + subpath.replace('/', '-')
+      : parent + '/' + subpath
+    if (pkg.name !== expected || ![pkg.main, pkg.module].some(value => typeof value === 'string' && value)) {
+      throw new Error('Invalid nested package entry ' + name)
+    }
+  }
+  for (const field of [pkg.main, pkg.module, pkg.types, pkg.typings]) validateEntry(name, field, subpath)
+  if (pkg.browser && typeof pkg.browser === 'object') {
+    for (const [key, value] of Object.entries(record(pkg.browser))) {
+      validateEntry(name, key, subpath)
+      validateEntry(name, value, subpath)
+    }
+  } else validateEntry(name, pkg.browser, subpath)
+
+  // Check both sides of path mappings, including conditional exports and fallback lists.
+  function pattern(value) {
+    if (typeof value !== 'string' || !value) throw new Error('Invalid package entry ' + name)
+    validateEntry(name, value.replaceAll('*', 'wildcard'), subpath)
+  }
+  function targets(value) {
+    if (value === null) return
+    if (Array.isArray(value)) return value.forEach(targets)
+    if (typeof value !== 'object') return pattern(value)
+    for (const [key, target] of Object.entries(value)) {
+      if (key !== '.') pattern(key)
+      targets(target)
+    }
+  }
+  if (pkg.exports !== undefined) targets(pkg.exports)
+  if (pkg.typesVersions !== undefined) {
+    for (const mappings of Object.values(record(pkg.typesVersions))) targets(record(mappings))
   }
 }
 
@@ -233,7 +359,7 @@ function seal(root, key, domain, options) {
   const materialized = domain === 'release' || spec.format !== 'gis-checkout.v1' || Object.keys(spec).length !== 1
   if (materialized) {
     const names = paths.filter(name => name.startsWith('runtime/')).map(name => name.slice(8))
-    validateClosure(runtime, spec, names, options.target, digest)
+    validateClosure(runtime, spec, names, options.target, digest, true)
     checkDeveloper(runtime, names, Object.hasOwn(files, 'balanced/' + developer + '.dspack'))
   }
   if (materialized || options['check-runtime']) {
@@ -279,9 +405,10 @@ function stage(checkout, balanced, destination, options) {
   const indexBytes = readFileSync(sourceIndex)
   const packs = JSON.parse(indexBytes)
   const developerSelected = includeDeveloper && Object.hasOwn(packs, developer)
+  let anchors = [anchor]
   if (paths) {
     const spec = JSON.parse(readFileSync(join(root, closure)))
-    validateClosure(root, spec, paths, options.target, name => hash(readFileSync(join(root, name))))
+    anchors = validateClosure(root, spec, paths, options.target, name => hash(readFileSync(join(root, name))))
     checkDeveloper(root, paths, developerSelected)
   } else if (developerSelected) {
     const artifact = lstatSync(runner, { throwIfNoEntry: false })
@@ -305,7 +432,6 @@ function stage(checkout, balanced, destination, options) {
   } else writeFileSync(index, indexBytes)
   if (paths) {
     for (const name of paths) {
-      if (name === anchor) continue
       const file = join(runtime, name)
       mkdirSync(dirname(file), { recursive: true })
       copyFileSync(join(root, name), file)
@@ -314,8 +440,10 @@ function stage(checkout, balanced, destination, options) {
     stageCheckout(root, runtime, packs, developerSelected, runner)
     writeFileSync(join(runtime, closure), JSON.stringify({ format: 'gis-checkout.v1' }) + '\n', { flag: 'wx' })
   }
-  mkdirSync(dirname(join(runtime, anchor)), { recursive: true })
-  writeFileSync(join(runtime, anchor), publisher + '\n')
+  for (const name of anchors) {
+    mkdirSync(dirname(join(runtime, name)), { recursive: true })
+    writeFileSync(join(runtime, name), publisher + '\n', paths ? { flag: 'wx' } : undefined)
+  }
 }
 
 function stageCheckout(root, runtime, packs, developerSelected, runner) {

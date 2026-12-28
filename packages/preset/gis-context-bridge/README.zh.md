@@ -33,7 +33,9 @@ kind: package-reference
 
 修订号覆盖文件版本、可见元数据、启用包、准入工具声明和技能。变化后替换模型可见的旧桥接消息，日志保留原始事件。授权失败时返回不含路径的拒绝提示。
 
-整合包声明专题工具后，`gis_set_active_tools` 接受希望激活的完整延迟工具名称列表。桥接器为发起请求的 Agent 按需加载获准的库模块，并从下一步开始提供工具。传入空列表会触发 `gis/revoke-thematic-tools` 事件，立即拒绝新调用，并等待已开始的调用结束。
+整合包声明专题工具后，`gis_set_active_tools` 接受希望激活的完整延迟工具名称列表。工具选择以原子方式整体替换，并从下一步起生效。桥接在加载完成后复核每个请求工具的路由授权。任一工具校验、准备或路由复核失败时，原选择继续生效。传入 `[]` 会立即撤销所有专题工具，并等待已开始的调用结束。
+
+选择被拒绝时返回 `UNAVAILABLE`，并提供 `unavailableTools`、`suggestedPacks` 和 `guidance`。列出的每个名称都带有原因，可能是名称无法识别、工具不在当前 Profile 的延迟列表中、路由被拒绝，或无法把拒绝原因归到该名称。整合包提示仅列出官方库目录中记载的归属。安装状态和就绪状态需另行核验。使用 `gis_discover_capabilities` 核对准确名称和当前可用性，修正完整列表或确认可用性变化后再重试。
 
 宿主可通过 `thematicActivation.pluginConfigs` 按目录 ID 提供配置，并通过 `thematicActivation.resolvePlugin` 解析已获准的模块导出。默认由 Profile 加载器解析导出。标记为需要独立开发授权的条目必须得到 `thematicActivation.hasSeparateAuthorization` 的明确授权。更新实时权限后，宿主可以等待受影响 Agent 的 `gis/revoke-thematic-tools` 事件处理完成，以撤销选择并释放挂载。
 

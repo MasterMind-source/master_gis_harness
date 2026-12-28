@@ -40,6 +40,8 @@ A duplicate bundle name or Loader entry identity makes the inventory ambiguous. 
 
 ## Session tool admission
 
+For a nonempty selection, the Host can pass a synchronous `canCommit` check to `stage`. The mount runs it after all registrations are ready. A refusal releases the new registrations and keeps the previous selection.
+
 The trusted Host can use `serviceFor` to resolve `gisViewerDelivery` or `gisGeoaiReview` while the owning Agent’s tool and dependencies remain admitted. A GeoAI CPU request still requires the reviewer’s one-use grant for the exact script, input digests and sandbox settings. Revocation closes the service lookup immediately, even while earlier calls drain.
 
 When loaded on demand, `gis-map-production` uses the Host’s `gisMapSemanticQa` service if present. Otherwise it registers a private provider for the lifetime of that mount. Neither provider is exposed through `serviceFor`.

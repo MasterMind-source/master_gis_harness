@@ -52,8 +52,18 @@ export function validRegistryRoot(root: string | undefined): boolean {
   return root === undefined || (isAbsolute(root) && root !== '/' && resolve(root) === root)
 }
 
+/** GDAL/OGR refusal whose message is safe to show in a tool result. */
+export class GdalOgrError extends Error {
+  /** @param code - Stable refusal code.
+   * @param message - Adapter-authored guidance without host details.
+   */
+  constructor(readonly code: string, message: string) {
+    super(`${code}: ${message}`)
+  }
+}
+
 function fail(code: string, message: string): never {
-  throw Object.assign(new Error(code + ': ' + message), { code })
+  throw new GdalOgrError(code, message)
 }
 
 function sha256(bytes: string | Buffer): string {
@@ -84,6 +94,17 @@ function constrained(spec: RecipeParameter, allowed: Parameter): boolean {
     case 'string': return allowed.type === 'string' && spec.minLength >= allowed.minLength && spec.maxLength <= allowed.maxLength
     case 'integer':
     case 'number': return spec.type === allowed.type && spec.min >= allowed.min && spec.max <= allowed.max
+  }
+}
+
+function parameterRequirement(spec: Parameter): string {
+  if (spec.choices) return `one of ${spec.choices.join(', ')}`
+  if (spec.syntax === 'epsg') return 'an EPSG identifier such as EPSG:3857'
+  switch (spec.type) {
+    case 'boolean': return 'true or false'
+    case 'string': return `a string with ${spec.minLength} to ${spec.maxLength} characters`
+    case 'integer': return `an integer from ${spec.min} to ${spec.max}`
+    case 'number': return `a number from ${spec.min} to ${spec.max}`
   }
 }
 
@@ -129,7 +150,7 @@ async function pinnedRecipe(root: string, snapshotDigest: string, recipeId: stri
     return { selected, validate: registry.validateRecipeParameters, index, bytes, python: join(dirname(installed), 'host', 'resolver.py') }
   } catch (error) {
     if (error instanceof registry.AssetRegistryError && error.code === 'INVALID_SCHEMA') {
-      fail('INVALID_PARAMETERS', 'Use a data-only Recipe manifest with declared parameters')
+      fail('INVALID_PARAMETERS', 'Parameters: use a data-only recipe manifest with declared parameters.')
     }
     fail('ASSET_SNAPSHOT_DRIFT', 'Could not verify the pinned Recipe pack')
   }
@@ -155,7 +176,7 @@ export async function resolveRecipe(selection: Selection, fallback: string, regi
   if (recipe !== undefined && typeof recipe !== 'string') fail('INVALID_ARGUMENT', 'Use a recipe ID')
   let id = recipe ?? fallback
   const given = params === undefined ? {} : params
-  if (!record(given)) fail('INVALID_PARAMETERS', 'Supply a parameter object')
+  if (!record(given)) fail('INVALID_PARAMETERS', 'Parameters: supply params as an object.')
   const supplied = { ...given }
   let parameters: Readonly<Record<string, unknown>> = supplied
   let pack
@@ -178,22 +199,24 @@ export async function resolveRecipe(selection: Selection, fallback: string, regi
   if (pack) {
     for (const [name, spec] of Object.entries(pack.selected.recipe.parameters)) {
       const allowed = Object.hasOwn(operation.parameters, name) ? operation.parameters[name] : undefined
-      if (!allowed || !constrained(spec, allowed)) fail('INVALID_PARAMETERS', 'Recipe exceeds the adapter bounds for ' + name)
+      if (!allowed || !constrained(spec, allowed)) {
+        fail('INVALID_PARAMETERS', 'Parameters: the recipe manifest must stay within the builtin parameter names and limits.')
+      }
     }
     try {
       parameters = pack.validate(pack.selected.recipe, parameters)
     } catch {
-      fail('INVALID_PARAMETERS', 'Values must match the declared Recipe parameters')
+      fail('INVALID_PARAMETERS', 'Parameters: use names and values allowed by the selected recipe manifest.')
     }
   }
   if (Object.keys(parameters).some(key => !Object.hasOwn(operation.parameters, key))) {
-    fail('INVALID_PARAMETERS', 'Recipe contains undeclared parameters')
+    fail('INVALID_PARAMETERS', 'Parameters: remove undeclared keys from params for the selected recipe.')
   }
   const fallbackValues = id === fallback ? defaults : {}
   const values = Object.fromEntries(Object.entries(operation.parameters).flatMap(([name, spec]) => {
     const value: unknown = Object.hasOwn(parameters, name) ? parameters[name] : fallbackValues[name] ?? spec.default
     if (value === undefined && !spec.required) return []
-    if (!bounded(spec, value)) fail('INVALID_PARAMETERS', 'Unsafe or missing recipe parameter ' + name)
+    if (!bounded(spec, value)) fail('INVALID_PARAMETERS', `Parameter ${name}: supply ${parameterRequirement(spec)} in params.`)
     return [[name, value]]
   }))
   return {

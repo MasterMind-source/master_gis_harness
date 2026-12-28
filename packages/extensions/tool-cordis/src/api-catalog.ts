@@ -7771,7 +7771,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GisAgentMount',
-    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    snapshot(toolSet?: ResolvedToolSet): GisAgentActivationSnapshot;\n    serviceFor(name: GisIsolatedService): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface GisAgentMount {\n    stage(names: readonly string[], signal?: AbortSignal, canCommit?: () => boolean): Promise<readonly string[]>;\n    admits(name: string, toolSet: ResolvedToolSet): boolean;\n    snapshot(toolSet?: ResolvedToolSet): GisAgentActivationSnapshot;\n    serviceFor(name: GisIsolatedService): object | undefined;\n    revoke(): Promise<void>;\n    dispose(): Promise<void>;\n}',
   },
   {
     name: 'GisAgentMountOptions',

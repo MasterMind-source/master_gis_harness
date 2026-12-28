@@ -45,9 +45,10 @@ export interface GisAgentMount {
    * Failed preparation preserves the previous selection. Concurrent replacements reject.
    * @param names - Exact deferred tool names. An empty selection revokes immediately.
    * @param signal - Optional cancellation before commit.
+   * @param canCommit - Optional synchronous policy check after preparation. A refusal rolls back the whole replacement.
    * @returns Sorted names staged for subsequent steps.
    */
-  stage(names: readonly string[], signal?: AbortSignal): Promise<readonly string[]>
+  stage(names: readonly string[], signal?: AbortSignal, canCommit?: () => boolean): Promise<readonly string[]>
   /**
    * Check the step grant, current registration and live permissions.
    * @param name - Requested tool.
@@ -153,7 +154,7 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
     }
   }
 
-  async function replace(names: string[], signal?: AbortSignal) {
+  async function replace(names: string[], signal?: AbortSignal, canCommit?: () => boolean) {
     const plan = planAgentTools(rows, names)
     const entries = new Set([...plan.values()].flat())
     const next = new Map<string, Mounted>()
@@ -184,6 +185,7 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
       if ([...entries].some(entry => !ready(entry, next)) || names.some(name => !tools.get(name, agent))) {
         throw new ActivationError('NOT_READY')
       }
+      if (canCommit && !canCommit()) throw new ActivationError('STALE_ADMISSION')
       tools.stage(agent, [...deferred], names)
     } catch (error) {
       await release(added)
@@ -226,7 +228,7 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
   }, 'GIS Agent tool lifetime')
   tools.stage(agent, [...deferred], [])
   return {
-    async stage(names, signal) {
+    async stage(names, signal, canCommit) {
       signal?.throwIfAborted()
       if (closed) throw new ActivationError('CANCELLED')
       if (!names.length) {
@@ -236,7 +238,7 @@ export function mountAgentTools(agent: AdmissionAgent, rows: ReadonlyMap<string,
       if (pending || draining) throw new ActivationError('PROFILE_BUSY')
       if (names.some(name => !deferred.has(name))) throw new ActivationError('UNSUPPORTED_TOOL')
       const requested = [...new Set(names)].sort()
-      pending = { names: requested, completion: replace(requested, signal) }
+      pending = { names: requested, completion: replace(requested, signal, canCommit) }
       try { return await pending.completion } finally { pending = undefined }
     },
     snapshot(toolSet) {

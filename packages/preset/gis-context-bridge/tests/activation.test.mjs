@@ -30,7 +30,7 @@ const [analysis, modeling, geoai, authoring] = catalog
 const name = analysis.tools[0]
 const control = 'gis_set_active_tools'
 
-async function fixture(t, { execute = async () => 'done', profileLoader = false } = {}) {
+async function fixture(t, { execute = async () => 'done', profileLoader = false, beforeLoad } = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   ctx.provide('systemPrompt', { tools() {} })
@@ -87,7 +87,10 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false 
     pluginConfigs: Object.fromEntries(catalog.map(entry => [entry.id, settings])),
     isRevoked: (_agent, entry) => revoked.has(entry.id),
     hasSeparateAuthorization: (owner, entry) => grants.has(`${owner.id}:${entry.id}`),
-    ...profileLoader ? {} : { resolvePlugin: async (specifier, entry) => resolvePlugin(specifier, entry) },
+    ...profileLoader ? {} : { async resolvePlugin(specifier, entry) {
+      await beforeLoad?.(entry)
+      return resolvePlugin(specifier, entry)
+    } },
   }
   let readActivated
   const bridge = ctx.plugin({ inject: ['tools', 'agents', 'gisPluginActivation', 'loader'],
@@ -134,6 +137,129 @@ test('the full selection mounts catalog tools for the next step of the selecting
   assert.ok(ctx.tools.get(name, agent))
   active.dispose()
   assert.deepEqual(snapshot(agent).admitted, [])
+})
+
+test('a mixed refusal reports exact names and pack ownership while preserving the live selection', async t => {
+  const { ctx, agent, imports, step, run } = await fixture(t)
+  const { readSnapshot } = ctx.gisThematicActivation
+  const initial = await step()
+  assert.equal((await run(control, initial, { names: [name] })).value.status, 'STAGED')
+  const active = await step()
+  const before = readSnapshot(agent)
+  const outsideProfile = getGisCatalogEntry('gis-rs-app-flood').tools[0]
+  const unknown = 'no_such_tool'
+  const names = [modeling.tools[0], unknown, outsideProfile]
+
+  const rejected = await run(control, active, { names })
+  assert.equal(Boolean(rejected.isError), false)
+  assert.deepEqual(JSON.parse(rejected.content[0].text), rejected.value)
+  assert.equal(rejected.value.status, 'UNAVAILABLE')
+  assert.deepEqual(rejected.value.unavailableTools, [
+    { name: outsideProfile, reason: 'NOT_DEFERRED_IN_PROFILE' },
+    { name: unknown, reason: 'UNKNOWN_TOOL_NAME' },
+  ])
+  assert.deepEqual(rejected.value.suggestedPacks, ['gis-pack-remote-sensing'])
+  assert.match(rejected.value.guidance, /gis_discover_capabilities.*Retry only after correcting the full list or after availability changes/u)
+  assert.deepEqual(readSnapshot(agent), before)
+
+  const repeated = await run(control, active, { names })
+  assert.deepEqual(repeated.value, rejected.value)
+  assert.deepEqual(repeated.content, rejected.content)
+  assert.deepEqual(imports, [analysis.moduleSpecifier])
+  assert.deepEqual(readSnapshot(agent), before)
+  const next = await step()
+  assert.deepEqual(readSnapshot(agent), before)
+  assert.equal((await run(name, next)).value, 'done')
+  assert.equal(next.registration(modeling.tools[0]), undefined)
+})
+
+test('a route-denied name carries a reason and supplies no pack suggestion', async t => {
+  const { agent, routeDenied, step, select, imports } = await fixture(t)
+  const tool = getGisCatalogEntry('gis-rs-app-flood').tools[0]
+  routeDenied.add(`${agent.id}:${tool}`)
+  const result = await select([tool], await step())
+  assert.equal(result.status, 'UNAVAILABLE')
+  assert.deepEqual(result.unavailableTools, [{ name: tool, reason: 'ROUTE_DENIED' }])
+  assert.deepEqual(result.suggestedPacks, [])
+  assert.deepEqual(imports, [])
+})
+
+for (const [scenario, previous, requested] of [
+  ['rejects both tools when one route is withdrawn', [], [name, modeling.tools[0]]],
+  ['keeps the active tool when its replacement loses authorization', [modeling.tools[0]], [name]],
+]) {
+  test(`route revocation during loading ${scenario}`, async t => {
+    const loading = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    let loads = 0
+    const { ctx, agent, children, routeDenied, step, run, select } = await fixture(t, { async beforeLoad() {
+      if (++loads === 2) {
+        loading.resolve()
+        await resume.promise
+      }
+    } })
+    if (previous.length) assert.equal((await select(previous, await step())).status, 'STAGED')
+    const active = await step()
+    const before = ctx.gisThematicActivation.readSnapshot(agent)
+    const replacement = select(requested, active)
+    try {
+      await loading.promise
+      routeDenied.add(`${agent.id}:${name}`)
+    } finally {
+      resume.resolve()
+    }
+    const result = await replacement
+    assert.equal(result.status, 'UNAVAILABLE')
+    assert.deepEqual(result.unavailableTools, [{ name, reason: 'ROUTE_DENIED' }])
+    assert.deepEqual(result.suggestedPacks, [])
+    assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), before)
+    assert.equal(children.length, 2)
+    for (const child of children.slice(previous.length)) assert.equal(child.uid, null)
+    for (const tool of previous) assert.equal((await run(tool, active)).value, 'done')
+    routeDenied.clear()
+    const next = await step()
+    assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), before)
+    for (const tool of requested) assert.equal(next.registration(tool), undefined)
+    for (const tool of previous) assert.equal((await run(tool, next)).value, 'done')
+  })
+}
+
+test('withdrawn authorization during preparation rolls back new mounts and retains prior grants', async t => {
+  const loading = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const { ctx, agent, children, grants, step, run, select } = await fixture(t, { async beforeLoad(entry) {
+    if (entry.id !== analysis.id) return
+    loading.resolve()
+    await resume.promise
+  } })
+  const previous = modeling.tools[0]
+  const geoaiTool = geoai.tools[0]
+  const dependencyGrant = `${agent.id}:${authoring.id}`
+  grants.add(`${agent.id}:${geoai.id}`)
+  grants.add(dependencyGrant)
+  assert.deepEqual(await select([previous], await step()), { status: 'STAGED', active: [previous] })
+  const active = await step()
+  const before = ctx.gisThematicActivation.readSnapshot(agent)
+  const replacement = select([name, geoaiTool], active)
+  try {
+    await loading.promise
+    assert.equal(children.length, 2)
+    assert.equal(ctx.tools.get(geoaiTool, agent), undefined)
+    grants.delete(dependencyGrant)
+  } finally {
+    resume.resolve()
+  }
+  const result = await replacement
+  assert.equal(result.status, 'UNAVAILABLE')
+  assert.deepEqual(result.unavailableTools, [geoaiTool, name].map(name => ({ name, reason: 'UNAVAILABLE' })))
+  assert.deepEqual(result.suggestedPacks, [])
+  assert.equal(children[1].uid, null)
+  assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), before)
+  assert.equal((await run(previous, active)).value, 'done')
+  const next = await step()
+  assert.equal((await run(previous, next)).value, 'done')
+  assert.equal(next.registration(geoaiTool), undefined)
+  assert.equal(next.registration(name), undefined)
 })
 
 test('route and entry revocation deny stale calls while Host revocation drains in-flight work', async t => {
@@ -183,12 +309,15 @@ test('ordinary selection does not authorize GeoAI or developer entries', async t
   assert.equal(geoai.requiresSeparateAuthorization, true)
   assert.equal(authoring.requiresSeparateAuthorization, true)
   const geoaiTool = geoai.tools[0]
-  assert.deepEqual(await select([geoaiTool], await step()), { status: 'UNAVAILABLE' })
+  const denied = await select([geoaiTool], await step())
+  assert.equal(denied.status, 'UNAVAILABLE')
+  assert.deepEqual(denied.unavailableTools, [{ name: geoaiTool, reason: 'UNAVAILABLE' }])
+  assert.deepEqual(denied.suggestedPacks, [])
   grants.add(`${agent.id}:${geoai.id}`)
-  assert.deepEqual(await select([geoaiTool], await step()), { status: 'UNAVAILABLE' })
+  assert.deepEqual(await select([geoaiTool], await step()), denied)
   assert.deepEqual(imports, [])
   grants.add(`${agent.id}:${authoring.id}`)
-  assert.deepEqual(await select([geoaiTool], await step(later.agent), later.agent), { status: 'UNAVAILABLE' })
+  assert.deepEqual(await select([geoaiTool], await step(later.agent), later.agent), denied)
   assert.deepEqual(await select([geoaiTool], await step()), { status: 'STAGED', active: [geoaiTool] })
   const active = await step()
   assert.equal((await run(geoaiTool, active)).value, 'done')
@@ -201,7 +330,11 @@ test('empty selection and teardown release tools and Agent scopes', async t => {
   await select([name], await step())
   const active = await step()
   assert.deepEqual(await select([], active), { status: 'STAGED', active: [] })
+  assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent), {
+    requested: [], mounted: [], admitted: [], effectTiming: 'next-turn',
+  })
   assert.equal((await run(name, active)).isError, true)
+  assert.equal((await step()).registration(name), undefined)
   assert.equal(children[0].uid, null)
 
   await select([name], await step())

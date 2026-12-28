@@ -8,21 +8,25 @@
 
 构建器将旧版 v3 归档写入 `packs/`，将 v3 的 `gis-composition` 归档写入 `balanced/`。新版包含受审组合与归属互斥的插件包，共享底层另带共用运行包。场景、旗舰和兼容别名归档携带包引用。QGIS 归档另含 QGIS Desktop 连接器及其工作区 MCP 依赖。GeoAI 开发归档的 `skills/` 包含已激活扩展声明的技能。运行 `python3 -B scripts/gis-pack/business.py verify-balanced "$PACK_OUT"` 检查身份、归属、载荷和完整 SHA-256 索引。
 
-在可信构建机的仓库根目录执行以下命令。`GIS_LAUNCHER_TRUSTED_DIR` 和 `STAGE` 使用尚不存在的独立绝对路径。`PRIVATE_KEY_FILE` 指向发行目录和运行时以外的新离线密钥文件。`STORE` 是操作员专用的安装目录。`release-build` 生成一次发行密钥并输出启动器摘要，后续发行复用该启动器和密钥。请独立分发只读启动器，将摘要作为 `GIS_LAUNCHER_BUILD_SHA256` 传给桌面端编译环境。
+在可信离线主机上创建一次发行密钥。在仓库根目录执行 `node scripts/gis-pack/sign.mjs release-build "$GIS_LAUNCHER_TRUSTED_DIR" "$PRIVATE_KEY_FILE"`，两个参数均使用尚不存在的绝对路径。将私钥保存在启动器和所有载荷目录之外，后续发行复用这套启动器和密钥。请独立分发只读启动器，将输出的摘要作为 `GIS_LAUNCHER_BUILD_SHA256` 传给桌面端编译环境。
+
+在目标平台和架构上构建，暂存和签名使用相同的 Node 版本与 ABI。Linux 上需备好 `musl-gcc` 和 Node 头文件，运行 `pnpm --dir native/system run build:native` 构建 `landlock-run` 和原生扩展。将 `BUILD_PYTHON` 设为输入目录之外可信 Python 可执行文件的规范绝对路径。为 `MATERIALIZED` 和 `STAGE` 分别指定工作树和业务包目录之外尚不存在的绝对路径。`STORE` 由安装账户专用。
 
 ```sh
 python3 -B scripts/gis-pack/business.py build "$PACK_OUT"
-node scripts/gis-pack/sign.mjs release-build "$GIS_LAUNCHER_TRUSTED_DIR" "$PRIVATE_KEY_FILE"
+node scripts/gis-pack/stage.mjs "$PWD" "$PACK_OUT/balanced" "$MATERIALIZED" --materialized
 tool="$GIS_LAUNCHER_TRUSTED_DIR/scripts/gis-pack/sign.mjs"
-node "$tool" stage "$PWD" "$PACK_OUT/balanced" "$STAGE"
-node "$tool" sign "$STAGE" "$PRIVATE_KEY_FILE"
+node "$tool" stage "$MATERIALIZED/runtime" "$MATERIALIZED/balanced" "$STAGE" --materialized --build-python "$BUILD_PYTHON"
+node "$tool" sign "$STAGE" "$PRIVATE_KEY_FILE" --build-python "$BUILD_PYTHON"
 node "$tool" verify "$STAGE"
 node "$tool" install "$STAGE" "$STORE"
 ```
 
-`stage` 默认排除 GeoAI 开发包及创作插件。需要时在命令末尾加 `--include-dev`，开发发行包含创作配置和由 `pnpm run build` 生成的离线试跑程序。暂存时只读取预构建的试跑程序，不执行待打包目录中的工具。程序缺失、为空或为符号链接时，暂存失败。对声明了库文件的 GIS 包，暂存工具沿入口模块的静态导入收集同级模块，排除旧分块。启动时须单独授权。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。公开测试密钥仅供测试。
+`stage.mjs --materialized` 生成 `balanced/` 和不含链接的 `runtime/`，并在后者写入 `gis-runtime-closure.json`。工具保留原始包清单，记录包名和确切版本，为包括旧版子入口在内的所有载荷文件计算 SHA-256。工作树中的普通文件可以有多个硬链接。暂存时逐份复制文件内容，并拒绝文件符号链接。无版本子清单只能声明入口元数据，所有入口路径必须留在所属包内。即使清单未声明相关依赖，签名器也会在 Linux 和 macOS 上检查原生入口和目标平台二进制文件。若缺少原生二进制文件或摘要不符，请重新构建输入并在新目录中暂存。
 
-在 `sign` 或 `test-sign` 末尾加 `--check-runtime`，可逐包比对归档中的运行时文件与 `runtime/packages` 下的暂存副本。对于已实体化的 MCP 依赖，校验器从引用该依赖的包目录开始，逐级查找 `node_modules`，直到运行时根目录。签名工具使用自身的 Python 校验器，将暂存代码作为字节读取。发现差异时会报告包名和文件，并停止签名。安装器验证发行签名后再检查包组合和归属。
+可信启动器核对文件清单，并将自身的 `release-spki.txt` 写入工作区和每份已安装的沙箱运行器副本。签名时，工具复核公钥和文件清单，通过可信 Python 校验器逐字节比对归档与暂存的运行时文件，再对整个目录签名。对于 MCP 依赖，校验器从引用该依赖的包目录开始，逐级查找 `node_modules`，直到运行时根目录。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。
+
+两条暂存命令默认排除 GeoAI 开发包。如需分发创作配置和预构建的离线试跑程序，请在两条命令末尾都加上 `--include-dev`。试跑程序缺失、为空或为符号链接时，暂存失败。启动开发包时另需 `--authorize-geoai-dev`。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。直接从工作树暂存仅用于 dev-test。为 `test-sign` 添加 `--check-runtime --build-python "$BUILD_PYTHON"` 可执行相同的归档比对。测试密钥是公开的。
 
 从工作树暂存 dev-test 发行包时，以 `workspace:` 声明的 `@deepseek-ai` 依赖优先使用根目录副本。这样 CLI 和 Host 插件共享同一份配置重载状态和文件系统类。其他依赖仍从引用它们的包目录开始解析。
 

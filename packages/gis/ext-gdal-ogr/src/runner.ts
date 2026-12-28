@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
-import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
+import { GdalOgrError as Failure, hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config } from './index.ts'
 import { parameters, parseReceipt, providerTool, type CallIdentity, type Receipt, type Request } from './schema.ts'
 
@@ -12,8 +12,6 @@ const ceilings = {
   maxFileBytes: 536_870_912, maxFeatures: 1_000_000, maxCells: 100_000_000,
   maxOutputBytes: 536_870_912, memoryBytes: 4_294_967_296, timeoutMs: 180_000,
 }
-function failure(code: string, message: string): Error { return Object.assign(new Error(`${code}: ${message}`), { code }) }
-
 export class GdalOgrRunner {
   private readonly lifetime = new AbortController()
   private pending: Promise<Receipt> | undefined
@@ -25,34 +23,51 @@ export class GdalOgrRunner {
 
     if (!validRegistryRoot(config.assetRegistryRoot) || !posix.isAbsolute(config.python) || posix.resolve(config.python) !== config.python
       || !isAbsolute(config.workspaceRoot) || resolve(config.workspaceRoot) !== config.workspaceRoot
-      || !/^\d+\.\d+\.\d+$/.test(config.gdalVersion)) throw failure('CONTRACT', 'Configure canonical Python, workspaceRoot and GDAL version')
+      || !/^\d+\.\d+\.\d+$/.test(config.gdalVersion)) throw new Failure('CONTRACT', 'Configure canonical Python, workspaceRoot and GDAL version')
     for (const key of Object.keys(ceilings) as (keyof typeof ceilings)[]) {
       const value = config[key]
-      if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw failure('CONTRACT', `Invalid host budget ${key}`)
+      if (!Number.isSafeInteger(value) || value <= 0 || value > ceilings[key]) throw new Failure('CONTRACT', `Invalid host budget ${key}`)
     }
     this.options = Object.assign({}, config)
   }
 
+  /** Run a tool call and report refusals without exposing host paths.
+   * @param request - GDAL/OGR tool arguments.
+   * @param root - Session workspace.
+   * @param caller - Caller cancellation signal.
+   * @param identity - Session and tool call identity.
+   * @returns Verified receipt after settlement.
+   */
   async execute(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
-    if (this.disposed || this.unknownExit) throw failure('BACKEND_UNAVAILABLE', 'GDAL/OGR worker is unavailable')
-    if (this.pending) throw failure('BUSY', 'Wait for the active GDAL/OGR call to finish')
+    if (this.disposed || this.unknownExit) throw new Failure('BACKEND_UNAVAILABLE', 'GDAL/OGR worker is unavailable')
+    if (this.pending) throw new Failure('BUSY', 'Wait for the active GDAL/OGR call to finish')
     const pending = this.run(request, root, caller, identity)
     this.pending = pending
     try { return await pending } catch (error) {
       if (SandboxError.requiresInspection(error)) this.unknownExit = true
-      throw error
+      if (error instanceof Failure) throw error
+      if (error instanceof SandboxError) throw sandboxFailure(error, request)
+      if ((caller.aborted && error === caller.reason) || (this.lifetime.signal.aborted && error === this.lifetime.signal.reason)) {
+        throw new Failure('CANCELLED', 'GDAL/OGR call was interrupted')
+      }
+      if (error instanceof DOMException && error.name === 'TimeoutError') {
+        throw new Failure('TIMEOUT', 'GDAL/OGR call was interrupted')
+      }
+      throw new Failure('BACKEND_ERROR', 'GDAL/OGR could not complete the operation. Check the workspace and runtime.')
     } finally {
       if (this.pending === pending) this.pending = undefined
     }
   }
 
   private async run(request: Request, root: string, caller: AbortSignal, identity: CallIdentity): Promise<Receipt> {
-    if (!isAbsolute(root) || resolve(root) !== root) throw failure('WORKSPACE_REQUIRED', 'Session workspace must be an absolute canonical directory')
+    if (!isAbsolute(root) || resolve(root) !== root) throw new Failure('WORKSPACE_REQUIRED', 'Path: open a Session with a configured workspace.')
     const workspace = resolve(root)
     const configured = resolve(this.options.workspaceRoot)
-    if (workspace !== configured && !workspace.startsWith(configured + sep)) throw failure('PATH_DENIED', 'Session workspace is outside the configured workspaceRoot')
+    if (workspace !== configured && !workspace.startsWith(configured + sep)) {
+      throw new Failure('PATH_DENIED', 'Path: open a Session in an authorized workspace.')
+    }
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(this.options.timeoutMs)])
-    if (isAborted(signal)) throw failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
+    if (isAborted(signal)) throw new Failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
     if (hasRecipe(request) || request.cutline !== undefined || request.cutlineLayer !== undefined
       || !legacyAlgorithms.has(request.algorithm_id)) {
       return this.runRecipe(request, workspace, signal, identity)
@@ -67,29 +82,41 @@ export class GdalOgrRunner {
     const { operation } = selected
     const { west, south, east, north } = selected.job.values
     if (typeof west === 'number' && typeof east === 'number' && typeof south === 'number' && typeof north === 'number'
-      && (west >= east || south >= north)) throw failure('INVALID_PARAMETERS', 'Use ordered clip bounds')
+      && (west >= east || south >= north)) {
+      throw new Failure('INVALID_PARAMETERS', 'Parameters: set west below east and south below north in params.')
+    }
     if (operation.output === null && request.format !== undefined) {
-      throw failure('INVALID_ARGUMENT', `${selected.job.algorithm} is read-only. Omit format and output.`)
+      throw new Failure('INVALID_ARGUMENT', `${selected.job.algorithm} is read-only. Omit format and output.`)
     }
     if (Object.keys(request).some(key => !Object.hasOwn(parameters, key))
       || selected.job.algorithm !== request.algorithm_id || request.bands !== undefined || request.target_crs !== undefined
-      || request.resampling !== undefined || (request.format !== undefined && request.format !== operation.output)) {
-      throw failure('INVALID_ARGUMENT', 'Use the selected algorithm ID and supply recipe options in params')
+      || request.resampling !== undefined) {
+      throw new Failure('INVALID_ARGUMENT', 'Parameters: use the selected algorithm_id and supply declared recipe options in params.')
     }
-    const input = dataPath(request.input, operation.source === 'raster' ? /\.tiff?$/iu : /\.gpkg$/iu)
-    if (operation.source === 'vector' ? !layerSyntax.test(request.layer ?? '') : request.layer !== undefined) {
-      throw failure('INVALID_ARGUMENT', 'Supply a layer only for a vector recipe')
+    if (operation.output && request.format !== undefined && request.format !== operation.output) {
+      throw new Failure('INVALID_ARGUMENT', `Format: set format to ${operation.output} or omit it.`)
+    }
+    const input = dataPath(request.input, 'input', operation.source === 'vector' ? 'GPKG' : 'GTiff')
+    if (operation.source === 'vector') {
+      checkLayer(request.layer, 'layer')
+    } else if (request.layer !== undefined) {
+      throw new Failure('INVALID_ARGUMENT', 'Layer: omit layer for raster input.')
     }
     let cutline: string | undefined
     if (operation.cutline) {
-      cutline = dataPath(request.cutline, /\.gpkg$/iu)
-      if (!layerSyntax.test(request.cutlineLayer ?? '')) throw failure('INVALID_ARGUMENT', 'Select a cutline layer')
-    } else if (request.cutline !== undefined || request.cutlineLayer !== undefined) {
-      throw failure('INVALID_ARGUMENT', 'This recipe has no cutline')
+      cutline = dataPath(request.cutline, 'cutline', 'GPKG')
+      checkLayer(request.cutlineLayer, 'cutlineLayer')
+    } else if (request.cutline !== undefined) {
+      throw new Failure('INVALID_ARGUMENT', 'Path: omit cutline for this recipe.')
+    } else if (request.cutlineLayer !== undefined) {
+      throw new Failure('INVALID_ARGUMENT', 'Layer: omit cutlineLayer for this recipe.')
     }
-    const output = operation.output ? dataPath(request.output, operation.output === 'GTiff' ? /\.tiff?$/iu : /\.gpkg$/iu) : undefined
-    if (output === input || (output && output === cutline) || (!operation.output && request.output !== undefined)) {
-      throw failure('PATH_DENIED', 'Choose a fresh output path for write recipes')
+    const output = operation.output ? dataPath(request.output, 'output', operation.output) : undefined
+    if (output && (output === input || output === cutline)) {
+      throw new Failure('PATH_DENIED', 'Path: choose an output path distinct from input and cutline.')
+    }
+    if (!operation.output && request.output !== undefined) {
+      throw new Failure('PATH_DENIED', 'Path: omit output for a read-only recipe.')
     }
     const sourceAlias = operation.source === 'raster' ? 'source.tif' : 'source.gpkg'
     const maxBytes = this.options.maxFileBytes
@@ -126,7 +153,7 @@ export class GdalOgrRunner {
         || (output ? (!recorded || !published || recorded.path !== output || recorded.sha256 !== published.sha256
           || recorded.sizeBytes !== published.bytes || Object.keys(reply.outputs).length !== 1)
           : Object.keys(reply.outputs).length !== 0)) {
-        throw failure('OUTPUT_QC_FAILED', 'Recipe receipt disagrees with sandbox readback')
+        throw new Failure('OUTPUT_QC_FAILED', 'Recipe receipt disagrees with sandbox readback')
       }
       if (output) await job.readback()
       return result
@@ -135,15 +162,19 @@ export class GdalOgrRunner {
 
   private parseReply(text: string, request: Request, identity: CallIdentity): Receipt {
     let value: unknown
-    try { value = JSON.parse(text) } catch { throw failure('CONTRACT', 'GDAL/OGR worker returned invalid JSON') }
+    try { value = JSON.parse(text, publicWorkerField) } catch { throw new Failure('CONTRACT', 'GDAL/OGR worker returned invalid JSON') }
     if (value && typeof value === 'object' && 'success' in value && value.success === false) {
       const refusal = value as { code?: unknown; message?: unknown }
       if (typeof refusal.code !== 'string' || typeof refusal.message !== 'string' || !/^[A-Z_]{1,40}$/.test(refusal.code)) {
-        throw failure('CONTRACT', 'Invalid GDAL/OGR refusal')
+        throw new Failure('CONTRACT', 'Invalid GDAL/OGR refusal')
       }
-      throw failure(refusal.code, refusal.message)
+      // Worker text can reach the model. Only the fixed examples may contain path separators.
+      const message = safeWorkerMessage(refusal.message) ? refusal.message : 'GDAL/OGR could not complete the operation.'
+      throw new Failure(refusal.code, message)
     }
-    return parseReceipt(value, request, identity, this.options)
+    try { return parseReceipt(value, request, identity, this.options) } catch {
+      throw new Failure('CONTRACT', 'Invalid GDAL/OGR provider receipt')
+    }
   }
 
   async dispose(): Promise<void> {
@@ -157,12 +188,58 @@ function isAborted(signal: AbortSignal): boolean { return signal.aborted }
 
 const legacyAlgorithms = new Set(['gdal.info.raster', 'gdal.translate.raster', 'gdal.warp.raster', 'ogr.translate.vector'])
 const layerSyntax = /^[A-Za-z][A-Za-z0-9_]{0,62}$/u
+const examples = { GTiff: { input: 'data/input.tif', output: 'out/result.tif' },
+  GPKG: { input: 'data/input.gpkg', output: 'out/result.gpkg' } } as const
+const cutlineExample = 'data/mask.gpkg'
+type Format = keyof typeof examples
 
-function dataPath(value: unknown, extension: RegExp): string {
-  if (typeof value !== 'string' || value.length > 512 || !extension.test(value)
+function checkLayer(value: unknown, field: 'layer' | 'cutlineLayer'): void {
+  if (typeof value !== 'string' || !layerSyntax.test(value)) {
+    throw new Failure('INVALID_ARGUMENT', `Layer: set ${field} to an existing GeoPackage layer name such as ${field === 'layer' ? 'roads' : 'mask'}. Use a letter first, then letters, digits or underscores (up to 63 characters).`)
+  }
+}
+
+function dataPath(value: unknown, field: 'input' | 'output' | 'cutline', format: Format): string {
+  const example = field === 'cutline' ? cutlineExample : examples[format][field]
+  if (typeof value !== 'string' || value.length > 512
     || !value.split('/').every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/u.test(part) && !part.endsWith('.')
       && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(part))) {
-    throw failure('PATH_DENIED', 'Use a portable Session-relative path for the selected recipe format')
+    throw new Failure('PATH_DENIED', `Path: use a portable workspace-relative ${field} such as \`${example}\`.`)
+  }
+  const extension = format === 'GTiff' ? /\.tiff?$/iu : /\.gpkg$/iu
+  if (!extension.test(value)) {
+    throw new Failure('PATH_DENIED', `Format: use ${format} for ${field} with a matching extension, such as \`${example}\`.`)
   }
   return value
+}
+
+// Treat all worker strings as untrusted, including WKT names and QC messages.
+// Keep relative file records intact even when a workspace directory is named "tmp".
+function publicWorkerField(key: string, value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  if (key === 'path' && !value.startsWith('/') && !/[:\\]/u.test(value)) return value
+  return value.replace(/(?:[A-Za-z]:[/\\]|\\|(?<![A-Za-z0-9_.-])\/(?!\s)|\/(?:tmp|home|var\/tmp|output)\/)[^"]*/gu, '[redacted]')
+}
+
+function safeWorkerMessage(message: string): boolean {
+  return message.split(' ').every(token => /^[A-Za-z0-9_.,:;`'()+<>-]+$/u.test(token)
+    || /^(?:GDAL\/OGR|`(?:data\/(?:input\.(?:tif|gpkg)|mask\.gpkg)|out\/result\.(?:tif|gpkg))`[.,]?)$/u.test(token))
+}
+
+function sandboxFailure(error: SandboxError, request: Request): Error {
+  const inputFormat = request.algorithm_id.startsWith('ogr.') ? 'GPKG' : 'GTiff'
+  switch (error.code) {
+    case 'PATH_DENIED':
+      return new Failure(error.code, `Path: use an accessible workspace-relative input such as \`${examples[inputFormat].input}\`. For writes, use an existing output directory and a fresh filename.`)
+    case 'OUTPUT_EXISTS': {
+      const outputFormat = request.algorithm_id === 'gdal.contour.vector' ? 'GPKG' : inputFormat
+      return new Failure(error.code, `Path: choose an unused output such as \`${examples[outputFormat].output}\`.`)
+    }
+    case 'INPUT_BUSY':
+      return new Failure(error.code, 'Path: close other writers to the input GeoPackage and checkpoint it before retrying.')
+    case 'PATH_CHANGED':
+      return new Failure(error.code, 'Path: check that the input and output locations are stable before retrying.')
+    default:
+      return error
+  }
 }

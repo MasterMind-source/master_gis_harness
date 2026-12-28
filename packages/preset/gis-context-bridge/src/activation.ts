@@ -1,10 +1,13 @@
 /** Profile-owned selection of Agent-local thematic tools for subsequent steps. */
+import { constants } from 'node:fs'
+import { open as openFile } from 'node:fs/promises'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GisAgentActivationSnapshot, GisAgentMount } from '@deepseek-ai/dsh-gis-plugin-activation'
-import { getGisCatalogEntry, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { gisCatalogEntries, getGisCatalogEntry, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { defineTool, type ResolvedToolSet } from '@deepseek-ai/dsh-tools'
+import { z } from 'zod'
 
 /** Trusted deployment inputs for thematic modules and live grants. */
 export interface ThematicActivationConfig {
@@ -71,8 +74,57 @@ export function routeAllowed(ctx: Context, agent: Agent, name: string): boolean 
   return policy?.revision(agent.session.id, name) !== null
 }
 
+type ToolRefusal = {
+  name: string
+  reason: 'UNKNOWN_TOOL_NAME' | 'NOT_DEFERRED_IN_PROFILE' | 'ROUTE_DENIED' | 'UNAVAILABLE'
+}
+
+const guidance = 'Check exact tool names and current availability with gis_discover_capabilities. Retry only after correcting the full list or after availability changes.'
+
+function unavailable(unavailableTools: ToolRefusal[] = [], suggestedPacks: string[] = [], nextAction = guidance) {
+  return { status: 'UNAVAILABLE' as const, unavailableTools, suggestedPacks, guidance: nextAction }
+}
+
+const libraryIndex = z.object({ schemaVersion: z.literal(1), domains: z.array(z.object({
+  id: z.string(), source: z.literal('lib'), tools: z.array(z.string()), packId: z.string().regex(/^gis-pack-[a-z0-9-]{1,80}$/u),
+})) })
+const libraryIndexLimit = 1024 * 1024
+const libraryIndexUrl = new URL(import.meta.url.endsWith('/activation.ts')
+  ? '../../../../lib/index.json' : './official-library/index.json', import.meta.url)
+
+async function readPackSuggestions(owners: ReadonlySet<GisCatalogEntry>, signal: AbortSignal) {
+  if (!owners.size) return []
+  try {
+    await using file = await openFile(libraryIndexUrl, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const before = await file.stat()
+    signal.throwIfAborted()
+    if (!before.isFile() || before.size <= 0 || before.size > libraryIndexLimit) return []
+    const bytes = Buffer.alloc(before.size + 1)
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0)
+    const after = await file.stat()
+    signal.throwIfAborted()
+    if (bytesRead !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs
+      || after.ctimeMs !== before.ctimeMs) return []
+    const index = libraryIndex.safeParse(JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')))
+    if (!index.success) return []
+    const packs = new Set<string>()
+    for (const owner of owners) {
+      const [row, duplicate] = index.data.domains.filter(row => row.id === owner.id)
+      if (row && !duplicate && row.tools.length === owner.tools.length && owner.tools.every(name => row.tools.includes(name))) {
+        packs.add(row.packId)
+      }
+    }
+    return [...packs].sort()
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof SyntaxError || (error instanceof Error && 'code' in error)) return []
+    throw error
+  }
+}
+
 /**
  * Register thematic selection, execution checks and the lifetime of each Agent's mount.
+ * Tool refusals preserve the complete selection when validation or preparation fails.
  * @param ctx - Profile host.
  * @param names - Thematic tools declared by enabled packs.
  * @param config - Trusted deployment settings and live authorization checks.
@@ -83,6 +135,7 @@ export function installActivation(ctx: Context, names: readonly string[], config
   if (!names.length) return () => []
   const deferred = [...new Set(names)].sort()
   const selectable = new Set(deferred)
+  const catalogOwners = new Map(gisCatalogEntries.flatMap(entry => entry.tools.map(tool => [tool, entry] as const)))
   const mounts = new Map<Agent, GisAgentMount>()
   const admissions = new WeakMap<Agent, ResolvedToolSet>()
   let closing = false
@@ -144,18 +197,43 @@ export function installActivation(ctx: Context, names: readonly string[], config
     async execute(args, { agent, toolSet, signal }) {
       signal.throwIfAborted()
       if (closing || !agent || !toolSet || ctx.agents.get(agent.id) !== agent
-        || !ctx.tools.executable('gis_set_active_tools', agent, toolSet) || args.names.length > deferred.length
-        || args.names.some(name => !selectable.has(name) || !routeAllowed(ctx, agent, name))) return { status: 'UNAVAILABLE' }
+        || !ctx.tools.executable('gis_set_active_tools', agent, toolSet)) return unavailable()
       const mount = mounts.get(agent)
-      if (!mount) return { status: 'UNAVAILABLE' }
+      if (!mount) return unavailable()
+      if (args.names.length > deferred.length) {
+        return unavailable([], [], `Send at most ${deferred.length} exact deferred tool names in the full list. ${guidance}`)
+      }
+      const requested = [...new Set(args.names)].sort()
+      const refusals: ToolRefusal[] = []
+      const packOwners = new Set<GisCatalogEntry>()
+      for (const name of requested) {
+        if (!routeAllowed(ctx, agent, name)) {
+          refusals.push({ name, reason: 'ROUTE_DENIED' })
+        } else if (!selectable.has(name)) {
+          const owner = catalogOwners.get(name)
+          const known = owner || ctx.tools.get(name, agent)
+          refusals.push({ name, reason: known ? 'NOT_DEFERRED_IN_PROFILE' : 'UNKNOWN_TOOL_NAME' })
+          if (owner?.source === 'lib' && !owner.requiresSeparateAuthorization) packOwners.add(owner)
+        }
+      }
+      if (refusals.length) return unavailable(refusals, await readPackSuggestions(packOwners, signal))
       try {
-        if (args.names.length) return { status: 'STAGED', active: [...await mount.stage(args.names, signal)] }
+        if (requested.length) {
+          const active = await mount.stage(requested, signal, () => {
+            for (const name of requested) {
+              if (!routeAllowed(ctx, agent, name)) refusals.push({ name, reason: 'ROUTE_DENIED' })
+            }
+            return !refusals.length
+          })
+          return { status: 'STAGED', active: [...active] }
+        }
         await ctx.serial('gis/revoke-thematic-tools', { agent })
         return { status: 'STAGED', active: [] }
       } catch (error) {
         signal.throwIfAborted()
         ctx.logger.warn('Could not change the GIS thematic tool selection.', error)
-        return { status: 'UNAVAILABLE' }
+        if (refusals.length) return unavailable(refusals)
+        return unavailable(requested.map(name => ({ name, reason: 'UNAVAILABLE' })))
       }
     },
   })

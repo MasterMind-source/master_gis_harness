@@ -43,6 +43,8 @@ Bundle 名称或 Loader 条目标识重复会导致清单存在歧义。状态�
 <a id="session-tool-admission"></a>
 ## 会话工具准入
 
+选择非空时，宿主可向 `stage` 传入同步检查函数 `canCommit`。挂载器在所有注册就绪后执行检查。检查拒绝时，挂载器释放新增注册并保留原选择。
+
 Agent 的工具及其依赖仍获准使用时，可信宿主可通过 `serviceFor` 查询该 Agent 的 `gisViewerDelivery` 或 `gisGeoaiReview` 私有服务。GeoAI CPU 请求仍须取得与具体脚本、输入摘要和沙箱设置绑定的一次性审批。撤销授权立即关闭服务查询，即使先前的调用仍在执行。
 
 按需加载时，`gis-map-production` 优先使用宿主已有的 `gisMapSemanticQa` 服务。宿主未提供时，插件注册私有服务，卸载时一并释放。两种服务均不通过 `serviceFor` 暴露。

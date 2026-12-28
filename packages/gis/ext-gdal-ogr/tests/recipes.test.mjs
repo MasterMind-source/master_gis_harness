@@ -16,6 +16,25 @@ const value = 270
 const rejected = 720
 const worker = fileURLToPath(new URL('../src/recipe_worker.py', import.meta.url))
 const fixtureRoot = fileURLToPath(new URL('./', import.meta.url))
+const backend = fileURLToPath(new URL('../src/backend.py', import.meta.url))
+
+function diagnostic(code, message, ...privatePaths) {
+  return (error) => {
+    assert.equal(error.code, code)
+    assert.equal(error.message, `${code}: ${message}`)
+    for (const path of privatePaths) assert.ok(!error.message.includes(path))
+    assert.doesNotMatch(error.message, /(?:\/home\/|\/(?:var\/)?tmp\/|\/output\/|[A-Za-z]:\\)/u)
+    return true
+  }
+}
+
+function runnerConfig(root) {
+  return {
+    python: '/usr/bin/python3', workspaceRoot: root, gdalVersion: '3.11.5',
+    maxFileBytes: 1_048_576, maxOutputBytes: 1_048_576, maxCells: 10_000,
+    maxFeatures: 1_000, memoryBytes: 1_073_741_824, timeoutMs: 20_000,
+  }
+}
 
 function workerCheck(job, staged) {
   const result = spawnSync('/usr/bin/python3', ['-I', '-B', '-c', `
@@ -85,6 +104,74 @@ void test('unsafe recipe selectors, flags, expressions and traversal fail closed
     { code: 'ASSET_SNAPSHOT_DRIFT' })
 })
 
+void test('tool diagnostics identify the invalid field and omit host and worker paths', async (t) => {
+  const { GdalOgrRunner } = await import('../src/runner.ts')
+  const root = fixtureRoot.slice(0, -1)
+  const config = runnerConfig(root)
+  const runner = new GdalOgrRunner({}, config, backend)
+  t.after(() => runner.dispose())
+  const signal = new AbortController().signal
+  const identity = { sessionId: 'diagnostic-session', callId: 'diagnostic-call' }
+  const slope = { algorithm_id: 'gdal.dem.slope', input: 'data/input.tif', output: 'out/result.tif' }
+  const translate = { algorithm_id: 'ogr.translate.vector', input: 'data/input.gpkg', output: 'out/result.gpkg', params: {} }
+  const cutline = { ...slope, algorithm_id: 'gdal.cutline.raster', cutline: 'data/mask.gpkg' }
+  const privatePath = join(root, 'private.gpkg')
+  for (const [args, code, message] of [
+    [{ ...translate, input: privatePath }, 'PATH_DENIED', 'Path: use a portable workspace-relative input such as `data/input.gpkg`.'],
+    [{ ...slope, output: 'C:\\temp\\private.tif' }, 'PATH_DENIED', 'Path: use a portable workspace-relative output such as `out/result.tif`.'],
+    [{ ...slope, input: 'data/input.gpkg' }, 'PATH_DENIED', 'Format: use GTiff for input with a matching extension, such as `data/input.tif`.'],
+    [{ ...slope, output: 'out/result.gpkg' }, 'PATH_DENIED', 'Format: use GTiff for output with a matching extension, such as `out/result.tif`.'],
+    [{ ...slope, format: 'GPKG' }, 'INVALID_ARGUMENT', 'Format: set format to GTiff or omit it.'],
+    [{ ...translate, layer: privatePath }, 'INVALID_ARGUMENT', 'Layer: set layer to an existing GeoPackage layer name such as roads. Use a letter first, then letters, digits or underscores (up to 63 characters).'],
+    [{ ...slope, layer: 'roads' }, 'INVALID_ARGUMENT', 'Layer: omit layer for raster input.'],
+    [cutline, 'INVALID_ARGUMENT', 'Layer: set cutlineLayer to an existing GeoPackage layer name such as mask. Use a letter first, then letters, digits or underscores (up to 63 characters).'],
+    [{ ...cutline, cutline: 'data/mask.tif' }, 'PATH_DENIED', 'Format: use GPKG for cutline with a matching extension, such as `data/mask.gpkg`.'],
+    [{ ...slope, params: { scale: '/var/tmp/private' } }, 'INVALID_PARAMETERS', 'Parameter scale: supply a number from 0.001 to 1000000 in params.'],
+    [{ ...slope, params: { [privatePath]: true } }, 'INVALID_PARAMETERS', 'Parameters: remove undeclared keys from params for the selected recipe.'],
+    [{ ...slope, algorithm_id: 'gdal.clip.raster', params: { west: 12, south: 0, east: 11, north: 1 } },
+      'INVALID_PARAMETERS', 'Parameters: set west below east and south below north in params.'],
+  ]) {
+    await assert.rejects(runner.execute(args, root, signal, identity), diagnostic(code, message, root, privatePath))
+  }
+
+  const missingWorker = new GdalOgrRunner({}, config, join(root, 'private-worker', 'backend.py'))
+  t.after(() => missingWorker.dispose())
+  const legacyInfo = { algorithm_id: 'gdal.info.raster', input: 'data/input.tif' }
+  await assert.rejects(missingWorker.execute(legacyInfo, root, signal, identity),
+    diagnostic('BACKEND_ERROR', 'GDAL/OGR could not complete the operation. Check the workspace and runtime.', root, 'private-worker'))
+  for (const path of [privatePath, '/var/tmp/private.tif', '/output/.workspace/private.tif', 'C:\\temp\\private.tif']) {
+    const reply = JSON.stringify({ success: false, code: 'FORMAT_UNSUPPORTED', message: `Cannot read ${path}` })
+    assert.throws(() => runner.parseReply(reply, legacyInfo, identity),
+      diagnostic('FORMAT_UNSUPPORTED', 'GDAL/OGR could not complete the operation.', path, root))
+  }
+})
+
+void test('success JSON redacts paths in custom CRS names and worker text while retaining identifiers', async t => {
+  const { GdalOgrRunner } = await import('../src/runner.ts')
+  const runner = new GdalOgrRunner({}, runnerConfig(fixtureRoot.slice(0, -1)), backend)
+  t.after(() => runner.dispose())
+  const request = { algorithm_id: 'gdal.info.raster', input: 'data/tmp/input.tif' }
+  const identity = { sessionId: 'session', callId: 'call' }
+  for (const path of ['/tmp/private survey.prj', '/mnt/host/private.prj', 'C:\\temp\\private.prj', '\\\\host\\share\\private.prj']) {
+    const reply = JSON.stringify({
+      success: true, tool: 'gis_ext_gdal_ogr.run', algorithm_id: request.algorithm_id,
+      provider: { name: 'GDAL Python bindings', version: '3.11.5', mode: 'python-bindings' },
+      input: { path: request.input, sha256: 'a'.repeat(64), sizeBytes: 100, detectedFormat: 'GTiff' },
+      outputs: [], parametersHash: 'b'.repeat(64), durationMs: 1,
+      info: { crs: `PROJCS["Survey ${path}",AUTHORITY["EPSG","32654"]]`, outputCrs: 'EPSG:32654' },
+      qc: { status: 'PASS', checks: ['verified'], warnings: [`Source: ${path}`] },
+      provenance: { ...identity, algorithmSchemaVersion: '1', engineeringValidation: 'SCOPED_EVIDENCE',
+        scientificValidation: 'UNVERIFIED' },
+    })
+    const result = runner.parseReply(reply, request, identity)
+    assert.equal(result.info.crs, 'PROJCS["Survey [redacted]",AUTHORITY["EPSG","32654"]]')
+    assert.equal(result.info.outputCrs, 'EPSG:32654')
+    assert.equal(result.input.path, request.input)
+    assert.deepEqual(result.qc.warnings, ['Source: [redacted]'])
+    assert.doesNotMatch(JSON.stringify(result), /private|host|share/u)
+  }
+})
+
 void test('an installed Recipe pins exact manifest bytes after activation advances', async (t) => {
   const { root, staged, source } = await fixture(t)
   const registryRoot = join(root, 'registry')
@@ -141,12 +228,7 @@ void test('host GDAL 3.11.5 runs legacy and pinned recipes through the ephemeral
     else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
   })
   const { GdalOgrRunner } = await import('../src/runner.ts')
-  const backend = fileURLToPath(new URL('../src/backend.py', import.meta.url))
-  const runner = new GdalOgrRunner({}, {
-    python: '/usr/bin/python3', workspaceRoot: root, gdalVersion: '3.11.5', assetRegistryRoot,
-    maxFileBytes: 1_048_576, maxOutputBytes: 1_048_576, maxCells: 10_000,
-    maxFeatures: 1_000, memoryBytes: 1_073_741_824, timeoutMs: 20_000,
-  }, backend)
+  const runner = new GdalOgrRunner({}, { ...runnerConfig(root), assetRegistryRoot }, backend)
   t.after(() => runner.dispose())
   const setup = spawnSync('/usr/bin/python3', ['-I', '-B', '-c', `
 from osgeo import gdal, ogr, osr
@@ -227,8 +309,18 @@ with ogr.GetDriverByName('GPKG').CreateDataSource(str(root / 'mask.gpkg')) as gp
   for (const input of ['../dem.tif', 'dem;echo.tif', '/vsimem/dem.tif', 'a\\dem.tif']) {
     await assert.rejects(run({ algorithm_id: 'gdal.dem.slope', input, output: 'slope-denied.tif' }), { code: 'PATH_DENIED' })
   }
+  await writeFile(join(root, 'unreadable.tif'), 'not a raster')
+  await assert.rejects(run({ ...inspect, input: 'unreadable.tif' }),
+    diagnostic('FORMAT_UNSUPPORTED', 'Format: use a readable single-file GeoTIFF such as `data/input.tif`.', root))
+  await assert.rejects(run({ algorithm_id: 'ogr.translate.vector', input: 'mask.gpkg', output: 'layer-result.gpkg',
+    layer: 'missing', params: {} }),
+  diagnostic('LAYER_REQUIRED', 'Layer: set layer to a name present in the GeoPackage.', root))
+  await assert.rejects(run({ algorithm_id: 'gdal.translate.raster', input: 'dem.tif', output: 'band-result.tif', params: { band: 2 } }),
+    diagnostic('INVALID_PARAMETERS', 'Parameter band: select a band present in input, starting at 1.', root))
+
   await link(join(root, 'dem.tif'), join(root, 'linked.tif'))
-  await assert.rejects(run({ algorithm_id: 'gdal.dem.slope', input: 'linked.tif', output: 'linked-result.tif' }), { code: 'PATH_DENIED' })
+  await assert.rejects(run({ algorithm_id: 'gdal.dem.slope', input: 'linked.tif', output: 'linked-result.tif' }),
+    diagnostic('PATH_DENIED', 'Path: use an accessible workspace-relative input such as `data/input.tif`. For writes, use an existing output directory and a fresh filename.', root))
 
   const wal = spawnSync('/usr/bin/python3', ['-I', '-B', '-c', `
 import os, sqlite3, sys

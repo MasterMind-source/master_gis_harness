@@ -15,6 +15,7 @@ kind: package-reference
 
 - [用法](#usage)
 - [选择配方](#choose-a-recipe)
+- [排查调用错误](#troubleshoot-a-call)
 - [开发备注](#dev-note)
 - [模型体验](#model-experience)
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
@@ -29,7 +30,7 @@ kind: package-reference
 - `gdal.warp.raster` 按指定的 EPSG 目标和重采样方式写入新 GeoTIFF。
 - `ogr.translate.vector` 将指定的本地矢量图层复制到新 GeoPackage。
 
-适配器使用 Linux 工作进程中的 GDAL。`python` 使用 Linux 绝对路径，`workspaceRoot` 使用宿主规范目录，在 Windows 上包含盘符。它拒绝任意 argv、SQL、表达式、URL/VSI 路径、任意驱动名和覆盖已有成果。成果发布前会重新打开并计算哈希。科学验证状态保持 `UNVERIFIED`。
+适配器使用 Linux 工作进程中的 GDAL。`python` 使用 Linux 绝对路径，`workspaceRoot` 使用宿主规范目录，在 Windows 上包含盘符。它拒绝任意 argv、SQL、表达式、URL/VSI 路径、任意驱动名和覆盖已有成果。成果发布前会重新打开并计算哈希。收据保留工作区相对文件路径，将坐标参考系名称中的绝对路径替换为 `[redacted]`。科学验证状态保持 `UNVERIFIED`。
 
 <a id="choose-a-recipe"></a>
 ## 选择配方
@@ -39,6 +40,16 @@ kind: package-reference
 参数名称、范围和默认值见[配方定义](src/recipes.json)。内置配方省略 `assetSnapshotDigest` 时使用随包分发的配方集；显式提供时必须匹配该配方集。
 
 使用已安装的 [Recipe 包](../asset-registry/README.zh.md)时，将 `assetRegistryRoot` 设为规范注册表路径。在 `recipePack` 中填写包 ID，在 `recipe` 中填写配方清单文件名去掉扩展名后的部分，并传入精确的 `assetSnapshotDigest`。配方包可收窄已批准操作的内置参数范围并设置默认值。宿主与工作进程在执行前核验同一快照，收据记录所选算法和摘要。
+
+<a id="troubleshoot-a-call"></a>
+## 排查调用错误
+
+根据错误消息定位需要修正的字段。路径示例均相对于当前会话的工作区。
+
+- **路径。** 使用已存在的输入文件，如 `data/input.gpkg`。写入时，在已存在的目录中选择未占用的输出路径，如 `out/result.tif`。
+- **格式。** 使用操作所需的数据集类型。配方输入使用单文件 GeoTIFF（`.tif` 或 `.tiff`）或 GeoPackage（`.gpkg`）。写入时使用操作指定的格式，并为配方输出选择匹配的扩展名。
+- **图层。** 将 `layer` 设为已有矢量图层的确切名称。使用掩膜裁剪栅格时，将 `cutlineLayer` 设为 `data/mask.gpkg` 等文件中有已声明 CRS 的非空面图层。
+- **参数。** 按照配方定义的名称、类型和范围传参。设置裁剪边界时，确保 `west` 小于 `east`，且 `south` 小于 `north`。
 
 <a id="dev-note"></a>
 ## 开发备注
