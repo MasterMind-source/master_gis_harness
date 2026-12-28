@@ -135,6 +135,42 @@ export function rateDefaults(table: PricingTable | undefined, model: string) {
     ? table.rates[model] : undefined
 }
 
+/** @param value - USD entered as a decimal amount, with no currency or grouping symbols.
+ * @param places - Fractional digits needed to represent one policy unit in the displayed denomination.
+ * @returns The exact integer policy amount.
+ */
+export function parseUsd(value: string, places: 3 | 9) {
+  const amount = /^(\d*)(?:\.(\d*))?$/u.exec(value.trim())
+  const whole = amount?.[1] ?? ''
+  const fraction = amount?.[2] ?? ''
+  if ((!whole && !fraction) || fraction.length > places) throw new Error('INVALID_USD_AMOUNT')
+  const units = Number(whole + fraction.padEnd(places, '0'))
+  if (!Number.isSafeInteger(units)) throw new Error('INVALID_USD_AMOUNT')
+  return units
+}
+
+/** @param units - Nonnegative integer amount from the launcher policy.
+ * @param places - Fractional digits needed to represent one policy unit in the displayed denomination.
+ * @returns A decimal USD value that round-trips through the form.
+ */
+export function formatUsd(units: number, places: 3 | 9) {
+  const digits = String(units).padStart(places + 1, '0')
+  return digits.slice(0, -places) + '.' + digits.slice(-places).replace(/0+$/u, '').padEnd(2, '0')
+}
+
+/** @param packs - Explicit pack choices for a new workspace.
+ * @param instances - Workspaces in the latest inventory.
+ * @returns An unused, portable ID based on the selected scenario or pack.
+ */
+export function nextWorkspaceId(packs: readonly string[], instances: readonly Pick<Instance, 'id'>[]) {
+  const slug = packs.length === 1 ? /^gis-pack-(?:scenario-)?([a-z0-9-]+)$/u.exec(packs[0])?.[1] : undefined
+  const base = slug ? 'map-' + slug.slice(0, 48).replace(/-+$/u, '') : 'workspace'
+  const used = new Set(instances.map(({ id }) => id))
+  let id = base
+  for (let suffix = 2; used.has(id); suffix++) id = `${base}-${suffix}`
+  return id
+}
+
 /** Build the first-run policy from a verified choice and the rates reviewed in the form.
  * @param snapshot - Host snapshot while collecting first-run choices.
  * @param draft - Release selection, tariff fields and confirmation for a model without an offline tariff.
@@ -217,15 +253,15 @@ export function policyUpdate(policy: SavedPolicy, draft: PolicyValues) {
 
 /** @param snapshot - The host's saved policy response.
  * @param locale - Renderer language.
- * @returns The restart badge and saved tariff rows for the editor.
+ * @returns The restart scope and saved tariffs in USD per million tokens.
  */
 export function policyCard(snapshot: SavedPolicy, locale: LauncherLocale = 'zh') {
   return {
     effectScope: snapshot.effectScope,
     models: Object.entries(snapshot.policy.rates).map(([model, { context, input, output }]) => [
       model, localize(locale, ['Context ', '上下文 ']) + count(context, locale),
-      localize(locale, ['Input ', '输入 ']) + count(input, locale),
-      localize(locale, ['Output ', '输出 ']) + count(output, locale),
+      localize(locale, [`Input $${formatUsd(input, 3)}`, `输入 ${formatUsd(input, 3)}`]),
+      localize(locale, [`Output $${formatUsd(output, 3)} USD per million tokens`, `输出 ${formatUsd(output, 3)} 美元／百万 Token`]),
     ].join(' · ')),
   }
 }
@@ -351,6 +387,8 @@ const messages = {
     '离线表没有此模型的费率，请输入并确认上下文上限和费率'],
   INVALID_MODEL: ['Use lowercase letters, digits, dots or hyphens for the model ID.', '请输入有效的模型 ID，仅可使用小写字母、数字、点和短横线'],
   INVALID_UNITS: ['Check the integer rates, context limit and budget cap.', '请检查整数费率、上下文长度和预算上限'],
+  INVALID_USD_AMOUNT: ['Enter a valid USD amount using a decimal point. Use up to three decimals for rates and nine for the budget.',
+    '请输入有效的美元金额，用点号表示小数。费率最多三位小数，预算最多九位小数'],
   CREDENTIAL_UNAVAILABLE: ['No usable system credential was found. Use Set system credential and try again.',
     '找不到可用的系统凭据。请使用「设置系统凭据」后重试'],
   CHECK_NATIVE_CREDENTIAL: ['Could not read or save the system credential. Unlock the system credential store, check the approved Python runtime, and set the credential again.',
@@ -495,6 +533,35 @@ const scenarios: Readonly<Record<string, { task: Copy; packs: readonly string[];
     packs: ['geodesy-survey', '3d-pointcloud'], domains: ['gis-survey-adjustment', 'gis-3d-modeling'] },
   'gis-pack-scenario-watershed-map': { task: ['Delineate watersheds and produce a thematic map.', '划分流域并制作专题地图。'],
     packs: ['terrain-hydro', 'cartography-pro'], domains: ['gis-hydro-watershed', 'gis-map-production'] },
+}
+
+const packTasks: Readonly<Record<string, Copy>> = {
+  'gis-pack-vector-data': ['Clean, transform and combine vector layers.', '清理、转换和叠加矢量图层。'],
+  'gis-pack-cartography': ['Style map layers and export a map.', '配置图层样式并导出地图。'],
+  'gis-pack-cartography-pro': ['Design map layouts for reports and publication.', '制作适合报告和出版的地图版式。'],
+  'gis-pack-qgis': ['Edit map projects and run QGIS processing tools.', '编辑地图项目并运行 QGIS 处理工具。'],
+  'gis-pack-terrain-hydro': ['Analyze elevation, slopes and water flow.', '分析高程、坡度与水流。'],
+  'gis-pack-spatial-analytics': ['Find spatial patterns and summarize areas.', '识别空间分布规律并汇总区域数据。'],
+  'gis-pack-remote-sensing': ['Process satellite images and other raster data.', '处理卫星影像和其他栅格数据。'],
+  'gis-pack-3d-pointcloud': ['Filter point clouds and build 3D models.', '筛选点云并构建三维模型。'],
+  'gis-pack-geodesy-survey': ['Transform coordinates and adjust survey observations.', '转换坐标并处理测量平差。'],
+  'gis-pack-ext-engines': ['Run GIS processing with GDAL and other external tools.', '用 GDAL 等外部工具处理地理数据。'],
+  'gis-pack-photogrammetry': ['Reconstruct scenes from overlapping photos.', '用多张重叠照片重建场景。'],
+  'gis-pack-geoai-dev': ['Build and test GeoAI tools in an isolated environment.', '在隔离环境中创建和测试 GeoAI 工具。'],
+  'gis-pack-workbench-all': ['Use a broad set of mapping and analysis tools.', '使用多领域制图与分析工具。'],
+}
+
+/** @param option - Signed pack choice from the host.
+ * @param locale - Renderer language.
+ * @returns The card title and a short description of the work the pack supports.
+ */
+export function scenarioCard(option: PackOption, locale: LauncherLocale = 'zh') {
+  const title = option.id === 'gis-pack-geoai-dev' ? localize(locale, ['GeoAI development', 'GeoAI 开发'])
+    : option.id === 'gis-pack-workbench-all' ? localize(locale, ['Full workbench', '全工作台'])
+      : packName(option.id, locale)
+  const task = lookup(scenarios, option.id)?.task ?? lookup(packTasks, option.id)
+    ?? ['Use the tools included in this release pack.', '使用此发行包提供的工具。']
+  return { title, task: localize(locale, task) }
 }
 
 /** @param locale - Renderer language.
@@ -837,6 +904,33 @@ export function doctorCard(report: Doctor, engine: Instance['engine'], locale: L
       (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用'])].join(' · '),
     actions: [...new Set(issues.map(issue => issue.hint))],
     issues,
+  }
+}
+
+/** @param card - Environment check for the selected launch configuration, if available.
+ * @param row - Launch configuration that determines which capabilities are required.
+ * @param failure - Latest failed check, retained until a check returns a report.
+ * @param locale - Renderer language.
+ * @returns A launch blocker with its action, or undefined when the check has no blocking result.
+ */
+export function doctorBlocker(card: ReturnType<typeof doctorCard> | undefined, row: Instance,
+  failure: { error: unknown } | undefined, locale: LauncherLocale = 'zh') {
+  if (failure) return {
+    kind: 'retry' as const,
+    text: localize(locale, ['The environment check failed. ', '环境体检失败。']) + launcherMessage(failure.error, locale),
+    action: localize(locale, ['Retry environment check', '重试环境体检']),
+  }
+  if (!card) return
+  const requiredCapability = card.capabilities.find(tier => tier.status === 'blocked' && (tier.id === 'core_vector_table'
+    || (row.mode === 'oci' && tier.id === 'oci_sandbox') || (row.packs.includes('gis-pack-geoai-dev') && tier.id === 'geoai_cpu')))
+  if (card.ready && !requiredCapability) return
+  const hint = card.issues.find(issue => issue.required)?.hint
+    ?? requiredCapability?.remediation
+    ?? localize(locale, ['Review the environment check and resolve the required items.', '请打开环境体检，处理列出的必需项'])
+  return {
+    kind: 'details' as const,
+    text: localize(locale, ['The workbench environment is not ready. ', '工作台环境尚未就绪。']) + hint,
+    action: localize(locale, ['View environment check', '查看环境体检']),
   }
 }
 

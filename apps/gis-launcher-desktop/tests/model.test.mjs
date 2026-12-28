@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { authorize, credentialCard, developerNotice, doctorCard, groups, initialPolicy, installStatus, invalid, launcherLocale,
-  launcherMessage, onboardingStep,
-  operationCard, packDetails, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
+import { authorize, credentialCard, developerNotice, doctorBlocker, doctorCard, formatUsd, groups, initialPolicy, installStatus, invalid, launcherLocale,
+  launcherMessage, nextWorkspaceId, onboardingStep,
+  operationCard, packDetails, parseUsd, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
   refreshSnapshot, releaseOption, restartNotice, send, startPlan, statusPollMs, usageCard } from '../src/model.ts'
 
 const developer = 'gis-pack-geoai-dev'
@@ -41,13 +41,17 @@ function mockLauncher(t, reply) {
 
 test('developer recovery authorizes the saved selection without saving a failed target, including after restart', async t => {
   const saved = { id: 'maps', mode: 'oci', engine: 'docker', packs: [developer] }
-  const target = { ...saved, packs: ['gis-pack-vector-data'] }
+  const original = structuredClone(saved)
+  const target = { id: 'maps', mode: 'native', engine: 'podman', packs: ['gis-pack-vector-data'] }
   const operation = { state: 'manual-recovery-required', reason: 'DEVELOPER_GRANT_REQUIRED' }
   const calls = mockLauncher(t, () => ({}))
-  for (const plan of [startPlan(saved, target, operation), startPlan(saved, saved)]) {
-    assert.equal(plan.save, false)
+  for (const [plan, recovery] of [[startPlan(saved, target, operation), true], [startPlan(saved, saved), false]]) {
+    assert.deepEqual(plan, { row: original, save: false, recovery })
+    const count = calls.length
     assert.equal(await authorize('start', plan.row, options, async () => false), null)
+    assert.equal(calls.length, count)
     await send(await authorize('start', plan.row, options, async () => true))
+    assert.deepEqual(saved, original)
   }
   assert.deepEqual(calls, Array(2).fill({ action: 'start', id: 'maps', authorizeGeoaiDev: true }))
   assert.equal(startPlan(saved, target).save, true)
@@ -131,7 +135,69 @@ test('doctor displays copyable fixes for optional failures without blocking laun
   assert.equal(doctorCard({ ...report, capabilities: {}, checks: [] }, 'docker').status, 'ready')
 })
 
-test('first-run setup advances through policy, host credential probe, workspace and scenario', () => {
+test('required runtime fixes block readiness while optional Xpra loss permits workbench launch', () => {
+  const xpra = { name: 'xpra', ok: false, required: false }
+  const runtime = { ...baseDoctor, os: 'linux', mode: 'native', ready: true, engines: [], checks: [xpra] }
+  for (const [locale, optionalHint, requiredHint] of [
+    ['zh', /QGIS 交互窗口.*Xpra/u, /安装 bubblewrap.*用户命名空间/u],
+    ['en', /Install Xpra for interactive QGIS windows/u, /Install bubblewrap.*user namespaces/u],
+  ]) {
+    const limited = doctorCard(runtime, 'docker', locale)
+    assert.equal(limited.status, 'degraded')
+    assert.equal(limited.ready, true)
+    assert.equal(limited.issues.length, 1)
+    assert.equal(limited.issues[0].required, false)
+    assert.match(limited.issues[0].hint, optionalHint)
+
+    const blocked = doctorCard({ ...runtime, checks: [xpra, { name: 'bwrap', ok: false, required: true }] }, 'docker', locale)
+    assert.equal(blocked.status, 'blocked')
+    assert.equal(blocked.ready, false)
+    const required = blocked.issues.filter(issue => issue.required)
+    assert.equal(required.length, 1)
+    assert.match(required[0].hint, requiredHint)
+  }
+})
+
+test('a failed environment check keeps launch blocked until a passing check', () => {
+  const row = { id: 'maps', mode: 'native', engine: 'docker', packs: ['gis-pack-scenario-parcel-map'] }
+  const report = { ...baseDoctor, os: 'linux', mode: row.mode, ready: true, engines: [], checks: [] }
+  const blocked = { ...report, capabilities: { core_vector_table: {
+    status: 'blocked', reason: { code: 'CORE_RUNTIME_UNAVAILABLE' },
+  } } }
+  const failure = { error: 'CHECK_INSTANCE_DOCTOR_SNAPSHOT' }
+  for (const [locale, failureText, retry] of [
+    ['zh', /环境体检失败。无法保存实例的环境体检结果/u, '重试环境体检'],
+    ['en', /The environment check failed\. Could not save the instance environment check/u, 'Retry environment check'],
+  ]) {
+    const blockedCard = doctorCard(blocked, row.engine, locale)
+    assert.equal(blockedCard.ready, true)
+    assert.equal(doctorBlocker(blockedCard, row, undefined, locale)?.kind, 'details')
+
+    const retryBlocker = doctorBlocker(undefined, row, failure, locale)
+    assert.equal(retryBlocker.kind, 'retry')
+    assert.match(retryBlocker.text, failureText)
+    assert.equal(retryBlocker.action, retry)
+
+    const passingCard = doctorCard(report, row.engine, locale)
+    assert.equal(doctorBlocker(passingCard, row, undefined, locale), undefined)
+  }
+})
+
+test('workspace IDs describe one pack and choose the first free numeric suffix', () => {
+  const parcel = ['gis-pack-scenario-parcel-map']
+  const used = ['map-parcel-map-4', 'map-parcel-map-2', 'map-parcel-map', 'workspace', 'workspace-3'].map(id => ({ id }))
+  assert.equal(nextWorkspaceId(parcel, []), 'map-parcel-map')
+  assert.equal(nextWorkspaceId(parcel, used), 'map-parcel-map-3')
+  assert.equal(nextWorkspaceId(['gis-pack-vector-data'], used), 'map-vector-data')
+  assert.equal(nextWorkspaceId([...parcel, 'gis-pack-qgis'], used), 'workspace-2')
+  assert.equal(nextWorkspaceId([], []), 'workspace')
+  assert.equal(nextWorkspaceId(['../unportable'], []), 'workspace')
+  const longSlug = 'a'.repeat(47) + '-data'
+  const longBase = 'map-' + 'a'.repeat(47)
+  assert.equal(nextWorkspaceId(['gis-pack-' + longSlug], [{ id: longBase }]), longBase + '-2')
+})
+
+test('first-run setup keeps the credential check open until the regular workspace screen can take over', () => {
   const first = { packOptions: [] }
   const configured = { packOptions: options }
   const policy = { model: flash, fields: initialPolicy(setupSnapshot, draft) }
@@ -140,10 +206,35 @@ test('first-run setup advances through policy, host credential probe, workspace 
   assert.equal(onboardingStep(first, { policy }), 'model')
   assert.equal(onboardingStep(configured, { policy, configured: true }), 'model')
   assert.equal(onboardingStep(configured, { policy, probe }), 'model')
-  assert.equal(onboardingStep(configured, { policy, probe, modelComplete: true }), 'workspace')
-  const workspace = { id: 'city', mode: 'native', engine: 'docker' }
-  assert.equal(onboardingStep(configured, { policy, probe, modelComplete: true, workspace }), 'scenario')
   assert.equal(onboardingStep(configured), null)
+})
+
+test('first-run inventory exposes one verified release ID to the budget form', async t => {
+  const calls = mockLauncher(t, () => ({ ...baseStatus, packOptions: [], releaseCandidates: [
+    { ...firstRelease, candidateId: '/unverified/release' },
+    { ...firstRelease, digest: 'not-a-digest' },
+    secondRelease,
+  ] }))
+  const snapshot = await refreshSnapshot()
+  assert.equal(onboardingStep(snapshot), 'policy')
+  const [option, ...rest] = snapshot.releaseCandidates.map(candidate => releaseOption(candidate))
+  assert.deepEqual(rest, [])
+  assert.equal(option.value, secondRelease.candidateId)
+  assert.equal(initialPolicy(snapshot, { ...draft, release: option.value }).candidateId, secondRelease.candidateId)
+  assert.deepEqual(calls, [{ action: 'list' }])
+})
+
+test('budget confirmation records exact USD amounts and preserves no limit and zero as distinct choices', () => {
+  for (const [entered, units] of [['3.00', 3_000_000_000], [' 12.345678901 ', 12_345_678_901], ['.01', 10_000_000],
+    ['0.000000001', 1], ['0', 0], ['9007199.254740991', Number.MAX_SAFE_INTEGER]]) {
+    assert.equal(parseUsd(entered, 9), units)
+    assert.equal(parseUsd(formatUsd(units, 9), 9), units)
+    assert.equal(initialPolicy(setupSnapshot, { ...draft, budgetCap: units }).budgetCap, units)
+  }
+  assert.equal(initialPolicy(setupSnapshot, draft).budgetCap, null)
+  for (const amount of ['', '.', '$3.00', '3 USD', '1,000.00', '-1', '+1', '1e2', '0.0000000001', '9007199.254740992']) {
+    assert.throws(() => parseUsd(amount, 9), /INVALID_USD_AMOUNT/u, amount)
+  }
 })
 
 test('onboarding requires a candidate ID from the latest inventory and sends only that binding', () => {
@@ -168,14 +259,17 @@ test('known rates prefill from the versioned table and accept valid edits', () =
   }
 })
 
-test('unknown rates stay blank and require explicit confirmation before policy construction', () => {
+test('unknown models require explicit confirmation of positive USD rates at the displayed precision', () => {
   const model = 'deepseek-future'
   assert.equal(rateDefaults(offlinePricing, model), undefined)
   assert.equal(rateDefaults(offlinePricing, 'constructor'), undefined)
   assert.throws(() => initialPolicy(setupSnapshot, { ...draft, model }), /CONFIRM_MODEL_TARIFF/u)
-  const rate = { context: 300, input: 1, output: 2 }
+  const rate = { context: 300, input: parseUsd('0.123', 3), output: parseUsd('1.25', 3) }
+  assert.deepEqual(rate, { context: 300, input: 123, output: 1250 })
+  assert.throws(() => parseUsd('0.1234', 3), /INVALID_USD_AMOUNT/u)
   assert.throws(() => initialPolicy(setupSnapshot, { ...draft, model, rate }), /CONFIRM_MODEL_TARIFF/u)
   assert.throws(() => initialPolicy(setupSnapshot, { ...draft, model, rate: {}, confirmed: true }), /INVALID_UNITS/u)
+  assert.throws(() => initialPolicy(setupSnapshot, { ...draft, model, rate: { ...rate, output: 0 }, confirmed: true }), /INVALID_UNITS/u)
   assert.deepEqual(initialPolicy(setupSnapshot, { ...draft, model, rate, confirmed: true }).rates, { [model]: rate })
 })
 
@@ -352,6 +446,8 @@ test('policy updates require the loaded revision, retain two model rates and rep
   assert.equal(policyCard(updated).effectScope, 'launcher-restart')
   assert.deepEqual(policyCard(updated).models.map(row => row.split(' · ')[0]), [flash, 'deepseek-pro'])
   assert.deepEqual(calls.map(request => request.action), ['get-policy', 'update-policy', 'get-policy', 'update-policy'])
+  assert.deepEqual(calls.filter(request => request.action === 'update-policy').map(request => request.expectedRevision),
+    [saved.revision, latest.revision])
 })
 
 test('preview renders signed pack and tool differences, runtime tiers, exclusions and stale approvals', async t => {
@@ -385,7 +481,7 @@ test('preview renders signed pack and tool differences, runtime tiers, exclusion
   assert.ok(calls.every(call => call.action === 'preview-pack-switch'))
 })
 
-test('switch receipt returns pending and polls by operation ID only until a terminal report', async t => {
+test('preview and confirmed switch are separate calls, then the receipt is polled until a terminal report', async t => {
   const operationId = '00000000-0000-4000-8000-000000000001'
   const paths = [
     [['freezing', 'stopping', 'switching', 'starting', 'completed'], undefined, /切换完成/u],
@@ -395,20 +491,35 @@ test('switch receipt returns pending and polls by operation ID only until a term
   ]
   for (const [steps, reason, message] of paths) await t.test(steps.at(-1), async t => {
     const next = [...steps]
+    const target = { id: 'city', packs: ['gis-pack-qgis'], authorizeGeoaiDev: false }
     const calls = mockLauncher(t, request => {
-      if (request.action === 'switch-packs') return { operationId, state: 'pending' }
+      if (request.action === 'preview-pack-switch') {
+        assert.deepEqual(request, { action: 'preview-pack-switch', ...target })
+        return { allowed: true, mutualExclusions: [], warnings: [], addedPacks: target.packs }
+      }
+      if (request.action === 'switch-packs') {
+        assert.deepEqual(request, { action: 'switch-packs', ...target })
+        return { operationId, state: 'pending' }
+      }
       assert.deepEqual(request, { action: 'operation-status', operationId })
       const state = next.shift()
       assert.ok(state, 'no IPC after terminal result')
-      return { operationId, state, ...(next.length ? {} : { reason }) }
+      return { operationId, state, reason: next.length && reason !== 'TARGET_START_FAILED' ? undefined : reason }
     })
-    let operation = await send({ action: 'switch-packs', id: 'city', packs: ['gis-pack-qgis'], authorizeGeoaiDev: false })
+    const preview = previewCard(await send({ action: 'preview-pack-switch', ...target }))
+    assert.equal(preview.allowed, true)
+    assert.deepEqual(preview.differences[0].added, target.packs)
+    assert.deepEqual(calls.map(request => request.action), ['preview-pack-switch'])
+    let operation = await send({ action: 'switch-packs', ...target })
     assert.equal(operation.state, 'pending')
-    assert.equal(calls.length, 1)
+    assert.equal(calls.length, 2)
     for (const step of steps) {
       assert.equal(operationCard(operation).active, true)
       operation = await pollOperation(operation)
       assert.equal(operation.state, step)
+      if (step === 'starting' && reason === 'TARGET_START_FAILED') {
+        assert.match(operationCard(operation).message, /正在恢复原整合包/u)
+      }
     }
     const card = operationCard(operation)
     assert.equal(card.active, false)
@@ -418,7 +529,7 @@ test('switch receipt returns pending and polls by operation ID only until a term
       assert.match(card.checklist.join(' '), /日志.*残留进程.*OCI.*配置.*单次授权/u)
     } else assert.deepEqual(card.checklist, [])
     assert.equal(await pollOperation(operation), operation)
-    assert.equal(calls.length, steps.length + 1)
+    assert.equal(calls.length, steps.length + 2)
   })
 })
 

@@ -1,5 +1,5 @@
 ---
-description: "Create isolated GIS instances, verify balanced packs, inspect host health and shared usage, and open a local workbench."
+description: "Choose a signed GIS pack and start a private workbench. Manage workspaces, check the runtime and review API usage in one app."
 ---
 
 # GIS Launcher
@@ -8,24 +8,36 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Choose an instance, select packs and start the workbench in a private window. Stop ends that instance. Quitting the launcher asks the core to drain every instance and waits for its exit. Deleting a stopped instance permanently removes its workspace, home and logs.
+Choose a scene or pack and select **Start Workbench** to open a private GIS workbench. The main view shows your workspaces, pack cards, API key status and any issue that needs attention before launch.
 
 ## Table of Contents
 
+- [Quick start](#quick-start)
 - [Host setup](#host-setup)
 - [Build](#build)
 - [Dev Note](#dev-note)
+
+<a id="quick-start"></a>
+## Quick start
+
+1. On first launch, the guide selects the release automatically when it finds exactly one verified release. With multiple releases, choose one under **Settings & Diagnostics**. Confirm the shared API budget in USD. The default is $3.00. Open **Review release, budget and rates** to edit the amount or leave it blank for no shared cap. Known model rates are filled from the offline rate table. For an unlisted model, enter and confirm its USD rates and context limit.
+2. Select the **API key** status button to open the native operating system password dialog. Enter the DeepSeek API key there for storage in the system credential store. Key entry and handling stay outside the WebView, which displays credential status. The guide checks the key and rates offline. The separate connection test makes a billable request.
+3. Choose a pack and select **Start Workbench**. The launcher saves changes and verifies the selected packs as part of launch. New workspaces get a readable, unique ID based on the pack. To set your own ID, open **Settings & Diagnostics** before launching.
+
+**Settings & Diagnostics** starts collapsed. Open it to change runtime mode, container engine or the pack combination, and to review environment checks, model rates, API usage and launcher policy. Press `Escape` while the panel has focus to close it and return focus to its button. The main view links to fixes for launch blockers. An unavailable optional feature, such as interactive QGIS windows without Xpra, appears as a notice and allows launch when the required checks pass.
+
+For a running workspace, choose the target pack, preview the changes in **Settings & Diagnostics**, then confirm the switch separately. Follow its progress in the same panel. If the target fails to start, the launcher attempts to restore the previous packs. When that recovery requires a fresh GeoAI development grant, use **Authorize and restart GeoAI** to start with the original saved settings. The grant applies to that launch only. GeoAI development and plugin creation require a release staged with `--include-dev`.
+
+**Stop** ends the selected workbench. Quitting the launcher asks all running workspaces to shut down and waits for the launcher core to exit. **Delete workspace** in **Settings & Diagnostics** permanently removes a stopped workspace, its home directory and its logs.
 
 <a id="host-setup"></a>
 ## Host setup
 
 Set `GIS_LAUNCHER_TRUSTED_DIR` to the absolute read-only directory produced by [release-build](../../scripts/gis-pack/README.md). The desktop checks the built-in digest of `launcher.json`, the entry files, dependencies and permissions before starting a pinned Node.js executable. Use a separate private data directory for `GIS_LAUNCHER_ROOT`, which defaults to `core` under the OS application data directory.
 
-On first launch, select a verified signed release. For an installation outside the discovery locations, set `GIS_LAUNCHER_RELEASE_DIR` to the version directory returned by `install` and restart. The wizard saves the directory and its verified digest together. It prefills the versioned offline USD estimates for known models. Review or override the rates, explicitly confirm rates for an unlisted model, and set an optional shared budget. Store the credential in the system keyring as described in [Host policy](../../packages/gis/launcher-core/README.md#host-policy). The wizard checks the credential and tariff offline and offers a separate billable connection probe. Choose an instance ID for its managed workspace, then select a scenario.
+For a release installed outside the discovery locations, set `GIS_LAUNCHER_RELEASE_DIR` to the version directory returned by `install` and restart. The launcher records the selected release and its verified digest together. Use OCI on Windows and macOS. See [Host policy](../../packages/gis/launcher-core/README.md#host-policy) for credential store and policy setup.
 
-The renderer lists the packs and presets from the authenticated release and shows each scenario’s `lib/` domain dependencies. Verify saves the composition and displays the signed release manifest digest returned by the core. Start saves changed settings and verifies again. If restoring the previous GeoAI development pack requires a fresh grant, confirm the one-time launch of the saved configuration. The failed selection stays unsaved. GeoAI and plugin creation require a release staged with `--include-dev` and a fresh grant for each verify or start. Flagship excludes development. Doctor identifies required checks and optional capabilities and offers copyable commands for the host. Use OCI on Windows and macOS.
-
-The shell displays requests, prompt tokens, completion tokens and total tokens across all instances. Pending reservations count toward committed amounts. Only host policy sets a cap. After editing `policy.json`, quit and reopen the entire launcher. Restarting an instance leaves the shared proxy and ledger on the old budget. Missing token totals display as unavailable. A failed cleanup requires inspection of instance logs and remaining processes or containers before relaunch.
+The usage panel shows requests, prompt tokens, completion tokens and total tokens across all workspaces. Pending reservations count toward committed amounts. Missing token totals display as unavailable. Quit and reopen the launcher after saving policy changes or editing `policy.json` to apply the shared settings. If another process updates the policy while you are editing it, reload and review the latest values before saving again.
 
 The desktop polls launcher status every five seconds.
 
@@ -42,7 +54,7 @@ At startup, the launcher checks the manifest against the build-time digest and v
 
 ```sh
 node build.mjs
-node --test tests/model.test.mjs
+node --test --test-isolation=none tests/model.test.mjs
 # Windows dev-test IPC requires GIS_LAUNCHER_PYTHON (canonical Python 3.13+ path)
 # and GIS_LAUNCHER_PYTHON_SHA256 (verified lowercase SHA-256).
 cargo test --locked --offline --manifest-path src-tauri/ipc/Cargo.toml
@@ -91,4 +103,4 @@ cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x8
 <a id="dev-note"></a>
 ## Dev Note
 
-The frontend uses the workspace compiler without a workspace package. Run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local playwright-core index.mjs and `GIS_CHROMIUM` set to the local Chromium binary. The test intercepts all page requests locally. Native builds require a populated Tauri v2 Cargo cache. The IPC tests run separately. A cross-compiled library does not establish native window behavior.
+After building the renderer, run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local `playwright-core` `index.mjs` and `GIS_CHROMIUM` set to the local Chromium executable. This Chromium IPC mock serves the renderer locally and checks onboarding, drawer keyboard behavior and bilingual layout at 1200 × 800 and 960 × 680. It also checks the requests sent for key setup, launch, pack switching and policy edits. Test the Tauri WebView and native password dialog separately in the desktop app.
