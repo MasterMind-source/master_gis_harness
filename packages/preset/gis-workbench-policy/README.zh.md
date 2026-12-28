@@ -29,6 +29,16 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 
 对工作流调用，守卫还核对目录中的工具归属、读写权限及声明的工作区或会话授权范围。工作区路径必须是相对路径，不能穿越父目录或符号链接。资产导入工具负责核验运营方配置的独立导入根目录。守卫未放行或预设已卸载时，工作流工具无法执行。
 
+### 公共数据集下载
+
+`publicDatasetDownload.timeoutMs` 启用 `gis_public_dataset_download`，并设置以毫秒计的传输时限。预设在包含 158 个工具的 GIS 插件目录之外注册这一宿主侧 DSH 工具。它复用 `approval.request()` 和 `ui-approval`，无需新增 `@Remote` 端点。只有 `allowed-once` 才授权请求中的 URL、工作区路径和字节上限。LiveShare 查看者无法调用该工具或授予此项批准。
+
+工具通过[仅公网 HTTPS](../../web/web-fetch-http/README.zh.md#use-this-package)下载，支持 `.csv`、`.tsv`、`.json`、`.geojson` 和 `.txt`，并要求内容类型匹配。硬上限为 8 MiB。工具拒绝穿越符号链接，将文件和记录下载元数据的 JSON 伴随文件写入工作区，且不会覆盖已有目标。
+
+下载通过校验后，工具才会创建缺失的父目录。发布失败时，回滚会移除临时文件和本次下载已发布的数据集或伴随文件。所有父目录都会保留，包括为本次下载创建的目录。卸载预设会取消在途下载，并等待文件操作和回滚结束。
+
+伴随文件记录源 URL、最终 URL、内容类型、字节数、下载时间和 SHA-256。将返回的工作区路径和 SHA-256 传给 [`map.statistics.chart`](../../gis/map-statistics/README.zh.md#usage)，可在渲染前核验受支持的 CSV、JSON 或 GeoJSON 输入。
+
 <a id="dev-note"></a>
 ## 开发备注
 
@@ -43,11 +53,11 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 
 #### 模型可见内容
 
-`@deepseek-ai/dsh-gis-workbench-policy` 向宿主提供功能。调用方决定模型可见的内容。
+启用下载后，模型可见 `gis_public_dataset_download`，并在调用成功时收到 `relativePath`、`sourceUrl`、`finalUrl` 和 `sha256`。结果仅包含元数据，数据集字节保存在工作区。
 
 #### 令牌影响
 
-只有调用方加入请求的内容占用令牌。
+启用的工具声明和呈现的结果元数据占用上下文令牌。
 
 #### KV 缓存影响
 
@@ -57,3 +67,4 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 ## 已知限制与后续工作
 
 - 可用性取决于当前配置及其工作区权限。
+- 安全写入数据集需要具备 procfs 的 Linux 宿主。其他宿主返回 `UNSUPPORTED_HOST`。

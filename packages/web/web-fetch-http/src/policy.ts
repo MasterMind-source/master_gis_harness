@@ -7,10 +7,35 @@
  * @module @deepseek-ai/dsh-web-fetch-http/policy
  */
 
+import { MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { WebError } from '@deepseek-ai/dsh-web'
+
+/** Default product identifier for anonymous GET requests. */
+export const DEFAULT_USER_AGENT = 'deepseek-harness/0.0.1 (+https://github.com/deepseek-ai)'
+
+/** Default number of same-origin hops allowed per fetch. */
+export const DEFAULT_MAX_REDIRECTS = 5
 
 /** Maximum accepted request URL length enforced by the fetch provider. */
 export const WEB_FETCH_MAX_URL_LENGTH = 2048
+
+/**
+ * Validate direct callers and public-only plugin config before opening a socket.
+ * @param maxBytes - Maximum body bytes.
+ * @param timeoutMs - Overall request timeout.
+ * @param maxRedirects - Same-origin hop budget.
+ */
+export function assertPublicLimits(maxBytes: number, timeoutMs: number, maxRedirects: number): void {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new RangeError('public fetch byte limit must be a positive safe integer')
+  }
+  if (!Number.isSafeInteger(maxRedirects) || maxRedirects < 0) {
+    throw new RangeError('maxRedirects must be a non-negative safe integer')
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMER_DELAY_MS) {
+    throw new RangeError(`timeoutMs must be positive and no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
+}
 
 /** The body kinds this provider decodes. */
 export type FetchableKind = 'html' | 'text'
@@ -122,4 +147,62 @@ function isUtf8Label(label: string): boolean {
     // An unsupported label does not authorize UTF-8 recovery.
     return false
   }
+}
+
+/**
+ * Identify redirects that carry a Location header.
+ * @param status - HTTP response status.
+ * @returns Whether the status redirects a GET request.
+ */
+export function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+}
+
+/**
+ * Validate a redirect against the original URL policy and remaining budget.
+ * @param base - URL of the redirect response.
+ * @param status - HTTP redirect status.
+ * @param location - Location header, or null when missing.
+ * @param followed - Hops already followed.
+ * @param limit - Maximum allowed hops.
+ * @returns A credential-free target with the original scheme, host and port.
+ */
+export function redirectTarget(base: URL, status: number, location: string | null, followed: number, limit: number): URL {
+  if (followed >= limit) {
+    throw new WebError(`exceeded the maximum of ${limit} redirects`, 'WEB_REDIRECT_BLOCKED')
+  }
+  if (location === null) {
+    throw new WebError(`redirect response (HTTP ${status}) without a Location header`, 'WEB_PROVIDER_ERROR')
+  }
+  const target = validateFetchUrl(resolveRedirect(location, base).toString())
+  if (!isSameOrigin(target, base)) {
+    throw new WebError(
+      `cross-origin redirect to ${target.origin} is not followed automatically; retry against that URL directly`,
+      'WEB_REDIRECT_BLOCKED',
+    )
+  }
+  return target
+}
+
+/** Resolve a (possibly relative) `Location` against the current URL. */
+function resolveRedirect(location: string, base: URL): URL {
+  try {
+    return new URL(location, base)
+  } catch (error: unknown) {
+    /* v8 ignore next 2 -- URL resolution against a valid absolute base effectively never throws; defensive guard. */
+    throw new WebError(`invalid redirect Location "${location}"`, 'WEB_PROVIDER_ERROR', { cause: error })
+  }
+}
+
+/**
+ * Distinguish the provider deadline from caller cancellation, including an outer deadline.
+ * @param error - Transport failure.
+ * @param signal - Deadline shared across the request and response.
+ * @returns The provider error for this failure.
+ */
+export function translateAbortOrNetwork(error: unknown, signal: AbortSignal): WebError {
+  const timeout = timeoutOf(signal, 'WEB_FETCH_TIMEOUT')
+  if (timeout !== undefined) return new WebError('web fetch timed out', 'WEB_FETCH_TIMEOUT', { cause: timeout })
+  if (signal.aborted) return new WebError('web fetch aborted', 'WEB_ABORTED', { cause: error })
+  return new WebError(`web fetch failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })
 }

@@ -9,6 +9,31 @@
     "gis-ext-earth-engine",
     "gis-ext-ogc-processes"
   ],
+  "hostOverrides": [
+    {
+      "id": "web",
+      "name": "@deepseek-ai/dsh-web",
+      "disabled": false,
+      "config": { "searchProvider": "deepseek-official", "fetchProvider": "http" }
+    },
+    {
+      "id": "web-search-deepseek",
+      "name": "@deepseek-ai/dsh-web-search-deepseek",
+      "disabled": false,
+      "config": { "apiKeyEnv": "DEEPSEEK_API_KEY", "proxyLocked": true }
+    },
+    { "id": "web-deepseek-api", "disabled": true },
+    {
+      "id": "web-fetch-http",
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "disabled": false,
+      "config": { "publicOnly": true }
+    },
+    { "id": "tool-web", "name": "@deepseek-ai/dsh-tool-web", "disabled": false },
+    { "id": "tool-bash", "disabled": true },
+    { "id": "tool-pwsh", "disabled": true },
+    { "id": "ptc-runtime", "disabled": true }
+  ],
   "rows": {
     "gis-workbench-policy": {
       "id": "gis-workbench-policy",
@@ -16,7 +41,8 @@
       "config": {
         "workspaceRoot": {
           "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
-        }
+        },
+        "publicDatasetDownload": { "timeoutMs": 30000 }
       }
     },
     "skill-filesystem": {

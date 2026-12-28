@@ -6,8 +6,8 @@ import { test } from 'node:test'
 import { boot } from '../../../boot/app-boot/lib/index.js'
 import { SessionId } from '../../../core/session/lib/index.js'
 import { defineTool } from '../../../core/tools/lib/index.js'
-import { HarnessError } from '../../../llm/llm/lib/index.js'
-import { GisHarnessError, gisRetryPolicies } from '../lib/index.js'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { GisHarnessError, gisRetryPolicies } from '../src/errors.ts'
 
 test('native tool execution and session logging preserve only structured HarnessError codes', async t => {
   const temporary = await mkdtemp(join(tmpdir(), 'gis-error-'))

@@ -2,9 +2,9 @@
  * Register a DeepSeek-backed provider in `ctx.web`. It calls the Anthropic-compatible Messages API
  * with native `web_search_20250305`. A search initiated by a Session on the DeepSeek account route
  * authenticates with the account token when the account service allows the search endpoint;
- * every other search reuses `DEEPSEEK_API_KEY`. The provider does not reuse `DEEPSEEK_BASE_URL`;
- * auxiliary search has its own endpoint configuration. The provider reports itself not ready for a
- * model request whose search would have no credential.
+ * every other stock search reuses `DEEPSEEK_API_KEY` through a separate auxiliary endpoint.
+ * The provider reports itself not ready for a model request whose search would have no credential.
+ * Supervised GIS launches use only their launch-time proxy grant and priced search policy.
  * @module @deepseek-ai/dsh-web-search-deepseek
  */
 import type { Volatile } from '@deepseek-ai/cordis'
@@ -17,7 +17,7 @@ import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-web'
+import { WebError } from '@deepseek-ai/dsh-web'
 import {
   DeepSeekSearchProvider,
   DEEPSEEK_DEFAULT_API_VERSION,
@@ -25,6 +25,7 @@ import {
   DEEPSEEK_DEFAULT_MAX_TOKENS,
   DEEPSEEK_DEFAULT_MAX_USES,
   DEEPSEEK_DEFAULT_MODEL,
+  DEEPSEEK_PROVIDER_ID,
 } from './provider.ts'
 import type { DeepSeekSearchProviderOptions } from './provider.ts'
 
@@ -63,6 +64,8 @@ export interface Config {
   maxTokens: Volatile<number>
   /** Maximum `web_search` server-tool uses per request. Defaults to 5. */
   maxUses: Volatile<number>
+  /** Require a launch-time GIS proxy policy. Defaults to false; supervised GIS launches always require it. */
+  proxyLocked: boolean
 }
 
 export const Config = z.object({
@@ -76,6 +79,7 @@ export const Config = z.object({
   apiVersion: z.string().default(DEEPSEEK_DEFAULT_API_VERSION).volatile(),
   maxTokens: z.number().step(1).min(1).default(DEEPSEEK_DEFAULT_MAX_TOKENS).volatile(),
   maxUses: z.number().step(1).min(1).default(DEEPSEEK_DEFAULT_MAX_USES).volatile(),
+  proxyLocked: z.boolean().default(false),
 })
 
 /**
@@ -92,6 +96,36 @@ export const WEB_SEARCH_DEEPSEEK_SETTINGS_NAMESPACE = 'web-search-deepseek'
 
 /** Options for one search, with the key reference the readiness check reads. */
 type SearchOptions = DeepSeekSearchProviderOptions & { readonly apiKeyEnv: CredentialRef }
+type SearchSettings = Omit<Config, 'proxyLocked'>
+type ProxySearch = { baseURL: string; model: string; maxUses: number; proxySessionToken: string }
+
+/**
+ * Read the supervisor's policy from the inherited process layer. Return undefined for stock
+ * search and null for a locked launch with search disabled. A partial or invalid grant fails at load.
+ * @param ctx - plugin context supplying the launch environment snapshot.
+ * @param required - whether the preset requires the proxy even when launched outside the supervisor.
+ * @returns the fixed proxy endpoint, tariff model, use cap, and session grant when search is enabled.
+ */
+function proxySearch(ctx: Context, required: boolean): ProxySearch | null | undefined {
+  const environment = launchEnvironmentOf(ctx)
+  const inherited = (name: string) => environment.getFrom(name, ['process'])?.value
+  const proxySessionToken = inherited('GIS_SESSION_TOKEN')
+  const baseURL = inherited('GIS_WEB_SEARCH_BASE_URL')
+  const model = inherited('GIS_WEB_SEARCH_MODEL')
+  const cap = inherited('GIS_WEB_SEARCH_MAX_USES')
+  if (baseURL === undefined && model === undefined && cap === undefined) {
+    return required || proxySessionToken !== undefined ? null : undefined
+  }
+  const maxUses = Number(cap)
+  if (!proxySessionToken || !/^[A-Za-z0-9_-]{43}$/u.test(proxySessionToken)
+    || !baseURL || !/^http:\/\/127\.0\.0\.1:\d+\/v1$/u.test(baseURL) || !URL.canParse(baseURL)
+    || baseURL !== `${inherited('DEEPSEEK_BASE_URL')}/v1`
+    || !model || !/^[a-z0-9.-]{1,80}$/u.test(model)
+    || !cap || !/^[1-9]\d*$/u.test(cap) || !Number.isSafeInteger(maxUses)) {
+    throw new WebError('Invalid launcher web search policy. Check the GIS launcher policy and restart the instance.', 'WEB_PROVIDER_ERROR')
+  }
+  return { baseURL, model, maxUses, proxySessionToken }
+}
 
 /**
  * Project one resolved section into the options the provider serves its next
@@ -99,16 +133,28 @@ type SearchOptions = DeepSeekSearchProviderOptions & { readonly apiKeyEnv: Crede
  * every value it reads is already fully defaulted.
  * @param ctx - plugin context supplying the credential and environment planes.
  * @param config - the currently authoritative section.
+ * @param proxy - the launch-time GIS grant, when the search is metered by the launcher.
  * @returns options for one search.
  */
 function resolveOptions(
-  ctx: Context, config: { [K in keyof Config]: ReturnType<Config[K]['get']> },
+  ctx: Context, config: { [K in keyof SearchSettings]: ReturnType<SearchSettings[K]['get']> }, proxy?: ProxySearch,
 ): SearchOptions {
+  const common: Pick<SearchOptions, 'apiVersion' | 'maxTokens' | 'recordRequest'> = {
+    apiVersion: config.apiVersion,
+    maxTokens: config.maxTokens,
+    recordRequest: (request) => {
+      ctx.get('agents')?.currentInitiator()?.session.append('web/deepseek-search-llm-request', request)
+    },
+  }
+  if (proxy !== undefined) {
+    return { ...common, ...proxy, apiKeyEnv: credentialRef('GIS_SESSION_TOKEN') }
+  }
   const apiKeyEnv = credentialRef(config.apiKeyEnv)
   const literalApiKey = config.apiKey !== undefined && config.apiKey.length > 0
     ? config.apiKey
     : undefined
   return {
+    ...common,
     ...literalApiKey === undefined ? {} : { apiKey: literalApiKey },
     resolveAccountToken: async (endpoint) => {
       // The latest request context names the route that served the model
@@ -129,15 +175,7 @@ function resolveOptions(
       ?? launchEnvironmentOf(ctx).get(SEARCH_BASE_URL_ENV)?.value
       ?? DEEPSEEK_DEFAULT_BASE_URL,
     model: config.model,
-    apiVersion: config.apiVersion,
-    maxTokens: config.maxTokens,
     maxUses: config.maxUses,
-    recordRequest: (request) => {
-      ctx.get('agents')?.currentInitiator()?.session.append(
-        'web/deepseek-search-llm-request',
-        request,
-      )
-    },
   }
 }
 
@@ -155,6 +193,7 @@ function resolveOptions(
 async function searchConfigured(
   ctx: Context, options: SearchOptions, route: string | undefined,
 ): Promise<boolean> {
+  if (options.proxySessionToken !== undefined) return true
   const account = ctx.get('deepseekAccount')
   if (route === ACCOUNT_PROVIDER && account !== undefined) {
     let token: string | undefined
@@ -177,10 +216,23 @@ async function searchConfigured(
  * search for a model request on the given route would have a credential to send.
  */
 export function apply(ctx: Context, config: Config): void {
+  const proxy = proxySearch(ctx, config.proxyLocked)
+  if (proxy === null) {
+    ctx.web.registerSearchProvider({
+      id: DEEPSEEK_PROVIDER_ID,
+      // Keep the policy denial selectable so searchReady() can report false.
+      available: () => true,
+      ready: () => Promise.resolve(false),
+      search: () => Promise.reject(
+        new WebError('Web search is disabled. Configure a priced web search policy in the GIS launcher.', 'WEB_PROVIDER_UNAVAILABLE'),
+      ),
+    })
+    return
+  }
   const options = () => resolveOptions(ctx, {
     apiKey: config.apiKey.get(), apiKeyEnv: config.apiKeyEnv.get(), baseURL: config.baseURL.get(), model: config.model.get(),
     apiVersion: config.apiVersion.get(), maxTokens: config.maxTokens.get(), maxUses: config.maxUses.get(),
-  })
+  }, proxy)
   const provider = new DeepSeekSearchProvider(options)
   ctx.web.registerSearchProvider({
     id: provider.id,

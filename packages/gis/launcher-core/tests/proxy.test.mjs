@@ -10,12 +10,21 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { memoryKey } from '../src/credentials.ts'
 import { Ledger } from '../src/ledger.ts'
+import { policySettings } from '../src/policy-store.ts'
 import { listen } from '../src/proxy.ts'
 import { pin } from '../src/transport.ts'
 
 const key = 'fake-key-never-echo'
 const rate = { context: 100, input: 1, output: 2 }
 const reply = { type: 'message', usage: { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 1 } }
+const webSearch = { model: 'flash', maxUses: 5, unitPriceNanoUsd: 10 }
+const tool = { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }
+const search = { tools: [tool], thinking: { type: 'disabled' }, stream: undefined,
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'Perform a web search for the query: fixture' }] }] }
+
+function searchReply(count) {
+  return { ...reply, model: 'flash', usage: { ...reply.usage, server_tool_use: { web_search_requests: count } } }
+}
 
 function directory(t) {
   const path = mkdtempSync(join(tmpdir(), 'gis-wal-'))
@@ -42,9 +51,11 @@ async function rig(t, options = {}) {
   await once(server, 'listening')
   const proxy = await listen(db, {
     credential: options.credential ?? (async () => key),
-    rates: { flash: rate }, visionModels: options.visionModels, concurrency: options.limit ?? 32,
+    rates: options.rates ?? { flash: rate }, webSearch: options.webSearch,
+    visionModels: options.visionModels, concurrency: options.limit ?? 32,
     transport(body, secret, signal, _beta, metadata) {
       assert.equal(secret, key)
+      options.readBody?.(JSON.parse(body))
       options.readMetadata?.(metadata)
       return new Promise((resolve, reject) => {
         const req = request({ host: '127.0.0.1', port: server.address().port, path: '/messages',
@@ -67,11 +78,11 @@ async function rig(t, options = {}) {
   }
   cleanup.push(close)
   async function send(id, token = a.token, { route = '/v1/messages', stream = false, extra = {},
-    messages = [], idHeader = 'x-deepseek-harness-request-id' } = {}) {
+    messages = [], idHeader = 'x-deepseek-harness-request-id', body = {} } = {}) {
     const response = await fetch(proxy.url + route, {
       method: 'POST', headers: { ...(token && { authorization: 'Bearer ' + token }),
         [idHeader]: id, ...extra },
-      body: JSON.stringify({ model: 'flash', max_tokens: 25, stream, messages }),
+      body: JSON.stringify({ model: 'flash', max_tokens: 25, stream, messages, ...body }),
     })
     const text = await response.text()
     assert.ok(!text.includes(key) && !text.includes(a.token))
@@ -79,6 +90,250 @@ async function rig(t, options = {}) {
   }
   return { path, db, hits, a, b, send, close, proxy }
 }
+
+test('host policy requires an explicit per-search price and an exact token tariff with a safe combined debit', () => {
+  const rates = { flash: rate }
+  assert.equal(policySettings({ rates }).webSearch, undefined)
+  assert.deepEqual(policySettings({ rates, webSearch }).webSearch, webSearch)
+  for (const invalid of [undefined, null, 0, -1, 1.2, '1', Number.MAX_SAFE_INTEGER]) {
+    for (const field of ['unitPriceNanoUsd', 'maxUses']) {
+      assert.throws(() => policySettings({ rates, webSearch: { ...webSearch, [field]: invalid } }))
+    }
+  }
+  assert.throws(() => policySettings({ rates, webSearch: { ...webSearch, model: 'unpriced' } }), /CONFIGURE_SEARCH_TARIFF/)
+  assert.throws(() => policySettings({ rates, webSearch: { ...webSearch, enabled: false } }), /INVALID_POLICY/)
+  assert.throws(() => policySettings({ rates, webSearch: { ...webSearch, maxUses: 1,
+    unitPriceNanoUsd: Number.MAX_SAFE_INTEGER - 199 } }), /INVALID_UNITS/)
+})
+
+test('search reserves declared uses with tokens, then records cumulative fees and releases unused budget', async t => {
+  const started = Promise.withResolvers()
+  const bodies = []
+  const policy = policySettings({ rates: { flash: rate }, webSearch })
+  const { path, db, send, b, close, a } = await rig(t, { ...policy, cap: 230, readBody: body => bodies.push(body),
+    respond: res => started.resolve(res) })
+  const pending = send('priced', a.token, { body: search, idHeader: 'x-request-id',
+    extra: { 'x-api-key': a.token, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } })
+  const response = await started.promise
+  assert.deepEqual(bodies, [JSON.parse(JSON.stringify({ model: 'flash', max_tokens: 25, ...search }))])
+  assert.equal(db.summary().pending, 1)
+  assert.equal(db.summary().committed, 230)
+  const concurrent = await send('concurrent', b.token)
+  assert.equal(concurrent.status, 402)
+  assert.deepEqual(JSON.parse(concurrent.text), { error: 'BUDGET' })
+  response.end(JSON.stringify(searchReply(2)))
+  assert.equal((await pending).status, 200)
+  const totals = db.summary()
+  assert.equal(totals.pending, 0)
+  assert.equal(totals.committed, 28)
+  assert.equal(totals.totalTokens, 6)
+  assert.equal(totals.searchRequests, 2)
+  assert.equal(totals.searchCostNanoUsd, 20)
+  await close()
+  assert.deepEqual(Ledger.history(path, 230), totals)
+  const read = new DatabaseSync(join(path, 'usage.sqlite'), { readOnly: true })
+  try {
+    const row = read.prepare(`SELECT reserved,estimatedCost,status,maxUses,unitPriceNanoUsd,searchRequests,searchCostNanoUsd
+      FROM requests JOIN search_usage USING(requestId) WHERE requestId='priced'`).get()
+    assert.deepEqual({ ...row }, { reserved: 230, estimatedCost: 28, status: 'settled', maxUses: 3,
+      unitPriceNanoUsd: 10, searchRequests: 2, searchCostNanoUsd: 20 })
+  } finally { read.close() }
+})
+
+test('three searches reach upstream together and settle under the shared limit', { timeout: 30_000 }, async t => {
+  const ready = Promise.withResolvers()
+  const responses = []
+  const { send, db, hits, b } = await rig(t, { webSearch, cap: 690, limit: 3, respond(res) {
+    responses.push(res)
+    if (responses.length === 3) ready.resolve()
+  } })
+  const calls = ['q1', 'q2', 'q3'].map(id => send(id, undefined, { body: search, idHeader: 'x-request-id' }))
+  assert.equal(await Promise.race([ready.promise, ...calls]), undefined)
+  assert.equal(db.summary().pending, 3)
+  assert.equal(db.summary().committed, 690)
+  assert.equal((await send('busy', b.token, { body: search })).status, 429)
+  responses.forEach((res, i) => res.end(JSON.stringify(searchReply(i + 1))))
+  const results = await Promise.all(calls)
+  assert.deepEqual(results.map(result => result.status), [200, 200, 200])
+  assert.equal(hits.length, 3)
+  const totals = db.summary()
+  assert.equal(totals.pending, 0)
+  assert.equal(totals.searchRequests, 6)
+  assert.equal(totals.searchCostNanoUsd, 60)
+  assert.equal(totals.committed, 84)
+})
+
+test('concurrent searches reserve token and search costs across instances', { timeout: 30_000 }, async t => {
+  const release = Promise.withResolvers()
+  const { send, a, b, db, hits } = await rig(t, { webSearch, cap: 689, respond(res) {
+    release.promise.then(() => res.end(JSON.stringify(searchReply(1))))
+  } })
+  const calls = [a, b, a].map(({ token }, i) => send('race-' + i, token, { body: search }))
+  const rejected = await Promise.race(calls)
+  assert.equal(rejected.status, 402)
+  assert.deepEqual(JSON.parse(rejected.text), { error: 'BUDGET' })
+  assert.equal(db.summary().pending, 2)
+  assert.equal(db.summary().committed, 460)
+  release.resolve()
+  const results = await Promise.all(calls)
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 200, 402])
+  assert.equal(hits.length, 2)
+  assert.equal(db.summary().committed, 36)
+})
+
+test('an aborted search blocks admission during a live search and across restarts', { timeout: 30_000 }, async t => {
+  const location = directory(t)
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const { send, a, b, db, hits, close } = await rig(t, { location, webSearch, respond(res) {
+    if (hits.length === 1) first.resolve(res)
+    else if (hits.length === 2) second.resolve()
+    else res.end(JSON.stringify(searchReply(0)))
+  } })
+  const live = send('a-live', a.token, { body: search })
+  const response = await first.promise
+  const aborted = send('z-aborted', b.token, { body: search })
+  assert.equal(await Promise.race([second.promise, aborted]), undefined)
+  await b.revoke()
+  const failure = await aborted
+  assert.equal(failure.status, 502)
+  assert.deepEqual(JSON.parse(failure.text), { error: 'SEARCH_USAGE_UNKNOWN' })
+  assert.equal(db.summary().pending, 2)
+  const blocked = await send('blocked', a.token, { body: search })
+  assert.equal(blocked.status, 503)
+  assert.deepEqual(JSON.parse(blocked.text), { error: 'SEARCH_USAGE_PENDING' })
+  response.end(JSON.stringify(searchReply(2)))
+  assert.equal((await live).status, 200)
+  assert.equal(db.summary().pending, 1)
+  assert.equal(db.summary().committed, 258)
+  assert.equal((await send('chat')).status, 503)
+  assert.equal(hits.length, 2)
+  await close()
+  const restarted = await rig(t, { location, webSearch })
+  const later = await restarted.send('later', undefined, { body: search })
+  assert.equal(later.status, 503)
+  assert.deepEqual(JSON.parse(later.text), { error: 'SEARCH_USAGE_PENDING' })
+  assert.equal(restarted.db.summary().committed, 258)
+  assert.equal(restarted.hits.length, 0)
+})
+
+test('only the priced model can use the approved server tool while local web_search schemas remain ordinary tools', async t => {
+  const disabled = await rig(t)
+  assert.equal((await disabled.send('disabled', undefined, { body: search })).status, 403)
+  assert.deepEqual(disabled.hits, [])
+  const { send, db, hits } = await rig(t, { webSearch, rates: { flash: rate, other: rate } })
+  const unpriced = await send('other', undefined, { body: { ...search, model: 'other' } })
+  assert.equal(JSON.parse(unpriced.text).error, 'CONFIGURE_SEARCH_TARIFF')
+  const local = { name: 'web_search', input_schema: { type: 'object' } }
+  for (const tools of [null, {}, [null], [tool, tool], [{ ...tool, type: 'web_fetch_20250910' }],
+    [{ ...tool, type: 'web_search' }], [{ ...tool, name: 'other' }], [{ ...tool, type: undefined }],
+    [local, { ...tool, type: 'unknown' }], [{ ...tool, input_schema: {} }],
+    ...[undefined, null, 0, -1, 1.5, '2', true, 6, Number.MAX_SAFE_INTEGER].map(max_uses => [{ ...tool, max_uses }])]) {
+    assert.equal((await send('invalid', undefined, { body: { tools } })).status, 400)
+  }
+  assert.deepEqual(hits, [])
+  assert.equal(db.summary().requests, 0)
+  const tools = [local, { ...local, name: 'local', type: 'custom' }]
+  assert.equal((await disabled.send('local', undefined, { body: { tools } })).status, 200)
+  assert.equal(disabled.db.summary().committed, 8)
+})
+
+test('the combined search and token reservation must fit remaining budget even for zero actual searches', async t => {
+  const { send, db, hits } = await rig(t, { webSearch, cap: 257, respond: res => res.end(JSON.stringify(searchReply(0))) })
+  const body = { tools: [{ ...tool, max_uses: 5 }] }
+  assert.equal((await send('zero', undefined, { body })).status, 200)
+  assert.equal(db.summary().pending, 0)
+  assert.equal(db.summary().committed, 8)
+  assert.equal((await send('over', undefined, { body })).status, 402)
+  assert.equal(hits.length, 1)
+  assert.equal((await send('chat')).status, 200)
+  assert.equal(db.summary().committed, 16)
+})
+
+test('missing, malformed, over-limit or mismatched search reports retain the full debit and halt uncapped sessions', async t => {
+  for (const payload of [reply, { ...searchReply(1), model: 'other' }, { ...reply, usage: { server_tool_use: {} } },
+    ...[undefined, null, -1, 0.5, '1', false, 4].map(searchReply)]) {
+    const { send, b, db, hits, close } = await rig(t, { webSearch, respond: res => res.end(JSON.stringify(payload)) })
+    const result = await send('bad', undefined, { body: search })
+    assert.equal(result.status, 502)
+    assert.equal(JSON.parse(result.text).error, 'SEARCH_USAGE_UNKNOWN')
+    assert.equal(db.summary().pending, 1)
+    assert.equal(db.summary().committed, 230)
+    assert.equal(db.summary().totalTokens, 0)
+    const later = await send('chat', b.token)
+    assert.equal(later.status, 503)
+    assert.equal(JSON.parse(later.text).error, 'SEARCH_USAGE_PENDING')
+    assert.equal(hits.length, 1)
+    await close()
+  }
+})
+
+test('unexpected search charges on plain chat cannot settle at token prices', async t => {
+  for (const count of [1, '0']) {
+    const { send, db, hits } = await rig(t, { respond: res => res.end(JSON.stringify(searchReply(count))) })
+    assert.equal((await send('chat')).status, 502)
+    assert.equal(db.summary().pending, 1)
+    assert.equal(db.summary().committed, 200)
+    assert.equal((await send('later')).status, 503)
+    assert.equal(hits.length, 1)
+  }
+})
+
+test('upstream search auth failures retain the reservation and halt further admissions', async t => {
+  for (const status of [401, 403]) {
+    const { send, b, db, hits, close } = await rig(t, { webSearch, respond: res => res.writeHead(status).end(key) })
+    const result = await send('search-auth-' + status, undefined, { body: search })
+    assert.equal(result.status, 502)
+    assert.deepEqual(JSON.parse(result.text), { error: 'SEARCH_USAGE_UNKNOWN' })
+    assert.equal(db.summary().pending, 1)
+    assert.equal(db.summary().committed, 230)
+    const later = await send('chat', b.token)
+    assert.equal(later.status, 503)
+    assert.deepEqual(JSON.parse(later.text), { error: 'SEARCH_USAGE_PENDING' })
+    assert.equal(hits.length, 1)
+    await close()
+  }
+})
+
+test('search SSE requires a complete stream and a cumulative final count even when message_start reports zero', async t => {
+  const frame = event => 'data: ' + JSON.stringify(event) + '\n\n'
+  const start = frame({ type: 'message_start', message: searchReply(0) })
+  const delta = count => frame({ type: 'message_delta', usage: { output_tokens: 2,
+    ...(count !== undefined && { server_tool_use: { web_search_requests: count } }) } })
+  const stop = frame({ type: 'message_stop' })
+  const body = { ...search, stream: true }
+  const valid = start + delta() + delta(1) + delta(2) + stop
+  const ok = await rig(t, { webSearch, respond: res => res.end(valid) })
+  assert.equal((await ok.send('valid', undefined, { body })).text, valid)
+  assert.equal(ok.db.summary().committed, 28)
+  assert.equal(ok.db.summary().searchRequests, 2)
+  for (const tail of [delta() + stop, delta(1) + delta() + stop, delta(-1) + stop, delta(2) + delta(1) + stop, delta(1)]) {
+    const { send, db, hits } = await rig(t, { webSearch, respond: res => res.end(start + tail) })
+    assert.equal((await send('invalid', undefined, { body })).status, 502)
+    assert.equal(db.summary().pending, 1)
+    assert.equal(db.summary().committed, 230)
+    assert.equal((await send('later')).status, 503)
+    assert.equal(hits.length, 1)
+  }
+})
+
+test('a pending search survives a tariff mismatch and restart with search disabled', async t => {
+  const location = directory(t)
+  const db = new Ledger(location.path)
+  const priced = { ...rate, search: webSearch }
+  db.reserve('pending', 'first', 'flash', priced)
+  const usage = { prompt: 4, completion: 2, searchRequests: 2 }
+  for (const changed of [rate, { ...priced, input: 2 }, { ...priced, search: { ...webSearch, unitPriceNanoUsd: 1 } }]) {
+    assert.throws(() => db.finish('pending', changed, usage), /SEARCH_USAGE_UNKNOWN/)
+  }
+  assert.throws(() => db.finish('pending', priced, { prompt: 4, completion: 2 }), /SEARCH_USAGE_UNKNOWN/)
+  db.close()
+  const restarted = await rig(t, { location })
+  assert.equal(restarted.db.summary().committed, 250)
+  assert.equal(restarted.db.summary().pending, 1)
+  assert.equal((await restarted.send('later')).status, 503)
+  assert.deepEqual(restarted.hits, [])
+})
 
 test('generic memory credentials require the fixed provider origin and requested model', () => {
   const config = 'API_BASE_URL=https://api.deepseek.com\nAPI_MODEL=flash\nAPI_KEY=fixture'
@@ -263,10 +518,15 @@ test('loopback correlation records image totals, withholds headers and leaves co
   legacy.close()
   const old = new DatabaseSync(join(location.path, 'usage.sqlite'))
   try {
-    old.exec(`ALTER TABLE requests DROP COLUMN sessionId;
+    old.exec(`DROP TABLE search_usage;
+      ALTER TABLE requests DROP COLUMN sessionId;
       ALTER TABLE requests DROP COLUMN inlineImageCount;
       ALTER TABLE requests DROP COLUMN inlineImageBytes;`)
   } finally { old.close() }
+  const prior = Ledger.history(location.path, null)
+  assert.equal(prior.committed, 200)
+  assert.equal(prior.searchRequests, 0)
+  assert.equal(prior.searchCostNanoUsd, 0)
 
   const seen = []
   const outbound = []

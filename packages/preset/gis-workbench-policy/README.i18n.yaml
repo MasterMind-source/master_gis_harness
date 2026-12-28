@@ -16,7 +16,10 @@
   zh: 41f6c2abc7f30bf7
 /gis-workbench-policy/usage:
   en: c14ebcac22372415
-  zh: c22b2ed60fd9636e
+  zh: a97fc7592f518845
+/gis-workbench-policy/usage/public-dataset-download:
+  en: 314f2e654c826035
+  zh: 0f90f38b05777254
 /gis-workbench-policy/dev-note:
   en: 39886d8bf9af78e2
   zh: 56da864652eeeec0
@@ -27,14 +30,14 @@
   en: b25f1b45c3311735
   zh: 402a86ccfb308b77
 /gis-workbench-policy/model-experience/session-context/what-the-model-sees:
-  en: ac6a975e1da8912a
-  zh: 83bc1274de9dd8da
+  en: 8def41af961f87d0
+  zh: a2ea5d63ece54be3
 /gis-workbench-policy/model-experience/session-context/token-effect:
-  en: e1d6c7e79112d0bc
-  zh: 8f9cfd6a65e5af51
+  en: f7dd09e357215f57
+  zh: a2f9be3869fe8f11
 /gis-workbench-policy/model-experience/session-context/kv-cache-effect:
   en: f163b5c3f42f654e
   zh: 32b56be1b30b54ae
 /gis-workbench-policy/known-limitations-and-deferred-work:
-  en: 574d661376027e56
-  zh: 87c751907bece897
+  en: f83cd3e66fce785b
+  zh: 3a063e655cf019c8

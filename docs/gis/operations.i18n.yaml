@@ -6,8 +6,8 @@
   en: 7e7b3e44696375ba
   zh: 002a820ed9186f2e
 /gis-quick-start-and-environment-setup:
-  en: 67a037a654e171aa
-  zh: eb28af109134949a
+  en: 356e3ddd8df87908
+  zh: 0dd31d0722562ce2
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
   en: 9021a005b9adb994
   zh: bc574741fb8431ba
@@ -36,8 +36,11 @@
   en: 440acbb087cc8ab6
   zh: a2e2f1d349e4230f
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/deliverable-checks:
-  en: 70fda400a0d6e30b
-  zh: 36c89752ddbc1233
+  en: 00f3900ef34e56ff
+  zh: 748ce51050e16e5c
+/gis-quick-start-and-environment-setup/find-and-download-public-data:
+  en: a8e30887aeecb5aa
+  zh: 7e0769d378c68803
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery:
   en: baf0d236c1d271c5
   zh: e490f108621a4375
@@ -45,5 +48,5 @@
   en: 9d8e35d43bc5d21f
   zh: a11eac47bb8de945
 /gis-quick-start-and-environment-setup/runtime-boundaries-and-next-steps:
-  en: 4e9059f199aedbc0
-  zh: 82ec784c911f566e
+  en: 747c387d515b1913
+  zh: 166248da77807d3c

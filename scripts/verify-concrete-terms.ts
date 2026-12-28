@@ -36,6 +36,15 @@ const receiptOwners = new Set([
 const receiptField = new RegExp(
   String.raw`\b${blockedTerm}(?=:|\.(?:json|callId|sessionId|backend|version|binarySha256|parameters_hash|session_id|call_id)\b|['"])`, 'gu')
 const evidenceQueryType = new RegExp(String.raw`(?:"dataType"|\bdataType): ['"]${blockedTerm}-(?:query-kind|revision|page)['"]`, 'gu')
+const datasetDownloadOwners = new Set([
+  'packages/preset/gis-workbench-policy/src/index.ts',
+  'packages/preset/gis-workbench-policy/src/public-dataset-download.ts',
+  'packages/preset/gis-workbench-policy/tests/public-dataset-download.test.mjs',
+  'packages/preset/gis-workbench-policy/tests/public-dataset-tool.test.mjs',
+])
+const datasetDownloadIdentity = new RegExp(
+  String.raw`\b${blockedTerm}Path\b|\.${blockedTerm}\.json\b|\bgis-harness/public-dataset-${blockedTerm}@1\.0\b`, 'gu',
+)
 
 function containsBlockedTerm(file: string, value: string): boolean {
   value = value.replace(gisIdentity, '')
@@ -69,6 +78,8 @@ function containsBlockedTerm(file: string, value: string): boolean {
   if (file === 'packages/preset/gis-workbench-policy/tests/v63-receipts.json') {
     value = value.replace(`"${blockedTerm}": {`, '').replace(`"path": "basin/${blockedTerm}.json"`, '')
   }
+  // Preserve the dataset tool result key, sidecar filename suffix, and on-disk schema ID.
+  if (datasetDownloadOwners.has(file)) value = value.replace(datasetDownloadIdentity, '')
   const owner = /^packages\/gis\/([^/]+)\//u.exec(file)?.[1]
   if (owner && receiptOwners.has(owner)) value = value.replace(receiptField, '')
   if (owner === 'hydro-watershed') value = value.replaceAll('hydro-watershed-' + blockedTerm, '')

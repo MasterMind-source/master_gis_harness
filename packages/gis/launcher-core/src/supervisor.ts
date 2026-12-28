@@ -16,6 +16,7 @@ import type { DevExtensionStorage } from './dev-extensions.ts'
 import { credentialStatus, type CredentialStatus } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { prepare, type Release } from './packs.ts'
+import type { WebSearch } from './pricing.ts'
 import type { Domain } from './release.ts'
 import { replaceJson, type settings } from './instances.ts'
 
@@ -29,6 +30,8 @@ type Launch = {
   credential?: CredentialStatus | undefined
   config: ReturnType<typeof settings>
   semanticQa?: string
+  /** Approved search model and per-call cap. Omission disables search in the child. */
+  webSearch?: Pick<WebSearch, 'model' | 'maxUses'>
   defaultModel: string
   minBytes: number
   url: string
@@ -295,6 +298,11 @@ function spawnHost(launch: Launch, prepared: ReturnType<typeof plan>) {
     GIS_RESOURCE_BROKER_DB: resourceBrokerPath(python),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
+    ...(launch.webSearch && {
+      GIS_WEB_SEARCH_BASE_URL: launch.url + '/v1',
+      GIS_WEB_SEARCH_MODEL: launch.webSearch.model,
+      GIS_WEB_SEARCH_MAX_USES: String(launch.webSearch.maxUses),
+    }),
     GIS_HOST_PYTHON: python, GIS_MAP_SEMANTIC_QA: launch.semanticQa,
   }
   const bridge = pathToFileURL(join(verified.runtime, 'packages/gis/launcher-core/lib/bridge.js')).href
@@ -303,11 +311,13 @@ function spawnHost(launch: Launch, prepared: ReturnType<typeof plan>) {
     '--host', '127.0.0.1', '--port', '0', '--no-open']
   const modelPatch = '\n- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: '
     + JSON.stringify(launch.defaultModel) + '\n'
+  // The Web settings switch can select the separate, direct DeepSeek Search API.
+  const searchPatch = '- id: web-deepseek-api\n  disabled: true\n'
   bindWorkspace(home, workspace)
   const child = (() => {
     try {
       createPrivateFile(snapshot, JSON.stringify(initial) + '\n')
-      writeFileSync(patch, overlay.patch + modelPatch
+      writeFileSync(patch, overlay.patch + modelPatch + searchPatch
         + '- id: llm-deepseek\n  config:\n    apiKeyEnv: GIS_SESSION_TOKEN\n    visionMode: inline-only\n',
       { mode: 0o600, flag: 'wx' })
       return spawn(process.execPath, args, { env, cwd: workspace, windowsHide: true,

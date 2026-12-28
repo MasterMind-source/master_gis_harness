@@ -5,8 +5,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { record, Refusal, units } from './common.ts'
 import { requireCredential } from './credentials.ts'
 import { Ledger, type Rate, type RequestMetadata } from './ledger.ts'
-import { relay } from './messages.ts'
-import { resolveVisionModelRate } from './pricing.ts'
+import { relay, searchForTools } from './messages.ts'
+import { resolveVisionModelRate, webSearchPolicy, type RequestRate, type WebSearch } from './pricing.ts'
 import { upstream } from './transport.ts'
 
 type Session = { deadline?: number; instance: string; digest: Buffer; lifetime: AbortController; calls: Set<Promise<void>> }
@@ -14,6 +14,8 @@ type Options = {
   rates: Record<string, Rate>
   /** Limit image blocks to these explicitly priced models. Omission denies every image. */
   visionModels?: readonly string[]
+  /** Only this model may invoke the native search tool. Omission disables server search. */
+  webSearch?: WebSearch
   concurrency: number
   credential: (model: string) => Promise<string | undefined>
   transport?: (...args: [...Parameters<typeof upstream>, metadata: RequestMetadata & { readonly requestId: string }])
@@ -60,7 +62,7 @@ function sessionIdOf(req: IncomingMessage, session: Session) {
   return id
 }
 
-async function parse(req: IncomingMessage, rates: Options['rates'], visionRates: ReadonlyMap<string, Rate>) {
+async function parse(req: IncomingMessage, rates: Options['rates'], visionRates: ReadonlyMap<string, Rate>, webSearch?: WebSearch) {
   if (req.method !== 'POST' || req.url !== '/v1/messages') throw new Refusal('ROUTE', 404)
   const ids = [...req.headersDistinct['x-deepseek-harness-request-id'] ?? [], ...req.headersDistinct['x-request-id'] ?? []]
   const requestId = ids[0]
@@ -81,8 +83,10 @@ async function parse(req: IncomingMessage, rates: Options['rates'], visionRates:
   if (!configuredRate) throw new Refusal('INVALID_MESSAGE')
   const messages: unknown[] = payload.messages
   const { hasImage, ...images } = imageUsage([...messages, { content: payload.system }])
-  const rate = hasImage ? visionRates.get(model) : configuredRate
-  if (!rate) throw new Refusal('VISION_MODEL_REQUIRED')
+  const tokenRate = hasImage ? visionRates.get(model) : configuredRate
+  if (!tokenRate) throw new Refusal('VISION_MODEL_REQUIRED')
+  const search = searchForTools(payload.tools, model, webSearch)
+  const rate: RequestRate = search ? { ...tokenRate, search } : tokenRate
   if (units(payload.max_tokens, 1) > rate.context) throw new Refusal('CONTEXT_EXCEEDED')
   const beta = req.headers['anthropic-beta'] === 'mid-conversation-tool-changes-2026-07-01'
   return { requestId, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta, images }
@@ -99,12 +103,14 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
   close: () => Promise<void>
 }> {
   const sessions = new Set<Session>()
+  const activeSearches = new Set<string>()
   const limit = units(options.concurrency, 1)
+  const webSearch = options.webSearch === undefined ? undefined : webSearchPolicy(options.webSearch, options.rates)
   const visionRates = new Map((options.visionModels ?? []).map(model =>
     [model, resolveVisionModelRate(model, options.rates)] as const))
   let active = 0
   async function handle(session: Session, req: IncomingMessage, res: ServerResponse) {
-    const call = await parse(req, options.rates, visionRates)
+    const call = await parse(req, options.rates, visionRates, webSearch)
     if (res.destroyed || session.lifetime.signal.aborted) return
     const { requestId, rate, model } = call
     res.setHeader('x-request-id', requestId)
@@ -114,21 +120,27 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
     const secret = await requireCredential(options.credential, model)
     signal.throwIfAborted()
-    ledger.reserve(requestId, session.instance, model, rate, metadata)
+    ledger.reserve(requestId, session.instance, model, rate, metadata, activeSearches)
+    if (rate.search) activeSearches.add(requestId)
     let source: IncomingMessage | undefined
-    let reply
     try {
-      source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta, metadata)
-      reply = await relay(source, res, secret, call.stream, signal)
-    } catch {
-      ledger.finish(requestId, rate)
-      if (source?.statusCode === 401 || source?.statusCode === 403) throw new Refusal('AUTH', source.statusCode)
-      throw new Refusal('UPSTREAM_UNKNOWN', 502)
+      let reply
+      try {
+        source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta, metadata)
+        reply = await relay(source, res, secret, call.stream, signal, rate.search)
+      } catch (error) {
+        const unexpected = error instanceof Refusal && error.code === 'UNEXPECTED_SEARCH_USAGE'
+        ledger.finish(requestId, rate, unexpected ? 'unexpected-search' : undefined)
+        if (rate.search || unexpected) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+        if (source?.statusCode === 401 || source?.statusCode === 403) throw new Refusal('AUTH', source.statusCode)
+        throw new Refusal('UPSTREAM_UNKNOWN', 502)
+      }
+      ledger.finish(requestId, rate, reply.usage)
+      res.end(reply.tail)
     } finally {
+      if (rate.search) activeSearches.delete(requestId)
       source?.destroy()
     }
-    ledger.finish(requestId, rate, reply.usage)
-    res.end(reply.tail)
   }
 
   const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (req, res) => {

@@ -1,8 +1,9 @@
 /** Offline acceptance of GIS pack ownership and profile activation. */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { load } from 'js-yaml'
+import { DEFAULT_SCHEMA, Type, load } from 'js-yaml'
 import { fileURLToPath } from 'node:url'
 import { compileLibraryIndex, compileProfiles, launcherPatch } from '../compile.mjs'
 import { compilePacks, compose } from '../packs.mjs'
@@ -22,6 +23,8 @@ const qgis = 'gis-pack-qgis'
 const profiles = compileProfiles()
 const entries = new Map(catalog.entries.map(entry => [entry.id, entry]))
 const bridgeFor = (patch) => patch.flatMap(row => row.insert ?? [row]).find(row => row.id === 'gis-context-bridge').config
+const bundleRoot = new URL('../../../bundle/', import.meta.url)
+const stockWebPatch = new URL('web-app/cordis.patch.yml', bundleRoot)
 
 test('GIS profiles share Plugin Manager only with activation, including after pack selection', () => {
   const launcher = launcherPatch(compose(packs, [all]))
@@ -51,6 +54,58 @@ test('every shipped GIS preset anchors the bundle version and the active pack re
   }
 })
 
+test('every GIS preset and launcher overlay enable the public web tools and approved dataset downloads', () => {
+  assert.deepEqual(Object.keys(profiles).sort(),
+    ['gis-3d-survey', 'gis-core', 'gis-dev-authoring', 'gis-remote-sensing', 'gis-terrain-hydro'])
+  const schema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', { kind: 'scalar' })])
+  const base = load(readFileSync(new URL('base/cordis.patch.yml', bundleRoot), 'utf8'), { schema })
+  const web = load(readFileSync(stockWebPatch, 'utf8'), { schema })
+  const inherited = new Map(base.flatMap(row => row.insert ?? [row]).map(row => [row.id, row]))
+  for (const { id, ...fields } of web.flatMap(row => row.insert ?? [row])) {
+    inherited.set(id, { ...inherited.get(id), ...fields })
+  }
+  assert.equal(inherited.get('tool-web').disabled, true)
+  assert.equal(inherited.get('tool-web').config.fetch, true)
+
+  const selection = compose(packs, [all])
+  const overlays = ['linux', 'win32'].map(platform => {
+    const patch = launcherPatch(selection, {}, platform)
+    return [`launcher (${platform})`, { patch, preset: patch.find(row => row.id === 'preset-gis-core').config }]
+  })
+  for (const [id, { patch, preset, dependencies }] of [...Object.entries(profiles), ...overlays]) {
+    const overrides = new Map(patch.map(row => [row.id, row]))
+    for (const key of ['web', 'web-search-deepseek', 'web-fetch-http', 'tool-web']) {
+      const row = overrides.get(key)
+      assert.equal(row?.disabled, false, `${id}: ${key}`)
+      assert.equal(row.name, inherited.get(key).name, `${id}: ${key}`)
+      if (dependencies) assert.equal(dependencies[row.name], 'workspace:*', `${id}: ${row.name}`)
+    }
+    assert.deepEqual(overrides.get('web').config, { searchProvider: 'deepseek-official', fetchProvider: 'http' }, id)
+    assert.equal(overrides.get('web-search-deepseek').config.proxyLocked, true, id)
+    assert.equal(overrides.get('web-fetch-http').config.publicOnly, true, id)
+    const disabled = ['web-deepseek-api', 'tool-bash', 'tool-pwsh', 'ptc-runtime']
+    for (const key of disabled) {
+      assert.equal(overrides.get(key)?.disabled, true, `${id}: ${key}`)
+      assert.ok(!preset.plugins.some(row => row.id === key), `${id}: ${key} in preset plugins`)
+    }
+
+    const policy = preset.plugins.find(row => row.id === 'gis-workbench-policy')
+    assert.ok(policy && !policy.disabled, id)
+    assert.equal(policy.config.workspaceRoot.expression, 'process.env.GIS_WORKSPACE_ROOT ?? process.cwd()', id)
+    assert.equal(policy.config.publicDatasetDownload?.timeoutMs, 30_000, id)
+    for (const key of ['approval', 'ui-approval']) {
+      const row = inherited.get(key)
+      assert.ok(row?.name && !row.disabled, `${id}: ${key}`)
+      assert.equal(overrides.has(key), false, `${id}: ${key} override`)
+    }
+  }
+})
+
+test('stock Web patch retains its byte-for-byte baseline', () => {
+  const digest = createHash('sha256').update(readFileSync(stockWebPatch)).digest('hex')
+  assert.equal(digest, '46f0a9600c551a20663062f9eb7c80c852015b6226032022bd0ccbc2a09e3f73')
+})
+
 test('local packs partition the catalog and exclude remote providers', () => {
   const owned = rows.flatMap(row => [...row.plugins ?? [], ...row.deferred ?? []])
   assert.equal(rows.length, 20)
@@ -65,10 +120,12 @@ test('local packs partition the catalog and exclude remote providers', () => {
   assert.throws(() => compilePacks([]), /remote/u)
 })
 
-test('the offline lock links GIS history dependencies to their declared workspaces', () => {
+test('the offline lock links GIS bundles and history dependencies to their declared workspaces', () => {
   const root = new URL('../../../../', import.meta.url)
   const { importers } = load(readFileSync(new URL('pnpm-lock.yaml', root), 'utf8'))
-  for (const owner of ['packages/preset/gis-context-bridge', 'packages/llm/token-meter']) {
+  const owners = [...Object.keys(profiles).map(id => `packages/bundle/${id}`),
+    'packages/preset/gis-context-bridge', 'packages/llm/token-meter']
+  for (const owner of owners) {
     const base = new URL(owner + '/', root)
     const declared = JSON.parse(readFileSync(new URL('package.json', base), 'utf8'))
     for (const section of ['dependencies', 'devDependencies']) {

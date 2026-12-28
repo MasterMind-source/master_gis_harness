@@ -29,6 +29,7 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 - [Stage and sign a publisher release](#sign-a-release)
 - [Spatial data preflight and reprojection](#data-preflight-and-reprojection)
 - [Approval basics and deliverable checks](#use-the-workbench-and-review-approvals)
+- [Find and download public data](#find-and-download-public-data)
 - [Troubleshooting and data recovery](#recover-from-common-errors)
 - [Runtime boundaries and next steps](#boundaries-and-advanced-tips)
 
@@ -209,6 +210,14 @@ See [DAG approvals](workflows.md#use-the-workbench-and-confirm-the-run), [batch 
 
 For developer operations, see [extension signing and activation](creation-mode.md#approve-and-activate-extensions) and [data asset pinning](creation-mode.md#pin-hot-plug-assets).
 
+<a id="find-and-download-public-data"></a>
+
+## Find and download public data
+
+1. Ask the workbench to find a public source with `web_search`. An operator must confirm the search model, request limit, and price in the [launcher policy](../../packages/gis/launcher-core/README.md#host-policy) before the tool is available. Search uses the host proxy and shares the API budget with chat.
+2. Use `web_fetch` to inspect public HTTPS pages. For a source file, ask for `gis_public_dataset_download` and review the URL, workspace destination, and byte limit before granting one-time approval. The [download tool](../../packages/preset/gis-workbench-policy/README.md#usage) saves the file and a JSON sidecar with the source URLs and SHA-256 digest.
+3. For [statistical charts](../../packages/gis/map-statistics/README.md#usage), pass a compatible CSV, JSON, or GeoJSON file using the downloaded path as `source.path` and the recorded digest as `source.sha256`. The chart verifies the source bytes and renders offline.
+
 <a id="recover-from-common-errors"></a>
 
 ## Troubleshooting and data recovery
@@ -244,6 +253,7 @@ master_gis shows recovery hints in English or Simplified Chinese according to it
 
 ## Runtime boundaries and next steps
 
+- **Host networking and offline compute.** All five GIS presets run search, fetch, and approved downloads on the host. Compute sandboxes stay offline with `--unshare-all` in `L1_BWRAP` and `--network=none` in `L1_OCI`. The presets disable `tool-bash`, `tool-pwsh`, and `ptc-runtime`. Stock `web-app` keeps its existing Web configuration.
 - **Model-visible skills.** The union of model-visible skills in the launcher’s pack-scoped profiles contains 13 skills. Across all profiles, that union contains 26, with at most 10 in any single profile. `skill-gis-environment-diagnosis` is operator-only.
 - **Memory tiers.** Standard tiers are 1, 2, and 4 GiB. The explicitly selected 6 GiB tier requires the `sci` image in OCI, reserves an exclusive lease, and requires 1 GiB of additional free host RAM.
 - **Developer pack exclusivity.** `gis-pack-geoai-dev.dspack` and `gis-pack-workbench-all.dspack` are mutually exclusive even with developer authorization. [Developer storage and authorization](creation-mode.md#isolated-dev-keys)

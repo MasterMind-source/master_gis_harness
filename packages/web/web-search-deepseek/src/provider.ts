@@ -6,6 +6,7 @@
  * @module @deepseek-ai/dsh-web-search-deepseek/provider
  */
 
+import { randomUUID } from 'node:crypto'
 import { WebError } from '@deepseek-ai/dsh-web'
 import type {
   WebSearchProvider,
@@ -92,6 +93,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 /** Resolved provider options (the plugin's `apply` supplies credential and constant defaults). */
 export interface DeepSeekSearchProviderOptions {
+  /** Launcher grant for a resolved local proxy route. When absent, use account or API-key authentication. */
+  proxySessionToken?: string
   /**
    * Resolve the DeepSeek account token for one search endpoint. A token takes
    * precedence over every API key and is sent only as `x-dsh-auth-token`;
@@ -187,8 +190,8 @@ export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResu
 
 /** Authentication headers for one search, tagged by the credential that produced them. */
 interface SearchAuth {
-  /** `account` for a DeepSeek account token, `api-key` for an API key. */
-  readonly kind: 'account' | 'api-key'
+  /** Credential source used for request headers and recovery guidance. */
+  readonly kind: 'account' | 'api-key' | 'proxy'
   /** Headers carrying the credential. */
   readonly headers: Readonly<Record<string, string>>
 }
@@ -211,7 +214,8 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
 
   available(): boolean {
     const options = this.resolveOptions()
-    return ((options.apiKey?.length ?? 0) > 0 || options.resolveApiKey !== undefined || options.resolveAccountToken !== undefined)
+    return ((options.proxySessionToken?.length ?? 0) > 0 || (options.apiKey?.length ?? 0) > 0
+      || options.resolveApiKey !== undefined || options.resolveAccountToken !== undefined)
       && URL.canParse(options.baseURL)
       && isPositiveInteger(options.maxTokens)
       && isPositiveInteger(options.maxUses)
@@ -248,6 +252,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
         redirect: 'error',
         headers: {
           ...auth.headers,
+          'x-request-id': randomUUID(),
           'anthropic-version': options.apiVersion,
           'content-type': 'application/json',
           'accept': 'application/json',
@@ -261,6 +266,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
       throw searchEndpointError(
         endpoint,
         `DeepSeek search request failed: ${String(error)}`,
+        auth.kind,
         error,
       )
     }
@@ -284,7 +290,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
       // The account service released this token only for its inference
       // origin, so the endpoint is not what the user must change.
       if (status === 401 && auth.kind === 'account') throw accountRejectedError(message)
-      throw searchEndpointError(endpoint, message)
+      throw searchEndpointError(endpoint, message, auth.kind)
     }
 
     try {
@@ -295,7 +301,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
       const message = error instanceof WebError
         ? error.message
         : `DeepSeek returned an unprocessable response body: ${String(error)}`
-      throw searchEndpointError(endpoint, message, error)
+      throw searchEndpointError(endpoint, message, auth.kind, error)
     }
   }
 
@@ -304,11 +310,14 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
    * @param options - the caller's snapshot, so the credential and the endpoint it is sent to come from one section.
    * @param endpoint - the Messages endpoint this operation dispatches to.
    * @param signal - abort signal for the surrounding search.
-   * @returns the account-token header when one resolves, otherwise the API-key headers, tagged by credential kind.
+   * @returns the tagged headers for the launcher grant, resolved account token, or API key in that order.
    */
   private async authHeaders(
     options: DeepSeekSearchProviderOptions, endpoint: string, signal?: AbortSignal,
   ): Promise<SearchAuth> {
+    if (options.proxySessionToken !== undefined) {
+      return { kind: 'proxy', headers: { 'authorization': `Bearer ${options.proxySessionToken}` } }
+    }
     const { resolveAccountToken } = options
     const token = resolveAccountToken === undefined
       ? undefined
@@ -377,13 +386,15 @@ function accountRejectedError(message: string): WebError {
 }
 
 /** Add endpoint recovery instructions to failures that occur after request dispatch begins. */
-function searchEndpointError(endpoint: string, message: string, cause?: unknown): WebError {
+function searchEndpointError(endpoint: string, message: string, kind: SearchAuth['kind'], cause?: unknown): WebError {
+  const guidance = kind === 'proxy'
+    ? 'Check search policy and usage in the GIS launcher.'
+    : 'Search endpoint configuration is separate from chat. If that endpoint is not intended, '
+      + 'guide the user to Plugins > Built-in plugin settings > Web search, where they can '
+      + 'change and save Messages API base URL. If that settings page is unavailable, the user can set '
+      + 'web-search-deepseek.baseURL to a trusted DeepSeek endpoint. Only the user should choose or change the endpoint.'
   return new WebError(
-    `${message}\n\nThe web request used endpoint ${JSON.stringify(endpoint)}. `
-    + 'Search endpoint configuration is separate from chat. If that endpoint is not intended, '
-    + 'guide the user to Plugins > Built-in plugin settings > Web search, where they can '
-    + 'change and save Messages API base URL. If that settings page is unavailable, the user can set '
-    + 'web-search-deepseek.baseURL to a trusted DeepSeek endpoint. Only the user should choose or change the endpoint.',
+    `${message}\n\nThe web request used endpoint ${JSON.stringify(endpoint)}. ${guidance}`,
     'WEB_PROVIDER_ERROR',
     cause === undefined ? undefined : { cause },
   )

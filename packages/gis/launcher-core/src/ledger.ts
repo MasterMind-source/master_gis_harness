@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createPrivateFile, pinWindowsPath, privateDir, privatePrincipal, Refusal, trustedPython, units, windowsStorage } from './common.ts'
-import { offlinePricing, reservation, type PricingTable, type Rate } from './pricing.ts'
+import { offlinePricing, reservation, type PricingTable, type RequestRate } from './pricing.ts'
 
 export { reservation, type Rate } from './pricing.ts'
 
@@ -11,6 +11,8 @@ export { reservation, type Rate } from './pricing.ts'
 export interface Usage {
   prompt: number
   completion: number
+  /** Final server count. An explicit zero is required even when the authorized search was unused. */
+  searchRequests?: number
 }
 
 /** Loopback correlation and encoded inline image totals from the admitted Messages request. */
@@ -144,7 +146,17 @@ export class Ledger {
           promptTokens INTEGER, completionTokens INTEGER, totalTokens INTEGER, estimatedCost INTEGER,
           createdAt INTEGER NOT NULL DEFAULT(unixepoch()),
           sessionId TEXT, inlineImageCount INTEGER, inlineImageBytes INTEGER
-        ) STRICT;`)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS search_usage (
+          requestId TEXT PRIMARY KEY REFERENCES requests(requestId),
+          maxUses INTEGER CHECK(maxUses>0), unitPriceNanoUsd INTEGER CHECK(unitPriceNanoUsd>0),
+          input INTEGER NOT NULL, output INTEGER NOT NULL,
+          searchRequests INTEGER CHECK(searchRequests BETWEEN 0 AND maxUses), searchCostNanoUsd INTEGER,
+          CHECK((maxUses IS NULL) = (unitPriceNanoUsd IS NULL)),
+          CHECK((searchRequests IS NULL) = (searchCostNanoUsd IS NULL)),
+          CHECK(searchRequests IS NULL OR maxUses IS NOT NULL)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS pending_search ON search_usage(requestId) WHERE searchRequests IS NULL;`)
       if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name='sessionId'").get()) {
         this.#db.exec(`ALTER TABLE requests ADD COLUMN sessionId TEXT;
           ALTER TABLE requests ADD COLUMN inlineImageCount INTEGER;
@@ -190,12 +202,25 @@ export class Ledger {
    * @param id - Globally unique request ID.
    * @param instance - Authenticated instance.
    * @param model - Allowed model.
-   * @param rate - Operator's upper bound for the model.
+   * @param rate - Token rates and any approved search limit and price.
    * @param metadata - Validated loopback correlation and image totals, when available.
+   * @param activeSearches - Search IDs still in flight on this proxy. Any other pending search blocks admission.
+   * Omission treats every pending search as unresolved.
    */
-  reserve(id: string, instance: string, model: string, rate: Rate, metadata?: RequestMetadata): void {
+  reserve(
+    id: string, instance: string, model: string, rate: RequestRate, metadata?: RequestMetadata,
+    activeSearches?: ReadonlySet<string>,
+  ): void {
     const amount = reservation(rate)
+    const search = rate.search
+    if (search && search.model !== model) throw new Refusal('CONFIGURE_SEARCH_TARIFF')
     this.#write(() => {
+      const pending = this.#db.prepare('SELECT requestId FROM search_usage WHERE searchRequests IS NULL')
+      for (const { requestId } of pending.iterate()) {
+        if (typeof requestId !== 'string' || !activeSearches?.has(requestId)) {
+          throw new Refusal('SEARCH_USAGE_PENDING', 503)
+        }
+      }
       if (this.#db.prepare('SELECT 1 FROM requests WHERE requestId=?').get(id)) throw new Refusal('DUPLICATE', 409)
       if (this.#cap !== null) {
         const totals = Ledger.#totals(this.#db, this.#cap, this.#failed)
@@ -206,19 +231,44 @@ export class Ledger {
         VALUES(?,?,?,?,'reserved',?,?,?)`)
         .run(id, instance, model, amount, metadata?.sessionId ?? null,
           metadata?.inlineImageCount ?? null, metadata?.inlineImageBytes ?? null)
+      if (search) {
+        this.#db.prepare('INSERT INTO search_usage(requestId,maxUses,unitPriceNanoUsd,input,output) VALUES(?,?,?,?,?)')
+          .run(id, search.maxUses, search.unitPriceNanoUsd, rate.input, rate.output)
+      }
     })
   }
 
   /** Unknown outcomes continue to consume the full debit.
    * @param id - Existing reservation.
    * @param rate - Original tariff.
-   * @param usage - Final counters only, absent on uncertain outcome.
+   * @param outcome - Final counters, absent on uncertain outcome. An unrequested server charge also stops admission.
    */
-  finish(id: string, rate: Rate, usage?: Usage): void {
+  finish(id: string, rate: RequestRate, outcome?: Usage | 'unexpected-search'): void {
+    const usage = outcome === 'unexpected-search' ? undefined : outcome
     const total = usage ? units(units(usage.prompt) + units(usage.completion)) : null
-    const cost = usage ? units(usage.prompt * rate.input + usage.completion * rate.output) : null
     const status = total === null ? 'unknown' : total > rate.context ? 'overrun' : 'settled'
     this.#write(() => {
+      let searchCost = 0
+      if (outcome === 'unexpected-search') {
+        this.#db.prepare('INSERT INTO search_usage(requestId,input,output) VALUES(?,?,?)').run(id, rate.input, rate.output)
+      } else if (usage) {
+        const quote = this.#db.prepare(`SELECT model,reserved,maxUses,unitPriceNanoUsd,input,output
+          FROM search_usage JOIN requests USING(requestId) WHERE requestId=?`).get(id)
+        const { search } = rate
+        if (quote || search || usage.searchRequests !== undefined) {
+          const count = usage.searchRequests
+          if (!quote || !search || quote.model !== search.model || quote.maxUses !== search.maxUses
+            || quote.unitPriceNanoUsd !== search.unitPriceNanoUsd || quote.input !== rate.input
+            || quote.output !== rate.output || quote.reserved !== reservation(rate)
+            || count === undefined || !Number.isSafeInteger(count) || count < 0 || count > search.maxUses) {
+            throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+          }
+          searchCost = units(count * search.unitPriceNanoUsd)
+          this.#db.prepare('UPDATE search_usage SET searchRequests=?,searchCostNanoUsd=? WHERE requestId=?')
+            .run(count, searchCost, id)
+        }
+      }
+      const cost = usage ? units(usage.prompt * rate.input + usage.completion * rate.output + searchCost) : null
       const result = this.#db.prepare(`UPDATE requests SET status=?,promptTokens=?,completionTokens=?,totalTokens=?,estimatedCost=?
         WHERE requestId=? AND status='reserved'`)
         .run(status, usage?.prompt ?? null, usage?.completion ?? null, total, cost, id)
@@ -262,6 +312,8 @@ export class Ledger {
     promptTokens: number
     completionTokens: number
     totalTokens: number
+    searchRequests: number
+    searchCostNanoUsd: number
     requests: number
     overruns: number
     failed: boolean
@@ -273,14 +325,19 @@ export class Ledger {
 
   static #totals(db: DatabaseSync | undefined, budgetCap: number | null, failed: boolean) {
     if (!db) return { budgetCap, committed: 0, pending: 0, promptTokens: 0, completionTokens: 0,
-      totalTokens: 0, requests: 0, overruns: 0, failed, offlinePricing }
+      totalTokens: 0, searchRequests: 0, searchCostNanoUsd: 0, requests: 0, overruns: 0, failed, offlinePricing }
+    // Read-only onboarding can open a ledger predating server search before a writer creates the table.
+    const hasSearch = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='search_usage'").get()
+    const searches = hasSearch ? db.prepare(`SELECT coalesce(sum(searchRequests),0) AS requests,
+      coalesce(sum(searchCostNanoUsd),0) AS cost FROM search_usage`).get() : { requests: 0, cost: 0 }
     const row = db.prepare(`SELECT coalesce(sum(coalesce(estimatedCost,reserved)),0) AS committed,
       coalesce(sum(promptTokens),0) AS promptTokens, coalesce(sum(completionTokens),0) AS completionTokens,
       coalesce(sum(totalTokens),0) AS totalTokens,
       count(*) FILTER (WHERE estimatedCost IS NULL) AS pending, count(*) AS requests,
       count(*) FILTER (WHERE status='overrun') AS overruns FROM requests`).get()
-    if (!row) throw new Refusal('LEDGER_UNAVAILABLE', 503)
+    if (!row || !searches) throw new Refusal('LEDGER_UNAVAILABLE', 503)
     return { budgetCap, committed: units(row.committed), pending: units(row.pending),
+      searchRequests: units(searches.requests), searchCostNanoUsd: units(searches.cost),
       promptTokens: units(row.promptTokens), completionTokens: units(row.completionTokens), totalTokens: units(row.totalTokens),
       requests: units(row.requests), overruns: units(row.overruns), failed, offlinePricing }
   }

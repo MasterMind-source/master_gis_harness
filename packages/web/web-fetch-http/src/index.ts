@@ -8,10 +8,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
-import { HttpFetchProvider } from './provider.ts'
-import type { HttpFetchLimits } from './provider.ts'
-
-const MAX_NODE_TIMER_DELAY_MS = 2_147_483_647
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { assertPublicLimits, DEFAULT_MAX_REDIRECTS, DEFAULT_USER_AGENT } from './policy.ts'
+import { HttpFetchProvider, type HttpFetchLimits } from './provider.ts'
 
 export {
   LOCAL_FETCH_PROVIDER_ID,
@@ -19,8 +18,9 @@ export {
 } from './provider.ts'
 export type { HttpFetchLimits } from './provider.ts'
 
-/** Default `User-Agent`: an explicit product agent, never a browser disguise. */
-export const DEFAULT_USER_AGENT = 'deepseek-harness/0.0.1 (+https://github.com/deepseek-ai)'
+export { DEFAULT_USER_AGENT } from './policy.ts'
+export { fetchPublicBytes } from './public.ts'
+export type { PublicFetchOptions, PublicFetchResult } from './public.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'web-fetch-http'
@@ -30,6 +30,8 @@ export const inject = ['web']
 
 /** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
 export interface Config {
+  /** Require direct, pinned public HTTPS and complete 2xx bodies. Defaults to unrestricted HTTP(S). */
+  publicOnly?: boolean
   /** Maximum response body size in bytes. */
   maxResponseBytes?: number
   /** Maximum decoded body length in characters. */
@@ -43,10 +45,11 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
+  publicOnly: z.boolean().default(false),
   maxResponseBytes: z.number().default(5_000_000),
   maxBodyChars: z.number().default(100_000),
   timeoutMs: z.number().default(30_000),
-  maxRedirects: z.number().default(5),
+  maxRedirects: z.number().default(DEFAULT_MAX_REDIRECTS),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
 })
 
@@ -63,8 +66,8 @@ function assertPositiveFinite(name: string, value: number): void {
 /** Node coerces larger timer delays to 1 ms, so reject them at configuration time. */
 function assertTimeoutMs(value: number): void {
   assertPositiveFinite('timeoutMs', value)
-  if (value > MAX_NODE_TIMER_DELAY_MS) {
-    throw new Error(`web-fetch-http: timeoutMs must be no greater than ${MAX_NODE_TIMER_DELAY_MS}`)
+  if (value > MAX_TIMER_DELAY_MS) {
+    throw new Error(`web-fetch-http: timeoutMs must be no greater than ${MAX_TIMER_DELAY_MS}`)
   }
 }
 
@@ -79,11 +82,17 @@ function assertNonNegativeInteger(name: string, value: number): void {
 export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
-  assertPositiveFinite('maxResponseBytes', resolved.maxResponseBytes)
-  assertPositiveFinite('maxBodyChars', resolved.maxBodyChars)
-  assertTimeoutMs(resolved.timeoutMs)
-  assertNonNegativeInteger('maxRedirects', resolved.maxRedirects)
+  if (resolved.publicOnly) {
+    assertPublicLimits(resolved.maxResponseBytes, resolved.timeoutMs, resolved.maxRedirects)
+    assertPositiveFinite('maxBodyChars', resolved.maxBodyChars)
+  } else {
+    assertPositiveFinite('maxResponseBytes', resolved.maxResponseBytes)
+    assertPositiveFinite('maxBodyChars', resolved.maxBodyChars)
+    assertTimeoutMs(resolved.timeoutMs)
+    assertNonNegativeInteger('maxRedirects', resolved.maxRedirects)
+  }
   const limits: HttpFetchLimits = {
+    publicOnly: resolved.publicOnly,
     maxResponseBytes: resolved.maxResponseBytes,
     maxBodyChars: resolved.maxBodyChars,
     timeoutMs: resolved.timeoutMs,

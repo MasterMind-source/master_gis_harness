@@ -4,13 +4,14 @@ import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, openS
   rmSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createPrivateFile, readPrivate, record, Refusal, units, windowsStorage } from './common.ts'
-import { reservation, resolveVisionModelRate } from './pricing.ts'
+import { resolveModelRate, resolveVisionModelRate, webSearchPolicy, type Rate, type WebSearch } from './pricing.ts'
 
 const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
 const maxPolicyBytes = 16 * 2 ** 20
 
 type PolicySettings = {
-  rates: Record<string, { context: number; input: number; output: number }>
+  rates: Record<string, Rate>
+  webSearch?: WebSearch
   visionModels?: string[]
   semanticQa?: ReturnType<typeof mapPolicy>
   budgetCap: number | null
@@ -43,13 +44,8 @@ export function parsePolicy(source: string | undefined): Record<string, unknown>
  * @returns Validated settings and effective defaults, excluding the release binding.
  */
 export function policySettings(input: Record<string, unknown>): PolicySettings {
-  const rates = Object.fromEntries(Object.entries(record(input.rates ?? {})).map(([model, value]) => {
-    if (!/^[a-z0-9.-]{1,80}$/u.test(model)) throw new Refusal('INVALID_MODEL')
-    const row = record(value)
-    const rate = { context: units(row.context, 1), input: units(row.input, 1), output: units(row.output, 1) }
-    reservation(rate)
-    return [model, rate] as const
-  }))
+  const rates = Object.fromEntries(Object.entries(record(input.rates ?? {})).map(([model, value]) =>
+    [model, resolveModelRate(model, record(value))] as const))
   const models = input.visionModels === undefined ? [] : input.visionModels
   if (!Array.isArray(models)) throw new Refusal('INVALID_POLICY')
   const visionModels = models.map((model: unknown) => {
@@ -58,6 +54,7 @@ export function policySettings(input: Record<string, unknown>): PolicySettings {
     return model
   })
   return {
+    ...(input.webSearch !== undefined && { webSearch: webSearchPolicy(input.webSearch, rates) }),
     ...(input.visionModels !== undefined && { visionModels }),
     ...(input.semanticQa !== undefined && { semanticQa: mapPolicy(input.semanticQa, visionModels, rates) }),
     rates, budgetCap: input.budgetCap == null ? null : units(input.budgetCap),

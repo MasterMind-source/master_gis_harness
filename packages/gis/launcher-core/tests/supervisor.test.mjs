@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createPrivateFile, privateDir } from '../src/common.ts'
@@ -37,6 +38,98 @@ function setup(t, bin = '', withDeveloper = false) {
   }
   return { root, launch, ...release }
 }
+
+test('the Host receives priced search policy and guards both auth headers', { skip: process.platform !== 'linux' }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gis-search-launch-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { release } = installed(t, `
+    import assert from 'node:assert/strict'
+    import { randomUUID } from 'node:crypto'
+    import { once } from 'node:events'
+    import { readFileSync } from 'node:fs'
+    import { createServer } from 'node:http'
+    const { GIS_SESSION_TOKEN: token, DEEPSEEK_BASE_URL: origin, GIS_WEB_SEARCH_BASE_URL: baseURL,
+      GIS_WEB_SEARCH_MODEL: model, GIS_WEB_SEARCH_MAX_USES: cap } = process.env
+    assert.equal(baseURL, origin + '/v1')
+    assert.equal(model, 'priced-search')
+    assert.equal(cap, '2')
+    const patch = readFileSync(process.argv[process.argv.indexOf('--patch') + 1], 'utf8')
+    assert.ok(patch.includes('- id: web-deepseek-api\\n  disabled: true\\n'))
+    const endpoint = baseURL + '/messages'
+    const search = headers => new Request(endpoint, { method: 'POST', headers: {
+      ...headers, 'x-request-id': randomUUID(), 'content-type': 'application/json',
+    }, body: JSON.stringify({ model, max_tokens: 10, messages: [{ role: 'user', content: 'find data' }],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: Number(cap) }] }) })
+    for (const headers of [
+      { authorization: 'bearer ' + token },
+      { 'x-api-key': token },
+      { authorization: 'Bearer ' + token, 'x-api-key': token },
+    ]) {
+      const response = await fetch(search(headers))
+      assert.equal(response.status, 200)
+      await response.text()
+    }
+    for (const headers of [
+      { authorization: 'Bearer ' + token, 'x-api-key': 'other' },
+      { authorization: 'Bearer other', 'x-api-key': token },
+      { authorization: 'Basic other', 'x-api-key': token },
+      { authorization: 'Bearer ' + token + ', Bearer other' },
+      { 'x-api-key': token + ', other' },
+      { authorization: 'Bearer other', 'x-api-key': 'different' },
+    ]) {
+      const response = await fetch(search(headers))
+      assert.equal(response.status, 401)
+      assert.deepEqual(await response.json(), { error: 'CONFLICTING_CREDENTIALS' })
+    }
+
+    const rpc = createServer((req, res) => {
+      assert.equal(req.headers.authorization, 'Bearer workbench')
+      assert.equal(req.headers['x-api-key'], 'workbench')
+      res.end('rpc')
+    })
+    rpc.listen(0, '127.0.0.1')
+    await once(rpc, 'listening')
+    const rpcURL = 'http://127.0.0.1:' + rpc.address().port
+    await assert.rejects(fetch(rpcURL, { headers: { authorization: 'Bearer ' + token } }), /Proxy route refused/)
+    await assert.rejects(fetch(rpcURL, { headers: { 'x-api-key': token } }), /Proxy route refused/)
+    assert.equal(await (await fetch(rpcURL, {
+      headers: { authorization: 'Bearer workbench', 'x-api-key': 'workbench' },
+    })).text(), 'rpc')
+    rpc.close()
+    console.log('dsh web: ' + rpcURL + '/?token=local')
+    process.stdin.ref()
+  `)
+  const forwarded = []
+  const app = await testLauncher(root, false, {
+    credential: async () => 'fixture-private-credential',
+    async transport(body) {
+      forwarded.push(JSON.parse(body))
+      return Object.assign(Readable.from([JSON.stringify({ type: 'message', model: 'priced-search',
+        usage: { input_tokens: 1, output_tokens: 1, server_tool_use: { web_search_requests: 1 } },
+      })]), { statusCode: 200, complete: true })
+    },
+  })
+  try {
+    const dispatch = (action, fields = {}) => app.dispatch({ action, id: 'map', ...fields })
+    const webSearch = { model: 'priced-search', maxUses: 2, unitPriceNanoUsd: 9 }
+    const rate = { context: 100, input: 1, output: 1 }
+    const policy = { ...release, rates: { 'deepseek-flash': rate, 'priced-search': rate }, startupTimeoutMs: 5000 }
+    await assert.rejects(dispatch('configure', { policy: { ...policy, webSearch: { ...webSearch, model: 'deepseek-v4-flash' } } }),
+      { code: 'CONFIGURE_SEARCH_TARIFF' })
+    await dispatch('configure', { policy: { ...policy, webSearch } })
+    assert.deepEqual((await dispatch('get-policy')).policy.webSearch, webSearch)
+    await dispatch('create', { mode: 'native', packs: ['gis-pack-vector-data'] })
+    await dispatch('start')
+    assert.deepEqual(forwarded.map(({ model, tools }) => ({ model, tools })), Array.from({ length: 3 }, () => ({
+      model: webSearch.model, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
+    })))
+    const usage = await dispatch('usage')
+    assert.equal(usage.searchRequests, 3)
+    assert.equal(usage.searchCostNanoUsd, 27)
+  } finally {
+    await app.close()
+  }
+})
 
 test('the signed Host starts with the private instance workspace as its durable default', async t => {
   const { root, launch } = setup(t, `
@@ -156,7 +249,8 @@ test('signed children use private sibling roots and a fresh doctor result for ea
     const { DSH_HOME: home, GIS_WORKSPACE_ROOT: workspace, DSH_FS_READ_ROOTS: read,
       GIS_ASSET_ROOT: assets, GIS_ASSET_IMPORT_ROOT: imports, GIS_DOCTOR_SNAPSHOT: snapshot,
       GIS_QGIS_PROCESSING_SHA256: digest, GIS_SCIENTIFIC_MEMORY_TIER_GIB: tier } = process.env
-    const leaked = ['GIS_OTHER', 'DEEPSEEK_API_KEY', 'GIS_LAUNCHER_ENV_FILE'].some(key => key in process.env)
+    const leaked = ['GIS_OTHER', 'DEEPSEEK_API_KEY', 'GIS_LAUNCHER_ENV_FILE',
+      'GIS_WEB_SEARCH_BASE_URL', 'GIS_WEB_SEARCH_MODEL', 'GIS_WEB_SEARCH_MAX_USES'].some(key => key in process.env)
     writeFileSync('receipt.json', JSON.stringify({ home, workspace, read, assets, imports, snapshot,
       digest, tier, leaked, profile: process.argv[3] }))
     if (basename(dirname(workspace)) === 'second') process.exit(1)
@@ -169,6 +263,7 @@ test('signed children use private sibling roots and a fresh doctor result for ea
     DSH_FS_READ_ROOTS: root, GIS_DOCTOR_SNAPSHOT: join(root, 'forged.json'), GIS_OTHER: 'ambient',
     GIS_QGIS_PROCESSING_SHA256: digest, GIS_SCIENTIFIC_MEMORY_TIER_GIB: '6', DEEPSEEK_API_KEY: 'fixture',
     GIS_LAUNCHER_ENV_FILE: join(root, 'unused'),
+    GIS_WEB_SEARCH_BASE_URL: 'https://untrusted.test/v1', GIS_WEB_SEARCH_MODEL: 'unpriced', GIS_WEB_SEARCH_MAX_USES: '99',
   })
   function receipt(name) {
     const dir = join(root, name)

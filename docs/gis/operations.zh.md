@@ -29,6 +29,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 - [暂存与签发发布者发行版](#sign-a-release)
 - [数据预检与坐标转换](#data-preflight-and-reprojection)
 - [审批基础与成果核验](#use-the-workbench-and-review-approvals)
+- [查找和下载公共数据](#find-and-download-public-data)
 - [故障排查与数据恢复](#recover-from-common-errors)
 - [运行边界与进阶导读](#boundaries-and-advanced-tips)
 
@@ -209,6 +210,14 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 
 开发操作见[扩展签名与挂载](creation-mode.zh.md#approve-and-activate-extensions)和[数据资产固定](creation-mode.zh.md#pin-hot-plug-assets)。
 
+<a id="find-and-download-public-data"></a>
+
+## 查找和下载公共数据
+
+1. 请工作台用 `web_search` 查找公开来源。操作员须在[启动器策略](../../packages/gis/launcher-core/README.zh.md#host-policy)中确认搜索模型、单次请求上限和价格，工具才可用。搜索经宿主代理发出，与对话共用 API 预算。
+2. 用 `web_fetch` 查看公共 HTTPS 页面。要保存源文件，请调用 `gis_public_dataset_download`，核对 URL、工作区保存路径和字节上限后授予单次批准。[下载工具](../../packages/preset/gis-workbench-policy/README.zh.md#usage)会保存文件及包含源 URL 和 SHA-256 摘要的 JSON 伴随文件。
+3. 绘制[统计图表](../../packages/gis/map-statistics/README.zh.md#usage)时，选用兼容的 CSV、JSON 或 GeoJSON 文件，将下载路径填入 `source.path`，将记录中的摘要填入 `source.sha256`。图表工具校验源文件字节并离线渲染。
+
 <a id="recover-from-common-errors"></a>
 
 ## 故障排查与数据恢复
@@ -244,6 +253,7 @@ master_gis 按界面语言显示英文或简体中文恢复提示。OCI 守护�
 
 ## 运行边界与进阶导读
 
+- **宿主联网与离线计算。** 五个 GIS 预设均在宿主上执行搜索、抓取和经批准的下载。计算沙箱保持离线，`L1_BWRAP` 使用 `--unshare-all`，`L1_OCI` 使用 `--network=none`。各预设均禁用 `tool-bash`、`tool-pwsh` 和 `ptc-runtime`。标准 `web-app` 沿用原有 Web 配置。
 - **模型可见技能。** 启动器按整合包限定的配置档中，模型可见技能的并集为 13 项。全部配置档的并集为 26 项，单一配置档最多 10 项。`skill-gis-environment-diagnosis` 仅供操作员使用。
 - **内存档位。** 常规档位为 1、2 和 4 GiB。须显式选择 6 GiB 档，并在 OCI 中使用 `sci` 镜像。该档位占用独占租约，另需 1 GiB 可用宿主内存。
 - **开发整合包互斥。** `gis-pack-geoai-dev.dspack` 与 `gis-pack-workbench-all.dspack` 互斥，开发授权也不解除此限制。[开发存储与授权](creation-mode.zh.md#isolated-dev-keys)

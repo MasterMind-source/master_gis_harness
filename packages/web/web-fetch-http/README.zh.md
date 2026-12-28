@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-有了 `dsh-web-fetch-http`，harness 可以通过 web 服务（`ctx.web`）抓取 HTTP(S) 页面，并在不发送凭据的情况下获得状态码与有界、解码后的内容。当组合需要 URL 校验、仅同源重定向、字节和字符上限及显式产品 `User-Agent` 时选择它。它把非 2xx 响应作为结果而非错误返回，并拒绝二进制数据与不受支持的内容类型。它不限制目标地址，因此可以访问 loopback 与内网主机。面向模型的 `web_fetch` 工具位于 `dsh-tool-web`，由它渲染本提供方的正文。
+通过 `ctx.web` 匿名抓取 HTTP(S) 页面，获取状态码和受限的解码文本。标准 Web 使用 `publicOnly: false`，允许访问私有地址。启用 `publicOnly: true` 后只允许访问公网 HTTPS，并拒绝超限响应。`dsh-tool-web` 中面向模型的 `web_fetch` 工具负责呈现提供方返回的文本。
 
 ## 目录
 
@@ -42,6 +42,7 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
+| `publicOnly` | `false` | 仅直连公网 HTTPS，要求完整的 2xx 响应并严格限制大小 |
 | `maxResponseBytes` | `5,000,000` | 响应主体最大字节数 |
 | `maxBodyChars` | `100,000` | 解码主体最大字符数 |
 | `timeoutMs` | `30,000` | 抓取超时——资源兜底，不是面向模型的工具预算 |
@@ -52,7 +53,7 @@ kind: "package-reference"
 
 ### 抓取返回什么
 
-成功调用产生 `WebFetchResult`：允许的重定向之后的最终 URL、HTTP 状态码、分类为 `html` 或 `text` 的解码正文，以及 `truncated` 标志。非 2xx 响应是结果而非错误——状态码是被抓取资源状态的一部分；`WebError` 只用于无法安全获取或表示资源的失败。
+成功调用返回 `WebFetchResult`，包含允许的重定向后的最终 URL、HTTP 状态、解码后的 `html` 或 `text` 正文，以及 `truncated` 标志。默认模式可返回非 2xx 或截断的结果。仅公网模式要求完整的 2xx 响应，并返回 `truncated: false`。
 
 ```text
 const page = await ctx.web.fetch({ url: 'https://example.com' })
@@ -61,7 +62,11 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 ### 传输行为
 
-提供方保持请求匿名且有界：只接受不含内嵌凭据且不超过 2,048 个字符的 `http:` 与 `https:` URL。请求经过进程级 dispatcher，因此已安装的代理策略生效，目标地址由系统解析器选择；任何目标地址都被允许。同源重定向会被跟随；跨源重定向会失败并要求重新调用。提供方还强制执行字节、字符、跳数和时间上限，拒绝不支持的内容类型，并发送显式产品 `User-Agent`。
+两种模式都要求 URL 不含内嵌凭据且不超过 2,048 个字符，只跟随同源重定向，并限制字节数、字符数、跳数和耗时。两种模式都拒绝不支持的内容类型，并发送产品 `User-Agent`。`publicOnly: false` 时，进程级调度器处理 HTTP(S) 请求并应用已安装的代理策略，允许访问私有地址。
+
+五个 GIS 预设均设置 `publicOnly: true`。此模式只允许 HTTPS，每一跳都校验全部 IPv4 和 IPv6 解析结果，并拒绝私有、回环、链路本地及云元数据地址，以及所有 IPv4 映射的 IPv6 地址（`::ffff:0:0/96`）。DNS 返回公网和受阻地址的混合集合时同样拒绝。连接每一跳时直接固定到已验证的 IP，保留原始主机名供 TLS SNI 和证书校验，并绕过进程代理，防止代理重新解析目标。
+
+仅公网模式发送 `Accept-Encoding: identity`，拒绝任何非 identity 的内容编码。响应超过字节上限或解码后字符上限时，以 `WEB_FETCH_TOO_LARGE` 失败。提供方不返回部分内容。
 
 对于以逗号或空白拼接、且含有 UTF-8 标签的畸形 charset 声明（例如 `charset=utf-8,gbk`），提供方严格按 UTF-8 解码。恢复路径拒绝非法 UTF-8，不会尝试其他编码。字节上限在字符内部截断时，恢复路径省略不完整的末尾序列并返回 `truncated: true`；使用恢复路径的完整响应必须通过 EOF 检查。合法的单标签声明仍在遇到非法字节时使用替换字符。
 
@@ -83,7 +88,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 本包基于一项职责分离和一套分层超时机制：
 
-- **获取与呈现分离。** 本提供方拥有 URL 校验、HTTP 传输、重定向策略、上限、charset 解码与二进制拒绝；`dsh-tool-web` 拥有 HTML→markdown 与截断格式化。非 2xx 响应是数据，不是失败。
+- **获取与呈现。** 提供方负责 URL 校验、传输、重定向、上限、字符集解码及拒绝二进制内容。`dsh-tool-web` 负责将 HTML 转为 Markdown 并格式化结果。
 - **两层超时。** 提供方的 `timeoutMs` 是直接 `ctx.web.fetch()` 调用方的资源兜底；面向模型的工具调用预算属于 `dsh-tool-call-timeout-policy`，由它触发 `exec.signal`。外层截止期限先到时，提供方报告 `WEB_ABORTED`，策略再以 `TOOL_TIMEOUT` 替换；因此 `WEB_FETCH_TIMEOUT` 标识的是提供方预算耗尽的直接服务调用方。
 
 ### 源码地图
@@ -93,10 +98,11 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 | [`src/index.ts`](src/index.ts) | 插件入口：配置 schema、上限验证、提供方注册 |
 | [`src/provider.ts`](src/provider.ts) | `HttpFetchProvider`：传输、重定向跟随、有界读取、charset 解码 |
 | [`src/policy.ts`](src/policy.ts) | URL 校验、同源检查、内容类型分类、charset 解析 |
+| [`src/public.ts`](src/public.ts) | `fetchPublicBytes` 通过固定 IP 完整下载公网 HTTPS 内容 |
 
 ### 读取路径
 
-抓取先校验 URL，再发送请求。每次同源重定向都重复 URL 校验；跨源重定向在接收响应字节前失败。最终响应按 `Content-Type` 分类、依声明的 charset 解码（含有 UTF-8 的畸形声明使用严格 UTF-8 恢复），并在字节上限内读取；解码后的文本再截断到字符上限。
+提供方根据 `Content-Type` 对响应分类，并按声明的字符集解码。仅公网模式使用 `fetchPublicBytes`，需要获取完整原始字节并自行校验媒体类型的调用方也可使用此函数。
 
 </details>
 
@@ -132,7 +138,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 这些限制说明提供方何时不安全或不合适。它们是当前包约束。
 
-- **可以访问私有目标**——loopback、内网与云元数据地址与其他主机一样会被抓取。需要阻止模型访问这些地址的部署必须添加 `tools/pre-execute` 策略、网络隔离，或不挂载抓取工具。
+- **默认可访问的地址。** `publicOnly: false` 时，可访问回环地址、私有网络和云元数据主机。
 - **只解码文本内容**——包括 html/xhtml 与 `text/*` 加 JSON/XML 家族；缺少 `Content-Type` 或任何二进制类型都会抛出 `WEB_UNSUPPORTED_CONTENT_TYPE`，可提取文本的 PDF 解码属于明确的延期工作。
 - **charset 只来自 `Content-Type` 标头**（默认 UTF-8）——HTML `<meta charset>` 声明会被忽略；不支持且不含 UTF-8 标签的声明会抛出异常。
 - **UTF-8 恢复是一种优先规则，不是编码检测**——同一组字节可能同时是合法的 UTF-8 和其他编码，长响应也不例外。恢复路径在这种情况下选择 UTF-8；不含 UTF-8 标签的畸形声明仍不受支持。

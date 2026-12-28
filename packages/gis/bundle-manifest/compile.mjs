@@ -1,6 +1,6 @@
 /** Compile the GIS profiles, PackForge targets and official library index. */
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import catalog, { catalogSourceSummary, directoryAliases, extensionModules } from '../plugin-catalog/src/catalog.generated.ts'
@@ -222,7 +222,8 @@ export function compileProfiles() {
     const { 'gis-plugin-catalog': catalog, ...otherHosts } = hosts
     const hostRows = [catalog, { id: `preset-${id}`, name: prefix + 'agent-preset', config: preset }, ...Object.values(otherHosts)]
     if (qgisHosts.length) hostRows.push({ id: qgisHostGroup, name: 'cordis:group', group: true, config: qgisHosts })
-    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }, manager, ...gisCompactionPatch()]
+    const patch = [{ id: 'agent-preset-registry', config: { default: id } }, { insert: hostRows }, manager,
+      ...structuredClone(source.hostOverrides), ...gisCompactionPatch()]
     const bundle = {
       schema_id: 'gis-harness/bundle', schema_version: '1.0', id, name, version: source.version,
       includes_plugins: staticIds, optional_plugins: thematicIds, includes_skills: skills,
@@ -230,7 +231,8 @@ export function compileProfiles() {
       activation: { mode: 'explicit', scope: 'profile' }, status: 'REVIEWED_METADATA',
     }
     const packProfile = { id, bundles: [...shippingLayers, prefix + id], skills, modelSkills }
-    const dependencies = Object.fromEntries([prefix + 'agent-preset', ...[...agentRows, ...Object.values(hosts), ...qgisHosts]
+    const patchedPackages = source.hostOverrides.filter(row => row.name && row.disabled === false).map(row => row.name)
+    const dependencies = Object.fromEntries([prefix + 'agent-preset', ...patchedPackages, ...[...agentRows, ...Object.values(hosts), ...qgisHosts]
       .map(row => entries.get(row.id)?.packageName ?? row.name), ...thematicIds.map(plugin => entries.get(plugin).packageName)]
       .sort().map(name => [name, 'workspace:*']))
     return [id, { patch, preset, bundle, packProfile, dependencies }]
@@ -283,7 +285,7 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     const bundled = preset.plugins.find(row => row.id === 'skill-gis-bundled')
     bundled.config.skillsRoot = expression('process.env.GIS_SKILLS_ROOT ?? ' + JSON.stringify(join(root, 'skills')))
   }
-  const patch = gisCompactionPatch(configs['compaction-basic'])
+  const patch = [...structuredClone(source.hostOverrides), ...gisCompactionPatch(configs['compaction-basic'])]
   if (developerAuthorized) patch.push({ insert: [{ ...developerHost(), name: moduleURL(developerService),
     ...(devExtensions && { config: { devExtensions } }) }] })
   const qgisHosts = Object.keys(source.qgisHosts)
@@ -373,8 +375,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (action === undefined || action === '--write' || action === '--check') {
     const write = action !== '--check'
     function sync(path, content) {
-      if (write) writeFileSync(path, content)
-      else if (readFileSync(path, 'utf8') !== content) throw new Error(`Generated GIS metadata drift: ${path}`)
+      if ((!write || existsSync(path)) && readFileSync(path, 'utf8') === content) return
+      if (!write) throw new Error(`Generated GIS metadata drift: ${path}`)
+      writeFileSync(path, content)
     }
     const library = await compileLibraryIndex()
     sync(join(root, 'lib/index.json'), JSON.stringify(library, null, 2) + '\n')

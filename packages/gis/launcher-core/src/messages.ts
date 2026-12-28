@@ -3,13 +3,58 @@ import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { record, Refusal, units } from './common.ts'
 import type { Usage } from './ledger.ts'
+import type { WebSearch } from './pricing.ts'
 
-function usageOf(value: unknown): Usage {
+/** Distinguish local tool schemas (including a local tool named web_search) from billable server tools.
+ * @param tools - Messages tools array, if supplied.
+ * @param model - Exact requested model ID.
+ * @param policy - Host tariff and limit. Omission disables server search.
+ * @returns A tariff bounded to the declared uses, or undefined for local tools alone.
+ */
+export function searchForTools(tools: unknown, model: string, policy?: WebSearch): WebSearch | undefined {
+  if (tools === undefined) return
+  if (!Array.isArray(tools)) throw new Refusal('INVALID_TOOLS')
+  let search: WebSearch | undefined
+  for (const value of tools) {
+    const tool = record(value)
+    if ((tool.type === undefined || tool.type === 'custom') && tool.max_uses === undefined) {
+      record(tool.input_schema)
+      continue
+    }
+    if (tool.type !== 'web_search_20250305' || tool.name !== 'web_search' || search
+      || Object.keys(tool).some(key => !['type', 'name', 'max_uses'].includes(key))) {
+      throw new Refusal('UNAPPROVED_SERVER_TOOL')
+    }
+    if (!policy) throw new Refusal('WEB_SEARCH_DISABLED', 403)
+    if (policy.model !== model) throw new Refusal('CONFIGURE_SEARCH_TARIFF')
+    const maxUses = units(tool.max_uses, 1)
+    if (maxUses > policy.maxUses) throw new Refusal('SEARCH_LIMIT_EXCEEDED')
+    search = { ...policy, maxUses }
+  }
+  return search
+}
+
+function searchCount(usage: Record<string, unknown>, search?: WebSearch, previous = 0) {
+  const server = usage.server_tool_use
+  if (!search) {
+    if (server != null && typeof server === 'object' && 'web_search_requests' in server
+      && server.web_search_requests !== 0) throw new Refusal('UNEXPECTED_SEARCH_USAGE', 502)
+    return
+  }
+  if (server === undefined) return
+  const count = units(record(server).web_search_requests, previous)
+  if (count > search.maxUses) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+  return count
+}
+
+function usageOf(value: unknown, search?: WebSearch, previous?: number): Usage {
   const usage = record(value)
+  const searchRequests = searchCount(usage, search, previous)
   return {
     prompt: units(units(usage.input_tokens) + units(usage.cache_read_input_tokens ?? 0)
       + units(usage.cache_creation_input_tokens ?? 0)),
     completion: units(usage.output_tokens),
+    ...(searchRequests !== undefined && { searchRequests }),
   }
 }
 
@@ -19,10 +64,12 @@ function usageOf(value: unknown): Usage {
  * @param secret - Suppress echoed credentials.
  * @param stream - Requested response protocol.
  * @param signal - Cancels backpressure waits.
+ * @param search - Hold search frames until the final cumulative charge is verified. Other streams relay progressively.
  * @returns Verified counters and final bytes.
  */
 export async function relay(
   source: IncomingMessage, target: ServerResponse, secret: string, stream: boolean, signal: AbortSignal,
+  search?: WebSearch,
 ): Promise<{ usage: Usage; tail: string }> {
   if (source.statusCode !== 200) throw new Refusal('UPSTREAM_REFUSED', 502)
   source.setEncoding('utf8')
@@ -30,11 +77,18 @@ export async function relay(
   let start: Record<string, unknown> | undefined
   let usage: Usage | undefined
   let stop = ''
+  let held = ''
+  let searches: number | undefined
+  function message(value: unknown) {
+    const result = record(value)
+    if (search && result.model !== undefined && result.model !== search.model) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+    return result
+  }
   target.setHeader('Content-Type', stream ? 'text/event-stream' : 'application/json')
   for await (const chunk of source) {
     if (typeof chunk !== 'string') throw new Refusal('UPSTREAM_REFUSED', 502)
     buffer += chunk
-    if (buffer.length > 16 * 1024 * 1024) throw new Refusal('UPSTREAM_SIZE', 502)
+    if (held.length + buffer.length > 16 * 1024 * 1024) throw new Refusal('UPSTREAM_SIZE', 502)
     if (!stream) continue
     for (;;) {
       const match = /\r?\n\r?\n/u.exec(buffer)
@@ -48,26 +102,32 @@ export async function relay(
         if (event.type === 'error') throw new Refusal('UPSTREAM_ERROR', 502)
         if (event.type === 'message_start') {
           if (start) throw new Refusal('INVALID_START', 502)
-          start = record(record(event.message).usage)
+          start = record(message(event.message).usage)
+          searches = searchCount(start, search)
         }
+        if (event.type === 'message_delta' && search && (!start || !event.usage)) throw new Refusal('INVALID_FRAME', 502)
         if (event.type === 'message_delta' && start && event.usage) {
           const delta = record(event.usage)
-          usage = usageOf({ ...start, ...delta, output_tokens: delta.output_tokens })
+          // Initial counts can be zero before the server runs tools. Only the delta confirms final usage.
+          usage = usageOf({ ...start, ...delta, output_tokens: delta.output_tokens,
+            server_tool_use: delta.server_tool_use }, search, searches)
+          if (usage.searchRequests !== undefined) searches = usage.searchRequests
         }
         if (event.type === 'message_stop') {
           stop = frame
           continue
         }
       }
-      if (!target.write(frame)) await once(target, 'drain', { signal })
+      if (search) held += frame
+      else if (!target.write(frame)) await once(target, 'drain', { signal })
     }
   }
   if (!source.complete || buffer.includes(secret)) throw new Refusal('INCOMPLETE', 502)
   if (!stream) {
-    const reply = record(JSON.parse(buffer))
+    const reply = message(JSON.parse(buffer))
     if (reply.type !== 'message') throw new Refusal('INVALID_MESSAGE', 502)
-    return { usage: usageOf(reply.usage), tail: buffer }
-  }
-  if (!usage || !stop || buffer.trim()) throw new Refusal('INCOMPLETE', 502)
-  return { usage, tail: stop }
+    usage = usageOf(reply.usage, search)
+  } else if (!usage || !stop || buffer.trim()) throw new Refusal('INCOMPLETE', 502)
+  if (search && usage.searchRequests === undefined) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+  return { usage, tail: stream ? held + stop : buffer }
 }

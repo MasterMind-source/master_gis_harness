@@ -7,14 +7,22 @@ import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import { Peer, type ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
+import { FsTargetKey } from '@deepseek-ai/dsh-fs'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { PeerScope, TypertResourceReader } from '@deepseek-ai/dsh-typert-protocol'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { forkToolDecision } from '../src/host/fork-ceiling.ts'
+import { installSourceSessionAccess } from '../src/host/fork-enforcement.ts'
+import { READ_ONLY_FORK_CEILING, WRITE_FORK_CEILING } from '../src/host/fork-policy.ts'
 import type { ForkRecord } from '../src/host/fork-registry.ts'
+import type { ForkToolExecution } from '../src/host/fork-tool-guard.ts'
+import { describeSharedTool } from '../src/host/shared-tools.ts'
 import { createViewerAccessPolicy } from '../src/host/viewer-access-policy.ts'
 import { createViewerReadService } from '../src/host/viewer-read.ts'
 import { readerConnection } from './viewer-read-peers.ts'
 
 const actor = { providerId: 'mock', tenantId: 'tenant', subjectId: 'viewer' }
+const datasetTool = 'gis_public_dataset_download'
 
 type GatewayRpc = (endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope) => Promise<ConnectionRpcResult<unknown>>
 
@@ -103,7 +111,7 @@ describe('viewer forwarded interactions', () => {
     ])
   })
 
-  it('keeps an Owner approval from the viewer and refuses the viewer\u2019s result for it', async () => {
+  it('keeps dataset download approval with the Owner and refuses the viewer’s result for it', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
     await ctx.plugin(TypertRegistry)
@@ -118,7 +126,10 @@ describe('viewer forwarded interactions', () => {
     const subject = { ctx }
     const stop = ctx.typertGateway.registerRemoteEvents(signal => (async function* () {
       yield {
-        event: 'approval/request', request: { agent: subject, reason: 'private owner operation' },
+        event: 'approval/request', request: {
+          agent: subject, toolName: datasetTool,
+          reason: 'Download https://example.org/data.csv to data.csv (up to 8388608 bytes).',
+        },
         context: { value: ctx, subject, agentId: 'private-owner-agent' },
         resolve: outcome.resolve, reject: outcome.reject,
       }
@@ -150,6 +161,7 @@ describe('viewer forwarded interactions', () => {
     const answer = await read.answer('share', { op: 'stream-next', id: 1 }, actor)
     expect(answer).toMatchObject({ status: 200, body: { values: [{ type: 'ready' }] } })
     expect(JSON.stringify(answer)).not.toContain('private-owner-agent')
+    expect(JSON.stringify(answer)).not.toContain(datasetTool)
 
     // The Owner's own generation still receives the approval the viewer never saw.
     const owner = new Peer(ctx, { principal: { kind: 'owner' } })
@@ -162,6 +174,7 @@ describe('viewer forwarded interactions', () => {
     const approval = (await frames.next()).value as { readonly type: string; readonly eventId: string }
     expect(ready).toMatchObject({ type: 'ready' })
     expect(approval).toMatchObject({ type: 'waterfall', event: 'approval/request', agentId: 'private-owner-agent' })
+    expect(JSON.stringify(approval)).toContain(datasetTool)
 
     // Naming the live event does not let the viewer's Peer settle it.
     const result = (value: string) => ({
@@ -172,5 +185,43 @@ describe('viewer forwarded interactions', () => {
     }, actor)).toMatchObject({ status: 200, body: { result: { ok: false, error: { code: 'gateway/invocation-unavailable' } } } })
     expect(await gatewayRpc('$events/result', result('denied'), lifetime.signal, owner)).toEqual({ ok: true })
     expect(await outcome.promise).toEqual({ kind: 'result', value: 'denied' })
+  })
+
+  it('refuses the download in a viewer-started turn or fork with a writable share', () => {
+    const context = new Context()
+    onTestFinished(() => context.fiber.dispose())
+    const definition = (name: string): ToolDefinition => ({
+      name, description: name, parameters: { type: 'object' },
+      output: { schema: { type: 'null' }, render: () => [] },
+      execute: async () => null,
+    })
+    const deployed = new Map(['read', 'write', datasetTool].map(name => [name, definition(name)]))
+    const tools = {
+      get: (name: string) => deployed.get(name),
+      register: vi.fn(() => () => {}),
+      guard: vi.fn((_guard: (execution: ForkToolExecution) => string | undefined) => () => {}),
+    }
+    context.provide('tools', tools as never)
+    const installation = installSourceSessionAccess({
+      sessionId: 'source', context, tools, scope: {}, cwd: '/workspace',
+      grantedRoot: { targetKey: FsTargetKey('/workspace'), displayPath: '/workspace' },
+      fs: { resolve: vi.fn(), contains: vi.fn(), processPath: vi.fn(), writeText: vi.fn(), editText: vi.fn() },
+      resolvePolicy: () => ({ mode: 'workspace-write', workspaceRoot: '/workspace' }),
+      describe: execution => describeSharedTool(execution.name, execution.arguments),
+      confinedExecution: execution => execution.turn === 2,
+      write: { mayWrite: () => true },
+    })
+    onTestFinished(() => { installation.dispose() })
+    expect(installation).toMatchObject({ readConfined: true, writeConfined: true })
+    const guard = tools.guard.mock.calls[0]?.[0]
+    expect(guard).toBeDefined()
+    const execution = { name: datasetTool, arguments: { url: 'https://example.org/data.csv', relativePath: 'data.csv' } }
+    expect(guard?.({ ...execution, turn: 2 })).toContain('may not use')
+    expect(guard?.({ ...execution, turn: 1 })).toBeUndefined()
+
+    for (const ceiling of [READ_ONLY_FORK_CEILING, WRITE_FORK_CEILING]) {
+      expect(forkToolDecision(ceiling, { childSessionId: 'child', sessionId: 'child', tool: datasetTool }))
+        .toMatchObject({ ok: false, code: 'fork-tool-not-permitted' })
+    }
   })
 })

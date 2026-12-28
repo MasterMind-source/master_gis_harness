@@ -59,6 +59,12 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 `list.usage.offlinePricing` 提供 `deepseek-flash` 和 `deepseek-v4-pro` 的版本化美元估算费率。桌面端预填这些估算值，并将核对后的数值保存到 `policy.json`。如需覆盖估算值或使用表外模型，请填写该模型的全部三个费率字段。每次请求都需要与模型 ID 完全匹配的已保存费率。更新离线表会保留原有费率与历史费用。
 
+要启用宿主 `web_search`，请在 `policy.json` 或首次 `configure` 请求中保存操作员确认的 `policy.webSearch`。将 `model` 设为 `rates` 中的确切模型 ID，将 `maxUses` 设为单次请求的搜索次数上限，将 `unitPriceNanoUsd` 设为已确认的单次搜索价格。上限和价格均须为正整数，价格以十亿分之一美元为单位。离线费率表只提供令牌费率。编辑策略后重启启动器。
+
+搜索请求可在 `concurrency` 和已配置的 `budgetCap` 限制内并发执行。转发前，账本为每个请求以单个事务预留最坏情况下的令牌费用，加上获准搜索次数乘以已确认单价所得的费用。代理严格校验 JSON 和服务器发送事件（SSE）中的 `server_tool_use.web_search_requests`，并在结算后才发出搜索响应。
+
+无法确定搜索用量或费用时，包括上游搜索返回 HTTP 401 或 403 时，搜索以 HTTP 502 `SEARCH_USAGE_UNKNOWN` 失败。只要存在当前代理未在处理的待结算搜索（包括因崩溃而中断的搜索），账本就会保留该笔全额预留款，代理会以 HTTP 503 `SEARCH_USAGE_PENDING` 拒绝新的 API 请求，直至完成对账。重启代理也不会解除限制。
+
 在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 
 libsecret 或 macOS 钥匙串使用服务 `gis-launcher-core` 和账号 `deepseek`。在 Windows 上，请交互式登录并将密钥保存为凭据管理器中的普通凭据 `gis-launcher-core/deepseek`。体检会确认启动器能读取有效凭据。使用旧版 DPAPI XML 文件的用户须在凭据管理器中重新输入密钥，启动器不会导入 XML。读取失败时代理拒绝转发。Linux 用 `--authorize-memory` 显式授权本进程仅在内存中读取宿主配置的本地凭据文件中的 `DEEPSEEK_API_KEY`，不向计算容器暴露。使用共享配置的 `API_KEY` 时，`API_MODEL` 须与请求模型一致，`API_BASE_URL` 规范化后须为 `https://api.deepseek.com/`。禁止将启动器根目录或其 `host` 目录挂载到计算容器。

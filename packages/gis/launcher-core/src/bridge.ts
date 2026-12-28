@@ -1,4 +1,4 @@
-/** Supervisor pipe protocol and the trusted DSH proxy preload. This source also runs as standalone ESM. */
+/** Supervisor pipe protocol and the trusted DSH proxy preload. The launch grant can travel only to the local Messages route. */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isMainThread } from 'node:worker_threads'
 
@@ -73,7 +73,17 @@ if (process.execArgv.some((arg, i) => arg === '--import'
   const send = globalThis.fetch
   globalThis.fetch = async (input, init) => {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-    if (headers.get('x-api-key') !== session) return send(input, init)
+    const authorization = headers.get('authorization')
+    const apiKey = headers.get('x-api-key')
+    const bearer = /^Bearer[ \t]+([^\s,]+)$/iu
+    const bearerToken = authorization?.match(bearer)?.[1]
+    const hasSession = apiKey?.split(',').some(value => value.trim() === session)
+      || authorization?.split(',').some(value => value.trim().match(bearer)?.[1] === session)
+    if ((bearerToken !== undefined && apiKey !== null && bearerToken !== apiKey)
+      || (hasSession && ((authorization !== null && bearerToken !== session) || (apiKey !== null && apiKey !== session)))) {
+      return Response.json({ error: 'CONFLICTING_CREDENTIALS' }, { status: 401 })
+    }
+    if (!hasSession) return send(input, init)
     const url = input instanceof Request ? input.url : String(input)
     if (url !== origin + '/v1/messages') throw new Error('Proxy route refused')
     headers.delete('x-api-key')

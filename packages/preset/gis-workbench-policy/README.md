@@ -28,6 +28,16 @@ The preset checks workspace roots and read-only tool access before dispatch. Onl
 
 For workflow calls the guard also checks catalog ownership, read or write permissions and the declared workspace or Session authority. Workspace paths must be relative and cannot traverse parent directories or symbolic links. Asset import tools enforce the separate operator-configured import root. Workflow tools require a grant from a live workbench guard.
 
+### Public dataset download
+
+`publicDatasetDownload.timeoutMs` opts into `gis_public_dataset_download` and sets the transfer deadline in milliseconds. The preset registers this host-plane DSH tool separately from the 158-tool GIS plugin catalog. It reuses `approval.request()` and `ui-approval` without adding a `@Remote` endpoint. Only `allowed-once` authorizes the requested URL, workspace path, and byte limit. LiveShare viewers cannot invoke the tool or grant that approval.
+
+The tool uses [public-only HTTPS](../../web/web-fetch-http/README.md#use-this-package) and accepts `.csv`, `.tsv`, `.json`, `.geojson`, and `.txt` with matching content types. The hard limit is 8 MiB. It rejects symlink traversal and publishes the file and its JSON metadata sidecar without overwriting either destination.
+
+The tool creates missing parent directories only after the download passes validation. If publication fails, rollback removes the temporary files and any dataset or sidecar file published by this download. Rollback preserves all parent directories, including those created for the download. Unloading the preset cancels active downloads and waits for their file operations and rollback to finish.
+
+The sidecar records source and final URLs, content type, byte count, download time, and SHA-256. Supply the returned workspace path and SHA-256 to [`map.statistics.chart`](../../gis/map-statistics/README.md#usage) to verify supported CSV, JSON, or GeoJSON inputs before rendering.
+
 ## Dev Note
 
 With `authoring` enabled, the preset binds an available Host `gisExtensionAuthoring` provider through `bindWorkbench(scope)`. Its disposer runs when the provider or preset unloads. The preset also supplies the offline source trial.
@@ -40,11 +50,11 @@ With `authoring` enabled, the preset binds an available Host `gisExtensionAuthor
 
 #### What the model sees
 
-`@deepseek-ai/dsh-gis-workbench-policy` supplies host functionality. Its caller controls what reaches the model.
+With downloads enabled, the model sees `gis_public_dataset_download` and receives `relativePath`, `sourceUrl`, `finalUrl`, and `sha256` on success. The result carries metadata and leaves the dataset bytes in the workspace.
 
 #### Token effect
 
-Only material included by the caller contributes tokens.
+The enabled tool declaration and rendered result metadata consume context tokens.
 
 #### KV Cache effect
 
@@ -53,3 +63,4 @@ Cache reuse depends on the caller’s request prefix.
 ## Known Limitations and Deferred Work
 
 - Availability depends on the active profile and its workspace permissions.
+- Safe dataset publication requires a Linux host with procfs. Other hosts report `UNSUPPORTED_HOST`.

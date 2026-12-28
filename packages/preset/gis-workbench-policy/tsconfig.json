@@ -16,7 +16,13 @@
       "path": "../../core/tools"
     },
     {
+      "path": "../../interaction/user-approval"
+    },
+    {
       "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../web/web-fetch-http"
     }
   ]
 }

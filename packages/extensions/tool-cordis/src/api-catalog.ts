@@ -7747,7 +7747,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GapPlanningGuidance',
-    declaration: 'export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTarget> = {\n    capability: string;\n} & ({\n    tier: \'core\';\n    action: \'use\';\n    target: Target;\n} | {\n    tier: \'lib\';\n    action: \'activate\';\n    target: Target & {\n        source: \'lib\';\n        packId: string;\n    };\n} | {\n    tier: \'creation\';\n    action: \'request-creation-mode\';\n    profile: \'gis-dev-authoring\';\n    requiresSeparateAuthorization: true;\n} | {\n    tier: null;\n    action: \'refuse-creation-mode\';\n    status: \'forbidden\' | \'unknown\';\n    reason: string;\n});',
+    declaration: 'export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTarget> = {\n    capability: string;\n} & ({\n    tier: \'core\';\n    action: \'use\';\n    target: Target;\n} | {\n    tier: \'lib\';\n    action: \'activate\';\n    target: Target & {\n        source: \'lib\';\n        packId: string;\n    };\n} | {\n    tier: \'creation\';\n    action: \'request-creation-mode\';\n    profile: \'gis-dev-authoring\';\n    requiresSeparateAuthorization: true;\n} | {\n    tier: null;\n    action: \'refuse-creation-mode\';\n    status: \'forbidden\' | \'unknown\' | \'unavailable\';\n    reason: string;\n});',
   },
   {
     name: 'GapPlanningTarget',

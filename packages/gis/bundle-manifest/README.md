@@ -64,6 +64,8 @@ Run `node packages/gis/bundle-manifest/compile.mjs --compose gis-pack-vector-dat
 
 All generated GIS profiles, including the Web default, and launcher overlays activate automatic compaction and `/compact` after the Web layer. The legacy tool-result pruner stays disabled to preserve receipts. Set `compaction-basic` in `GIS_PACK_CONFIG` to supply the backend's native `modelPolicies` and other settings.
 
+All five GIS presets and launcher overlays set `web-search-deepseek.proxyLocked: true`, disable `web-deepseek-api`, set `web-fetch-http.publicOnly: true`, and enable [approved dataset downloads](../../preset/gis-workbench-policy/README.md#usage). They keep `tool-bash`, `tool-pwsh`, and `ptc-runtime` disabled. These settings apply to the GIS compositions. Stock `web-app` keeps its existing Web configuration.
+
 Raster inspection and launcher-configured raster algebra use 1 GiB, streaming raster statistics use 2 GiB, and terrain surface modeling uses 4 GiB. The [sandbox runner](../sandbox-runner/README.md) grants the corresponding 2, 4, or 8 GiB of private disk scratch by default. Input file sizes, output sizes, and operation-specific work limits follow each adapter's supported bounds.
 
 The foundation includes `gis-workflow-dag`. Each GIS Web profile supplies an activation inventory scoped to its selected packs. All five presets publish `bundleVersion` and `packRevision` to the GIS context bridge. Launcher overlays replace that inventory with their composed selection.

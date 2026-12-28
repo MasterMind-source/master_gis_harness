@@ -4877,15 +4877,20 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:64`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:160`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
-/** Deployment root for Session workspaces. */
+/** Deployment root and opt-in tools for Session workspaces. */
 export interface Config {
   /** Absolute, canonical root for authorized Session workspaces. */
   workspaceRoot: string
   /** Enable isolated source trials in the developer preset only. */
   authoring?: boolean
+  /** Enable approved public dataset downloads. */
+  publicDatasetDownload?: {
+    /** Positive integer HTTPS transfer deadline in milliseconds, including DNS, redirects, and body reads. */
+    timeoutMs: number
+  }
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-workbench-policy -->
@@ -7824,6 +7829,8 @@ export interface Config {
 ```ts config-catalog
 /** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
 export interface Config {
+  /** Require direct, pinned public HTTPS and complete 2xx bodies. Defaults to unrestricted HTTP(S). */
+  publicOnly?: boolean
   /** Maximum response body size in bytes. */
   maxResponseBytes?: number
   /** Maximum decoded body length in characters. */
@@ -7845,7 +7852,7 @@ export interface Config {
 
 - `inject`: `web`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/web/web-search-deepseek/src/index.ts:51`](../packages/web/web-search-deepseek/src/index.ts)
+- `source`: [`packages/web/web-search-deepseek/src/index.ts:52`](../packages/web/web-search-deepseek/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
@@ -7864,6 +7871,8 @@ export interface Config {
   maxTokens: Volatile<number>
   /** Maximum `web_search` server-tool uses per request. Defaults to 5. */
   maxUses: Volatile<number>
+  /** Require a launch-time GIS proxy policy. Defaults to false; supervised GIS launches always require it. */
+  proxyLocked: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-search-deepseek -->

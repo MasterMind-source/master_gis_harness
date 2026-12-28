@@ -75,6 +75,7 @@ function requireNativePipe() {
  * `credential-status` checks the native store. `init-credential` accepts a key only over the CLI's private serve pipe.
  * Before setup, `list.releaseCandidates` contains verified versions. Submit the selected directory and digest
  * together in `configure.policy`. The persisted binding is checked before every verify and start.
+ * Set `configure.policy.webSearch` with an exact model in `rates`, `maxUses`, and `unitPriceNanoUsd` to enable metered search.
  * `get-policy` returns saved settings with defaults and their SHA-256 revision. Send `update-policy`
  * with `expectedRevision` and a `policy` patch for the two timeouts, concurrency or minimum disk bytes.
  * A stale revision returns `POLICY_REVISION_MISMATCH`. Read the current policy before retrying.
@@ -213,6 +214,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         ...(config.semanticQa && { semanticQa: JSON.stringify({
           policy: config.semanticQa, reservationNanoUsd: reservation(resolveVisionModelRate(config.semanticQa.model, config.rates)),
         }) }),
+        ...(config.webSearch && { webSearch: config.webSearch }),
         defaultModel, minBytes: config.minBytes, url: proxy.url, session, graceMs: 5000, readyMs: config.startupTimeoutMs,
       }
       host = replacement ? await superviseReplacement(launch) : supervise(launch)
@@ -263,7 +265,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         requireCurrent()
         if (source !== undefined) throw new Refusal('POLICY_ALREADY_CONFIGURED')
         const fields = record(msg.policy)
-        if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'visionModels', 'semanticQa', 'budgetCap', 'concurrency', 'minBytes',
+        if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'visionModels', 'semanticQa', 'webSearch', 'budgetCap', 'concurrency', 'minBytes',
           'probeTimeoutMs', 'startupTimeoutMs'].includes(key))) {
           throw new Refusal('INVALID_POLICY')
         }

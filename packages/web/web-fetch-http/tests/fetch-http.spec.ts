@@ -505,6 +505,18 @@ describe('web-fetch-http plugin registration', () => {
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' }))
   })
 
+  it('enforces HTTPS and address checks when publicOnly is enabled in plugin config', async () => {
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
+    const fiber = await ctx.plugin(fetchPlugin, { publicOnly: true })
+    try {
+      await expect(ctx.web.fetch({ url: base })).rejects.toMatchObject({ code: 'WEB_INVALID_URL' })
+      await expect(ctx.web.fetch({ url: 'https://127.0.0.1/' })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
   it('has no default export (namespace plugin export shape)', () => {
     expect('default' in fetchPlugin).toBe(false)
   })

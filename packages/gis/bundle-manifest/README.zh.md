@@ -66,6 +66,8 @@ The service reports `ready`, `partial`, `blocked` or `unknown`, with member JSON
 
 所有生成的 GIS 预设（含 Web 默认预设）和启动器覆盖层都在 Web 层之后启用自动压缩和 `/compact`，并保持旧版工具结果裁剪器禁用，以保留收据。在 `GIS_PACK_CONFIG` 中设置 `compaction-basic` 可传入压缩后端的 `modelPolicies` 等配置。
 
+五个 GIS 预设和启动器覆盖层均设置 `web-search-deepseek.proxyLocked: true`，禁用 `web-deepseek-api`，设置 `web-fetch-http.publicOnly: true`，并启用[经批准的数据集下载](../../preset/gis-workbench-policy/README.zh.md#usage)。这些 GIS 配置均保持禁用 `tool-bash`、`tool-pwsh` 和 `ptc-runtime`。标准 `web-app` 沿用原有 Web 配置。
+
 栅格检查和启动器配置的栅格代数使用 1 GiB 内存，流式栅格统计使用 2 GiB，地形表面建模使用 4 GiB。[沙箱运行器](../sandbox-runner/README.zh.md)默认分别分配 2、4 或 8 GiB 的私有磁盘暂存空间。输入和输出文件大小及各操作的工作量遵循对应适配器支持的上限。
 
 基础包包含 `gis-workflow-dag`。每个 GIS Web 配置按所选包提供激活清单。五个预设均向 GIS 上下文桥提供 `bundleVersion` 和 `packRevision`。启动器 overlay 以组合后的选择替换该清单。
