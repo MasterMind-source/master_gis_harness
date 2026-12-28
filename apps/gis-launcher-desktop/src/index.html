@@ -3,111 +3,196 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GIS Launcher</title>
+  <title>master_gis</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <main>
-    <header class="row topbar">
-      <h1 class="brand">GIS <span>Launcher</span></h1>
-      <div class="row toolbar">
-        <button id="credential-init" class="credential-pill" type="button" disabled>正在检查 API 密钥…</button>
-        <button id="refresh" type="button">刷新</button>
-        <button id="settings-toggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="advanced-settings" disabled>设置与诊断</button>
-        <select id="language" aria-label="界面语言">
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-        </select>
-      </div>
-    </header>
-
-    <ul id="blockers" aria-live="polite" hidden></ul>
-    <div role="alert" id="error"></div>
-    <div role="status" id="progress"></div>
-
-    <section id="onboarding" hidden>
-      <fieldset id="wizard-fields" disabled></fieldset>
-    </section>
-
-    <div id="workspace-view" hidden>
-      <section id="workspaces" class="row" aria-labelledby="workspaces-title">
-        <h2 id="workspaces-title" tabindex="-1"><label for="instances">我的工作区</label></h2>
-        <div class="row workspace-controls">
-          <select id="instances" disabled></select>
-          <button id="new" type="button">＋ 新建</button>
-        </div>
-      </section>
-
-      <section id="pack-selection" aria-labelledby="packs-title">
-        <h2 id="packs-title">场景与整合包</h2>
-        <div id="scenario-cards" class="pack-grid"></div>
-        <details id="more-packs" hidden>
-          <summary>更多整合包</summary>
-          <div id="pack-cards" class="pack-grid"></div>
-        </details>
-        <p id="custom-selection" role="status" hidden></p>
-      </section>
-
-      <div class="launch-bar row">
-        <p id="launch-note" role="status"></p>
-        <div class="row">
-          <button id="stop" type="button" disabled>停止</button>
-          <button id="start" class="primary start" type="button" disabled>启动工作台</button>
-        </div>
-      </div>
-    </div>
-
-    <section id="advanced-settings" aria-labelledby="settings-title" hidden>
-      <header class="row drawer-header">
-        <h2 id="settings-title" tabindex="-1">设置与诊断</h2>
-        <button id="settings-close" type="button">收起设置</button>
+  <main id="app">
+    <aside>
+      <header class="brand">
+        <h1><svg viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="#25996f" d="M1 24l17-9 17 9-17 10z"/>
+          <path fill="#17232b" d="M1 20l17-9 17 9-17 10z"/>
+          <path fill="#6ed99a" d="M1 17l17-9 17 9-17 10z"/>
+          <path fill="#17232b" d="M1 13l17-9 17 9-17 10z"/>
+          <path fill="#abeeb8" d="M1 10l17-9 17 9-17 10z"/>
+          <path fill="#14634e" d="M9 11l6-5 4 4 3-2 5 4-9 5z"/>
+        </svg>master_gis</h1>
+        <p>桌面空间计算工作台</p>
       </header>
-      <section id="setup-settings" aria-labelledby="setup-settings-title" hidden>
-        <h3 id="setup-settings-title" tabindex="-1">发行版与预算</h3>
-        <fieldset id="setup-settings-fields" disabled></fieldset>
-      </section>
-      <section id="pack-switch" aria-labelledby="switch-title" hidden>
+      <section id="workspaces" aria-labelledby="workspaces-title">
         <div class="row">
-          <h3 id="switch-title" tabindex="-1">整合包切换</h3>
-          <div id="switch-actions" class="row" hidden>
-            <button id="preview-switch" type="button">预览切换</button>
-          </div>
+          <h2 id="workspaces-title">工作区</h2>
+          <button id="new" disabled>＋ 新建</button>
         </div>
-        <div id="switch-preview" class="subpanel" hidden>
-          <h4 id="preview-title" tabindex="-1">整合包切换预览</h4>
-          <div id="preview-details" aria-live="polite"></div>
-          <div class="row actions">
-            <button id="confirm-switch" type="button">确认切换</button>
-          </div>
-        </div>
-        <div id="switch-operation" class="subpanel" role="status" tabindex="-1" hidden></div>
-        <div id="recovery-actions" class="row actions" hidden>
-          <button id="recover-geoai" type="button">重新授权并启动 GeoAI</button>
-        </div>
+        <div id="instances"></div>
       </section>
-      <section id="workspace-settings" aria-labelledby="advanced-title">
-        <h3 id="advanced-title">工作区设置</h3>
-        <fieldset id="settings" disabled>
-          <label id="idField">工作区 ID（可选）<input id="id" maxlength="63" autocomplete="off" spellcheck="false"></label>
-          <label>运行模式<select id="mode"><option value="native">Linux 原生</option><option value="oci">OCI</option></select></label>
-          <label id="engineField" hidden>容器引擎<select id="engine"><option value="docker">Docker</option><option value="podman">Podman</option></select></label>
-        </fieldset>
-        <details id="advanced-packs">
-          <summary id="custom-packs-title">自定义整合包组合</summary>
-          <fieldset id="packs" disabled></fieldset>
-        </details>
-        <p id="verification" role="status"></p>
-        <div class="row actions">
-          <button id="delete" class="danger" type="button" hidden>删除工作区</button>
-          <button id="save" type="button">保存工作区</button>
+      <footer>
+        <button id="credential-init" disabled>正在检查 API 密钥…</button>
+        <div class="row">
+          <button id="settings-toggle" aria-expanded="false" aria-controls="advanced-settings" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 2h4l.6 2.6 2.3 1.3 2.6-.7 2 3.6-2 2v2.5l2 2-2 3.5-2.6-.7-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.6.7-2-3.5 2-2v-2.6l-2-2 2-3.5 2.6.7 2.3-1.3z"/>
+              <circle cx="12" cy="12" r="3.5"/>
+            </svg>设置
+          </button>
+          <button id="language"><span lang="en">EN</span> / <span lang="zh">中文</span></button>
         </div>
-      </section>
-      <div class="diagnostic-grid">
-        <section aria-labelledby="health-title">
-          <div class="row"><h3 id="health-title" tabindex="-1">环境体检</h3><button id="doctor" type="button">重新检查</button></div>
-          <div id="health" aria-live="polite"></div>
+      </footer>
+    </aside>
+    <section id="hero" aria-labelledby="scenario-title">
+      <svg id="terrain" viewBox="0 0 1000 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse">
+            <path d="M0 100V0H100" fill="none" stroke="#d8f3ce" stroke-opacity=".3"/>
+            <path d="M50 45v10m-5-5h10" stroke="#d8f3ce" stroke-opacity=".48"/>
+          </pattern>
+          <pattern id="ticks" width="20" height="20" patternUnits="userSpaceOnUse">
+            <path d="M0 0v9M10 0v4" stroke="#fcf0c3"/>
+          </pattern>
+          <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".46" numOctaves="3" stitchTiles="stitch"/></filter>
+          <path id="river" d="M828-40C819 49 693 27 692 107S555 144 584 222C617 309 521 312 551 370S745 419 679 489S516 496 480 570S575 638 438 756"/>
+          <path id="trail" d="M1040 492L949 466 924 416 856 397 835 344 791 320 750 266 690 277 658 309 580 311 521 272 476 275 405 221 415 153 376 124 260 135"/>
+        </defs>
+        <g id="contours" fill-rule="evenodd"></g>
+        <g fill="none" stroke-linecap="round">
+          <use href="#river" stroke="#001c27" stroke-width="26" opacity=".62"/>
+          <use href="#river" stroke="#96dde0" stroke-width="18"/>
+          <use href="#river" stroke="#328998" stroke-width="15"/>
+          <use href="#river" stroke="#6ac9d6" stroke-width="9"/>
+          <path stroke="#82d0ce" stroke-width="3" d="M700 92C596 69 631 16 586-25M558 378C480 393 459 469 373 423S278 470 190 456M480 570C399 620 299 536 275 606S213 618 162 678"/>
+        </g>
+        <rect width="100%" height="100%" fill="url(#grid)"/>
+        <rect x="0" y="0" width="100%" height="10" fill="url(#ticks)" opacity=".62"/>
+        <g fill="none" stroke-linejoin="round">
+          <use href="#trail" stroke="#402c13" stroke-opacity=".6" stroke-width="5"/>
+          <use href="#trail" stroke="#ffda86" stroke-dasharray="8 5" stroke-width="2.8"/>
+          <g stroke="#ffdb92" stroke-width="3" fill="#364734">
+            <circle cx="658" cy="309" r="5"/><circle cx="856" cy="397" r="5"/>
+            <circle cx="476" cy="275" r="5"/><circle cx="949" cy="466" r="5"/>
+          </g>
+          <g transform="translate(750 266)" stroke="#ffda86">
+            <circle r="58" stroke-dasharray="2 6"/><circle r="37" opacity=".6"/>
+            <path d="M-72 0h27m90 0h27M0-72v16M0 45v27"/>
+            <ellipse rx="13" ry="5" fill="#10271c"/>
+            <path d="M0 0Q-22-22-22-36a22 22 0 1 1 44 0Q22-22 0 0Z" fill="#ffbe50" stroke="#fff1b2" stroke-width="3"/>
+            <circle cy="-36" r="9" fill="#173c37" stroke-width="3"/>
+          </g>
+        </g>
+        <g class="elevations" fill="#fff2c7">
+          <text x="805" y="142">▲ 2846 m</text><text x="768" y="466">▲ 1932 m</text>
+          <text x="387" y="97">▲ 2150 m</text><text x="672" y="592">1200</text>
+        </g>
+        <rect width="100%" height="100%" filter="url(#grain)" opacity=".18"/>
+      </svg>
+      <div class="map-key" aria-hidden="true">
+        <span>35° 42′ N　104° 16′ E</span>
+        <svg viewBox="0 0 52 70">
+          <text x="26" y="11" fill="currentColor" text-anchor="middle">N</text>
+          <circle cx="26" cy="42" r="20" fill="none" stroke="currentColor"/>
+          <path d="M0 42h52M26 17l8 35-8-5-8 5z" fill="#ffcf79" stroke="currentColor"/>
+          <path d="M26 19v28l-8 5z" fill="currentColor"/>
+        </svg>
+      </div>
+      <div id="notices">
+        <ul id="blockers" aria-live="polite" hidden></ul>
+        <div role="alert" id="error"></div>
+      </div>
+      <div class="intro">
+        <div id="scenario-kind"></div>
+        <h2 id="scenario-title" aria-live="polite">master_gis</h2>
+        <p id="scenario-task"></p>
+        <div id="tags"></div>
+        <p id="launch-note" role="status"></p>
+      </div>
+      <div id="switcher" class="switcher">
+        <div class="strip-heading"><h3>快速切换</h3><span aria-hidden="true">0 ├───┴───┤ 2 km</span></div>
+        <div class="strip">
+          <div id="scenario-cards"></div>
+          <button id="more-packs" disabled><span aria-hidden="true">•••</span>更多</button>
+        </div>
+      </div>
+    </section>
+    <footer class="dock">
+      <div class="picker">
+        <label for="pack-select">整合包选择器</label>
+        <button id="custom" disabled>自定义组合</button>
+        <select id="pack-select" disabled><option value=""></option></select>
+      </div>
+      <div id="launch" aria-live="polite">
+        <button id="start" class="primary" disabled>启动 master_gis</button>
+        <button id="stop" hidden disabled>停止 master_gis</button>
+        <div role="status" id="progress"></div>
+      </div>
+      <div class="release">
+        <span class="badge">v17.0.0</span>
+        <button id="refresh" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 10a8.2 8.2 0 1 0-.6 6M20 4v6h-6"/>
+          </svg>
+        </button>
+      </div>
+    </footer>
+  </main>
+  <dialog id="advanced-settings" aria-labelledby="settings-title">
+    <header class="row">
+      <h2 id="settings-title" tabindex="-1">设置</h2>
+      <button id="settings-close">×</button>
+    </header>
+    <div role="tablist" id="tabs">
+      <button role="tab" id="packs-tab" aria-controls="packs-panel">整合包管理</button>
+      <button role="tab" id="diagnostics-tab" aria-controls="diagnostics-panel">环境诊断</button>
+      <button role="tab" id="models-tab" aria-controls="models-panel">模型与策略</button>
+      <button role="tab" id="workspaces-tab" aria-controls="workspaces-panel">工作区</button>
+    </div>
+    <div id="drawer-notices"><div id="drawer-feedback" role="alert"></div></div>
+    <div id="panels">
+      <section id="packs-panel" role="tabpanel" aria-labelledby="packs-tab">
+        <section id="pack-switch" aria-labelledby="switch-title" hidden>
+          <div class="row">
+            <h3 id="switch-title" tabindex="-1">整合包切换</h3>
+            <div id="switch-actions" class="row" hidden>
+              <button id="preview-switch" type="button">预览切换</button>
+            </div>
+          </div>
+          <div id="switch-preview" class="subpanel" hidden>
+            <h4 id="preview-title" tabindex="-1">整合包切换预览</h4>
+            <div id="preview-details" aria-live="polite"></div>
+            <div class="row actions">
+              <button id="confirm-switch" type="button">确认切换</button>
+            </div>
+          </div>
+          <div id="switch-operation" class="subpanel" role="status" tabindex="-1" hidden></div>
+          <div id="recovery-actions" class="row actions" hidden>
+            <button id="recover-geoai" type="button">重新授权并启动 GeoAI</button>
+          </div>
         </section>
+        <div class="row">
+          <h3 id="custom-packs-title" tabindex="-1">自定义整合包组合</h3>
+          <span id="custom-selection" role="status"></span>
+        </div>
+        <p id="verification" role="status"></p>
+        <fieldset id="packs" disabled></fieldset>
+      </section>
+      <section id="diagnostics-panel" role="tabpanel" aria-labelledby="diagnostics-tab" hidden>
+        <div class="row"><h3 id="health-title" tabindex="-1">环境体检</h3><button id="doctor" type="button">重新检查</button></div>
+        <div id="health" aria-live="polite"></div>
+      </section>
+      <section id="models-panel" role="tabpanel" aria-labelledby="models-tab" hidden>
+        <div class="row">
+          <h3>DeepSeek</h3>
+          <button id="credential-settings">设置 API 密钥</button>
+        </div>
+        <fieldset id="setup-settings-fields" disabled hidden></fieldset>
+        <div id="model-probe" hidden>
+          <div class="row">
+            <select id="probe-model"></select>
+            <button id="check-model">检查密钥与费率</button>
+            <button id="test-model">测试连接（计费）</button>
+          </div>
+          <p id="probe-result" role="status"></p>
+        </div>
         <section aria-labelledby="usage-title">
           <div class="row"><h3 id="usage-title" tabindex="-1">模型费率与代理用量</h3><small>全部工作区</small></div>
           <div id="usage"></div>
@@ -116,24 +201,38 @@
             <ul id="policy-models"></ul>
           </details>
         </section>
-      </div>
-      <section id="policy-editor" hidden>
-        <details>
-          <summary id="policy-title">启动器策略 <span id="policy-badge" class="badge warn" hidden>重启启动器后生效</span></summary>
-          <form id="policy-form" novalidate>
-            <fieldset id="policy-fields" class="field-grid" disabled></fieldset>
-            <p>保存后须退出并重新打开启动器。现有模型费率和共享预算随策略保留。</p>
-            <p id="policy-feedback" role="status"></p>
-            <div class="row actions">
-              <button id="policy-reload" type="button">重新载入策略</button>
-              <button id="policy-save" type="submit" disabled>保存策略</button>
-            </div>
-          </form>
-        </details>
+        <section id="policy-editor" hidden>
+          <details>
+            <summary id="policy-title">启动器策略 <span id="policy-badge" class="badge warn" hidden>重启启动器后生效</span></summary>
+            <form id="policy-form" novalidate>
+              <fieldset id="policy-fields" class="field-grid" disabled></fieldset>
+              <p>保存后须退出并重新打开启动器。现有模型费率和共享预算随策略保留。</p>
+              <p id="policy-feedback" role="status"></p>
+              <div class="row actions">
+                <button id="policy-reload" type="button">重新载入策略</button>
+                <button id="policy-save" type="submit" disabled>保存策略</button>
+              </div>
+            </form>
+          </details>
+        </section>
       </section>
-    </section>
-  </main>
-  <dialog aria-labelledby="question">
+      <section id="workspaces-panel" role="tabpanel" aria-labelledby="workspaces-tab" hidden>
+        <h3 id="advanced-title">工作区设置</h3>
+        <fieldset id="settings" disabled>
+          <label id="idField">工作区 ID（可选）<input id="id" maxlength="63" autocomplete="off" spellcheck="false"></label>
+          <label>运行模式<select id="mode"><option value="native">Linux 原生</option><option value="oci">OCI</option></select></label>
+          <label id="engineField" hidden>容器引擎<select id="engine"><option value="docker">Docker</option><option value="podman">Podman</option></select></label>
+        </fieldset>
+        <p><span>工作区目录</span> · <code id="workspace-path"></code></p>
+        <div class="row actions">
+          <button id="create" type="button">＋ 新建</button>
+          <button id="delete" class="danger" type="button" hidden>删除工作区</button>
+          <button id="save" type="button">保存工作区</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="question">
     <form method="dialog">
       <h2 id="question"></h2>
       <p id="warning"></p>

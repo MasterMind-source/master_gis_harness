@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+const { app: { security: { csp } } } = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
 const origin = 'https://launcher.test'
 const parcel = 'gis-pack-scenario-parcel-map'
 const developer = 'gis-pack-geoai-dev'
@@ -25,7 +27,7 @@ const workspaceAndPolicyLabels = new Set([
 
 async function openMock(t, browser, packOptions, {
   configured = true, keyConfigured = configured, candidates = [release], saved, running = [],
-  doctor = () => ({}), operationStatus,
+  doctor = () => ({}), operationStatus, beforeConfigure, beforeProbe,
 } = {}) {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 800 } })
   const errors = []
@@ -35,12 +37,18 @@ async function openMock(t, browser, packOptions, {
   })
   page.setDefaultTimeout(4000)
   page.on('pageerror', error => errors.push(error))
+  page.on('console', entry => {
+    if (entry.type() === 'error' && /Content Security Policy/iu.test(entry.text())) errors.push(entry.text())
+  })
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     const contentType = Object.hasOwn(assets, url.pathname) && assets[url.pathname]
-    if (url.origin !== origin || !contentType) return route.abort()
+    if (url.origin !== origin || !contentType) {
+      errors.push('Unexpected asset ' + url.pathname)
+      return route.abort()
+    }
     const body = await readFile(new URL('../dist' + url.pathname, import.meta.url))
-    await route.fulfill({ body, contentType })
+    await route.fulfill({ body, contentType, headers: { 'Content-Security-Policy': csp } })
   })
   const snapshot = {
     selected: saved?.id ?? null, instances: saved ? [structuredClone(saved)] : [], running: [...running], cleanupFailed: [],
@@ -57,20 +65,25 @@ async function openMock(t, browser, packOptions, {
   function dispatch(request) {
     const { action, id, ...config } = request
     switch (action) {
-      case 'list': return { ...snapshot, packOptions: configured ? packOptions : [], releaseCandidates: candidates }
+      case 'list': return { ...snapshot, packOptions: configured ? packOptions : [], releaseCandidates: configured ? [] : candidates }
       case 'status': return snapshot
       case 'credential-status': return keyStatus()
       case 'init-credential':
         keyConfigured = true
         return keyStatus()
       case 'configure': {
+        assert.equal(configured, false)
+        assert.equal(keyConfigured, true)
+        beforeConfigure?.()
         configured = true
         const { rates, budgetCap } = request.policy
         Object.assign(policy.policy, { rates, budgetCap })
         snapshot.usage.budgetCap = budgetCap
         return { configured: true }
       }
-      case 'probe': return { credential: keyConfigured, rate: Object.hasOwn(policy.policy.rates, request.model), connected: null }
+      case 'probe':
+        beforeProbe?.()
+        return { credential: keyConfigured, rate: Object.hasOwn(policy.policy.rates, request.model), connected: null }
       case 'get-policy': return policy
       case 'update-policy':
         if (request.expectedRevision !== policy.revision) throw 'POLICY_REVISION_MISMATCH'
@@ -138,7 +151,7 @@ async function openMock(t, browser, packOptions, {
 }
 
 async function assertSettings(page, expanded) {
-  assert.equal(await page.getAttribute('#settings-toggle', 'aria-expanded'), String(expanded))
+  await page.waitForSelector(`#settings-toggle[aria-expanded="${expanded}"]`)
   assert.equal(await page.isVisible('#advanced-settings'), expanded)
 }
 
@@ -157,9 +170,14 @@ async function assertNoKeyField(page) {
 async function assertNoOverflow(page, context) {
   const dimensions = await page.evaluate(() => {
     const root = document.documentElement
-    return { viewport: root.clientWidth, content: Math.max(root.scrollWidth, document.body.scrollWidth) }
+    const shell = document.querySelector('#app')
+    const modal = document.querySelector('#advanced-settings')
+    const panels = document.querySelector('#panels')
+    return { viewport: root.clientWidth, content: Math.max(root.scrollWidth, document.body.scrollWidth, shell.scrollWidth),
+      vertical: shell.scrollHeight - root.clientHeight,
+      drawer: modal.open && (modal.scrollHeight > modal.clientHeight || panels.scrollWidth > panels.clientWidth) }
   })
-  assert.ok(dimensions.content <= dimensions.viewport, `${context} ${JSON.stringify(dimensions)}`)
+  assert.ok(!dimensions.drawer && dimensions.vertical <= 0 && dimensions.content <= dimensions.viewport, `${context} ${JSON.stringify(dimensions)}`)
 }
 
 test('Chromium IPC mock', async t => {
@@ -173,58 +191,43 @@ test('Chromium IPC mock', async t => {
   await t.test('first run selects the verified release and one launch action saves and starts the workbench', async t => {
     const { page, calls, requests, snapshot } = await openMock(t, browser, packOptions, { configured: false })
     await assertSettings(page, false)
-    assert.equal(await page.isVisible('#workspace-view'), false)
-    assert.match(await page.innerText('#onboarding'), /确认 API 使用预算.*3\.00 美元/su)
-    assert.doesNotMatch(await page.innerText('#onboarding'), /nanodollars|WAL|Doctor v2/iu)
-    await page.getByRole('button', { name: '查看发行版、预算与费率', exact: true }).click()
-    await assertSettings(page, true)
-    await assertFocus(page, 'setup-settings-title')
-    const releaseField = page.getByRole('combobox', { name: '已验签的发行版', exact: true })
-    assert.equal(await releaseField.inputValue(), release.candidateId)
-    assert.equal(await page.getByLabel('共享预算上限（美元）', { exact: true }).inputValue(), '3.00')
+    assert.equal(await page.title(), 'master_gis')
+    assert.equal(await page.isDisabled('#start'), true)
+    assert.equal(await page.innerText('#credential-init'), '待配置密钥')
+    assert.doesNotMatch(await page.innerText('body'), /预算|费率/u)
+    assert.deepEqual(requests('configure'), [])
     await assertNoKeyField(page)
-    await page.keyboard.press('Escape')
-    await assertSettings(page, false)
-    await assertFocus(page, 'settings-toggle')
-
-    await page.getByRole('button', { name: '确认预算并继续', exact: true }).click()
-    await page.getByRole('heading', { name: '设置 API 密钥', exact: true }).waitFor()
-    assert.equal(await page.isDisabled('#check-model'), true)
-    await assertNoKeyField(page)
-    await page.getByRole('link', { name: '前往密钥设置', exact: true }).click()
-    await assertFocus(page, 'credential-init')
-    await page.getByRole('button', { name: 'API 密钥 · 待设置', exact: true }).click()
-    await page.waitForSelector('#check-model:enabled')
-    assert.deepEqual(requests('init-credential'), [{ action: 'init-credential' }])
-    assert.equal(await page.innerText('#credential-init'), 'API 密钥已配置')
-    await assertNoKeyField(page)
-    await page.getByRole('button', { name: '检查密钥与费率', exact: true }).click()
-    await page.getByRole('button', { name: '选择整合包', exact: true }).click()
+    await page.click('#blockers button')
     await page.waitForSelector('#start:enabled')
+    assert.deepEqual(requests('init-credential'), [{ action: 'init-credential' }])
+    assert.equal(await page.innerText('#credential-init'), 'API 已就绪')
+    await assertNoKeyField(page)
     assert.deepEqual(requests('configure'), [{ action: 'configure', policy: { candidateId: release.candidateId,
       rates: { [flash]: flashRate }, budgetCap: 3_000_000_000 } }])
     assert.deepEqual(requests('probe'), [{ action: 'probe', model: flash, live: false }])
     await assertSettings(page, false)
-    assert.equal(await page.getByRole('button', { name: '启动工作台', exact: true }).count(), 1)
-    assert.deepEqual(await page.locator('button.primary:visible').allTextContents(), ['启动工作台'])
+    assert.equal(await page.getByRole('button', { name: '启动 master_gis', exact: true }).count(), 1)
+    assert.deepEqual(await page.locator('button.primary:visible').allTextContents(), ['启动 master_gis'])
     assert.doesNotMatch((await page.locator('button').allTextContents()).join('\n'), /保存并验签|Save and verify/iu)
     const card = page.getByRole('button', { name: /^地块制图/u })
     await card.click()
     assert.equal(await card.getAttribute('aria-pressed'), 'true')
     assert.deepEqual(snapshot.instances, [])
-    await page.getByRole('button', { name: '启动工作台', exact: true }).click()
+    await page.getByRole('button', { name: '启动 master_gis', exact: true }).click()
     await page.waitForSelector('#stop:enabled')
     assert.deepEqual(calls.filter(call => ['create', 'select', 'update', 'verify', 'start'].includes(call.action)), [
       { action: 'create', id: 'map-parcel-map', mode: 'native', engine: 'docker', packs: [parcel] },
       { action: 'select', id: 'map-parcel-map' },
       { action: 'start', id: 'map-parcel-map', authorizeGeoaiDev: false },
     ])
-    assert.match(await page.innerText('#launch-note'), /验签通过/u)
+    assert.equal(await page.innerText('#stop'), '停止 master_gis')
+    assert.equal(await page.isVisible('#start'), false)
+    assert.match(await page.innerText('#launch-note'), /运行中/u)
     await page.click('#stop')
     await page.waitForSelector('#start:enabled')
     await page.click('#new')
     await page.waitForSelector('#start:enabled')
-    await page.click('#settings-toggle')
+    await assertSettings(page, true)
     assert.equal(await page.getAttribute('#id', 'placeholder'), 'map-parcel-map-2')
     await page.click('#save')
     await page.waitForSelector('#delete:enabled')
@@ -239,7 +242,9 @@ test('Chromium IPC mock', async t => {
     const alternate = { ...release, candidateId: 'release-2222222222222222-2', version: '2' }
     const { page, requests } = await openMock(t, browser, packOptions, { configured: false, keyConfigured: true,
       candidates: [release, alternate] })
-    const next = page.getByRole('button', { name: '确认预算并继续', exact: true })
+    assert.deepEqual(requests('configure'), [])
+    await page.click('#blockers a')
+    const next = page.locator('#setup-settings-fields button[type="submit"]')
     await next.click()
     await assertSettings(page, true)
     const releaseField = page.getByRole('combobox', { name: '已验签的发行版', exact: true })
@@ -266,19 +271,113 @@ test('Chromium IPC mock', async t => {
     assert.deepEqual(requests('configure'), [])
     await confirm.check()
     await next.click()
-    await page.getByRole('button', { name: '检查密钥与费率', exact: true }).click()
-    await page.getByRole('button', { name: '选择整合包', exact: true }).waitFor()
+    await page.waitForSelector('#start:enabled')
     assert.deepEqual(requests('configure'), [{ action: 'configure', policy: { candidateId: alternate.candidateId,
       rates: { [model]: { context: 10_000, input: 250, output: 1750 } }, budgetCap: 4_250_000_000 } }])
   })
 
+  await t.test('automatic policy failure blocks launch and refreshing retries the create-only request', async t => {
+    let fail = true
+    const { page, requests } = await openMock(t, browser, packOptions, { configured: false, keyConfigured: true,
+      beforeConfigure: () => { if (fail) throw 'POLICY_LOCK_UNAVAILABLE' } })
+    assert.equal(await page.isDisabled('#start'), true)
+    assert.match(await page.innerText('#blockers'), /策略设置失败.*策略正在被其他进程更新/u)
+    assert.deepEqual(requests('probe'), [])
+    fail = false
+    await page.click('#blockers button')
+    await page.waitForSelector('#start:enabled')
+    await page.click('#refresh')
+    await page.waitForSelector('#start:enabled')
+    assert.equal(requests('configure').length, 2)
+    assert.deepEqual(requests('probe'), [{ action: 'probe', model: flash, live: false }])
+    assert.deepEqual(requests('update-policy'), [])
+    assert.equal(await page.isVisible('#blockers'), false)
+  })
+
+  await t.test('offline probe retries do not recreate a policy after a successful first write', async t => {
+    let fail = true
+    const { page, requests } = await openMock(t, browser, packOptions, { configured: false, keyConfigured: true,
+      beforeProbe: () => { if (fail) throw 'CREDENTIAL_UNAVAILABLE' } })
+    assert.equal(await page.isDisabled('#start'), true)
+    assert.match(await page.innerText('#blockers'), /找不到可用的系统凭据/u)
+    fail = false
+    await page.click('#blockers button')
+    await page.waitForSelector('#start:enabled')
+    assert.equal(requests('configure').length, 1)
+    assert.deepEqual(requests('probe'), Array(2).fill({ action: 'probe', model: flash, live: false }))
+  })
+
+  await t.test('a user-edited first-run budget survives native key setup and requires manual save', async t => {
+    const { page, requests } = await openMock(t, browser, packOptions, { configured: false })
+    await page.click('#settings-toggle')
+    await page.getByLabel('共享预算上限（美元）', { exact: true }).fill('1.25')
+    await page.click('#credential-settings')
+    await page.waitForSelector('#setup-settings-fields button:enabled')
+    assert.deepEqual(requests('configure'), [])
+    await page.click('#setup-settings-fields button')
+    await page.waitForSelector('#start:enabled')
+    assert.deepEqual(requests('configure'), [{ action: 'configure', policy: { candidateId: release.candidateId,
+      rates: { [flash]: flashRate }, budgetCap: 1_250_000_000 } }])
+  })
+
+  await t.test('workspace creation keeps runtime and path choices separate from the existing profile', async t => {
+    const { page, requests } = await openMock(t, browser, packOptions, { saved: workspace,
+      doctor: () => ({ engines: [{ engine: 'podman', installed: true, ready: true }] }) })
+    await page.click('#new')
+    await page.fill('#id', 'rivers')
+    assert.equal(await page.innerText('#workspace-path'), 'GIS_LAUNCHER_ROOT/instances/rivers/workspace')
+    await page.selectOption('#mode', 'oci')
+    await page.selectOption('#engine', 'podman')
+    await page.click('#save')
+    await page.waitForSelector('#delete:enabled')
+    await page.keyboard.press('Escape')
+    await page.click('#instances button[title="maps"]')
+    await page.waitForSelector('#start:enabled')
+    assert.deepEqual(requests('create'), [{ action: 'create', id: 'rivers', mode: 'oci', engine: 'podman', packs: [parcel] }])
+    assert.deepEqual(requests('select').map(request => request.id), ['rivers', 'maps'])
+    assert.equal(await page.inputValue('#mode'), 'native')
+    assert.equal(await page.inputValue('#engine'), 'docker')
+  })
+
+  await t.test('dock, shortcuts, custom packs and tab navigation share one selection', async t => {
+    const { page, requests } = await openMock(t, browser, packOptions, { saved: workspace })
+    const water = 'gis-pack-scenario-watershed-map'
+    await page.getByRole('button', { name: '流域制图' }).click()
+    assert.equal(await page.inputValue('#pack-select'), water)
+    assert.equal(await page.getAttribute('#hero', 'data-theme'), 'water')
+    await page.selectOption('#pack-select', parcel)
+    assert.equal(await page.innerText('#scenario-title'), '地块制图')
+    assert.equal(await page.getAttribute('#hero', 'data-theme'), 'parcel')
+    await page.click('#more-packs')
+    await assertFocus(page, 'custom-packs-title')
+    await page.check(`#packs input[value="${water}"]`)
+    await page.waitForSelector('#start:enabled')
+    assert.equal(await page.inputValue('#pack-select'), '')
+    await page.focus('#packs-tab')
+    await page.keyboard.press('ArrowRight')
+    await assertFocus(page, 'diagnostics-tab')
+    await page.keyboard.press('Escape')
+    await assertSettings(page, false)
+    await page.click('#custom')
+    assert.equal(await page.isVisible('#packs-panel'), true)
+    await page.click('#models-tab')
+    await page.click('#credential-settings')
+    await page.waitForSelector('#check-model:enabled')
+    assert.deepEqual(requests('init-credential'), [{ action: 'init-credential' }])
+    await page.mouse.click(4, 4)
+    await assertSettings(page, false)
+    assert.equal(await page.innerText('#scenario-title'), '自定义组合')
+    assert.deepEqual(requests('configure'), [])
+    assert.deepEqual(requests('probe'), [])
+  })
+
   await t.test('both languages fit both viewports with the drawer collapsed and open', async t => {
-    const { page, snapshot } = await openMock(t, browser, packOptions)
+    const { page, snapshot } = await openMock(t, browser, packOptions, { saved: { ...workspace, id: 'map-parcel-map' } })
     for (const [locale, lang, start, settings, card, numberLocale] of [
-      ['zh', 'zh-CN', '启动工作台', '设置与诊断', '地块制图', 'zh-CN'],
-      ['en', 'en', 'Start Workbench', 'Settings & Diagnostics', 'Parcel mapping', 'en-US'],
+      ['zh', 'zh-CN', '启动 master_gis', '设置', '地块制图', 'zh-CN'],
+      ['en', 'en', 'Launch master_gis', 'Settings', 'Parcel mapping', 'en-US'],
     ]) {
-      await page.selectOption('#language', locale)
+      if (locale === 'en') await page.click('#language')
       assert.equal(await page.getAttribute('html', 'lang'), lang)
       assert.equal(await page.innerText('#start'), start)
       assert.equal(await page.innerText('#settings-toggle'), settings)
@@ -292,10 +391,27 @@ test('Chromium IPC mock', async t => {
         if (process.env.GIS_SCREENSHOT && locale === 'zh' && width === 1200) {
           await page.screenshot({ path: process.env.GIS_SCREENSHOT, fullPage: true })
         }
+        assert.equal(await page.isVisible('#blockers'), false)
+        const dock = await page.locator('.dock').boundingBox()
+        const hero = await page.locator('#hero').boundingBox()
+        assert.equal(dock.y + dock.height, height)
+        assert.equal(hero.height, dock.y)
+        assert.equal(await page.locator('#hero').evaluate(node => node.scrollHeight === node.clientHeight), true)
+        const directory = process.env.GIS_SCREENSHOT_DIR
+        const capture = suffix => page.screenshot({ path: join(directory, `chromium-${locale}${suffix}-${width}x${height}.png`),
+          animations: 'disabled' })
+        if (directory) await capture('')
         await page.focus('#settings-toggle')
         await page.keyboard.press('Enter')
         await assertSettings(page, true)
         await assertFocus(page, 'settings-title')
+        assert.equal(await page.getAttribute('#packs-tab', 'aria-selected'), 'true')
+        if (directory && ((locale === 'zh') === (width === 1200))) await capture('-settings')
+        for (const tab of ['diagnostics', 'workspaces', 'models']) {
+          await page.click('#' + tab + '-tab')
+          assert.equal(await page.isVisible('#' + tab + '-panel'), true)
+          await assertNoOverflow(page, viewport + ' ' + tab)
+        }
         await assertNoOverflow(page, `${viewport} open`)
         await assertNoKeyField(page)
         assert.equal(await page.locator('#packs input[type="checkbox"]').count(), packOptions.length)
@@ -314,8 +430,7 @@ test('Chromium IPC mock', async t => {
     const { page, calls, requests, snapshot } = await openMock(t, browser, packOptions, { saved: workspace,
       running: [workspace.id], operationStatus: () => ({ state: finishRollback ? 'rolled-back' : 'starting', reason: 'TARGET_START_FAILED' }) })
     const target = { id: workspace.id, packs: [developer], authorizeGeoaiDev: true }
-    await page.click('#more-packs > summary')
-    await page.getByRole('button', { name: /^GeoAI 开发/u }).click()
+    await page.selectOption('#pack-select', developer)
     await assertSettings(page, true)
     await assertFocus(page, 'switch-title')
     await page.click('#preview-switch')
@@ -338,7 +453,9 @@ test('Chromium IPC mock', async t => {
     finishRollback = true
     await page.locator('#switch-operation').getByText(/已使用原整合包恢复/u).waitFor()
     await page.waitForSelector('#stop:enabled')
-    assert.match(await page.getByRole('button', { name: /^地块制图/u }).innerText(), /运行中/u)
+    await page.click('#settings-close')
+    assert.match(await page.innerText('#instances'), /运行中/u)
+    assert.equal(await page.inputValue('#pack-select'), parcel)
     assert.deepEqual(requests('switch-packs'), [{ action: 'switch-packs', ...target }])
     assert.ok(requests('operation-status').length >= 2)
     for (const request of requests('operation-status')) assert.deepEqual(request, { action: 'operation-status', operationId })
@@ -381,7 +498,7 @@ test('Chromium IPC mock', async t => {
     assert.deepEqual(snapshot.running, [saved.id])
   })
 
-  await t.test('required blockers stay visible while Xpra loss is a nonblocking note', async t => {
+  await t.test('required blockers stay visible while optional Xpra details stay in Diagnostics', async t => {
     let runtimeBlocked = true
     const { page, snapshot } = await openMock(t, browser, packOptions, { saved: workspace, doctor: () => ({
       ready: !runtimeBlocked,
@@ -391,7 +508,7 @@ test('Chromium IPC mock', async t => {
     await assertSettings(page, false)
     assert.match(await page.innerText('#blockers'), /安装 bubblewrap.*用户命名空间/u)
     assert.equal(await page.isDisabled('#start'), true)
-    assert.match(await page.innerText('#launch-note'), /暂不支持 QGIS 交互窗口/u)
+    assert.equal(await page.isVisible('#launch-note'), false)
     assert.doesNotMatch(await page.innerText('#blockers'), /Xpra|QGIS/u)
     await page.getByRole('link', { name: '查看环境体检', exact: true }).click()
     await assertSettings(page, true)
@@ -402,7 +519,7 @@ test('Chromium IPC mock', async t => {
     await page.waitForSelector('#start:enabled')
     await page.click('#settings-close')
     assert.equal(await page.isVisible('#blockers'), false)
-    assert.match(await page.innerText('#launch-note'), /暂不支持 QGIS 交互窗口/u)
+    assert.equal(await page.isVisible('#launch-note'), false)
 
     snapshot.cleanupFailed = [workspace.id]
     snapshot.usage.budgetCap = snapshot.usage.committed = 3_000_000_000
@@ -426,7 +543,7 @@ test('Chromium IPC mock', async t => {
         status: 'blocked', reason: { code: 'CORE_RUNTIME_UNAVAILABLE' },
       } } })
       const { page, requests } = await openMock(t, browser, packOptions, { saved: workspace, doctor: () => diagnose() })
-      await page.selectOption('#language', locale)
+      if (locale === 'en') await page.click('#language')
       await assertSettings(page, false)
       assert.match(await page.innerText('#blockers'), capabilityHint)
       assert.equal(await page.isDisabled('#start'), true)
@@ -456,6 +573,7 @@ test('Chromium IPC mock', async t => {
   await t.test('policy edits compare the loaded revision and require a reload after conflicts', async t => {
     const { page, requests, policy } = await openMock(t, browser, packOptions)
     await page.click('#settings-toggle')
+    await page.click('#models-tab')
     await page.click('#policy-title')
     const concurrency = page.getByLabel('并发数', { exact: true })
     const firstRevision = policy.revision
@@ -463,7 +581,12 @@ test('Chromium IPC mock', async t => {
     policy.policy.concurrency = 5
     await concurrency.fill('6')
     await page.click('#policy-save')
-    await page.getByText(/策略已被其他进程修改.*重新载入策略/u).waitFor()
+    await page.locator('#policy-feedback').getByText(/策略已被其他进程修改.*重新载入策略/u).waitFor()
+    await page.keyboard.press('Escape')
+    await assertSettings(page, false)
+    assert.equal(await page.isDisabled('#start'), true)
+    await page.click('#blockers a')
+    await assertFocus(page, 'policy-title')
     assert.equal(await page.isDisabled('#policy-save'), true)
     assert.equal(policy.policy.concurrency, 5)
     assert.equal(await concurrency.inputValue(), '6')
@@ -480,7 +603,7 @@ test('Chromium IPC mock', async t => {
     assert.deepEqual(policy.policy.rates, { [flash]: flashRate })
     assert.equal(policy.policy.budgetCap, null)
     await page.click('#settings-close')
-    assert.match(await page.innerText('#blockers'), /退出并重新打开 GIS Launcher/u)
+    assert.match(await page.innerText('#blockers'), /退出并重新打开 master_gis/u)
     assert.equal(await page.isDisabled('#start'), true)
     await page.getByRole('link', { name: '查看启动器策略', exact: true }).click()
     await assertFocus(page, 'policy-title')

@@ -71,8 +71,8 @@ The catalog contains 120 canonical entries (30 core, 88 library, and 2 cloud), w
 
 ## Quick start
 
-1. **Install from the platform archive.** Verify the publisher’s archive digest, then use the bundled Node to run the first-run installer. It installs the signed release in your private application data directory. Open the included GIS Launcher and select the verified release. [Release installation](docs/gis/operations.md#set-up-the-workbench)
-2. **Set up the instance and check the environment.** Choose a model, review the offline rates and budget, and save the key in the system credential store. Create a workspace from a scenario, run Doctor, verify signatures, and start the workbench. Open the right-sidebar **Content center** to inspect available capabilities and extensions. [Doctor and platform support](docs/gis/operations.md#choose-and-verify-packs) · [Content center](docs/gis/creation-mode.md#gis-content-center)
+1. **Install from the platform archive.** Verify the publisher’s archive digest, then use the bundled Node to run the first-run installer. It installs the signed release in your private application data directory. Open the included **master_gis** desktop launcher.
+2. **Start a workspace.** If prompted, enter your API key in the native OS password dialog. Pick a workspace and scenario, then select **Launch master_gis**. Open the right-sidebar **Content center** to inspect available capabilities and extensions. [Launcher setup and diagnostics](docs/gis/operations.md#set-up-the-workbench) · [Content center](docs/gis/creation-mode.md#gis-content-center)
 3. **Run, approve, and verify.** Work on copies of your data. Inspect CRS and geometry first, review approval digests before execution, and reopen output files independently. [Approvals and verification](docs/gis/operations.md#use-the-workbench-and-review-approvals)
 
 ![GIS Web workspace with DeepSeek Flash selected](docs/assets/showcase/workspace.png)

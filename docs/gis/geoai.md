@@ -43,7 +43,7 @@ Verify the signed integrated packs and runtime before staging inputs. [Pack sele
 
 For a trusted developer release, pass `--include-dev` to both materialized staging commands before signing. This includes the developer pack and its prebuilt offline trial runner. [Publisher signing](operations.md#sign-a-release)
 
-For the developer instance, pass `--authorize-geoai-dev` to both Launcher `verify` and Launcher `start`, or confirm both actions in the Launcher. A missing grant or a conflicting pack selection raises `DEVELOPER_GRANT_REQUIRED`.
+For the developer instance, pass `--authorize-geoai-dev` to both Launcher `verify` and Launcher `start`, or confirm the launch when master_gis prompts for authorization. A missing grant or a conflicting pack selection raises `DEVELOPER_GRANT_REQUIRED`.
 
 In the Content center, **Session grants** reads the pending GeoAI CPU grant through `grantStatus(session)` without consuming it. Active developer authoring grants are visible here even when GeoAI Lab is unmounted.
 
@@ -141,8 +141,8 @@ In the Sichuan water-change example, offline evaluation of the frozen eastern ho
 
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
-| `DEVELOPER_GRANT_REQUIRED` | Missing developer grant at Launcher verification or startup, or a conflicting pack selection. | Select the developer pack in a separate instance and pass `--authorize-geoai-dev` at both Launcher steps, or confirm both in the Launcher. |
-| Pack switch reports `manual-recovery-required` with `DEVELOPER_GRANT_REQUIRED` | The replacement failed to start. Rollback restored the previous `gis-pack-geoai-dev` selection and left the instance stopped. | Use the Launcher's re-authorize and start action. Starting the restored developer pack requires fresh authorization. |
+| `DEVELOPER_GRANT_REQUIRED` | Missing developer grant at Launcher verification or startup, or a conflicting pack selection. | Select the developer pack in a separate instance and pass `--authorize-geoai-dev` at both Launcher steps, or confirm the launch when master_gis prompts for authorization. |
+| Pack switch reports `manual-recovery-required` with `DEVELOPER_GRANT_REQUIRED` | The replacement failed to start. Rollback restored the previous `gis-pack-geoai-dev` selection and left the instance stopped. | In **Settings → Packs**, select **Authorize and restart GeoAI**. Starting the restored developer pack requires fresh authorization. |
 | `SPLIT_MISMATCH` | The evaluator publishes no score if the split digest is missing or altered. | Restore original split/test files, or freeze a new split and retrain before scoring. |
 | GPU training blocked by insufficient resources or a lease conflict | Free VRAM/RAM falls below the requested budget or another job holds the lease. | Refresh hardware inventory, reduce tile/batch size, or wait for lease release. |
 | Training exits before model publication | The approved trainer did not produce a verified model and receipt. | Inspect the run status and available training metrics, and resolve the reported failure before retrying. Request fresh approval if the input or resource budget changes. |

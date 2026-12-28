@@ -156,7 +156,7 @@ QGIS Studio 负责工程预览与桌面串流。独立的 `qgis-desktop-mcp` 连
 | `INVALID_ATLAS_QA_POLICY` | 图册抽检策略含不支持的字段或值。 | 核对策略模式和 `maxPages` 的整数范围。 |
 | `ATLAS_QA_PAGE_LIMIT` 或 `ATLAS_QA_BUDGET_EXCEEDED` | 全页质检超出页数上限，或 PNG 与清单合计超出字节预算。 | 减少页数或预览大小。允许部分覆盖时可改用抽检模式。 |
 | `OUTPUT_QC_FAILED` | 制图成果未通过独立读回核验。 | 重新生成图册或使用成果前，检查输出文件与清单。 |
-| 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或启动器环境体检，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
+| 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或在**设置 → 环境诊断**中重新检查，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
 | `DIRTY_PROJECT` | Mode B 预览有待处理编辑。 | 保存或放弃这些改动后重新交接。 |
 | `MODE_A_UNAVAILABLE`、`ISOLATION_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少助手程序、Linux 隔离无法启动，或隔离桌面故障。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括 Bubblewrap 和用户命名空间。若已开始交接，取消并返回 Mode B。 |
 | `CAS_CONFLICT` 或 `WRITE_UNKNOWN` | 原工程已变化，或写入结果未知。 | 冲突时取消副本并检查原件。结果未知时停止编辑，核验已保存文件后再打开。 |

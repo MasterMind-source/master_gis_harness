@@ -100,15 +100,6 @@ export type InitialPolicy = {
 /** Redacted outcome of a host-side model probe. */
 export type Probe = { credential: boolean; rate: boolean; connected: boolean | null }
 
-/** In-memory choices for a first-run setup. The workspace is managed by the selected instance. */
-export type Setup = {
-  policy?: { model: string; fields: InitialPolicy }
-  configured?: boolean
-  probe?: Probe
-  modelComplete?: boolean
-  workspace?: Omit<Instance, 'packs'>
-}
-
 const releaseSources: Record<ReleaseCandidate['source'], Copy> = {
   directory: ['Selected directory', '指定目录'], environment: ['Environment configuration', '环境配置'],
   resources: ['App resources', '应用资源'], sibling: ['Next to the app', '应用同级目录'], systemData: ['System data directory', '系统数据目录'],
@@ -318,15 +309,19 @@ export function credentialCard(credential: Credential | undefined, locale: Launc
   }
 }
 
-/** @param snapshot - Current authenticated pack options from the host.
- * @param setup - Progress for an active first-run setup.
- * @returns The visible step, or null for the regular instance editor.
+/** Shared first-run defaults for automatic configuration and manual review. */
+export const firstRun = { model: 'deepseek-flash', budgetUsd: '3.00' } as const
+
+/** @param snapshot - Latest full inventory, never a status-only response.
+ * @returns A create-only policy for a single verified installation with a known offline tariff.
  */
-export function onboardingStep(snapshot: Pick<Snapshot, 'packOptions'>, setup?: Setup) {
-  if (!setup && snapshot.packOptions.length) return null
-  if (setup?.workspace) return 'scenario'
-  if (setup?.modelComplete && setup.probe?.credential && setup.probe.rate) return 'workspace'
-  return setup?.policy ? 'model' : 'policy'
+export function automaticPolicy(snapshot: Snapshot) {
+  if (snapshot.packOptions.length || snapshot.releaseCandidates.length !== 1 || snapshot.usage.fullLauncherRestartRequired) return
+  const { model, budgetUsd } = firstRun
+  const rate = rateDefaults(snapshot.usage.offlinePricing, model)
+  if (!rate) return
+  return initialPolicy(snapshot, { release: snapshot.releaseCandidates[0].candidateId, model, rate,
+    budgetCap: parseUsd(budgetUsd, 9), confirmed: false })
 }
 
 const restartRequired = [
@@ -551,6 +546,38 @@ const packTasks: Readonly<Record<string, Copy>> = {
   'gis-pack-workbench-all': ['Use a broad set of mapping and analysis tools.', '使用多领域制图与分析工具。'],
 }
 
+const artwork: Readonly<Record<string, readonly [string, string, string]>> = {
+  'scenario-parcel-map': ['parcel', 'Vector', 'Cartography'],
+  'scenario-watershed-map': ['water', 'Terrain', 'Hydrology'],
+  'scenario-accessibility': ['network', 'Network', 'Routing'],
+  'scenario-change-detection': ['satellite', 'Remote Sensing', 'Raster'],
+  'scenario-survey-model': ['survey', 'Survey', '3D'],
+  'scenario-aerial-reconstruction': ['aerial', 'Photogrammetry', '3D'],
+  'vector-data': ['parcel', 'Vector', 'CRS'],
+  'terrain-hydro': ['water', 'Terrain', 'Hydrology'],
+  'spatial-analytics': ['network', 'Vector', 'Statistics'],
+  'remote-sensing': ['satellite', 'Remote Sensing', 'Raster'],
+  'geodesy-survey': ['survey', 'CRS', 'Survey'],
+  '3d-pointcloud': ['aerial', 'Point Cloud', '3D'],
+  photogrammetry: ['survey', 'Photogrammetry', '3D'],
+  qgis: ['parcel', 'PyQGIS', 'Processing'],
+  'ext-engines': ['network', 'GDAL', 'Processing'],
+  'geoai-dev': ['satellite', 'GeoAI', 'Dev'],
+  'workbench-all': ['aerial', 'Vector', 'Raster'],
+  cartography: ['parcel', 'Layout', 'Cartography'],
+  'cartography-pro': ['survey', 'Layout', 'Cartography'],
+}
+
+/** @param options - Available packs in the latest verified release.
+ * @returns At most four shortcut choices. The dock lists the entire inventory.
+ */
+export function shortcuts(options: readonly PackOption[]) {
+  const scenarios = options.filter(option => option.kind === 'scenario')
+  const priority = ['parcel-map', 'watershed-map', 'change-detection', 'accessibility']
+  const preferred = priority.flatMap(name => scenarios.filter(pack => pack.id === 'gis-pack-scenario-' + name))
+  return [...new Set([...preferred, ...scenarios, ...options])].slice(0, 4)
+}
+
 /** @param option - Signed pack choice from the host.
  * @param locale - Renderer language.
  * @returns The card title and a short description of the work the pack supports.
@@ -561,7 +588,8 @@ export function scenarioCard(option: PackOption, locale: LauncherLocale = 'zh') 
       : packName(option.id, locale)
   const task = lookup(scenarios, option.id)?.task ?? lookup(packTasks, option.id)
     ?? ['Use the tools included in this release pack.', '使用此发行包提供的工具。']
-  return { title, task: localize(locale, task) }
+  const [theme, ...tags] = lookup(artwork, option.id.replace(/^gis-pack-/u, '')) ?? ['parcel', 'GIS', 'Tools']
+  return { title, task: localize(locale, task), theme, tags }
 }
 
 /** @param locale - Renderer language.
@@ -920,7 +948,11 @@ export function doctorBlocker(card: ReturnType<typeof doctorCard> | undefined, r
     text: localize(locale, ['The environment check failed. ', '环境体检失败。']) + launcherMessage(failure.error, locale),
     action: localize(locale, ['Retry environment check', '重试环境体检']),
   }
-  if (!card) return
+  if (!card) return {
+    kind: 'retry' as const,
+    text: localize(locale, ['Check this configuration before launch.', '启动前请检查当前配置']),
+    action: localize(locale, ['Retry environment check', '重试环境体检']),
+  }
   const requiredCapability = card.capabilities.find(tier => tier.status === 'blocked' && (tier.id === 'core_vector_table'
     || (row.mode === 'oci' && tier.id === 'oci_sandbox') || (row.packs.includes('gis-pack-geoai-dev') && tier.id === 'geoai_cpu')))
   if (card.ready && !requiredCapability) return

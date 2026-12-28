@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { authorize, credentialCard, developerNotice, doctorBlocker, doctorCard, formatUsd, groups, initialPolicy, installStatus, invalid, launcherLocale,
-  launcherMessage, nextWorkspaceId, onboardingStep,
+  launcherMessage, nextWorkspaceId, automaticPolicy, scenarioCard, shortcuts,
   operationCard, packDetails, parseUsd, policyCard, policyFields, policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults,
   refreshSnapshot, releaseOption, restartNotice, send, startPlan, statusPollMs, usageCard } from '../src/model.ts'
 
@@ -169,6 +169,7 @@ test('a failed environment check keeps launch blocked until a passing check', ()
     ['zh', /环境体检失败。无法保存实例的环境体检结果/u, '重试环境体检'],
     ['en', /The environment check failed\. Could not save the instance environment check/u, 'Retry environment check'],
   ]) {
+    assert.equal(doctorBlocker(undefined, row, undefined, locale).kind, 'retry')
     const blockedCard = doctorCard(blocked, row.engine, locale)
     assert.equal(blockedCard.ready, true)
     assert.equal(doctorBlocker(blockedCard, row, undefined, locale)?.kind, 'details')
@@ -197,16 +198,37 @@ test('workspace IDs describe one pack and choose the first free numeric suffix',
   assert.equal(nextWorkspaceId(['gis-pack-' + longSlug], [{ id: longBase }]), longBase + '-2')
 })
 
-test('first-run setup keeps the credential check open until the regular workspace screen can take over', () => {
-  const first = { packOptions: [] }
-  const configured = { packOptions: options }
-  const policy = { model: flash, fields: initialPolicy(setupSnapshot, draft) }
-  const probe = { credential: true, rate: true, connected: null }
-  assert.equal(onboardingStep(first), 'policy')
-  assert.equal(onboardingStep(first, { policy }), 'model')
-  assert.equal(onboardingStep(configured, { policy, configured: true }), 'model')
-  assert.equal(onboardingStep(configured, { policy, probe }), 'model')
-  assert.equal(onboardingStep(configured), null)
+test('automatic setup uses only one verified installation with a supported offline rate and no active packs', () => {
+  const first = { ...baseStatus, releaseCandidates: [firstRelease], packOptions: [] }
+  assert.deepEqual(automaticPolicy(first), { candidateId: firstRelease.candidateId,
+    rates: { [flash]: flashRate }, budgetCap: 3_000_000_000 })
+  for (const change of [{ releaseCandidates: [] }, { ...setupSnapshot }, { packOptions: options },
+    { usage: { ...first.usage, fullLauncherRestartRequired: true } }, { usage: {} },
+    { usage: { offlinePricing: { ...offlinePricing, currency: 'EUR' } } }]) {
+    assert.equal(automaticPolicy({ ...first, ...change }), undefined)
+  }
+  assert.throws(() => automaticPolicy({ ...first, usage: { offlinePricing: { ...offlinePricing,
+    rates: { [flash]: { ...flashRate, input: 0 } } } } }), /INVALID_UNITS/u)
+})
+
+test('signed shortcuts keep parcel mapping first and share the dock labels and themes', () => {
+  const choices = ['survey-model', 'change-detection', 'accessibility', 'parcel-map', 'watershed-map']
+    .map(name => ({ id: 'gis-pack-scenario-' + name, kind: 'scenario', requiresSeparateAuthorization: false }))
+  const list = shortcuts(choices)
+  assert.deepEqual(list, [choices[3], choices[4], choices[1], choices[2]])
+  assert.equal(scenarioCard(list[0]).title, '地块制图')
+  assert.equal(scenarioCard(list[0], 'en').title, 'Parcel mapping')
+  assert.equal(new Set(list.map(option => scenarioCard(option).theme)).size, list.length)
+  assert.deepEqual(shortcuts(options.slice(0, 2)), options.slice(0, 2))
+})
+
+test('master_gis has a launch dock and four settings tabs in a separate dialog', () => {
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8')
+  assert.match(html, /<title>master_gis<\/title>/u)
+  assert.match(html, /class="dock".*id="pack-select".*启动 master_gis.*停止 master_gis/su)
+  assert.equal(html.match(/role="tab"/gu).length, 4)
+  assert.match(html, /<dialog id="advanced-settings".*id="packs".*id="health".*id="usage".*id="settings"/su)
+  assert.doesNotMatch(html, /GIS Launcher|GIS 工作台|data:image|https?:/u)
 })
 
 test('first-run inventory exposes one verified release ID to the budget form', async t => {
@@ -216,7 +238,7 @@ test('first-run inventory exposes one verified release ID to the budget form', a
     secondRelease,
   ] }))
   const snapshot = await refreshSnapshot()
-  assert.equal(onboardingStep(snapshot), 'policy')
+  assert.equal(automaticPolicy(snapshot).candidateId, secondRelease.candidateId)
   const [option, ...rest] = snapshot.releaseCandidates.map(candidate => releaseOption(candidate))
   assert.deepEqual(rest, [])
   assert.equal(option.value, secondRelease.candidateId)

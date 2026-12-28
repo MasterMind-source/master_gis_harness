@@ -38,7 +38,7 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 
 The Launcher requires trusted Node.js 24.9+ and Python 3.13+ with SQLite. On Linux, choose Native with Bubblewrap and local GIS libraries, or OCI with a local container engine and the required Linux images. On Windows and macOS, the Launcher blocks startup if the required OCI sandbox is unavailable. [Launcher host setup](../../apps/gis-launcher-desktop/README.md#host-setup)
 
-Prepare a provider key for the system credential store and a writable instance workspace. Open **Environment check** under **Settings & Diagnostics**, or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. [Host policy and Doctor](../../packages/gis/launcher-core/README.md)
+Prepare a provider key for the system credential store and a writable instance workspace. In the master_gis desktop launcher, open **Settings → Diagnostics** and select **Check again** under **Environment check**, or use `gis-doctor` with `{"mode":"native"}` or `{"mode":"oci"}` to match the instance. [Host policy and Doctor](../../packages/gis/launcher-core/README.md)
 
 For a source checkout, run the standalone environment check. The Launcher's `gis-doctor` subcommand uses the instance mode above.
 
@@ -118,11 +118,11 @@ The full catalog contains 12 physical packs, 6 scenarios, 1 flagship, and 1 alia
 
 Verify the platform archive SHA-256 against the publisher’s authenticated digest and extract it into a clean directory with permissions preserved. Use the bundled Node to run `install.mjs install` with `--manifest-sha256` and the publisher’s manifest digest. The offline installer verifies the archive contents and publishes a verified, frozen `releases/<sha256>` copy in your private per-user application data directory. It requires no GIS environment variables. [Release tooling](../../scripts/gis-pack/README.md)
 
-1. Open the Launcher and confirm the shared API budget in USD. It selects the release automatically when exactly one verified release is installed. With multiple candidates, select one under **Settings & Diagnostics**. Use **Review release, budget and rates** to adjust the default $3.00 cap or leave the amount blank for no shared cap. Known model rates are prefilled. For an unlisted model, enter and confirm its rates and context limit.
-2. Select the **API key** button and enter your key in the native OS password dialog. The key goes to the system credential store through the native host. The WebView shows credential status only and never accepts or receives the plaintext key. Select **Check API key and rates** to check offline. The optional **Test connection (billable)** sends a billable request.
-3. Choose a pack and select **Start workbench**. The Launcher names a new workspace from the selected pack and saves and verifies the selection during launch. The Web workbench opens in that workspace with the configured model. Keep inputs and outputs in the workspace.
+1. Open **master_gis**. If the slim left workspace sidebar shows **Configure API Key**, select it and enter your key in the native OS password dialog. The native host saves it in the system credential store. The WebView shows credential status only and has no plaintext key field.
+2. On first use, with the system credential ready and exactly one verified release available, master_gis automatically saves the default policy with the offline `deepseek-flash` rates and a shared $3.00 API budget. If several releases are available or the default rates are missing, choose the release and save the policy in **Settings → Models & Policy**. Leave the budget blank for no cap. For an unlisted model, enter and confirm its rates and context limit. The first check and **Check key and rates** run offline. **Test connection (billable)** sends a billable request.
+3. Select a workspace in the sidebar or choose **New**. The topographic map shows the current scenario, with shortcuts under **Quick switch**. You can also choose a pack in the bottom launch bar. Select **Launch master_gis** there to save and verify the selection and open the Web workbench. If you leave a new workspace ID blank, the launcher names it from the selected pack. Keep inputs and outputs in the workspace.
 
-**Settings & Diagnostics** starts collapsed. Open it to change the workspace ID before its first launch, runtime mode, container engine or pack combination, or to review diagnostics and usage. A failed environment check disables launch and shows **Retry environment check**. Resolve the reported issue and retry. Required capability failures block launch. Optional gaps such as missing Xpra appear as notices when the required checks pass. [Launcher guide](../../apps/gis-launcher-desktop/README.md#quick-start)
+**Settings** opens a drawer with four tabs. Use **Packs** for custom combinations and pack switches, **Diagnostics** for environment checks, **Models & Policy** for release setup, rates, budget and usage, and **Workspaces** for the workspace ID before first launch, runtime mode, container engine and deletion. If the environment check fails, resolve the reported issue and select **Retry environment check**. Required capability failures block launch. Optional gaps such as missing Xpra appear as notices when the required checks pass. [Launcher guide](../../apps/gis-launcher-desktop/README.md#quick-start)
 
 ![Configured Web workspace with Flash selected](../assets/showcase/workspace.png)
 
@@ -134,7 +134,7 @@ The desktop policy editor reads `get-policy` and saves through `update-policy`. 
 
 Desktop refreshes instance status every five seconds with lightweight `status` polling. Initial load and explicit refresh fetch the current pack options.
 
-On a running instance, choose a scenario or edit its pack selection. Review `preview-pack-switch` for added and removed packs and tools, Doctor requirements, mutual exclusions, and stale workflow approvals. If you confirm, `switch-packs` starts the switch asynchronously and returns an `operationId` for polling with `operation-status`. The Launcher atomically freezes admission on an idle host, including maintenance work, and refuses the switch if the host is busy.
+On a running instance, choose a scenario or edit its pack selection. In **Settings → Packs**, select **Preview pack switch** (`preview-pack-switch`) to review added and removed packs and tools, Doctor requirements, mutual exclusions, and stale workflow approvals. If you confirm, `switch-packs` starts the switch asynchronously and returns an `operationId` for polling with `operation-status`. The Launcher atomically freezes admission on an idle host, including maintenance work, and refuses the switch if the host is busy.
 
 The Launcher verifies cleanup before starting the target. If startup fails and cleanup is verified, it attempts to restore the prior deployment. Uncertain cleanup, failed rollback, or the need for fresh developer authorization can lead to `manual-recovery-required`. Follow the recovery reason before retrying. After a successful switch or rollback, the desktop reloads the workbench through a native handoff using an HttpOnly cookie.
 
@@ -213,7 +213,7 @@ For developer operations, see [extension signing and activation](creation-mode.m
 
 ## Troubleshooting and data recovery
 
-The desktop Launcher shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun **Environment check**. If selection is required, choose a verified release. If the signature, digest or path check fails, restore a trusted installation and select it again.
+master_gis shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun the check in **Settings → Diagnostics**. If selection is required, choose a verified release in **Models & Policy**. If the signature, digest or path check fails, restore a trusted installation and select it again.
 
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |
@@ -222,7 +222,7 @@ The desktop Launcher shows recovery hints in English or Simplified Chinese accor
 | Run remains awaiting approval | Previous confirmation was rejected. | Request a fresh card, review the digests, and select **Allow**. |
 | Stale approval digest | The input changed. Even one DEM pixel invalidates approval. | Refresh the run and approve the updated digests. Unchanged steps reuse cached outputs. |
 | Expired map or table selection | The draft refers to a timed-out selection. | Clear the attachment, reselect the feature, and attach it again. [Selection recovery](visualization-studio.md#recover-from-common-errors) |
-| Stale or unknown readiness | Current environment check is missing. | Rerun **Environment check** or `gis-doctor` and follow the reported remediation. |
+| Stale or unknown readiness | Current environment check is missing. | Rerun the check in **Settings → Diagnostics** or run `gis-doctor` and follow the reported remediation. |
 | `EXTENSION_REVOKED` or missing store root | The snapshot was revoked under lock or the extension store could not be resolved (`unknown`). | Confirm revocation or restore the trusted store root. Approve a replacement for a revoked snapshot. [Extension recovery](creation-mode.md#recover-from-common-errors) |
 | Pack runtime mismatch before signing | The archive runtime files differ from the staged `lib/` copies under `runtime/packages`. | Rebuild the affected runtime and pack archives, then stage into fresh directories. [Publisher signing](#sign-a-release) |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` or POSIX private-file errors | The host could not verify private access to developer storage, signing keys, snapshots, or revocation records. | On Windows, use private NTFS storage with verified ownership and ACLs. On POSIX hosts, remove symbolic links and check the expected owner UID, `0700` key directories, and `0600` private keys. |

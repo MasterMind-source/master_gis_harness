@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "GIS Launcher",
+        "title": "master_gis",
         "width": 1120, "height": 810,
         "minWidth": 390, "minHeight": 520
       }

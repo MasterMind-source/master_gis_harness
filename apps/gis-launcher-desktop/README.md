@@ -2,13 +2,13 @@
 description: "Choose a signed GIS pack and start a private workbench. Manage workspaces, check the runtime and review API usage in one app."
 ---
 
-# GIS Launcher
+# master_gis
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-Choose a scene or pack and select **Start Workbench** to open a private GIS workbench. The main view shows your workspaces, pack cards, API key status and any issue that needs attention before launch.
+Choose a workspace and a scenario, then select **Launch master_gis** to open a private GIS workbench. The map shows the selected scenario. The launch bar lists every available pack.
 
 ## Table of Contents
 
@@ -20,15 +20,15 @@ Choose a scene or pack and select **Start Workbench** to open a private GIS work
 <a id="quick-start"></a>
 ## Quick start
 
-1. On first launch, the guide selects the release automatically when it finds exactly one verified release. With multiple releases, choose one under **Settings & Diagnostics**. Confirm the shared API budget in USD. The default is $3.00. Open **Review release, budget and rates** to edit the amount or leave it blank for no shared cap. Known model rates are filled from the offline rate table. For an unlisted model, enter and confirm its USD rates and context limit.
-2. Select the **API key** status button to open the native operating system password dialog. Enter the DeepSeek API key there for storage in the system credential store. Key entry and handling stay outside the WebView, which displays credential status. The guide checks the key and rates offline. The separate connection test makes a billable request.
-3. Choose a pack and select **Start Workbench**. The launcher saves changes and verifies the selected packs as part of launch. New workspaces get a readable, unique ID based on the pack. To set your own ID, open **Settings & Diagnostics** before launching.
+1. If the sidebar shows **Configure API Key**, select it and enter your DeepSeek API key in the system password dialog. The operating system stores the key. The WebView receives only its status.
+2. On first use, master_gis automatically saves the single verified release, the offline `deepseek-flash` rates and a shared $3.00 API budget once the key is ready. With multiple releases or missing rates, open **Settings → Models & Policy** to choose a release and review the budget. A blank limit removes the cap. Confirm the rates and context limit for an unlisted model. The initial check runs offline. **Test connection (billable)** makes a paid request.
+3. Select a shortcut on the map or choose a pack in the launch bar. **Custom** opens the pack checkboxes. **Launch master_gis** saves the workspace, verifies the packs and starts the workbench. **New** lets you set the workspace ID, runtime mode and container engine. A blank ID gets a unique name based on the pack.
 
-**Settings & Diagnostics** starts collapsed. Open it to change runtime mode, container engine or the pack combination, and to review environment checks, model rates, API usage and launcher policy. Press `Escape` while the panel has focus to close it and return focus to its button. The main view links to fixes for launch blockers. An unavailable optional feature, such as interactive QGIS windows without Xpra, appears as a notice and allows launch when the required checks pass.
+**Settings** opens four tabs. **Diagnostics** shows required checks and optional features such as the Xpra viewer. A failed check or policy setup blocks launch until you fix the issue and retry. **Models & Policy** shows usage, saved rates and the shared budget. You can edit timeouts, concurrency and minimum free disk space there. Close settings with **×**, `Escape` or a click outside the dialog.
 
-For a running workspace, choose the target pack, preview the changes in **Settings & Diagnostics**, then confirm the switch separately. Follow its progress in the same panel. If the target fails to start, the launcher attempts to restore the previous packs. When that recovery requires a fresh GeoAI development grant, use **Authorize and restart GeoAI** to start with the original saved settings. The grant applies to that launch only. GeoAI development and plugin creation require a release staged with `--include-dev`.
+To change a running workspace, preview the target in **Packs** and confirm the switch separately. Follow progress there. If startup fails, the launcher attempts to restore the previous packs. When recovery requires a fresh grant, **Authorize and restart GeoAI** starts the original saved configuration with a single-use grant. GeoAI development and plugin creation require a release staged with `--include-dev`.
 
-**Stop** ends the selected workbench. Quitting the launcher asks all running workspaces to shut down and waits for the launcher core to exit. **Delete workspace** in **Settings & Diagnostics** permanently removes a stopped workspace, its home directory and its logs.
+**Stop master_gis** stops the selected workspace. Quitting requests shutdown of every running workspace and waits for the launcher core to exit. **Workspaces** shows the directory relative to `GIS_LAUNCHER_ROOT`. **Delete workspace** permanently removes a stopped workspace, its home directory and logs.
 
 <a id="host-setup"></a>
 ## Host setup
@@ -103,4 +103,4 @@ cargo build --offline --release --manifest-path src-tauri/Cargo.toml --target x8
 <a id="dev-note"></a>
 ## Dev Note
 
-After building the renderer, run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local `playwright-core` `index.mjs` and `GIS_CHROMIUM` set to the local Chromium executable. This Chromium IPC mock serves the renderer locally and checks onboarding, drawer keyboard behavior and bilingual layout at 1200 × 800 and 960 × 680. It also checks the requests sent for key setup, launch, pack switching and policy edits. Test the Tauri WebView and native password dialog separately in the desktop app.
+After building the renderer, run `node --test tests/window.mjs` with `GIS_PLAYWRIGHT` set to the local `playwright-core` `index.mjs` and `GIS_CHROMIUM` set to the local Chromium executable. Set `GIS_SCREENSHOT_DIR` to capture four home views and two settings views. This Chromium IPC mock serves the renderer locally under the desktop CSP and checks first-run setup, dialog keyboard behavior and bilingual layout at 1200 × 800 and 960 × 680. It also checks the requests sent for key setup, launch, pack switching and policy edits. Test the Tauri WebView and native password dialog separately in the desktop app.

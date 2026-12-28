@@ -1,10 +1,10 @@
 /** Single-window instance editor. Live snapshots refresh runtime state without overwriting drafts. */
-import { authorize, credentialCard, doctorBlocker, doctorCard, formatUsd, groups, initialPolicy, installStatus, invalid, launcherLocale,
-  launcherMessage, nextWorkspaceId, onboardingStep, operationCard, packDetails, parseUsd, policyCard, policyFields,
+import { authorize, automaticPolicy, credentialCard, firstRun, doctorBlocker, doctorCard, formatUsd, groups, initialPolicy, installStatus,
+  invalid, launcherLocale, launcherMessage, nextWorkspaceId, shortcuts, operationCard, packDetails, parseUsd, policyCard, policyFields,
   policyUpdate, pollOperation, pollSnapshot, previewCard, rateDefaults, refreshSnapshot, releaseOption, samePacks,
   scenarioCard, send, startPlan, statusPollMs, usageCard,
-  type Credential, type Doctor, type Instance, type LauncherLocale, type Mode, type PackOption, type SavedPolicy, type Setup, type Snapshot,
-  type SwitchOperation, type SwitchPreview } from './model.ts'
+  type Credential, type Doctor, type Instance, type LauncherLocale, type Mode, type PackOption, type SavedPolicy, type InitialPolicy,
+  type Snapshot, type SwitchOperation, type SwitchPreview } from './model.ts'
 
 const languagePreference = 'gis-launcher-language'
 let locale: LauncherLocale = launcherLocale(navigator.language || document.documentElement.lang)
@@ -18,17 +18,24 @@ const message = (error: unknown) => launcherMessage(error, locale)
 
 const englishShell: Readonly<Record<string, string>> = {
   '正在检查 API 密钥…': 'Checking API key…',
-  刷新: 'Refresh',
-  我的工作区: 'My Workspaces',
+  桌面空间计算工作台: 'Spatial Computing Workbench',
+  工作区: 'Workspaces',
   '＋ 新建': '+ New',
   '工作区 ID（可选）': 'Workspace ID (optional)',
-  场景与整合包: 'Scenarios and packs',
-  更多整合包: 'More packs',
-  启动工作台: 'Start Workbench',
-  停止: 'Stop',
-  设置与诊断: 'Settings & Diagnostics',
-  收起设置: 'Close settings',
-  发行版与预算: 'Release and budget',
+  工作区目录: 'Workspace directory',
+  快速切换: 'Quick switch',
+  更多: 'More',
+  整合包选择器: 'Pack selector',
+  自定义组合: 'Custom',
+  '启动 master_gis': 'Launch master_gis',
+  '停止 master_gis': 'Stop master_gis',
+  设置: 'Settings',
+  整合包管理: 'Packs',
+  环境诊断: 'Diagnostics',
+  模型与策略: 'Models & Policy',
+  '设置 API 密钥': 'Configure API Key',
+  检查密钥与费率: 'Check key and rates',
+  '测试连接（计费）': 'Test connection (billable)',
   工作区设置: 'Workspace settings',
   运行模式: 'Runtime mode',
   'Linux 原生': 'Native Linux',
@@ -71,66 +78,87 @@ function el(id: string) {
 }
 const button = (id: string) => el(id) as HTMLButtonElement
 const input = el('id') as HTMLInputElement
-const workspaceSelect = el('instances') as HTMLSelectElement
-const language = el('language') as HTMLSelectElement
+const packSelect = el('pack-select') as HTMLSelectElement
+const probeModel = el('probe-model') as HTMLSelectElement
+const language = button('language')
 const mode = el('mode') as HTMLSelectElement
 const engine = el('engine') as HTMLSelectElement
 const settings = el('settings') as HTMLFieldSetElement
 const settingsToggle = button('settings-toggle')
-const settingsDrawer = el('advanced-settings')
+const settingsDrawer = el('advanced-settings') as HTMLDialogElement
 const setupSettings = el('setup-settings-fields') as HTMLFieldSetElement
 const editor = el('packs') as HTMLFieldSetElement
-const advanced = el('advanced-packs') as HTMLDetailsElement
-const morePacks = el('more-packs') as HTMLDetailsElement
 const policyForm = el('policy-form') as HTMLFormElement
 const policyInputs = el('policy-fields') as HTMLFieldSetElement
-const wizard = el('onboarding')
-const wizardFields = el('wizard-fields') as HTMLFieldSetElement
-const defaultBudgetUsd = '3.00'
 
 function localizeShell() {
-  language.value = locale
-  language.setAttribute('aria-label', copy('Interface language', '界面语言'))
+  language.setAttribute('aria-label', copy('Switch to Chinese', '切换至英文'))
+  button('refresh').title = copy('Refresh', '刷新')
+  button('settings-close').title = copy('Close settings', '关闭设置')
+  button('settings-close').setAttribute('aria-label', button('settings-close').title)
+  probeModel.setAttribute('aria-label', copy('Model', '模型'))
   document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN'
   for (const [node, translations] of shellText) node.textContent = copy(...translations)
 }
 localizeShell()
 
-function setSettingsOpen(open: boolean) {
-  settingsDrawer.hidden = !open
-  settingsToggle.setAttribute('aria-expanded', String(open))
+const tabs = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')]
+function activateTab(selected: HTMLButtonElement) {
+  for (const tab of tabs) {
+    tab.setAttribute('aria-selected', String(tab === selected))
+    tab.tabIndex = tab === selected ? 0 : -1
+    el(String(tab.getAttribute('aria-controls'))).hidden = tab !== selected
+  }
+  el('panels').scrollTop = 0
 }
 
 function openSettings(target = el('settings-title')) {
-  setSettingsOpen(true)
+  const panel = target.closest('[role="tabpanel"]')
+  const tab = panel ? button(String(panel.getAttribute('aria-labelledby')))
+    : state?.packOptions.length ? button('packs-tab') : button('models-tab')
+  activateTab(tab)
   const details = target.closest('details')
   if (details) details.open = true
+  if (!settingsDrawer.open) {
+    el('drawer-notices').append(el('error'))
+    settingsDrawer.showModal()
+    settingsToggle.setAttribute('aria-expanded', 'true')
+  }
   target.focus()
 }
 
-function closeSettings() {
-  setSettingsOpen(false)
-  settingsToggle.focus()
+for (const [index, tab] of tabs.entries()) {
+  tab.onclick = () => { activateTab(tab) }
+  tab.onkeydown = (event) => {
+    const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+    if (!step) return
+    event.preventDefault()
+    const next = tabs[(index + step + tabs.length) % tabs.length]
+    activateTab(next)
+    next.focus()
+  }
 }
-
-settingsToggle.onclick = () => {
-  if (settingsDrawer.hidden) openSettings()
-  else closeSettings()
+settingsToggle.onclick = () => { openSettings() }
+button('custom').onclick = button('more-packs').onclick = () => { openSettings(el('custom-packs-title')) }
+button('settings-close').onclick = () => { settingsDrawer.close() }
+settingsDrawer.onclick = (event) => {
+  if (event.target !== settingsDrawer) return
+  const rect = settingsDrawer.getBoundingClientRect()
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+    settingsDrawer.close()
+  }
 }
-button('settings-close').onclick = closeSettings
-settingsDrawer.onkeydown = (event) => {
-  if (event.key !== 'Escape' || event.defaultPrevented) return
-  event.preventDefault()
-  closeSettings()
+settingsDrawer.onclose = () => {
+  settingsToggle.setAttribute('aria-expanded', 'false')
+  el('notices').append(el('error'))
 }
 
 const boxes = new Map<string, HTMLInputElement>()
-const cards = new Map<string, { button: HTMLButtonElement; status: HTMLElement; needsAuthorization: boolean }>()
+const cards = new Map<string, HTMLButtonElement>()
 let state: Snapshot | undefined
-let setup: Setup | undefined
-let policyDraft: Setup['policy']
-let shownStep: ReturnType<typeof onboardingStep> = null
-let shownSetup: Setup | undefined
+let setupFailure: { error: unknown } | undefined
+let pendingProbe: string | undefined
+let setupEdited = false
 let shownLocale = locale
 let readPolicyForm: (() => PolicyFormValues) | undefined
 let updateReleaseOptions: (() => void) | undefined
@@ -141,13 +169,13 @@ let credential: Credential | undefined
 let credentialFeedback: { error: unknown } | undefined
 let savedPolicy: SavedPolicy | undefined
 let policyConflict = false
+let policySaveFailure: { error: unknown } | undefined
 let preview: SwitchPreview | undefined
 type TrackedSwitch = { operation: SwitchOperation; feedback: string; windowWarning?: string }
 const switches = new Map<string, TrackedSwitch>()
 const uncertainSwitches = new Set<string>()
 let busy = false
 let stale = false
-let lastStarted: string | undefined
 let generation = 0
 
 function defaultMode(): Mode {
@@ -162,8 +190,7 @@ function part(tag: string, text: string, className = '') {
 }
 
 function confirmOnce(title: string, detail: string) {
-  const dialog = document.querySelector('dialog')
-  if (!dialog) throw new Error('Missing confirmation dialog')
+  const dialog = el('confirmation') as HTMLDialogElement
   el('question').textContent = title
   el('warning').textContent = detail
   dialog.returnValue = 'cancel'
@@ -194,10 +221,6 @@ function load(id: string | null) {
   const choices = row?.packs ?? (first ? [first.id] : [])
   for (const [key, box] of boxes) box.checked = choices.includes(key)
   preview = undefined
-  advanced.open = false
-  const otherCards = el('pack-cards')
-  morePacks.open = choices.some(key => otherCards.contains(cards.get(key)?.button ?? null))
-  lastStarted = undefined
 }
 
 function selectedStart() {
@@ -210,16 +233,30 @@ function diagnosisFor(row: Instance) {
   return doctorCard(diagnosis.report, row.engine, locale)
 }
 
-type Blocker = { text: string; target?: string; action?: string } | { text: string; action: string; retry: () => void }
+type Blocker = { text: string; target?: string; action?: string } | { text: string; action: string; retry: () => void | Promise<void> }
 type Environment = ReturnType<typeof diagnosisFor>
 
 function launchBlockers(failed: boolean, restart: boolean, row: Instance, check: Environment) {
   const blockers: Blocker[] = []
   if (failed) blockers.push({ text: message('CHECK_CLEANUP_LOG'), target: 'refresh', action: copy('Refresh status', '刷新状态') })
-  if (restart) blockers.push({ text: copy('Quit and reopen GIS Launcher to apply the updated settings.', '请退出并重新打开 GIS Launcher，使新设置生效'),
-    target: wizard.hidden ? 'policy-title' : undefined, action: copy('View launcher policy', '查看启动器策略') })
-  if (credentialFailure()) blockers.push({ text: credentialFailureText(), target: 'credential-init',
-    action: copy('Go to API key setup', '前往密钥设置') })
+  if (restart) blockers.push({ text: copy('Quit and reopen master_gis to apply the new policy.', '请退出并重新打开 master_gis，使新策略生效'),
+    target: state?.packOptions.length ? 'policy-title' : 'setup-title', action: copy('View launcher policy', '查看启动器策略') })
+  if (credentialFailure()) blockers.push({ text: credentialFailureText(), retry: configureCredential,
+    action: copy('Configure API Key', '设置 API 密钥') })
+  if (policySaveFailure && !restart) blockers.push({
+    text: message(policySaveFailure.error), target: 'policy-title', action: copy('Review policy', '检查策略'),
+  })
+  if (setupFailure) {
+    blockers.push({ text: copy('Policy setup failed. ', '策略设置失败。') + message(setupFailure.error),
+      action: copy('Refresh and retry', '刷新并重试'), retry: refreshLauncher })
+  } else if (state && !state.packOptions.length && !restart) {
+    if (!state.releaseCandidates.length) {
+      blockers.push({ text: installStatus('missing', locale), action: copy('Refresh', '刷新'), retry: refreshLauncher })
+    } else if (!credentialFailure() && !busy) {
+      blockers.push({ text: copy('Review the release and model rates.', '请核对发行版与模型费率'),
+        target: 'setup-title', action: copy('Models & Policy', '模型与策略') })
+    }
+  }
   const usage = state?.usage
   if (usage && usage.budgetCap !== null && usage.committed >= usage.budgetCap) {
     const amount = formatUsd(usage.budgetCap, 9)
@@ -230,7 +267,7 @@ function launchBlockers(failed: boolean, restart: boolean, row: Instance, check:
     })
   }
   const environment = doctorBlocker(check, row, diagnosisFailure, locale)
-  if (environment) {
+  if (environment && state?.packOptions.length && (check || !busy)) {
     const { text, action, kind } = environment
     blockers.push(kind === 'retry' ? { text, action, retry: checkEnvironment } : { text, action, target: 'health-title' })
   }
@@ -245,6 +282,7 @@ function linkTo(target: string, label: string) {
     event.preventDefault()
     const destination = el(target)
     if (settingsDrawer.contains(destination)) openSettings(destination)
+    else if (target === 'refresh') void refreshLauncher()
     else destination.focus()
   }
   return link
@@ -273,72 +311,83 @@ function renderBlockers(blockers: Blocker[]) {
   list.hidden = !blockers.length
 }
 
-function renderLaunchNote(check: Environment, running: boolean, changedPacks: boolean,
-  tracked: TrackedSwitch | undefined) {
+function renderLaunchNote(running: boolean, changedPacks: boolean, tracked: TrackedSwitch | undefined) {
   const note = el('launch-note')
-  const content = part('span', '')
   const operation = tracked && operationCard(tracked.operation, locale)
   if (operation && !operation.recovery && tracked.operation.state !== 'completed') {
-    content.append(operation.message, ' ',
-      linkTo('switch-operation', copy('Switch details', '查看切换详情')))
+    note.replaceChildren(operation.message, ' ', linkTo('switch-operation', copy('Switch details', '查看切换详情')))
+  } else if (running && changedPacks) {
+    note.replaceChildren(linkTo('switch-title', copy('Preview pack changes', '预览整合包变更')))
+  } else {
+    note.textContent = running ? copy('Running', '运行中') : ''
   }
-  if (running && changedPacks) {
-    if (content.childNodes.length) content.append(document.createElement('br'))
-    content.append(copy('Pack changes require a switch preview. ', '更换整合包前请先预览。'))
-    if (!el('switch-actions').hidden) {
-      content.append(linkTo('switch-title', copy('Open pack switch', '打开切换设置')))
-    }
-  } else if (!content.hasChildNodes() && running && lastStarted === current) {
-    content.append(copy('Workbench started with verified packs.', '工作台已使用验签通过的整合包启动'))
-  }
-  if (check && (check.issues.some(issue => !issue.required) || check.capabilities.some(tier => tier.status === 'degraded'))) {
-    if (content.childNodes.length) content.append(document.createElement('br'))
-    const viewerUnavailable = diagnosis?.report.checks.some(check => !check.ok && ['xpra', 'xpra-html5'].includes(check.name))
-    content.append(viewerUnavailable
-      ? copy('Interactive QGIS windows are unavailable in this environment.', '当前环境暂不支持 QGIS 交互窗口')
-      : copy('Some optional tools are unavailable.', '部分可选工具暂不可用'))
-  }
-  if (!content.hasChildNodes()) note.replaceChildren()
-  else if (!content.isEqualNode(note.firstChild)) note.replaceChildren(content)
 }
 
-function renderWorkspaceChoices() {
+function renderWorkspaceChoices(locked: boolean, draftRow: Instance) {
   if (!state) return
   const { instances, running, cleanupFailed } = state
-  const options = [new Option(copy('New workspace', '新建工作区'), ''), ...instances.map(({ id }) =>
-    new Option(id + (cleanupFailed.includes(id) ? copy(' · Cleanup unconfirmed', ' · 清理待核对')
-      : running.includes(id) ? copy(' · Running', ' · 运行中') : ''), id))]
-  if (workspaceSelect.options.length !== options.length
-    || options.some((option, i) => !option.isEqualNode(workspaceSelect.options[i]))) {
-    workspaceSelect.replaceChildren(...options)
+  const rows = current ? instances : [draftRow, ...instances]
+  const list = el('instances')
+  const entries = rows.map((row) => {
+    const active = row === draftRow || current === row.id
+    const entry = document.createElement('button')
+    entry.disabled = locked || row === draftRow
+    entry.setAttribute('aria-current', String(active))
+    entry.title = row.id
+    const mode = row.mode === 'native' ? copy('Native', '原生') : 'OCI · ' + row.engine
+    const failed = cleanupFailed.includes(row.id)
+    const live = running.includes(row.id)
+    const status = failed ? copy('Cleanup unconfirmed', '清理待核对') : live ? copy('Running', '运行中')
+      : row === draftRow ? copy('Draft', '草稿') : copy('Stopped', '已停止')
+    const info = part('span', '')
+    info.append(part('strong', row.id), part('small', mode + ' · ' + status, failed ? 'warn' : live ? 'ok' : ''))
+    entry.append(part('span', '', 'tile'), info)
+    entry.onclick = () => selectWorkspace(row.id)
+    return entry
+  })
+  if (list.children.length !== entries.length || entries.some((entry, i) => !entry.isEqualNode(list.children[i]))) {
+    list.replaceChildren(...entries)
   }
-  workspaceSelect.value = current ?? ''
 }
 
-function renderCards(row: Instance, activePacks: readonly string[], frozen: boolean, hasBlockers: boolean) {
-  for (const [id, { button, status, needsAuthorization }] of cards) {
-    const selected = row.packs.includes(id)
-    const active = activePacks.includes(id)
-    const needsSetup = needsAuthorization || (selected && hasBlockers)
-    button.disabled = frozen
-    button.setAttribute('aria-pressed', String(selected))
-    status.textContent = active ? copy('Active', '运行中') : needsSetup ? copy('Requires setup', '需设置')
-      : selected ? copy('Selected', '已选择') : copy('Available', '可选择')
-    status.className = 'badge' + (active || (selected && !needsSetup) ? ' ok' : '')
+function renderCards(row: Instance, frozen: boolean) {
+  const options = state?.packOptions ?? []
+  const single = row.packs.length === 1 && options.find(option => option.id === row.packs[0])
+  const active = single ? scenarioCard(single, locale) : undefined
+  const custom = row.packs.length > 1
+  const title = active?.title ?? (custom ? copy('Custom', '自定义组合') : 'master_gis')
+  for (const [id, control] of cards) {
+    control.disabled = frozen
+    control.setAttribute('aria-pressed', String(Boolean(single && single.id === id)))
   }
-  const custom = el('custom-selection')
-  custom.hidden = row.packs.length === 1
-  custom.textContent = row.packs.length > 1
-    ? copy(`Custom selection · ${row.packs.length} packs`, `自定义组合 · ${row.packs.length} 个整合包`)
-    : copy('Choose a scenario or pack to continue.', '请选择一个场景或整合包')
+  const summary = custom ? copy(`${row.packs.length} packs selected`, `已选择 ${row.packs.length} 个整合包`)
+    : copy('Choose a pack', '请选择整合包')
+  el('custom-selection').textContent = active?.title ?? summary
+  const starter = !options.length
+  el('switcher').hidden = starter
+  el('hero').dataset.theme = active?.theme ?? 'parcel'
+  el('scenario-kind').textContent = single && single.kind === 'scenario' ? copy('Scenario', '应用场景')
+    : starter ? copy('Spatial Computing Workbench', '桌面空间计算工作台') : copy('Pack', '整合包')
+  if (el('scenario-title').textContent !== title) el('scenario-title').textContent = title
+  el('scenario-task').textContent = active?.task ?? (starter ? copy('Set up your signed release to explore scenarios.', '配置已验签的发行版，解锁工作场景。') : summary)
+  const tags = active?.tags ?? options.filter(option => row.packs.includes(option.id)).slice(0, 3)
+    .map(option => scenarioCard(option, locale).title)
+  el('tags').replaceChildren(...tags.map(tag => part('span', tag)))
+  packSelect.options[0].text = starter ? copy('Waiting for setup', '等待配置') : summary
+  packSelect.options[0].hidden = Boolean(active)
+  packSelect.value = single ? single.id : ''
+  packSelect.disabled = frozen
+  button('more-packs').disabled = button('custom').disabled = !options.length
 }
 
 function controls() {
   const restart = Boolean(state?.usage.fullLauncherRestartRequired)
   showSetup()
   const switching = [...switches.values()].some(({ operation }) => operationCard(operation, locale).active)
-  const locked = busy || stale || switching || !state || !wizard.hidden
-  setupSettings.disabled = wizardFields.disabled = busy || stale || restart
+  const locked = busy || stale || switching || !state?.packOptions.length
+  setupSettings.disabled = busy || stale || restart || Boolean(pendingProbe)
+  const saveSetup = setupSettings.querySelector('button')
+  if (saveSetup) saveSetup.disabled = !state?.releaseCandidates.length || credential?.status !== 'configured'
   const running = current !== null && Boolean(state?.running.includes(current))
   const failed = current !== null && Boolean(state?.cleanupFailed.includes(current))
   const saved = state?.instances.find(item => item.id === current)
@@ -357,7 +406,8 @@ function controls() {
   const options = state?.packOptions ?? []
   const problem = invalid(row.packs, options)
   const changedPacks = Boolean(saved && !samePacks(row.packs, saved.packs))
-  const startDisabled = blocked || blockers.length > 0 || running || !start || Boolean(invalid(launchRow.packs, options))
+  const startDisabled = !check || !savedPolicy || Boolean(pendingProbe) || credential?.status !== 'configured'
+    || blocked || blockers.length > 0 || running || !start || Boolean(invalid(launchRow.packs, options))
   if (uncertain) {
     blockers.push({ text: message('OPERATION_NOT_FOUND'), target: 'switch-operation', action: copy('View switch details', '查看切换详情') })
   } else if (operation?.recovery) {
@@ -365,38 +415,39 @@ function controls() {
       target: 'switch-operation', action: start?.recovery
         ? copy('Open GeoAI recovery', '打开 GeoAI 恢复') : copy('View switch details', '查看切换详情') })
   }
-  if (unknown.length || problem === 'DEVELOPER_GRANT_REQUIRED') {
+  if (unknown.length || (options.length && problem)) {
     blockers.push({
-      text: unknown.length ? copy('Some saved packs are unavailable.', '部分已保存的整合包不可用') : message('PACKS_MUTUALLY_EXCLUSIVE'),
+      text: unknown.length ? copy('Some saved packs are unavailable.', '部分已保存的整合包不可用') : message(problem === 'INVALID_SETTINGS' ? problem : 'PACKS_MUTUALLY_EXCLUSIVE'),
       target: 'custom-packs-title', action: copy('Review pack selection', '核对整合包组合'),
     })
   }
-  el('workspace-view').hidden = !state || !wizard.hidden
   settingsToggle.disabled = !state
-  el('workspace-settings').hidden = !wizard.hidden
+  renderWorkspacePath(row.id)
   el('idField').hidden = current !== null
   input.disabled = frozen
   input.placeholder = nextWorkspaceId(row.packs, state?.instances ?? [])
   el('engineField').hidden = mode.value !== 'oci'
   settings.disabled = frozen || running
   editor.disabled = frozen
-  renderWorkspaceChoices()
-  workspaceSelect.disabled = locked
-  renderCards(row, running ? saved?.packs ?? [] : [], frozen, blockers.length > 0)
+  renderWorkspaceChoices(locked, row)
+  renderCards(row, frozen)
   renderBlockers(blockers)
   el('verification').textContent = unknown.length
     ? copy('Some saved packs are unavailable. Review the installed packs · ', '部分已保存的整合包不可用，请核对已安装的整合包 · ') + unknown.join(copy(', ', '、'))
     : problem === 'DEVELOPER_GRANT_REQUIRED' ? message('PACKS_MUTUALLY_EXCLUSIVE') : ''
-  button('new').disabled = locked
+  button('new').disabled = button('create').disabled = locked
   button('refresh').disabled = busy
-  button('doctor').disabled = busy
-  button('save').hidden = running || !wizard.hidden
+  button('doctor').disabled = busy || !state
+  button('save').hidden = running
   button('save').disabled = frozen || Boolean(problem)
   button('delete').hidden = !current || running
   button('delete').disabled = locked || failed || recovery || uncertain
+  button('start').hidden = running
+  button('stop').hidden = !running
+  el('launch').setAttribute('aria-busy', String(busy || switching))
   button('start').disabled = startDisabled || start.recovery
   button('stop').disabled = !running || locked || recovery || uncertain
-  el('pack-switch').hidden = !wizard.hidden || (!running && !tracked && !uncertain)
+  el('pack-switch').hidden = !running && !tracked && !uncertain
   el('switch-actions').hidden = !running || recovery || uncertain
   button('preview-switch').disabled = frozen || !changedPacks || problem === 'INVALID_SETTINGS' || restart
   el('switch-preview').hidden = !preview || !running
@@ -406,11 +457,13 @@ function controls() {
   button('policy-reload').disabled = busy
   policyInputs.disabled = busy || switching || !savedPolicy
   button('policy-save').disabled = stale || policyInputs.disabled || policyConflict
-  el('policy-editor').hidden = !options.length || !wizard.hidden
+  el('policy-editor').hidden = !options.length
+  el('model-probe').hidden = !probeModel.options.length
   el('policy-badge').hidden = !restart
   renderCredential()
+  el('drawer-feedback').textContent = setupFailure ? message(setupFailure.error) : credentialFailure() ? credentialFailureText() : ''
   renderOperation(tracked, uncertain)
-  renderLaunchNote(check, running, changedPacks, tracked)
+  renderLaunchNote(running, changedPacks, tracked)
 }
 
 function renderHealth() {
@@ -424,6 +477,16 @@ function renderHealth() {
       if (tier.remediation) item.append(part('p', tier.remediation))
       capabilities.append(item)
     }
+    const checks = document.createElement('details')
+    const results = part('ul', '', 'capabilities')
+    for (const check of diagnosis.report.checks) {
+      const item = part('li', check.name)
+      const label = check.ok ? copy('Passed', '通过') : check.required === false ? copy('Optional', '可选') : copy('Failed', '失败')
+      item.append(part('span', label, check.ok ? 'badge ok' : 'badge warn'))
+      results.append(item)
+    }
+    checks.append(part('summary', copy('All checks', '全部检查项')), results)
+    checks.hidden = !results.childElementCount
     el('health').replaceChildren(part('strong', card.statusLabel, card.ready ? card.degraded ? '' : 'ok' : 'warn'),
       part('p', card.detail), ...card.issues.map((issue) => {
         const entry = part('div', '', issue.required ? 'hint' : '')
@@ -451,7 +514,7 @@ function renderHealth() {
           entry.append(line)
         }
         return entry
-      }), capabilities)
+      }), capabilities, checks)
   } else {
     el('health').textContent = diagnosisFailure ? message(diagnosisFailure.error)
       : copy('Waiting for the environment check', '等待体检结果')
@@ -490,7 +553,7 @@ function render(next: Snapshot) {
     renderPackOptions(next.packOptions)
     if (!previous?.packOptions.length) load(next.selected)
     preview = undefined
-  } else if (!setup && !wizard.hidden) load(next.selected)
+  }
   if (current && !next.instances.some(row => row.id === current)) load(null)
   renderUsage()
   controls()
@@ -500,7 +563,9 @@ function setupForm(title: string, submit: string, onSubmit: () => void) {
   const form = document.createElement('form')
   const heading = part('h2', title)
   heading.tabIndex = -1
-  wizardFields.replaceChildren(heading, form)
+  heading.id = 'setup-title'
+  setupSettings.replaceChildren(heading, form)
+  form.oninput = () => { setupEdited = true }
   const fields = part('div', '', 'field-grid')
   const actions = part('div', '', 'row actions')
   const next = document.createElement('button')
@@ -510,7 +575,7 @@ function setupForm(title: string, submit: string, onSubmit: () => void) {
   actions.append(next)
   form.append(fields, actions)
   form.onsubmit = (event) => { event.preventDefault(); onSubmit() }
-  return { element: form, fields, actions, heading, next }
+  return { element: form, fields }
 }
 
 function setupInput(fields: HTMLElement, title: string, value = '', type = 'text') {
@@ -526,15 +591,7 @@ function setupInput(fields: HTMLElement, title: string, value = '', type = 'text
   return field
 }
 
-function setupButton(actions: HTMLElement, title: string, click: () => void) {
-  const control = document.createElement('button')
-  control.type = 'button'
-  control.textContent = title
-  control.onclick = click
-  actions.prepend(control)
-}
-
-function setupRelease(fields: HTMLElement, submit: HTMLButtonElement, notice: HTMLElement, previous: string) {
+function setupRelease(fields: HTMLElement, notice: HTMLElement, previous: string) {
   const label = part('label', copy('Verified release', '已验签的发行版'), 'wide-field')
   const select = document.createElement('select')
   select.required = true
@@ -555,7 +612,6 @@ function setupRelease(fields: HTMLElement, submit: HTMLButtonElement, notice: HT
       : options.some(option => option.value === selected) ? selected : ''
     label.hidden = !candidates.length
     notice.textContent = installStatus(candidates.length ? 'ready' : 'missing', locale)
-    submit.disabled = candidates.length === 0
   }
   updateReleaseOptions()
   return select
@@ -577,7 +633,7 @@ function setupBudget(snapshot: Snapshot, draftValues: PolicyFormValues | undefin
   feedback.id = 'setup-feedback'
   feedback.setAttribute('role', 'alert')
   feedback.tabIndex = -1
-  const form = setupForm(copy('Confirm your API budget', '确认 API 使用预算'), copy('Confirm budget and continue', '确认预算并继续'), () => {
+  const form = setupForm(copy('Release and budget', '发行版与预算'), copy('Save policy', '保存策略'), () => {
     if (!state) return
     try {
       const fields = initialPolicy(state, {
@@ -585,58 +641,32 @@ function setupBudget(snapshot: Snapshot, draftValues: PolicyFormValues | undefin
         rate: { context: context.valueAsNumber, input: parseUsd(rateIn.value, 3), output: parseUsd(rateOut.value, 3) },
         budgetCap: budget.value.trim() ? parseUsd(budget.value, 9) : null, confirmed: confirm.checked,
       })
-      policyDraft = { model: model.value, fields }
-      setup = { policy: policyDraft }
-      el('error').textContent = ''
-      setSettingsOpen(false)
-      controls()
+      feedback.textContent = ''
+      void run(copy('Save policy', '保存策略'), () => prepareLaunch(fields), false)
     } catch (error) {
       feedback.textContent = message(error)
       openSettings(feedback)
     }
   })
   const installation = part('p', '')
-  const summary = part('p', '')
-  form.element.id = 'setup-budget'
-  setupSettings.replaceChildren(form.element)
-  form.next.setAttribute('form', form.element.id)
-  wizardFields.append(summary, installation, form.actions)
-  setupButton(form.actions, copy('Review release, budget and rates', '查看发行版、预算与费率'), () => {
-    openSettings(el('setup-settings-title'))
-  })
-  const release = setupRelease(form.fields, form.next, installation, draftValues?.release ?? policyDraft?.fields.candidateId ?? '')
-  const previousCap = policyDraft?.fields.budgetCap
+  form.fields.append(installation)
+  const release = setupRelease(form.fields, installation, draftValues?.release ?? '')
   const budget = setupInput(form.fields, copy('Shared budget limit (USD)', '共享预算上限（美元）'),
-    draftValues?.budget ?? (previousCap === null ? '' : previousCap === undefined ? defaultBudgetUsd : formatUsd(previousCap, 9)))
+    draftValues?.budget ?? firstRun.budgetUsd)
   budget.inputMode = 'decimal'
   budget.required = false
-  function showBudget() {
-    const amount = budget.value.trim()
-    summary.textContent = amount
-      ? copy(`Shared budget limit · $${amount} USD`, `共享预算上限 · ${amount} 美元`)
-      : copy('Shared budget · No limit', '共享预算 · 未设上限')
-  }
-  budget.oninput = showBudget
-  showBudget()
   form.fields.append(part('p', copy('This limit covers API usage across all workspaces. Leave the amount blank for no limit.',
     '此上限适用于所有工作区的 API 用量。留空表示不设上限')))
   const modelSettings = document.createElement('details')
   modelSettings.id = 'setup-rates'
   modelSettings.append(part('summary', copy('Model and rates', '模型与费率')))
   form.fields.append(modelSettings, feedback)
-  const reviewActions = part('div', '', 'row actions')
-  setupButton(reviewActions, copy('Return to budget confirmation', '返回预算确认'), () => {
-    setSettingsOpen(false)
-    if (form.next.disabled) form.heading.focus()
-    else form.next.focus()
-  })
-  form.element.append(reviewActions)
   const fields = part('div', '', 'field-grid')
   modelSettings.append(fields)
   const table = snapshot.usage.offlinePricing
-  const model = setupInput(fields, copy('DeepSeek model ID', 'DeepSeek 模型 ID'), draftValues?.model ?? policyDraft?.model ?? 'deepseek-flash')
+  const model = setupInput(fields, copy('DeepSeek model ID', 'DeepSeek 模型 ID'), draftValues?.model ?? firstRun.model)
   model.pattern = '[a-z0-9.\\-]{1,80}'
-  const rate = policyDraft?.fields.rates[model.value] ?? rateDefaults(table, model.value)
+  const rate = rateDefaults(table, model.value)
   const context = setupInput(fields, copy('Context limit (tokens)', '上下文上限（Token）'), draftValues?.context ?? String(rate?.context ?? ''), 'number')
   context.min = '1'
   context.max = String(Number.MAX_SAFE_INTEGER)
@@ -666,7 +696,6 @@ function setupBudget(snapshot: Snapshot, draftValues: PolicyFormValues | undefin
   confirm.checked = !known && Boolean(draftValues?.confirmed)
   modelSettings.open = !known || Boolean(draftValues?.ratesOpen)
   form.element.addEventListener('invalid', (event) => {
-    setSettingsOpen(true)
     if (event.target instanceof Node && modelSettings.contains(event.target)) modelSettings.open = true
   }, true)
   model.oninput = () => {
@@ -680,75 +709,31 @@ function setupBudget(snapshot: Snapshot, draftValues: PolicyFormValues | undefin
   for (const field of [context, rateIn, rateOut]) field.oninput = () => { confirm.checked = false }
   readPolicyForm = () => ({ release: release.value, model: model.value, context: context.value,
     input: rateIn.value, output: rateOut.value, budget: budget.value, confirmed: confirm.checked, ratesOpen: modelSettings.open })
-  return form.heading
-}
-
-function setupModel(progress: Setup & { policy: NonNullable<Setup['policy']> }) {
-  const { model, fields: policy } = progress.policy
-  const checked = progress.probe?.credential && progress.probe.rate
-  const form = setupForm(copy('Set up your API key', '设置 API 密钥'),
-    checked ? copy('Choose a pack', '选择整合包') : copy('Check API key and rates', '检查密钥与费率'), () => {
-      if (credential?.status !== 'configured') return
-      if (checked) {
-        void run(copy('Open workspaces', '打开工作区'), async () => {
-          setup = undefined
-          await diagnose()
-        }, false).then(() => { el('workspaces-title').focus() })
-        return
-      }
-      void run(copy('Check model', '核对模型'), async () => {
-        if (!progress.configured) {
-          await send({ action: 'configure', policy })
-          setup = { ...progress, configured: true }
-        }
-        if (!state?.packOptions.length) {
-          await loadInventory()
-          if (!state?.packOptions.length) return
-          await readPolicy()
-        }
-        const probe = await send({ action: 'probe', model, live: false })
-        setup = { ...progress, configured: true, probe }
-      }, false)
-    })
-  form.next.id = 'check-model'
-  if (checked) {
-    form.fields.append(part('p', progress.probe?.connected
-      ? copy('The connection check passed. Its charge appears in proxy usage.', '连接检查通过，费用已计入代理用量')
-      : copy('The API key and rates passed the offline check. Testing the connection makes a billable request.',
-        '密钥和费率已通过离线检查。测试连接会发出一笔计费请求'), 'ok'))
-    if (!progress.probe?.connected) setupButton(form.actions, copy('Test connection (billable)', '测试连接（计费）'), () =>
-      void run(copy('Test connection', '测试连接'), async () => {
-        setup = { ...progress, probe: await send({ action: 'probe', model, live: true }) }
-      }))
-  } else {
-    form.fields.append(part('p', copy('Use the API key button above to open the system password dialog. The check below uses no API requests.',
-      '请通过上方的 API 密钥按钮打开系统密码弹窗。下方的检查不会发出 API 请求')))
-    if (!progress.configured) setupButton(form.actions, copy('Back to budget', '返回预算'), () => { setup = {}; controls() })
-  }
-  return form.heading
 }
 
 function showSetup() {
-  if (!state) return
-  const step = onboardingStep(state, setup)
-  const wasHidden = wizard.hidden
-  wizard.hidden = !step
-  el('setup-settings').hidden = step !== 'policy'
-  if (!step) return
-  if (step === shownStep && setup === shownSetup && !wasHidden && shownLocale === locale) {
-    updateReleaseOptions?.()
-    return
+  setupSettings.hidden = !state || Boolean(state.packOptions.length)
+  if (!state || setupSettings.hidden) return
+  if (!readPolicyForm || shownLocale !== locale) {
+    shownLocale = locale
+    setupBudget(state, readPolicyForm?.())
   }
-  const changedStep = shownStep !== step || wasHidden
-  const draftValues = !changedStep && step === 'policy' ? readPolicyForm?.() : undefined
-  shownStep = step
-  shownSetup = setup
-  shownLocale = locale
-  updateReleaseOptions = undefined
-  readPolicyForm = undefined
-  const heading = setup?.policy ? setupModel({ ...setup, policy: setup.policy }) : setupBudget(state, draftValues)
-  if (changedStep) heading.focus()
+  updateReleaseOptions?.()
 }
+
+async function probe(model: string, live: boolean) {
+  el('probe-result').textContent = ''
+  const result = await send({ action: 'probe', model, live })
+  if (!result.credential) throw new Error('CREDENTIAL_UNAVAILABLE')
+  if (!result.rate) throw new Error('CONFIGURE_TARIFF')
+  el('probe-result').textContent = result.connected
+    ? copy('Connected. The charge appears in usage.', '连接成功，费用已计入用量')
+    : copy('The key and rates passed the offline check.', '密钥与费率已通过离线检查')
+}
+
+button('check-model').onclick = () => run(copy('Check model', '核对模型'), () => probe(probeModel.value, false))
+button('test-model').onclick = () => run(copy('Test connection', '测试连接'), () => probe(probeModel.value, true))
+probeModel.onchange = () => { el('probe-result').textContent = '' }
 
 function credentialFailure() {
   return credential ? credential.status !== 'configured' : Boolean(credentialFeedback)
@@ -766,12 +751,11 @@ function renderCredential() {
   const pill = button('credential-init')
   pill.classList.toggle('ok', configured)
   pill.classList.toggle('warn', credentialFailure())
-  pill.textContent = configured ? copy('API key configured', 'API 密钥已配置')
-    : credentialFailure() ? copy('API key · Setup required', 'API 密钥 · 待设置') : copy('Checking API key…', '正在检查 API 密钥…')
-  pill.setAttribute('aria-label', configured ? copy('API key configured. Update API key', 'API 密钥已配置。更新密钥') : pill.textContent)
-  pill.disabled = busy
-  const modelCheck = document.querySelector<HTMLButtonElement>('#check-model')
-  if (modelCheck) modelCheck.disabled = !configured
+  pill.textContent = configured ? copy('API Ready', 'API 已就绪')
+    : credentialFailure() ? copy('Configure API Key', '待配置密钥') : copy('Checking API key…', '正在检查 API 密钥…')
+  pill.title = configured ? copy('Update API key', '更新 API 密钥') : pill.textContent
+  pill.disabled = button('credential-settings').disabled = busy
+  button('check-model').disabled = button('test-model').disabled = busy || !configured || !probeModel.value
 }
 
 async function readCredential() {
@@ -831,11 +815,6 @@ async function run(action: string, task: () => Promise<void>, refreshStatus = tr
   }
 }
 
-async function loadInventory() {
-  try { render(await refreshSnapshot()) }
-  catch (error) { refreshFailed(error) }
-}
-
 async function save(row: Instance) {
   const reason = invalid(row.packs, state?.packOptions ?? [])
   if (reason) throw new Error(reason)
@@ -857,37 +836,44 @@ function packLabel(option: PackOption & { label: string }) {
   return description
 }
 
-function renderPackOptions(options: readonly PackOption[], selected: readonly string[] = draft().packs) {
-  const scenarios = options.filter(option => option.kind === 'scenario')
-  const featured = new Set(scenarios.length ? scenarios : options.slice(0, 6))
-  cards.clear()
-  const featuredCards: HTMLButtonElement[] = []
-  const otherCards: HTMLButtonElement[] = []
-  for (const option of options) {
-    const { id, requiresSeparateAuthorization } = option
-    const { title, task } = scenarioCard(option, locale)
-    const control = document.createElement('button')
-    control.className = 'pack-card'
-    control.type = 'button'
-    const status = part('span', '', 'badge')
-    control.append(part('strong', title), part('small', task), status)
-    control.onclick = () => {
-      if (!samePacks(draft().packs, [id])) {
-        for (const [key, box] of boxes) box.checked = key === id
-        changePacks()
-      }
-      const saved = state?.instances.find(row => row.id === current)
-      if (saved && state?.running.includes(saved.id) && !samePacks(saved.packs, [id])) {
-        openSettings(el('switch-title'))
-      }
-    }
-    cards.set(id, { button: control, status, needsAuthorization: requiresSeparateAuthorization })
-    if (featured.has(option)) featuredCards.push(control)
-    else otherCards.push(control)
+function selectPack(id: string) {
+  if (!samePacks(draft().packs, [id])) {
+    for (const [key, box] of boxes) box.checked = key === id
+    changePacks()
   }
-  el('scenario-cards').replaceChildren(...featuredCards)
-  el('pack-cards').replaceChildren(...otherCards)
-  morePacks.hidden = !otherCards.length
+  const saved = state?.instances.find(row => row.id === current)
+  if (saved && state?.running.includes(saved.id) && !samePacks(saved.packs, [id])) openSettings(el('switch-title'))
+}
+packSelect.onchange = () => { selectPack(packSelect.value) }
+
+const icons: Record<string, string> = {
+  parcel: 'M2 5l7-3 7 3 6-3v17l-6 3-7-3-7 3zM9 2v17m7-14v17M2 13l7-3 7 3 6-3',
+  water: 'M1 13l6-10 4 7 4-6 8 9M2 16q3-2 6 0t6 0 7 0M2 21q3-2 6 0t6 0 7 0',
+  satellite: 'M2 7l5-5 4 4-5 5zM13 18l5-5 4 4-5 5zM8 12l6-6 4 4-6 6zM16 8l5-5M2 14a8 8 0 0 0 8 8M6 14a4 4 0 0 0 4 4',
+  network: 'M6 7l11 10M6 17l11-10M6 19h12M3 3h4v4H3zM17 3h4v4h-4zM3 17h4v4H3zM17 17h4v4h-4z',
+  aerial: 'M12 2l10 5v10l-10 5-10-5V7zM2 7l10 5 10-5m-10 5v10',
+  survey: 'M2 21l10-18 10 18zM12 10v11',
+}
+
+function renderPackOptions(options: readonly PackOption[], selected: readonly string[] = draft().packs) {
+  cards.clear()
+  for (const option of shortcuts(options)) {
+    const { title, theme } = scenarioCard(option, locale)
+    const control = document.createElement('button')
+    const icon = document.createElementNS(el('terrain').namespaceURI, 'svg')
+    const path = document.createElementNS(icon.namespaceURI, 'path')
+    icon.setAttribute('viewBox', '0 0 24 24')
+    icon.setAttribute('class', 'icon')
+    icon.setAttribute('aria-hidden', 'true')
+    path.setAttribute('d', icons[theme])
+    icon.append(path)
+    control.append(icon, part('strong', title))
+    control.onclick = () => { selectPack(option.id) }
+    cards.set(option.id, control)
+  }
+  el('scenario-cards').replaceChildren(...cards.values())
+  packSelect.replaceChildren(new Option('', ''), ...options.map(option => new Option(scenarioCard(option, locale).title, option.id)))
+  packSelect.options[0].disabled = true
   boxes.clear()
   editor.replaceChildren()
   for (const { title, packs } of groups(options, locale)) {
@@ -905,7 +891,8 @@ function renderPackOptions(options: readonly PackOption[], selected: readonly st
       choice.append(box, packLabel(option))
       group.append(choice)
     }
-    editor.append(group)
+    if (packs[0].kind === 'scenario') editor.prepend(group)
+    else editor.append(group)
   }
 }
 
@@ -941,7 +928,11 @@ const policyKeys = Object.keys(policyEditors) as (keyof typeof policyEditors)[]
 
 function showPolicy(report: SavedPolicy) {
   savedPolicy = report
+  const previous = probeModel.value
+  probeModel.replaceChildren(...Object.keys(report.policy.rates).map(id => new Option(id, id)))
+  if (Object.hasOwn(report.policy.rates, previous)) probeModel.value = previous
   policyConflict = false
+  policySaveFailure = undefined
   for (const key of policyKeys) policyEditors[key].value = String(report.policy[key])
   renderPolicyRates(report)
 }
@@ -958,6 +949,7 @@ async function readPolicy() {
     el('policy-feedback').textContent = copy('Current policy loaded.', '已载入当前保存的策略。')
   } catch (error) {
     el('policy-feedback').textContent = message(error)
+    if (!savedPolicy) setupFailure = { error }
   }
 }
 
@@ -980,6 +972,7 @@ policyForm.onsubmit = (event) => {
         ? copy('The saved policy already matches these settings.', '已保存的策略与当前设置一致')
         : copy('Policy saved. Quit and reopen the launcher to apply the changes.', '策略已保存。请退出并重新打开启动器以应用更改')
     } catch (error) {
+      policySaveFailure = { error }
       policyConflict = error === 'POLICY_REVISION_MISMATCH' || error === 'POLICY_WRITE_STATE_UNKNOWN'
       el('policy-feedback').textContent = message(error)
     }
@@ -1038,7 +1031,7 @@ function renderOperation(tracked: TrackedSwitch | undefined, uncertain: boolean)
 }
 
 async function watchSwitch(id: string, tracked: TrackedSwitch) {
-  if (!busy) {
+  if (!busy && operationCard(tracked.operation, locale).active) {
     try {
       tracked.operation = await pollOperation(tracked.operation)
       tracked.feedback = ''
@@ -1055,14 +1048,14 @@ async function watchSwitch(id: string, tracked: TrackedSwitch) {
     }
     controls()
   }
-  if (operationCard(tracked.operation, locale).active) {
+  if (busy || operationCard(tracked.operation, locale).active) {
     setTimeout(() => void watchSwitch(id, tracked), 1_000)
-  } else if (!busy) {
+  } else {
     await run(copy('Refresh instance', '刷新实例'), async () => {
       if (!state) return
       try { render(await pollSnapshot(state)) }
       catch (error) { refreshFailed(error); return }
-      if (current === id && (tracked.operation.state === 'completed'
+      if (current === id && (tracked.operation.state === 'completed' || tracked.operation.state === 'rolled-back'
         || tracked.operation.reason === 'DEVELOPER_GRANT_REQUIRED')) {
         load(id)
         await diagnose()
@@ -1079,7 +1072,7 @@ button('preview-switch').onclick = async () => {
     if (dev && !await confirmOnce(copy('Authorize this preview?', '授权本次预览？'), copy('This verifies and previews the GeoAI development pack. Confirming the switch requires a new authorization.', '只校验并预览 GeoAI 开发包。确认切换时需再次授权。'))) return
     showPreview(await send({ action: 'preview-pack-switch', id, packs, authorizeGeoaiDev: dev }))
   }, false)
-  if (!settingsDrawer.hidden && !el('switch-preview').hidden) el('preview-title').focus()
+  if (settingsDrawer.open && !el('switch-preview').hidden) el('preview-title').focus()
 }
 
 button('confirm-switch').onclick = async () => {
@@ -1099,7 +1092,7 @@ button('confirm-switch').onclick = async () => {
       throw error
     }
   }, false)
-  if (settingsDrawer.hidden) return
+  if (!settingsDrawer.open) return
   if (!el('switch-preview').hidden) button('confirm-switch').focus()
   else if (!el('switch-operation').hidden) el('switch-operation').focus()
 }
@@ -1108,10 +1101,16 @@ function newWorkspace() {
   return run(copy('New workspace', '新建工作区'), async () => { load(null); await diagnose() }, false)
 }
 
-button('new').onclick = newWorkspace
-workspaceSelect.onchange = () => {
-  const id = workspaceSelect.value
-  if (!id) return newWorkspace()
+button('new').onclick = button('create').onclick = async () => {
+  await newWorkspace()
+  openSettings(input)
+}
+function renderWorkspacePath(id: string) {
+  el('workspace-path').textContent = 'GIS_LAUNCHER_ROOT/instances/' + id + '/workspace'
+}
+input.oninput = () => { renderWorkspacePath(draft().id) }
+
+function selectWorkspace(id: string) {
   return run(copy('Select workspace', '切换工作区'), async () => {
     await send({ action: 'select', id })
     load(id)
@@ -1128,7 +1127,7 @@ button('delete').onclick = () => run(copy('Delete workspace', '删除工作区')
   }
 })
 function launchWorkbench(recover: boolean) {
-  const action = recover ? copy('Restore GeoAI workspace', '恢复 GeoAI 工作区') : copy('Start workbench', '启动工作台')
+  const action = recover ? copy('Restore GeoAI workspace', '恢复 GeoAI 工作区') : copy('Launch master_gis', '启动 master_gis')
   return run(action, async () => {
     const plan = selectedStart()
     if (!plan || plan.recovery !== recover) return
@@ -1144,29 +1143,32 @@ function launchWorkbench(recover: boolean) {
     if (plan.save) await save(row)
     await send(request)
     if (plan.recovery) switches.delete(row.id)
-    lastStarted = row.id
   })
 }
 button('start').onclick = () => launchWorkbench(false)
 button('recover-geoai').onclick = () => launchWorkbench(true)
-button('stop').onclick = () => run(copy('Stop workbench', '停止工作台'), async () => {
+button('stop').onclick = () => run(copy('Stop master_gis', '停止 master_gis'), async () => {
   if (current) await send({ action: 'stop', id: current })
 })
 mode.onchange = engine.onchange = changePacks
 button('doctor').onclick = checkEnvironment
-button('credential-init').onclick = () => run(copy('Set API key', '设置 API 密钥'), async () => {
-  credentialFeedback = undefined
-  try {
-    credential = await send({ action: 'init-credential' })
-    if (credential.status === 'configured') await diagnose()
-  } catch (error) {
-    if (error === 'CREDENTIAL_PROMPT_CANCELLED' || credential?.status === 'configured') throw error
-    credentialFeedback = { error }
-  }
-}, false)
+function configureCredential() {
+  return run(copy('Set API key', '设置 API 密钥'), async () => {
+    credentialFeedback = undefined
+    try {
+      credential = await send({ action: 'init-credential' })
+    } catch (error) {
+      if (error === 'CREDENTIAL_PROMPT_CANCELLED' || credential?.status === 'configured') throw error
+      credentialFeedback = { error }
+      return
+    }
+    if (credential.status === 'configured') await prepareLaunch()
+  }, false)
+}
+button('credential-init').onclick = button('credential-settings').onclick = configureCredential
 
-language.onchange = () => {
-  locale = launcherLocale(language.value)
+language.onclick = () => {
+  locale = locale === 'en' ? 'zh' : 'en'
   try {
     localStorage.setItem(languagePreference, locale)
   } catch (_error) {
@@ -1181,14 +1183,80 @@ language.onchange = () => {
   controls()
 }
 
-async function refresh() {
-  await loadInventory()
-  await readCredential()
-  if (!savedPolicy && state?.packOptions.length) await readPolicy()
-  await diagnose()
+// Only configure can create a policy. The host rejects existing policies and requires a native credential.
+async function prepareLaunch(manual?: InitialPolicy) {
+  if (!state || stale) return
+  if (state.usage.fullLauncherRestartRequired) {
+    if (state.packOptions.length && !savedPolicy) await readPolicy()
+    await diagnose()
+    return
+  }
+  setupFailure = undefined
+  try {
+    if (!state.packOptions.length && credential?.status === 'configured') {
+      const policy = manual ?? (setupEdited ? undefined : automaticPolicy(state))
+      if (policy && !pendingProbe) {
+        await send({ action: 'configure', policy })
+        pendingProbe = Object.keys(policy.rates)[0]
+        render(await refreshSnapshot())
+      }
+    }
+    if (state.packOptions.length && !savedPolicy) await readPolicy()
+    if (pendingProbe && !state.packOptions.length) throw new Error('CHECK_RELEASE_PATHS')
+    if (pendingProbe && credential?.status === 'configured') {
+      await probe(pendingProbe, false)
+      pendingProbe = undefined
+    }
+  } catch (error) {
+    setupFailure = { error }
+  }
+  if (state.packOptions.length) await diagnose()
 }
 
-button('refresh').onclick = () => run(copy('Refresh launcher', '刷新启动器'), refresh, false)
+async function refresh() {
+  try { render(await refreshSnapshot()) }
+  catch (error) { refreshFailed(error); return }
+  await readCredential()
+  await prepareLaunch()
+}
+
+function refreshLauncher() {
+  return run(copy('Refresh launcher', '刷新启动器'), refresh, false)
+}
+button('refresh').onclick = refreshLauncher
+
+// Nested elevation bands share a warped coordinate grid so adjacent contours stay continuous.
+function drawTerrain() {
+  const layer = el('contours')
+  const { sin, cos, PI } = Math
+  const ridges = [
+    [60, 160, 380, 300, 26], [160, 620, 450, 260, 27], [409, 90, 230, 310, 24],
+    [1000, 694, 500, 250, 32], [839, 446, 226, 172, 19], [877, 119, 307, 264, 32],
+  ]
+  for (const [cx, cy, width, height, levels] of ridges) {
+    for (let level = 0; level < levels; level++) {
+      const r = 1 - level / levels
+      const points = []
+      const count = Math.ceil(180 * r + 24)
+      for (let i = 0; i < count; i++) {
+        const a = i * 2 * PI / count
+        const f = r * (1 + .12 * sin(3 * a + cx) + .055 * cos(7 * a + cy) + .03 * sin(11 * a + cx))
+        const x = cx + width * f * cos(a)
+        const y = cy + height * f * sin(a) - width * f * cos(a) * .34
+        const u = x + 21 * sin(y / 41) + 5 * cos(y / 11) + 1.6 * sin(y / 4)
+        const v = y + 14 * sin(u / 31) + 5 * sin(u / 13) + 1.5 * cos(u / 4)
+        points.push(`${Math.round(u * 10) / 10},${Math.round(v * 10) / 10}`)
+      }
+      const band = document.createElementNS(layer.namespaceURI, 'path')
+      band.setAttribute('d', 'M' + points.join(' ') + 'Z')
+      band.setAttribute('class', level === 0 ? 'base' : level % 5 ? 'minor' : 'major')
+      if (level > 0) band.setAttribute('fill-opacity', String(.018 + .048 * (1 - r)))
+      layer.append(band)
+    }
+  }
+}
+
+drawTerrain()
 mode.value = defaultMode()
 void run(copy('Initialize launcher', '初始化'), refresh, false)
 

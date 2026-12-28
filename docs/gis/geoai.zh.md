@@ -43,7 +43,7 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 
 构建可信开发发行版时，在签名前的两个实体化暂存命令中均传入 `--include-dev`，以纳入开发整合包及其预构建的离线试跑程序。[发布者签名](operations.zh.md#sign-a-release)
 
-对开发实例运行启动器的 `verify` 与 `start` 时，分别传入 `--authorize-geoai-dev`，也可在启动器中分别确认两项操作。缺少授权或所选整合包冲突时返回 `DEVELOPER_GRANT_REQUIRED`。
+对开发实例运行启动器的 `verify` 与 `start` 时，分别传入 `--authorize-geoai-dev`，也可在 master_gis 提示授权时确认本次启动。缺少授权或所选整合包冲突时返回 `DEVELOPER_GRANT_REQUIRED`。
 
 内容中心的**会话授权**通过 `grantStatus(session)` 只读查看待使用的 GeoAI CPU 授权，查看不会消耗授权。即使 GeoAI Lab 未挂载，此处也会显示有效的开发创作授权。
 
@@ -141,8 +141,8 @@ Doctor v2 分别报告 `geoai_cpu` 和 `geoai_gpu` 两项能力。满足核心�
 
 | 现象 / 错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
-| `DEVELOPER_GRANT_REQUIRED` | 启动器核验或启动时缺少开发授权，或所选整合包冲突。 | 在独立实例中选择开发整合包，并在启动器两步操作中均传入 `--authorize-geoai-dev`，或在启动器中分别确认。 |
-| 整合包切换报告 `manual-recovery-required`，原因为 `DEVELOPER_GRANT_REQUIRED` | 目标部署启动失败。回滚恢复了原先的 `gis-pack-geoai-dev` 选择，实例保持停止。 | 在启动器中选择**重新授权并启动原开发包**。启动已恢复的开发包须重新授权。 |
+| `DEVELOPER_GRANT_REQUIRED` | 启动器核验或启动时缺少开发授权，或所选整合包冲突。 | 在独立实例中选择开发整合包，并在启动器两步操作中均传入 `--authorize-geoai-dev`，或在 master_gis 提示授权时确认本次启动。 |
+| 整合包切换报告 `manual-recovery-required`，原因为 `DEVELOPER_GRANT_REQUIRED` | 目标部署启动失败。回滚恢复了原先的 `gis-pack-geoai-dev` 选择，实例保持停止。 | 在**设置 → 整合包管理**中点击**重新授权并启动 GeoAI**。启动已恢复的开发包须重新授权。 |
 | `SPLIT_MISMATCH` | 划分摘要缺失或变更，评估器拒绝出分。 | 恢复原始划分与测试文件，或冻结新划分重新训练后再评。 |
 | GPU 训练因资源不足或租约冲突被拒 | 可用显存或内存低于申报预算，或其他作业持有租约。 | 刷新硬件盘点、缩小切片或批大小，或等待租约释放。 |
 | 模型发布前训练退出 | 获批训练器未产出已核验的模型与回执。 | 查看运行状态与可用训练指标，处理报告的故障后重试。输入或资源预算变更时重新申请审批。 |

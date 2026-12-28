@@ -20,7 +20,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | [控制网平差与 GNSS 定位](#surveying-and-gnss) | 平差与定位使用 `gis-pack-geodesy-survey.dspack`。需同时处理测量数据与点云时，使用 `gis-pack-scenario-survey-model.dspack`。 |
 | [QGIS 目录配方速查](#qgis-catalog-recipes) | 目录配方使用 `gis-pack-qgis.dspack`，地块制图另加 `gis-pack-scenario-parcel-map.dspack`。 |
 
-将运行中的实例切换到配方所需的场景整合包前，用启动器的切换预览（`preview-pack-switch`）核对整合包与工具的变化。切换（`switch-packs`）完成后，在内容中心核对当前整合包和工具可用性，再执行配方。
+将运行中的实例切换到配方所需的场景整合包前，在**设置 → 整合包管理**中点击**预览切换**（`preview-pack-switch`），核对整合包与工具的变化。切换（`switch-packs`）完成后，在内容中心核对当前整合包和工具可用性，再执行配方。
 
 [成果核验与故障排查](#recover-from-common-errors) · [GDAL/OGR 配方排障](#gdal-ogr-error-guidance) · [科学边界与运行限制](#honest-boundaries-and-advanced-tips)
 
@@ -228,7 +228,7 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | 领域 | 成果核验 | 现象与处理 |
 | --- | --- | --- |
 | 矢量与 SQL | 核对 GeoPackage 几何、计数、UTF-8 属性与 CRS，并在 OGR 或 SQLite 中复核 SQL 行数。 | 图层偏移或距离异常时暂停叠加，与提供方核实 CRS 和单位，再用核实后的原件重投影。叠加超出预算时，裁切为较小的有效子集并检查资源后重试。选区过期时清除旧附件并重新选择附加。[坐标纠偏](operations.zh.md#recover-from-common-errors) · [多要素选区恢复与预算](visualization-studio.zh.md#map-selection-and-visual-review) |
-| 地形与水文 | 重开栅格，核对对齐、范围、NoData 和出水口位置。 | `gdal:cliprasterbyextent` 出现 `BACKEND_ERROR` 时运行 `gis-doctor` 或启动器**环境体检**，对照宿主 shell 和原生工作进程的 PATH，确保后者可在 `/usr/bin:/bin` 找到 `qgis_process` 及按需使用的 `gdal_translate`。 |
+| 地形与水文 | 重开栅格，核对对齐、范围、NoData 和出水口位置。 | `gdal:cliprasterbyextent` 出现 `BACKEND_ERROR` 时运行 `gis-doctor` 或在**设置 → 环境诊断**中重新检查，对照宿主 shell 和原生工作进程的 PATH，确保后者可在 `/usr/bin:/bin` 找到 `qgis_process` 及按需使用的 `gdal_translate`。 |
 | 科学格式 | 核对 GeoTIFF 的时序、尺寸、掩膜及 GeoParquet 的范围、字段与几何。 | 源文件变更或限量读取令目录陈旧或范围未解析时，刷新已登记输入，从源元数据核实范围。 |
 | 路网与空间统计 | 对照含边界值的阈值核对遍历方向与最小成本，核对统计设置及留出点有预测和无预测的数量。 | 输入或运行修订变更后重新审批，重新生成对比后再导出 CSV。[运行恢复](workflows.zh.md#recover-from-common-errors) |
 | 点云与航测 | 对照源元数据核对点数、范围与 CRS，按回执核对 DSM 校验值。GLB 核对三角面数、框架、原点和单位。核对航片输入清单、引擎回执与覆盖范围。 | LAS 检查器拒绝压缩输入时，改用获准 LAZ 读取器并生成 DSM。JPEG 请求总量超过 16 MiB 时分批提交并保留 EXIF。引擎检查未通过时保留相机和匹配报告，配置所需的 COLMAP 或 OpenDroneMap 引擎。WebGL2 或 GLB 审批失败、选点过期的处理参见[三维预览故障排查](visualization-studio.zh.md#recover-from-common-errors)。 |

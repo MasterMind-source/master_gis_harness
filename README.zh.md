@@ -71,8 +71,8 @@ Master GIS Harness 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建�
 
 ## 快速开始
 
-1. **从平台归档安装。** 核对发布者提供的归档摘要，再使用随附 Node 运行首次安装程序。签名发行版会安装到当前用户的私有应用数据目录。打开随附的 GIS 启动器，选择已核验的发行版。[发行版安装](docs/gis/operations.zh.md#set-up-the-workbench)
-2. **配置实例并检查环境。** 选择模型，核对离线费率与预算，并将密钥存入系统凭据库。按场景创建工作区，运行环境体检，验签后启动工作台。打开右侧栏的**内容中心**，查看可用能力与扩展。[环境体检与平台支持](docs/gis/operations.zh.md#choose-and-verify-packs) · [内容中心](docs/gis/creation-mode.zh.md#gis-content-center)
+1. **从平台归档安装。** 核对发布者提供的归档摘要，再使用随附 Node 运行首次安装程序。签名发行版会安装到当前用户的私有应用数据目录。打开随附的 **master_gis** 桌面启动器。
+2. **启动工作区。** 如有提示，在操作系统原生密码对话框中输入 API 密钥。选择工作区和场景，点击**启动 master_gis**。打开右侧栏的**内容中心**，查看可用能力与扩展。[启动器配置与诊断](docs/gis/operations.zh.md#set-up-the-workbench) · [内容中心](docs/gis/creation-mode.zh.md#gis-content-center)
 3. **核对、审批与回读。** 在数据副本上作业，先检查坐标系与几何，核对审批摘要再执行，完成后独立打开成果文件复核。[审批与成果核验](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
 
 ![已选中 DeepSeek Flash 的 GIS Web 工作台](docs/assets/showcase/workspace.png)

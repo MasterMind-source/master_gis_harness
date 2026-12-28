@@ -5,24 +5,24 @@
 /:
   en: c457196ab6f3fed7
   zh: 865785f84a675eee
-/gis-launcher:
-  en: aae4f02a4d61c041
-  zh: 616379d8a6c1d0dd
-/gis-launcher/summary:
-  en: 1a7f285552605684
-  zh: 94c496b3381949ab
-/gis-launcher/table-of-contents:
+/master-gis:
+  en: ecb2259a03ba7ed4
+  zh: c28ac372183ab681
+/master-gis/summary:
+  en: 610c641f2a95d91f
+  zh: 043b2095171c4108
+/master-gis/table-of-contents:
   en: 0e7d4b2f0322cc10
   zh: fdbb5b4028b4c609
-/gis-launcher/quick-start:
-  en: 6c8418c7c8b4dac1
-  zh: f585eb53c6bfa58a
-/gis-launcher/host-setup:
+/master-gis/quick-start:
+  en: 3a9b43c056dd1832
+  zh: f5b075acded0113d
+/master-gis/host-setup:
   en: 4ff432643458179f
   zh: f65e7f10f5e4d54f
-/gis-launcher/build:
+/master-gis/build:
   en: 1267f2d33a6d8066
   zh: 101a9c2e65a62d03
-/gis-launcher/dev-note:
-  en: 49c3ed893a81947a
-  zh: 0d00472c0aea1131
+/master-gis/dev-note:
+  en: 4ce82ed590c873a2
+  zh: 54052b7f98128340
