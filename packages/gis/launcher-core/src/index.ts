@@ -307,13 +307,12 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         const selection = doctorSelection(msg)
         const native = process.platform === 'win32' ? await credentialStatus() : undefined
         const diagnosis = doctor(modeOf(msg.mode), root, config.minBytes, undefined, memory, { ...selection, credential: native })
-        let refreshFailed = false
+        const refreshes: Promise<boolean>[] = []
         for (const [id, host] of running) {
           if (stopping.has(id) || switches.busy(id)) continue
-          try { host.refreshDoctor(native) }
-          catch { refreshFailed = true }
+          refreshes.push(host.refreshDoctor())
         }
-        if (refreshFailed) throw new Refusal('CHECK_INSTANCE_DOCTOR_SNAPSHOT')
+        if ((await Promise.all(refreshes)).includes(false)) throw new Refusal('CHECK_INSTANCE_DOCTOR_SNAPSHOT')
         return diagnosis
       }
       case 'status': return status()
@@ -350,6 +349,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         },
         cleanupFailed: () => failed.has(id),
       })
+      host.advanceDoctorGeneration()
       return receipt
     }
     if (msg.action === 'select') return edit(() => store.select(id))

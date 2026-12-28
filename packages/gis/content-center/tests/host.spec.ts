@@ -35,10 +35,13 @@ const calls = [
 const modelPolicy = Object.freeze(['allowed'])
 const userPolicy = Object.freeze(['allowed', 'user-only'])
 
-async function setup({ geoaiMounted = true, devAuthorized = false, geoaiCpu }: {
+async function setup({ geoaiMounted = true, devAuthorized = false, geoaiCpu, mode = 'native', backendReady = true, capabilities }: {
   geoaiMounted?: boolean
   devAuthorized?: boolean
   geoaiCpu?: { status: 'blocked' | 'degraded'; reasonCode: string }
+  mode?: 'native' | 'oci'
+  backendReady?: boolean
+  capabilities?: GisContentInventory['doctor']['capabilities']
 } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
@@ -79,7 +82,7 @@ async function setup({ geoaiMounted = true, devAuthorized = false, geoaiCpu }: {
       return { results: [{ result: { isError: false, value: { status: 'STAGED', active: names } } }] }
     }
     return { results: [{ result: { isError: false, value: {
-      status: 'OK', backendReady: true, snapshotRef: fakeSecret, runtimeCapabilities: {
+      status: 'OK', backendReady, mode, snapshotRef: fakeSecret, runtimeCapabilities: capabilities ?? {
         core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: ['gis-pack-foundation'], host: privatePath },
         qgis_cartography: { status: 'blocked', reasonCode: privatePath, affectedPacks: [privatePath] },
         ...(geoaiCpu && { geoai_cpu: { ...geoaiCpu, affectedPacks: ['gis-pack-geoai-dev'] } }),
@@ -154,7 +157,7 @@ describe('GIS content center Host', () => {
       packRevision: digest, bundleVersion: '1.0.0',
       catalog: { core: { entries: 30 }, lib: { entries: 88 }, cloud: { entries: 2 } },
       libTools: { requested: [lib], mounted: [], admitted: [] },
-      doctor: { ready: true, capabilities: {
+      doctor: { ready: true, mode: 'native', capabilities: {
         core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: ['gis-pack-foundation'] },
         qgis_cartography: { status: 'blocked', reasonCode: 'UNKNOWN', affectedPacks: [] },
       } },
@@ -179,6 +182,33 @@ describe('GIS content center Host', () => {
     expect(host.readSnapshot).toHaveBeenCalledWith(host.firstAgent)
     expect(host.listExtensions).toHaveBeenCalledWith(host.firstAgent)
     expect(host.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('retains neutral Doctor tiers and keeps the foundation pack ready', async () => {
+    const capabilities = {
+      core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: ['gis-pack-foundation'] },
+      oci_sandbox: { status: 'not-applicable', reasonCode: 'OCI_NOT_PROBED', affectedPacks: [] },
+      geoai_cpu: { status: 'not-applicable', reasonCode: 'PACK_NOT_SELECTED', affectedPacks: [] },
+    } as const
+    const host = await setup({ capabilities })
+    host.readSnapshot.mockReturnValue({ requested: [], mounted: ['geoai.run_python'], admitted: [] })
+    const result = await host.invoke('listContent') as GisContentInventory
+    expect(result.doctor).toEqual({ ready: true, mode: 'native', capabilities })
+    expect(result.packs.find(row => row.id === 'gis-pack-foundation')).toMatchObject({ health: 'ready', degradedReason: null })
+    expect(result.packs.find(row => row.id === 'gis-geoai-lab')).toMatchObject({ health: 'unknown', degradedReason: null })
+  })
+
+  it.each([
+    ['native', 'core_vector_table', 'SANDBOX_UNAVAILABLE'],
+    ['native', 'core_vector_table', 'CORE_RUNTIME_UNAVAILABLE'],
+    ['oci', 'oci_sandbox', 'OCI_NOT_PROBED'],
+  ] as const)('retains a blocked %s tier %s with %s in pack health', async (mode, tier, reasonCode) => {
+    const capabilities = { [tier]: { status: 'blocked' as const, reasonCode, affectedPacks: ['gis-pack-foundation'] } }
+    const host = await setup({ mode, backendReady: false, capabilities })
+    const result = await host.invoke('listContent') as GisContentInventory
+    expect(result.doctor).toEqual({ ready: false, mode, capabilities })
+    expect(result.packs.find(row => row.id === 'gis-pack-foundation')).toMatchObject({ health: 'blocked', degradedReason: reasonCode,
+      states: { ready: false } })
   })
 
   it('inspects only the selected domain with a bounded pointer to the existing Assets UI', async () => {

@@ -37,7 +37,7 @@ Startup and `gis-doctor` use the same policy threshold, `minBytes`. A check thro
 
 On Linux, `--authorize-memory` skips the desktop keyring prerequisite in both reports. Startup and forwarding still require a valid host credential for the model.
 
-Only the native desktop’s private `serve` pipes accept `init-credential` and `take-workbench-reload`. On Windows, a Host that exits before tree termination leaves cleanup unconfirmed. Pack switching then requires manual recovery.
+Only the native desktop’s private `serve` pipes accept `init-credential` and `take-workbench-reload`. On Windows, a Host that exits before tree termination leaves cleanup unconfirmed. Unconfirmed cleanup of an instance’s OCI Doctor probe is recorded in the instance log and fails stop verification. Pack switching requires manual recovery when cleanup is unconfirmed.
 
 Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such as `{"action":"start","id":"map"}`. Responses contain `result` or `error`. Keep the returned Web URL and token in memory. Use `verify` to preview the overlay, `usage` to check charges and `stop` to revoke one session. EOF or `shutdown` stops all hosts. A foreground CLI `start` owns the root until interrupted. Only a pipe receives the Web token. Both `usage` and `list.usage` return shared `promptTokens`, `completionTokens` and `totalTokens` from the ledger. Pending requests contribute no tokens until the provider reports usage. With a release configured, `list` loads `packOptions` from the verified installation.
 
@@ -46,6 +46,8 @@ Run `serve` with private stdin/stdout pipes. Send one JSON object per line, such
 Follow the [release procedure](../../../scripts/gis-pack/README.md) for `release-build`, `stage`, `sign`, `verify` and `install`. Set `directory` in `root/policy.json` (`policy.directory`) to the absolute version path returned by `install`. List, verify and start check the pinned publisher, manifest signature, runtime files and pack digests. The developer pack requires an explicit installation choice and a separate grant for each use via `--authorize-geoai-dev` or IPC `authorizeGeoaiDev: true`. It cannot be combined with flagship.
 
 Place an optional `pack-config.json` directly under the canonical private `instances/<id>` directory to configure that instance's selected GIS plugins. Keep the file owner-only and free of credentials. `verify` and `start` pass it to the signed pack compiler. Use full deployment settings keyed by `gis-` plugin ID. Keep settings and data paths within the grants for the selected packs. The Web Host defaults to the instance's private `assets` and `asset-imports` roots.
+
+On launch, the instance's private `workspace` becomes the saved default in `home/storages/workspace.json`. Existing workspace registrations and session membership are retained.
 
 Starting a verified developer pack with its per-launch grant creates or reopens `instances/<id>/dev-extensions` on a Host filesystem with POSIX ownership and permissions. The `0700` key directory holds only the instance's `0600` `ed25519-private.pem`. The public PEM, snapshot store, and paths reserved for the revocation log and checkpoint sit outside the key directory and all Session workspaces. `verify` is read-only. If startup reports `UNSAFE_DEV_EXTENSION_STORAGE`, stop and check the directory ownership, permissions, and key pairing before retrying. Restore the trusted files from a private backup if necessary.
 

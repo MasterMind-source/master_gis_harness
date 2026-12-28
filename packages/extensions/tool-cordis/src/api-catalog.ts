@@ -7379,7 +7379,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DoctorTier',
-    declaration: 'export interface DoctorTier {\n    readonly status: \'ready\' | \'degraded\' | \'blocked\';\n    readonly reasonCode: string;\n    readonly affectedPacks: readonly string[];\n}',
+    declaration: 'export interface DoctorTier {\n    readonly status: \'ready\' | \'degraded\' | \'blocked\' | \'not-applicable\';\n    readonly reasonCode: string;\n    readonly affectedPacks: readonly string[];\n}',
   },
   {
     name: 'DomainChanged',
@@ -7791,7 +7791,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GisContentInventory',
-    declaration: 'export interface GisContentInventory extends ContentInventory {\n    readonly catalog: Readonly<Record<\'core\' | \'lib\' | \'cloud\', CatalogCounts>>;\n    readonly libTools: LibSelection;\n    readonly doctor: {\n        readonly ready: boolean | null;\n        readonly capabilities: Readonly<Partial<Record<DoctorCapability, DoctorTier>>>;\n    };\n    readonly assets: readonly AssetRow[];\n    readonly extensions: readonly ExtensionRow[];\n    readonly unavailable: readonly ContentItem[\'domain\'][];\n}',
+    declaration: 'export interface GisContentInventory extends ContentInventory {\n    readonly catalog: Readonly<Record<\'core\' | \'lib\' | \'cloud\', CatalogCounts>>;\n    readonly libTools: LibSelection;\n    readonly doctor: {\n        readonly ready: boolean | null;\n        readonly mode: \'native\' | \'oci\' | null;\n        readonly capabilities: Readonly<Partial<Record<DoctorCapability, DoctorTier>>>;\n    };\n    readonly assets: readonly AssetRow[];\n    readonly extensions: readonly ExtensionRow[];\n    readonly unavailable: readonly ContentItem[\'domain\'][];\n}',
   },
   {
     name: 'GisIsolatedService',
@@ -9511,7 +9511,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeDiscoveryResult',
-    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    runtimeCapabilities?: ReturnType<typeof projectRuntimeCapabilities>;\n    capabilityGaps?: CapabilityGap[];\n};',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    mode?: \'native\' | \'oci\';\n    runtimeCapabilities?: RuntimeCapabilities;\n    capabilityGaps?: CapabilityGap[];\n};',
   },
   {
     name: 'RuntimeReader',

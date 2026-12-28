@@ -50,6 +50,7 @@ type DoctorOptions = {
   forLaunch?: boolean
   probe?: typeof probeContainers
   credential?: CredentialStatus | undefined
+  checkpoint?(ociProbeCleanupFailure?: string): void
 }
 
 type MatrixModule = {
@@ -73,7 +74,8 @@ const local: DoctorHost = {
     return stat.bavail * stat.bsize
   },
   run(command: string, ...args: string[]) {
-    const result = spawnSync(command, args, { env: hostEnv(), windowsHide: true, encoding: 'utf8', timeout: 5000 })
+    const result = spawnSync(command, args, { env: hostEnv(), windowsHide: true, encoding: 'utf8', timeout: 5000,
+      killSignal: 'SIGKILL' })
     return result.status === 0 ? result.stdout.replaceAll('\0', '').trim() : null
   },
 }
@@ -88,6 +90,10 @@ interface Detail {
   wsl2: boolean | null
   checks: { name: string; ok: boolean; required: boolean; action: string; remediation: Remediation[] }[]
   hardwareProfile: Omit<HardwareProfile, 'gpuLeases'>
+  qgis: {
+    backgroundRender: 'ready' | 'unavailable' | 'not-probed'
+    modeAViewer: 'prerequisites-met' | 'unavailable' | 'not-probed'
+  }
 }
 type Diagnosis = Readiness & {
   observedAt: number
@@ -117,6 +123,42 @@ function engineFix(os: NodeJS.Platform, engine: 'docker' | 'podman', installed: 
   return { 'Docker Desktop': installed ? start : install }
 }
 
+function probeQgisRender(host: DoctorHost) {
+  return host.run('/usr/bin/bwrap',
+    '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+    '--proc', '/proc', '--dev', '/dev', '--size', '67108864', '--tmpfs', '/tmp', '--clearenv',
+    '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp',
+    '--remount-ro', '/', '--chdir', '/tmp', '--', '/usr/bin/python3', '-I', '-B', '-c',
+    `from qgis.PyQt.QtCore import QSize
+from qgis.PyQt.QtGui import QColor
+from qgis.core import (QgsApplication, QgsFeature, QgsGeometry, QgsMapRendererSequentialJob,
+                       QgsMapSettings, QgsRectangle, QgsVectorLayer)
+QgsApplication.setPrefixPath('/usr', True)
+app = QgsApplication([], False)
+app.initQgis()
+layer = QgsVectorLayer('Point?crs=EPSG:4326', 'probe', 'memory')
+assert layer.isValid()
+feature = QgsFeature()
+feature.setGeometry(QgsGeometry.fromWkt('POINT(0 0)'))
+assert layer.dataProvider().addFeatures([feature])[0]
+layer.updateExtents()
+layer.renderer().symbol().setColor(QColor('black'))
+settings = QgsMapSettings()
+settings.setLayers([layer])
+settings.setDestinationCrs(layer.crs())
+settings.setExtent(QgsRectangle(-1, -1, 1, 1))
+settings.setOutputSize(QSize(32, 32))
+settings.setBackgroundColor(QColor('white'))
+job = QgsMapRendererSequentialJob(settings)
+job.start()
+job.waitForFinished()
+image = job.renderedImage()
+assert image.size() == QSize(32, 32) and not job.errors()
+assert image.pixelColor(16, 16) != QColor('white')
+print('gis-pyqgis-render-ok')`) === 'gis-pyqgis-render-ok'
+}
+
 /** Measure hardware within the selected deployment. The caller projects the reportable fields.
  * @param mode - Native Linux isolation or local OCI.
  * @param engine - Explicit OCI engine selection.
@@ -144,8 +186,10 @@ export function doctorHardware(mode: Facts['mode'], engine: Engine, oci: OciProb
  * @param minBytes - Deployment disk requirement.
  * @param host - Injectable probe adapter.
  * @param memory - Explicit Linux opt-in to credentials held in memory.
- * @param options - Engine, pack selection, and instance-bound OCI probe inputs.
+ * @param options - Engine, pack selection, instance-bound OCI probe inputs and an optional cancellation checkpoint
+ * that receives any unconfirmed cleanup reason.
  * @returns Bounded readiness and host diagnostics. A launch check refuses unavailable required OCI before DSH spawns.
+ * @throws If a checkpoint interrupts the diagnosis, an observed OCI cleanup failure takes precedence.
  */
 export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false,
   options: DoctorOptions = {}): Diagnosis {
@@ -157,7 +201,18 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
   const engine = options.engine ?? (process.env.GIS_OCI_ENGINE === 'podman' ? 'podman' : 'docker')
   if (options.forLaunch && mode === 'native' && !linux) throw new Refusal('USE_OCI')
   const probe = options.probe ?? probeContainers
+  options.checkpoint?.()
   const oci = mode === 'oci' ? probe(engine, 'gis-oci-cpu', options.workspace, options.forLaunch === true) : undefined
+  const reason = oci?.reason
+  const cleanupFailure = reason === 'OCI_PROBE_CLEANUP_FAILED' || reason === 'OCI_PROBE_FAILED' ? reason : undefined
+  function checkpoint() {
+    try { options.checkpoint?.(cleanupFailure) }
+    catch (error) {
+      if (cleanupFailure) throw new Refusal(cleanupFailure)
+      throw error
+    }
+  }
+  checkpoint()
   const sandboxReady = readinessMatrix.ociReady(engine, oci)
   if (options.forLaunch && mode === 'oci' && !sandboxReady) {
     throw new Refusal(readinessMatrix.ociCapability(engine, mode, oci).reason.code)
@@ -174,7 +229,11 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
   const freeBytes = host.free(root)
   check('disk', freeBytes >= minBytes, 'Free space on the instance volume before launch.',
     { 'Inspect available space': windows ? 'Get-Volume' : 'df -h' })
-  const available = (cmd: string, ...args: string[]) => host.run(cmd, ...args) !== null
+  const run = (cmd: string, ...args: string[]) => {
+    checkpoint()
+    return host.run(cmd, ...args)
+  }
+  const available = (cmd: string, ...args: string[]) => run(cmd, ...args) !== null
   if (!linux || !memory) {
     const keyring = windows ? options.credential?.backend === 'credential-manager' && options.credential.status === 'configured'
       : mac ? available('security', 'default-keychain') : available('which', 'secret-tool')
@@ -199,7 +258,7 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     const ready = name === engine && sandboxReady
     return { engine: name, installed, ready, remediation: ready ? [] : fixes(os, engineFix(os, name, installed)) }
   })
-  const wsl2 = windows ? /\b2\s*$/mu.test(host.run('wsl.exe', '--list', '--verbose') ?? '') : null
+  const wsl2 = windows ? /\b2\s*$/mu.test(run('wsl.exe', '--list', '--verbose') ?? '') : null
   if (mode === 'native') {
     const installOci = engineFix(os, 'docker', false)
     check('bwrap', linux && available('/usr/bin/bwrap', '--version'),
@@ -219,12 +278,19 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
       : 'Start the selected local OCI engine and check user access.', engineFix(os, engine, installed))
     check('oci-worker', sandboxReady, 'Stage the approved CPU image and verify GDAL and PROJ in its sandbox.', {})
   }
+  let modeAViewer: Detail['qgis']['modeAViewer'] = 'not-probed'
   if (linux) {
-    const xpra = host.run('which', 'xpra')
+    const xpra = run('which', 'xpra')
     const share = join(xpra && isAbsolute(xpra) ? dirname(dirname(xpra)) : '/usr', 'share')
-    check('xpra', available('xpra', '--version'), 'Install Xpra to enable interactive QGIS viewing.', linuxInstall('xpra'), false)
-    check('xpra-html5', ['xpra/www', 'xpra-html5', 'xpra-html5/www'].some(path => ['index.html', 'js/Client.js'].every(asset =>
-      available('/usr/bin/test', '-r', join(share, path, asset)))), 'Install the Xpra HTML5 client for browser viewing.', linuxInstall('xpra-html5'), false)
+    const xpraReady = /^xpra v?\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?$/iu.test(run('xpra', '--version') ?? '')
+    const html5Ready = ['xpra/www', 'xpra-html5', 'xpra-html5/www'].some(path => ['index.html', 'js/Client.js'].every(asset =>
+      available('/usr/bin/test', '-f', join(share, path, asset)) && available('/usr/bin/test', '-r', join(share, path, asset))))
+    const helpersReady = available('which', 'Xvfb') && available('which', 'qgis')
+    check('xpra', xpraReady, 'Install Xpra to enable interactive QGIS viewing.', linuxInstall('xpra'), false)
+    check('xpra-html5', html5Ready, 'Install the Xpra HTML5 client for browser viewing.', linuxInstall('xpra-html5'), false)
+    check('qgis-mode-a-helpers', helpersReady, 'Install the QGIS desktop and Xvfb for interactive viewing.',
+      linuxInstall('qgis xorg-x11-server-Xvfb', 'qgis xvfb'), false)
+    modeAViewer = xpraReady && html5Ready && helpersReady ? 'prerequisites-met' : 'unavailable'
   }
   check('gdal_translate', available('gdal_translate', '--version'),
     'Install gdal_translate on the host PATH for manual raster conversion. '
@@ -237,19 +303,20 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
       linuxInstall('gdal', 'gdal-bin'), false)
   }
   const probeGpu = options.packs === undefined || options.packs.includes('gis-pack-geoai-dev')
+  checkpoint()
   const hardware = doctorHardware(mode, engine, oci, probeGpu, host)
-  const qgisReady = linux && mode === 'native' && hardware.sandbox.bwrap
-    && /^QGIS [34]\./u.test(host.run('/usr/bin/bwrap',
-      '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-      '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
-      '--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp',
-      '--', '/usr/bin/qgis_process', '--version') ?? '')
+  checkpoint()
+  const backgroundRender = !linux || mode !== 'native' || !hardware.sandbox.bwrap ? 'not-probed'
+    : probeQgisRender(host) ? 'ready' : 'unavailable'
+  if (backgroundRender === 'unavailable') {
+    check('qgis-background-render', false, 'Install system PyQGIS and verify offscreen rendering in the native sandbox.',
+      linuxInstall('qgis-python', 'python3-qgis'), false)
+  }
   const cpuRuntimeReady = mode === 'oci' ? sandboxReady : checks.some(row => row.name === 'gdal' && row.ok)
   const readiness = readinessMatrix.capabilityMatrix({
     platform: os, mode, engine, packs: options.packs, cpuRuntimeReady, coreReady: checks.every(row => !row.required || row.ok),
-    nativeSandboxReady: hardware.sandbox.bwrap, qgisReady,
-    qgisExtrasReady: checks.filter(row => row.name === 'xpra' || row.name === 'xpra-html5').every(row => row.ok),
+    nativeSandboxReady: hardware.sandbox.bwrap, qgisReady: backgroundRender === 'ready',
+    qgisExtrasReady: modeAViewer === 'prerequisites-met',
     gpuReady: hardware.backends.cuda.runnableInSandbox, oci,
     authoringAuthorized: options.authoringAuthorized, credential: options.credential,
   })
@@ -270,6 +337,6 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
   const degraded = readiness.degraded || checks.some(row => !row.required && !row.ok)
   return readinessMatrix.boundedProjection({ ...readiness, degraded, observedAt: Date.now(),
     profiles: [{ name: 'gis-core' as const, ready: readiness.ready, degraded }],
-    os, arch, node, freeBytes, minBytes, engines, wsl2, checks, hardwareProfile,
+    os, arch, node, freeBytes, minBytes, engines, wsl2, checks, hardwareProfile, qgis: { backgroundRender, modeAViewer },
   })
 }

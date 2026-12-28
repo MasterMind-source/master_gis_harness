@@ -85,10 +85,40 @@ const supervisorFile = 'launcher-core/src/supervisor.ts'
 const taskkillCall = "promisify(execFile)('taskkill.exe', ['/PID', String(pid), '/T', '/F'], "
   + '{ env: hostEnv(), windowsHide: true, timeout: 10_000 })'
 const brokerFile = 'sandbox-runner/src/resource-broker.ts'
-const qgisProbe = "host.run('/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--cap-drop', 'ALL', "
-  + "'--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', "
-  + "'--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', "
-  + "'--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp', '--chdir', '/tmp', '--', '/usr/bin/qgis_process', '--version')"
+const qgisProbeArgs = [
+  '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+  '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+  '--proc', '/proc', '--dev', '/dev', '--size', '67108864', '--tmpfs', '/tmp', '--clearenv',
+  '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'QT_QPA_PLATFORM', 'offscreen', '--setenv', 'HOME', '/tmp',
+  '--remount-ro', '/', '--chdir', '/tmp', '--', '/usr/bin/python3', '-I', '-B', '-c',
+  `from qgis.PyQt.QtCore import QSize
+from qgis.PyQt.QtGui import QColor
+from qgis.core import (QgsApplication, QgsFeature, QgsGeometry, QgsMapRendererSequentialJob,
+                       QgsMapSettings, QgsRectangle, QgsVectorLayer)
+QgsApplication.setPrefixPath('/usr', True)
+app = QgsApplication([], False)
+app.initQgis()
+layer = QgsVectorLayer('Point?crs=EPSG:4326', 'probe', 'memory')
+assert layer.isValid()
+feature = QgsFeature()
+feature.setGeometry(QgsGeometry.fromWkt('POINT(0 0)'))
+assert layer.dataProvider().addFeatures([feature])[0]
+layer.updateExtents()
+layer.renderer().symbol().setColor(QColor('black'))
+settings = QgsMapSettings()
+settings.setLayers([layer])
+settings.setDestinationCrs(layer.crs())
+settings.setExtent(QgsRectangle(-1, -1, 1, 1))
+settings.setOutputSize(QSize(32, 32))
+settings.setBackgroundColor(QColor('white'))
+job = QgsMapRendererSequentialJob(settings)
+job.start()
+job.waitForFinished()
+image = job.renderedImage()
+assert image.size() == QSize(32, 32) and not job.errors()
+assert image.pixelColor(16, 16) != QColor('white')
+print('gis-pyqgis-render-ok')`,
+]
 const desktopFile = 'qgis-studio/src/mode-a.ts'
 const desktopCall = "spawn('/usr/bin/python3', ['-I', '-B', launcher, binding.python, "
   + 'binding.workspaceRoot, binding.projectPath, String(lease.privateCopyPath), ...args], '
@@ -215,7 +245,10 @@ function scan(file: string, source: string, violations: Issue[]) {
       else browserBody = node.body
     }
     if (file === doctorFile && !checkedQgisProbe && ts.isCallExpression(node)
-      && node.expression.getText() === 'host.run' && node.getText().replace(/\s+/g, ' ') === qgisProbe) checkedQgisProbe = node
+      && node.expression.getText() === 'host.run' && node.arguments.length === qgisProbeArgs.length
+      && node.arguments.every((arg, index) => ts.isStringLiteralLike(arg) && arg.text === qgisProbeArgs[index])) {
+      checkedQgisProbe = node
+    }
     if (file === credentialFile && ts.isFunctionDeclaration(node) && node.name?.text === 'nativeStore') {
       if (fixedSites.has('credentials') || node.getText().replace(/\s+/g, ' ') !== credentialCommands) deny('process')
       else fixedSites.add('credentials')
@@ -348,9 +381,21 @@ scan(doctorFile, `
   available('/usr/bin/bwrap', '--unshare-all')
 `, unexpected)
 assert.deepEqual(unexpected.map(issue => issue.kind), ['process', 'process', 'bwrap', 'bwrap'])
-const doctorIssues: Issue[] = []
-scan(doctorFile, read(doctorFile) + '\n' + qgisProbe + '\n' + qgisProbe.replace("'/usr/bin/qgis_process'", 'tool'), doctorIssues)
-assert.deepEqual(doctorIssues.map(issue => issue.kind), ['bwrap', 'bwrap', 'bwrap', 'bwrap'])
+const qgisProbe = `host.run(${qgisProbeArgs.map(arg => JSON.stringify(arg)).join(', ')})`
+const duplicateProbeIssues: Issue[] = []
+scan(doctorFile, read(doctorFile) + '\n' + qgisProbe, duplicateProbeIssues)
+assert.deepEqual(duplicateProbeIssues.map(issue => issue.kind), ['bwrap', 'bwrap'])
+for (const [probe, expected] of [
+  [qgisProbe, []],
+  [qgisProbe.replace('"/usr/bin/python3"', 'tool'), ['bwrap', 'bwrap']],
+  [qgisProbe.replace('"--clearenv", ', ''), ['bwrap', 'bwrap']],
+  [qgisProbe.replace(/"from qgis.*"\)$/u, JSON.stringify("print('gis-pyqgis-render-ok')") + ')'), ['bwrap', 'bwrap']],
+  [qgisProbe.replace(/"\/usr\/bin\/python3".*\)$/u, '"/usr/bin/qgis_process", "--version")'), ['bwrap', 'bwrap']],
+] as const) {
+  const doctorIssues: Issue[] = []
+  scan(doctorFile, 'spawnSync(command, args, {});\n' + probe, doctorIssues)
+  assert.deepEqual(doctorIssues.map(issue => issue.kind), expected)
+}
 const hardwareIssues: Issue[] = []
 for (const [source, adopted] of [
   [`import { withWorkflowSandbox as run } from '${runner}'; run()`, true],

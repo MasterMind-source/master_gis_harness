@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { projectAuditDiagnostics, projectTrialDiagnostics } from '../src/index.ts'
+import { extensionSchemas, parseExtensionContract } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { projectAuditDiagnostics, projectTrialDiagnostics, runExtensionTrial } from '../src/index.ts'
 import { verifyExtensionValue } from '../src/extension-worker.ts'
 
 const proof = '7'.repeat(64)
@@ -53,6 +54,76 @@ test('trial projection excludes evidence, unrecognized codes and free-text error
     assert.equal(unknown.selfRepair, 'stop')
     for (const value of [hostPath, privateKey, proof]) assert.ok(!JSON.stringify(unknown).includes(value))
   }
+})
+
+test('extension schema validation retains bounded keyword metadata for input and output contracts', () => {
+  const schema = { type: 'object', properties: {
+    radius: { type: 'number', minimum: 0, maximum: 10 },
+    [hostPath]: { type: 'number', minimum: 0 },
+  }, [raw]: 0 }
+  assert.equal(parseExtensionContract(JSON.stringify(schema)), undefined)
+  for (const [field, descriptor] of [
+    ['schema', { schema, contract: {} }],
+    ['contract.output_schema', { schema: { type: 'object' }, contract: { output_schema: schema } }],
+  ]) {
+    assert.throws(() => extensionSchemas(descriptor), {
+      code: 'INVALID_MANIFEST',
+      cause: { kind: 'UNSUPPORTED_SCHEMA_KEYWORD', field, keywords: ['maximum', 'minimum'] },
+    })
+  }
+})
+
+test('trial refusals retain unsupported schema keywords through model projection', async () => {
+  const descriptor = {
+    extension_id: 'trial-diagnostics', version: '1', capability_tags: ['test'], kind: 'operator',
+    entrypoint: { runtime: 'python', module: 'sample.task', callable: 'run' },
+    schema: { type: 'object' }, contract: {}, image_profile: 'cpu', created_at: '2026-12-20T01:00:00Z',
+  }
+  const schema = { type: 'object', properties: {
+    radius: { type: 'number', minimum: 0, hostSecret: 0, [hostPath]: 0 },
+  } }
+  for (const [field, change] of [
+    ['schema', { schema }],
+    ['contract.output_schema', { contract: { output_schema: schema } }],
+  ]) {
+    const trial = await runExtensionTrial({ source: hostPath, descriptor: { ...descriptor, ...change }, params: {} })
+    assert.equal(trial.passed, false)
+    assert.equal(trial.executed, false)
+    const schemaDiagnostic = { kind: 'UNSUPPORTED_SCHEMA_KEYWORD', field, keywords: ['minimum'] }
+    assert.deepEqual(trial.error, { phase: 'contract', code: 'INVALID_MANIFEST', schemaDiagnostic })
+
+    const projected = projectTrialDiagnostics(trial)
+    assert.equal(projected.selfRepair, 'once')
+    assert.deepEqual(projected.error.schemaDiagnostic, schemaDiagnostic)
+    assert.match(projected.error.detail, /Remove unsupported JSON Schema keywords/)
+    for (const value of [hostPath, 'hostSecret', 'stack', 'cause']) {
+      assert.ok(!JSON.stringify(trial).includes(value))
+      assert.ok(!JSON.stringify(projected).includes(value))
+    }
+  }
+})
+
+test('contract projection keeps recognized schema keywords and excludes arbitrary metadata', () => {
+  const trial = failed('contract', 'INVALID_MANIFEST')
+  trial.error.schemaDiagnostic = {
+    kind: 'UNSUPPORTED_SCHEMA_KEYWORD', field: 'schema',
+    keywords: ['minimum', hostPath, raw, 'hostSecret', 'minimum'], stack: new Error(raw).stack,
+  }
+  const projected = projectTrialDiagnostics(trial)
+  assert.equal(projected.selfRepair, 'once')
+  assert.equal(projected.error.code, 'INVALID_MANIFEST')
+  assert.match(projected.error.detail, /object root.*oneOf.*additionalProperties.*enum\/const/)
+  assert.deepEqual(projected.error.schemaDiagnostic, {
+    kind: 'UNSUPPORTED_SCHEMA_KEYWORD', field: 'schema', keywords: ['minimum'],
+  })
+  for (const value of [hostPath, privateKey, proof, 'hostSecret', 'stack']) {
+    assert.ok(!JSON.stringify(projected).includes(value))
+  }
+  trial.error.phase = 'cleanup'
+  assert.equal(projectTrialDiagnostics(trial).error.schemaDiagnostic, undefined)
+  trial.error.phase = 'contract'
+  trial.error.schemaDiagnostic.field = hostPath
+  assert.equal(projectTrialDiagnostics(trial).error.schemaDiagnostic, undefined)
 })
 
 test('cleanup, trust and security failures stop even alongside repairable findings', () => {

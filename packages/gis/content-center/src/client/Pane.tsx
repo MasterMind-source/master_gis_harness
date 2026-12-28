@@ -6,7 +6,9 @@ import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conver
 import { Button, IconArchiveOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SidebarRightTabActions } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SnapshotSelectorHook, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import type { AssetRow, ContentId, ContentItem, ExtensionRow, GisContentInventory, SkillRescanResult } from '../types.ts'
+import type {
+  AssetRow, ContentId, ContentItem, DoctorCapability, DoctorTier, ExtensionRow, GisContentInventory, SkillRescanResult,
+} from '../types.ts'
 import { assetsTabKind, extensionActions, extensionDraft, extensionTool, type ContentActions } from './actions.ts'
 import { diagnosticCodes, inventoryAddress, tabKind } from './inventory.ts'
 import { namespace } from './locales.ts'
@@ -93,6 +95,23 @@ function ContentMetadata({ item, t }: { item: ContentItem; t: Translate }) {
       </dl>
     </>
   )
+}
+
+function DoctorCapabilities({ capabilities, t }: { capabilities: GisContentInventory['doctor']['capabilities']; t: Translate }) {
+  const tiers = Object.entries(capabilities) as [DoctorCapability, DoctorTier][]
+  if (!tiers.length) return null
+  return <dl className={css.metadata} aria-label={t('doctorCapabilities')}>
+    {tiers.map(([id, { status, reasonCode }]) => <div key={id}>
+      <dt>{t(`doctorTier.${id}`)}</dt>
+      <dd><span className={css.badge} data-health={status}>
+        {status === 'not-applicable' ? t(reasonCode === 'OCI_NOT_PROBED' ? 'optionalNative' : 'packNotSelected')
+          : status === 'degraded' && reasonCode === 'QGIS_VIEWER_UNAVAILABLE' ? t('optionalViewerUnavailable')
+            : t(`health.${status}`)}
+      </span>
+      {(status === 'blocked' || status === 'degraded') && diagnosticCodes.has(reasonCode) && <> <code>{reasonCode}</code></>}
+      </dd>
+    </div>)}
+  </dl>
 }
 
 type Feedback = { text: string; code?: string; error?: boolean }
@@ -277,6 +296,7 @@ function ContentBrowser({ inventory, busyInventory, t, refresh, actions, useTabI
     </div>
     <section className={css.categoryBody} aria-labelledby={sectionTitle} aria-busy={busy === domain}>
       <h3 id={sectionTitle}>{t(`domain.${domain}`)}</h3>
+      {domain === 'packs' && <DoctorCapabilities capabilities={inventory.doctor.capabilities} t={t} />}
       {domain === 'assets' && <div className={css.actions}>
         <Button variant="outline" size="sm" onClick={openAssets}>{t('openAssets')}</Button>
       </div>}
@@ -374,11 +394,14 @@ export function StatusPill({ sessionId, t, useAccess, useResource, openTab }: St
   const revision = visibleRevision(value)
   const capabilities = Object.values(value?.doctor.capabilities ?? {})
   const count = capabilities.filter(capability => capability.status === 'degraded' || capability.status === 'blocked').length
-  const countLabel = t('issues', { count })
+  const backendBlocked = value?.doctor.ready === false
+  const blocked = backendBlocked || capabilities.some(capability => capability.status === 'blocked')
+  const countLabel = count === 0 && backendBlocked ? t('backendBlocked') : t('issues', { count })
   const shortRevision = revision?.slice(0, 12)
   const label = status === 'loading' ? t('revisionPending')
     : shortRevision ? `${t('revision')} ${shortRevision}` : t('revisionUnavailable')
-  const healthLabel = status === 'live' && capabilities.length > 0 ? countLabel : t('capabilitiesUnknown')
+  const showHealth = status === 'live' && (capabilities.length > 0 || backendBlocked)
+  const healthLabel = showHealth ? countLabel : t('capabilitiesUnknown')
   return (
     <button type="button" className={css.pill} aria-label={`${t('open')}. ${label}. ${healthLabel}`}
       onClick={() => { openTab(tabKind) }}>
@@ -386,8 +409,8 @@ export function StatusPill({ sessionId, t, useAccess, useResource, openTab }: St
       {status === 'loading' ? <StateDot state="ongoing" /> : <span>
         {shortRevision ? <><span className={css.packLabel}>{t('pack')} </span><code>{shortRevision}</code></> : label}
       </span>}
-      {status === 'live' && capabilities.length > 0 && <span className={css.count} data-attention={count > 0}>
-        {t('issueBadge', { count })}
+      {showHealth && <span className={`${css.badge} ${css.count}`} data-health={blocked ? 'blocked' : count > 0 ? 'degraded' : undefined}>
+        {count === 0 && backendBlocked ? t('backendBlocked') : t('issueBadge', { count })}
       </span>}
     </button>
   )

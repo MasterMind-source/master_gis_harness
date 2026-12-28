@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { prepareCustomTrial } from '@deepseek-ai/dsh-gis-ext-qgis-processing'
 import { SandboxError, usesOci, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { validateExtensionCandidate, withCandidate, type StaticAuditResult } from './extension-audit.ts'
+import { filterSchemaDiagnostic, type SchemaDiagnostic } from './extension-diagnostics.ts'
 import { signExtensionManifest, type ExtensionCandidate } from './extension-manifest.ts'
 import { extensionInvocation, extensionWorker, readExtensionResult, verifyExtensionValue,
   type ExtensionInvocation, type ExtensionReadback } from './extension-worker.ts'
@@ -59,7 +60,11 @@ type Passing = TrialEvidence & { executed: true; passed: true; readback: Extensi
 type Failure = Partial<TrialEvidence> & {
   executed: boolean
   passed: false
-  error: { phase: 'contract' | 'audit' | 'staging' | 'sandbox' | 'readback' | 'cleanup'; code: string }
+  error: {
+    phase: 'contract' | 'audit' | 'staging' | 'sandbox' | 'readback' | 'cleanup'
+    code: string
+    schemaDiagnostic?: SchemaDiagnostic
+  }
 }
 
 /** Host-only evidence. A refusal may precede execution. Only a live successful receipt can authorize review. */
@@ -117,6 +122,7 @@ export function verifyTrialReceipt(trial: TrialReceipt, descriptor: ExtensionCan
  * its temporary revocation checkpoint after audit. Any failure blocks approval, including uncertain cleanup.
  * @param request - Host-selected payload, descriptor and sample inputs.
  * @returns An in-process receipt binding candidate, invocation, audit, sandbox outcome and readback.
+ * Unsupported schema keywords retain only the declared schema field and recognized keyword names.
  */
 export async function runExtensionTrial(request: ExtensionTrialRequest): Promise<TrialReceipt> {
   let phase: Failure['error']['phase'] = 'contract'
@@ -250,6 +256,9 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
     if (code === 'AUDIT_UNAVAILABLE' || code === 'EXTENSION_AUDIT_FAILED') phase = 'audit'
     if (code === 'CLEANUP_FAILED' || code === 'OUTCOME_UNKNOWN' || code === 'PUBLICATION_UNKNOWN') phase = 'cleanup'
     if (code === 'PROCESS_FAILED') executed = true
-    return receipt({ ...evidence, executed, passed: false, error: { phase, code } })
+    const schemaDiagnostic = phase === 'contract' && code === 'INVALID_MANIFEST' && error instanceof ReleaseError
+      ? filterSchemaDiagnostic(error.cause) : undefined
+    return receipt({ ...evidence, executed, passed: false,
+      error: { phase, code, ...(schemaDiagnostic && { schemaDiagnostic }) } })
   }
 }

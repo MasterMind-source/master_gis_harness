@@ -1832,7 +1832,7 @@ export interface Config extends ContextConfig {
   mcpToolAllowlist?: readonly string[]
   /** Absolute path to a private doctor report. Missing or invalid reports give unknown readiness. */
   doctorSnapshot?: string
-  /** Lifetime in milliseconds, defaulting to one minute and capped at fifteen minutes. */
+  /** Lifetime in milliseconds, defaulting to one minute. The report lifetime and fifteen-minute ceiling may shorten it. */
   doctorTtlMs?: number
   /** Host module configuration and authorization for deferred GIS tools. */
   thematicActivation?: ThematicActivationConfig

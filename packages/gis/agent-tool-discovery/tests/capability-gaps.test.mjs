@@ -8,6 +8,7 @@ import { gisCatalogEntries } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { planCapabilityGap } from '../../agent-planning/src/gap-planning.ts'
 import { ApprovedExtensionStore } from '../../plugin-activation/src/approved-extensions.ts'
+import { aggregateSources } from '../../plugin-catalog/src/runtime.ts'
 import GisAgentToolDiscovery from '../src/index.ts'
 import { installDiscoveryTool } from '../src/model.ts'
 
@@ -75,13 +76,16 @@ async function fixture(t, libraryIndexPath) {
       })),
     } } }
   } })
-  const catalog = { async runtimeAggregate() {
+  const catalog = { async runtimeAggregate(_view, inputs) {
     const source = (name, value) => ({ source: name, value, freshness: value === null ? 'unknown' : 'fresh',
       observedAt: null, ttlMs: null })
+    const now = Date.now()
+    const doctor = inputs.doctor ? aggregateSources([], true, [], inputs, now, now).doctor
+      : source('doctor', state.ready === null ? null : { ready: state.ready })
     return { catalogVersion: 'catalog', sources: {
       catalog: source('catalog', state.catalog), installation: source('loader', state.inventory ? gisCatalogEntries.map(row => ({
         id: row.id, loader: row.id === 'gis-hardware-advisor' || row.id === 'gis-agent-plugin-creation' && state.authoringService ? 'active' : 'unconfigured',
-      })) : null), doctor: source('doctor', state.ready === null ? null : { ready: state.ready }),
+      })) : null), doctor,
       mcp: source('mcp', state.mcp ? [] : null), skills: source('skills', []), tools: source('tools', [...state.admitted.keys()]),
     } }
   } }
@@ -109,6 +113,67 @@ test('model discovery explains the substring filter and when to call a deferred 
   const short = await f.discover(undefined, { text: 'MAP' })
   assert.deepEqual(long.candidateCapabilities, [])
   assert.ok(short.candidateCapabilities.some(card => card.tools.includes('map.produce_cartography')))
+})
+
+test('Doctor applicability holds for cards, exact requests and the six runtime tiers', async t => {
+  const f = await fixture(t)
+  const handover = 'gis.qgis.handover'
+  f.register(handover)
+  f.register('vector.buffer')
+  const tier = (status, reasonCode, pack = 'gis-pack-foundation') => ({ status, reasonCode, affectedPacks: [pack] })
+  const unselected = tier('blocked', 'PACK_NOT_SELECTED', 'gis-pack-geoai-dev')
+  const viewer = tier('degraded', 'QGIS_VIEWER_UNAVAILABLE', 'gis-pack-qgis')
+  const capabilities = {
+    core_vector_table: tier('ready', 'READY'), qgis_cartography: viewer,
+    geoai_cpu: unselected, geoai_gpu: unselected, dev_authoring: unselected,
+    oci_sandbox: tier('blocked', 'OCI_NOT_PROBED'),
+  }
+  const read = (selectors, doctor, expired = false) => f.discover(selectors, { text: 'gis-geoai-lab' }, undefined, async () => ({
+    doctor: { value: { profile: 'gis-core', ready: true, ...doctor }, observedAt: expired ? 0 : Date.now(), ttlMs: 60_000 },
+  }))
+  const neutral = ['geoai_cpu', 'geoai_gpu', 'dev_authoring', 'oci_sandbox']
+  const native = await read([...neutral, handover], { mode: 'native', capabilities })
+  assert.equal(native.mode, 'native')
+  assert.equal(native.backendReady, true)
+  assert.equal(Object.keys(native.runtimeCapabilities).length, 6)
+  for (const [index, id] of neutral.entries()) {
+    assert.deepEqual(native.runtimeCapabilities[id], {
+      status: 'not-applicable', reasonCode: capabilities[id].reasonCode, affectedPacks: [],
+    })
+    assert.deepEqual(native.capabilityGaps[index], { capability: id, status: 'unknown', reason: 'runtime-tier' })
+  }
+  assert.equal(native.candidateCapabilities[0].id, 'gis-geoai-lab')
+  assert.equal(native.candidateCapabilities[0].runtime, undefined)
+  assert.deepEqual(native.runtimeCapabilities.qgis_cartography, viewer)
+  assert.equal(native.capabilityGaps.at(-1).status, 'available')
+  assert.match(native.capabilityGaps.at(-1).runtime.remediation, /Xpra/u)
+  assert.deepEqual(capabilities.geoai_cpu, tier('blocked', 'PACK_NOT_SELECTED', 'gis-pack-geoai-dev'))
+
+  const oci = await read(['oci_sandbox', 'vector.buffer'], { mode: 'oci', capabilities })
+  assert.equal(oci.mode, 'oci')
+  assert.equal(oci.backendReady, false)
+  assert.deepEqual(oci.runtimeCapabilities.oci_sandbox, capabilities.oci_sandbox)
+  assert.equal(oci.runtimeCapabilities.geoai_cpu.status, 'not-applicable')
+  assert.equal(oci.capabilityGaps[0].reason, 'backend-unready')
+  assert.equal(oci.capabilityGaps[1].runtime.reasonCode, 'OCI_NOT_PROBED')
+
+  for (const reasonCode of ['SANDBOX_UNAVAILABLE', 'CORE_RUNTIME_UNAVAILABLE']) {
+    const core = tier('blocked', reasonCode)
+    const blocked = await read(['vector.buffer'], { mode: 'native', capabilities: { ...capabilities, core_vector_table: core } })
+    assert.equal(blocked.backendReady, false)
+    assert.deepEqual(blocked.runtimeCapabilities.core_vector_table, core)
+    assert.equal(blocked.capabilityGaps[0].runtime.reasonCode, reasonCode)
+    assert.equal(blocked.candidateCapabilities[0].runtime.reasonCode, reasonCode)
+  }
+
+  const ociIssue = tier('blocked', 'OCI_ENGINE_MISSING')
+  const nativeWithOciIssue = await read([], { mode: 'native', capabilities: { ...capabilities, oci_sandbox: ociIssue } })
+  assert.deepEqual(nativeWithOciIssue.runtimeCapabilities.oci_sandbox, ociIssue)
+
+  const expired = await read([], { mode: 'native', capabilities }, true)
+  assert.equal(expired.backendReady, null)
+  assert.equal(expired.mode, undefined)
+  assert.equal(expired.runtimeCapabilities, undefined)
 })
 
 test('exact requests bypass the four-tool card and card-list limits', async t => {

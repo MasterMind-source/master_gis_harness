@@ -1,11 +1,14 @@
 /** Instance isolation at the signed DSH process boundary. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createPrivateFile, privateDir } from '../src/common.ts'
 import { doctor } from '../src/doctor.ts'
+import { testLauncher } from '../src/index.ts'
 import { prepare } from '../src/packs.ts'
 import { supervise } from '../src/supervisor.ts'
 import { installed, switchHost } from './release-fixture.mjs'
@@ -34,6 +37,117 @@ function setup(t, bin = '', withDeveloper = false) {
   }
   return { root, launch, ...release }
 }
+
+test('the signed Host starts with the private instance workspace as its durable default', async t => {
+  const { root, launch } = setup(t, `
+    import assert from 'node:assert/strict'
+    import { readFileSync } from 'node:fs'
+    import { join } from 'node:path'
+    const { DSH_HOME, DSH_FS_READ_ROOTS, GIS_WORKSPACE_ROOT } = process.env
+    const { global, tables } = JSON.parse(readFileSync(join(DSH_HOME, 'storages', 'workspace.json'), 'utf8'))
+    const selected = tables.workspaces[global.defaultWorkspaceId]
+    assert.equal(selected.path, DSH_FS_READ_ROOTS)
+    assert.equal(selected.path, GIS_WORKSPACE_ROOT)
+    assert.equal(selected.path, process.cwd())
+    console.log('dsh web: http://127.0.0.1:3210/?token=local')
+    process.stdin.ref()
+  `)
+  const unit = { name: 'workspace', version: 2 }
+  const oldTime = '2026-01-01T00:00:00.000Z'
+  const storagePath = name => join(root, name, 'home', 'storages', 'workspace.json')
+  const workspacePath = name => join(root, name, 'workspace')
+  function seed(name, document) {
+    const path = storagePath(name)
+    const json = JSON.stringify(document, null, 2) + '\n'
+    privateDir(dirname(path))
+    createPrivateFile(path, json)
+    return json
+  }
+  async function load(name) {
+    const host = launch(name)
+    try {
+      await host.ready
+      return readFileSync(storagePath(name), 'utf8')
+    } finally { await host.stop() }
+  }
+
+  await t.test('fresh instance uses the workspace v2 document', async () => {
+    const name = 'fresh'
+    const path = storagePath(name)
+    const document = JSON.parse(await load(name))
+    const id = document.global.defaultWorkspaceId
+    const { createdAt } = document.tables.workspaces[id]
+    assert.match(id, /^[0-9a-f-]{36}$/)
+    assert.equal(new Date(createdAt).toISOString(), createdAt)
+    assert.deepEqual(document, {
+      unit,
+      global: { initialized: true, workspaceIds: [id], archivedSessionIds: [], pinnedSessionIds: [], defaultWorkspaceId: id },
+      tables: { workspaces: { [id]: { path: workspacePath(name), title: 'workspace', sessionIds: [],
+        createdAt, updatedAt: createdAt } } },
+    })
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(path).mode & 0o777, 0o600)
+      assert.equal(statSync(dirname(path)).mode & 0o777, 0o700)
+      assert.equal(statSync(dirname(dirname(path))).mode & 0o777, 0o700)
+    }
+  })
+
+  await t.test('an existing workspace keeps its ID, title and session membership when bound', async () => {
+    const name = 'existing'
+    const id = 'existing-workspace'
+    const sessionIds = ['prior-session']
+    const previous = {
+      unit,
+      global: { initialized: true, workspaceIds: [id], pinnedSessionIds: sessionIds },
+      tables: { workspaces: { [id]: { path: workspacePath(name), title: 'My GIS work', sessionIds,
+        createdAt: oldTime, updatedAt: oldTime } } },
+    }
+    seed(name, previous)
+    const json = await load(name)
+    assert.deepEqual(JSON.parse(json), {
+      ...previous,
+      global: { ...previous.global, defaultWorkspaceId: id },
+    })
+    assert.equal(await load(name), json)
+  })
+
+  await t.test('a stock default stays registered alongside the newly bound instance workspace', async () => {
+    const name = 'legacy'
+    const id = 'stock'
+    const previous = {
+      unit,
+      global: { initialized: true, workspaceIds: [id], archivedSessionIds: ['old-session'], pinnedSessionIds: [],
+        defaultWorkspaceId: id },
+      tables: { workspaces: { [id]: { path: join(root, 'default-workspace'), title: 'default-workspace',
+        sessionIds: [], createdAt: oldTime, updatedAt: oldTime } } },
+    }
+    seed(name, previous)
+    const json = await load(name)
+    const after = JSON.parse(json)
+    const selected = after.global.defaultWorkspaceId
+    assert.notEqual(selected, id)
+    const added = after.tables.workspaces[selected]
+    assert.equal(added.path, workspacePath(name))
+    assert.ok(added.createdAt > oldTime)
+    assert.deepEqual(after, {
+      ...previous,
+      global: { ...previous.global, defaultWorkspaceId: selected, workspaceIds: [selected, id] },
+      tables: { workspaces: { ...previous.tables.workspaces, [selected]: added } },
+    })
+    assert.equal(await load(name), json)
+  })
+
+  await t.test('an unsupported workspace version is left byte-identical', () => {
+    const name = 'unsupported'
+    const json = seed(name, {
+      unit: { ...unit, version: 3 },
+      global: { initialized: true, workspaceIds: [] },
+      tables: { workspaces: {} },
+    })
+    assert.throws(() => launch(name), { code: 'CHECK_POLICY_STORAGE_AND_INSTANCE' })
+    assert.equal(readFileSync(storagePath(name), 'utf8'), json)
+  })
+})
 
 test('signed children use private sibling roots and a fresh doctor result for each process', async t => {
   const { root, launch } = setup(t, `
@@ -90,7 +204,7 @@ test('signed children use private sibling roots and a fresh doctor result for ea
       engine: 'docker', packs: ['gis-pack-vector-data'], authoringAuthorized: false,
     })
     assert.deepEqual(report, {
-      schemaVersion: 2, observedAt: report.observedAt, profiles: [{ name: row.profile, ready, degraded }],
+      schemaVersion: 2, observedAt: report.observedAt, ttlMs: 60_000, profiles: [{ name: row.profile, ready, degraded }],
       capabilities, ready, degraded, mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'],
     })
 
@@ -109,6 +223,232 @@ test('signed children use private sibling roots and a fresh doctor result for ea
   assert.equal(existsSync(join(root, 'first', 'dev-extensions')), false)
   assert.throws(() => launch('missing-dev', ['gis-pack-geoai-dev'], true), { code: 'PACK_SET_INVALID' })
   assert.equal(existsSync(join(root, 'missing-dev', 'dev-extensions')), false)
+})
+
+test('Doctor refresh joins one worker, fences a superseded result and drains on stop',
+  { skip: process.platform !== 'linux', timeout: 15_000 }, async t => {
+    const { root, launch } = setup(t, `
+      import { writeFileSync } from 'node:fs'
+      writeFileSync('snapshot', process.env.GIS_DOCTOR_SNAPSHOT)
+      console.log('dsh web: http://127.0.0.1:3210/?token=local')
+      process.stdin.ref()
+    `)
+    const timers = setTimeout
+    const refreshTimer = ms => ms === 0 || (ms >= 25_000 && ms <= 30_000)
+    const scheduled = t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) =>
+      timers(callback, refreshTimer(ms) ? 60_000 : ms, ...args))
+    const host = launch('map')
+    const cli = join(root, 'docker')
+    const released = cli + '.release'
+    const runs = cli + '.runs'
+    function runScheduledRefresh() {
+      const call = scheduled.mock.calls.findLast(({ arguments: [, ms] }) => refreshTimer(ms))
+      assert.ok(call)
+      assert.equal(call.result.hasRef(), false)
+      clearTimeout(call.result)
+      call.arguments[0]()
+      return host.refreshDoctor()
+    }
+    async function waitForRuns(count) {
+      const stopAt = Date.now() + 3000
+      while (!existsSync(runs) || readFileSync(runs, 'utf8').length < count) {
+        assert.ok(Date.now() < stopAt, 'Doctor worker did not reach the fixture CLI')
+        await delay(10)
+      }
+      assert.equal(readFileSync(runs, 'utf8'), '.'.repeat(count))
+    }
+    try {
+      await host.ready
+      const path = readFileSync(join(root, 'map', 'workspace', 'snapshot'), 'utf8')
+      const initial = readFileSync(path, 'utf8')
+      writeFileSync(cli, '#!/bin/sh\nprintf . >> "$0.runs"\nwhile [ ! -f "$0.release" ]; do sleep 0.02; done\n', { mode: 0o700 })
+      environment(t, { PATH: root + delimiter + process.env.PATH })
+      const old = runScheduledRefresh()
+      assert.equal(host.refreshDoctor(), old)
+      await waitForRuns(1)
+      host.advanceDoctorGeneration()
+      writeFileSync(released, '')
+      assert.equal(await old, true)
+      assert.equal(readFileSync(path, 'utf8'), initial)
+
+      assert.equal(await runScheduledRefresh(), true)
+      await waitForRuns(2)
+      const renewed = JSON.parse(readFileSync(path, 'utf8'))
+      assert.ok(renewed.observedAt > JSON.parse(initial).observedAt)
+      assert.equal(renewed.ttlMs, 60_000)
+      assert.equal(renewed.mode, 'native')
+
+      rmSync(released)
+      const expired = host.refreshDoctor()
+      await waitForRuns(3)
+      const afterExpiry = Date.now() + 61_000
+      const clock = t.mock.method(Date, 'now', () => afterExpiry)
+      try {
+        writeFileSync(released, '')
+        assert.equal(await expired, false)
+        assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), renewed)
+      } finally { clock.mock.restore() }
+
+      rmSync(released)
+      const last = host.refreshDoctor()
+      await waitForRuns(4)
+      let stopped = false
+      const stopping = host.stop().then(() => { stopped = true })
+      await delay(25)
+      assert.equal(stopped, false)
+      writeFileSync(released, '')
+      await stopping
+      assert.equal(await last, true)
+      assert.equal(existsSync(path), false)
+    } finally {
+      writeFileSync(released, '')
+      await host.stop()
+    }
+  })
+
+for (const action of ['stop', 'switch-packs']) {
+  test(`OCI Doctor cleanup failure blocks ${action} verification`,
+    { skip: process.platform !== 'linux', timeout: 20_000 }, async t => {
+      const fixtureDir = realpathSync(mkdtempSync(join(tmpdir(), 'gis-oci-doctor-')))
+      t.after(() => rmSync(fixtureDir, { recursive: true, force: true }))
+      const root = join(fixtureDir, 'launcher')
+      const { release } = installed(t, switchHost + '\nprocess.stdin.once("end", () => process.exit(0))', false, true)
+      const cli = join(fixtureDir, 'docker')
+      const blocked = cli + '.blocked'
+      const reached = cli + '.reached'
+      const released = cli + '.release'
+      writeFileSync(cli, `#!/bin/sh
+if [ "$1" = context ]; then
+  printf 'unix:///run/gis-test-engine.sock\n'
+  exit 0
+fi
+[ "$1" = --host=unix:///run/gis-test-engine.sock ] || exit 2
+case "$2" in
+  info) printf 'linux\n' ;;
+  image) printf 'sha256:${'1'.repeat(64)}\n' ;;
+  inspect) printf '{"ExitCode":0,"OOMKilled":false,"Running":false}\n' ;;
+  create|start) ;;
+  rm)
+    if [ -f "$0.blocked" ]; then
+      touch "$0.reached"
+      while [ ! -f "$0.release" ]; do sleep 0.02; done
+      exit 1
+    fi ;;
+  ps)
+    case "$*" in
+      *name=gis-oci-probe-*) printf 'probe-remains\n' ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o700 })
+      environment(t, { PATH: fixtureDir + delimiter + process.env.PATH })
+      const timers = setTimeout
+      const isRefreshTimer = ms => ms === 0 || (ms >= 25_000 && ms <= 30_000)
+      const scheduled = t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) =>
+        timers(callback, isRefreshTimer(ms) ? 60_000 : ms, ...args))
+      const app = await testLauncher(root, false, { credential: async () => 'fixture-private-credential', transport: assert.fail })
+      let closing
+      const close = () => closing ??= app.close()
+      const dispatch = (action, fields = {}) => app.dispatch({ action, id: 'map', ...fields })
+      const dir = join(root, 'instances', 'map')
+      const workspace = join(dir, 'workspace')
+      function refreshTimers() {
+        return scheduled.mock.calls.filter(({ arguments: [, ms] }) => isRefreshTimer(ms))
+      }
+      async function waitFor(ready) {
+        const deadline = Date.now() + 4000
+        while (!await ready()) {
+          assert.ok(Date.now() < deadline, 'Timed out waiting for the Doctor or Host fixture')
+          await delay(10)
+        }
+      }
+      try {
+        await dispatch('configure', { policy: { ...release, rates: { flash: { context: 100, input: 1, output: 2 } },
+          probeTimeoutMs: 5000, startupTimeoutMs: 5000 } })
+        const packs = ['gis-pack-vector-data']
+        await dispatch('create', { mode: 'oci', packs })
+        const { url } = await dispatch('start')
+        const snapshot = join(dir, readdirSync(dir).find(name => name.endsWith('.doctor.json')))
+        const initial = readFileSync(snapshot, 'utf8')
+        assert.equal(JSON.parse(initial).capabilities.oci_sandbox.status, 'ready')
+        writeFileSync(blocked, '')
+        const timer = refreshTimers().at(-1)
+        assert.ok(timer)
+        clearTimeout(timer.result)
+        timer.arguments[0]()
+        await waitFor(() => existsSync(reached))
+
+        if (action === 'stop') {
+          const exited = app.exited('map')
+          assert.ok(exited)
+          const stopping = assert.rejects(dispatch('stop'), { code: 'CHECK_CLEANUP_LOG' })
+          await exited
+          writeFileSync(released, '')
+          await stopping
+        } else {
+          writeFileSync(join(workspace, 'hold'), '')
+          const { operationId } = await dispatch('switch-packs', { packs: ['gis-pack-terrain-hydro'] })
+          await waitFor(async () => (await (await fetch(url)).text()) === 'held')
+          const timerCount = refreshTimers().length
+          writeFileSync(released, '')
+          await waitFor(() => refreshTimers().length > timerCount)
+          assert.equal(readFileSync(snapshot, 'utf8'), initial)
+          rmSync(blocked)
+          await (await fetch(url + '/release')).text()
+          const status = () => dispatch('operation-status', { operationId })
+          await waitFor(async () => !['freezing', 'stopping', 'switching', 'starting'].includes((await status()).state))
+          assert.deepEqual(await status(), { operationId, state: 'manual-recovery-required', reason: 'CHECK_PREVIOUS_CLEANUP' })
+          const journal = JSON.parse(readFileSync(join(dir, 'pack-switch.json'), 'utf8'))
+          assert.deepEqual(journal.cleanup, { previous: 'uncertain', target: 'not-started', rollback: 'not-started' })
+        }
+        assert.equal(existsSync(snapshot), false)
+        assert.equal(existsSync(join(dir, '.oci-engine.json')), false)
+        assert.equal(readFileSync(join(workspace, 'launches'), 'utf8'), packs[0] + '\n')
+        const state = await dispatch('status')
+        assert.deepEqual(state.running, [])
+        assert.deepEqual(state.cleanupFailed, ['map'])
+        assert.deepEqual(state.instances[0].packs, packs)
+        const logs = join(dir, 'logs')
+        const log = JSON.parse(readFileSync(join(logs, readdirSync(logs)[0]), 'utf8'))
+        assert.deepEqual(log.failures, ['OCI_PROBE_CLEANUP_FAILED'])
+        assert.equal(log.events.at(-1), 'cleanup-failed')
+        await assert.rejects(close(), { code: 'CHECK_CLEANUP_LOG' })
+      } finally {
+        writeFileSync(released, '')
+        await close().catch(error => {
+          if (error.code !== 'CHECK_CLEANUP_LOG') throw error
+        })
+      }
+    })
+}
+
+test('a PyQGIS render and Mode A viewer prerequisites produce independent Doctor results', () => {
+  function probe(render, xpra = 'xpra v6.4') {
+    return doctor('native', '/', 0, {
+      os: 'linux', arch: 'x64', node: '24.18.0', free: () => 0, python: () => '/usr/bin/python3',
+      run(program, ...args) {
+        if (program === '/usr/bin/bwrap' && args.includes('--unshare-all')) {
+          if (!args.includes('offscreen')) return 'gis-hardware-ok'
+          assert.deepEqual(args.slice(-5, -1), ['/usr/bin/python3', '-I', '-B', '-c'])
+          assert.match(args.at(-1), /job\.renderedImage\(\)/u)
+          return render
+        }
+        if (program === 'xpra') return xpra
+        return 'ok'
+      },
+    }, true, { packs: ['gis-pack-qgis'] })
+  }
+  const viewerOnly = probe('QGIS 3.44')
+  assert.deepEqual(viewerOnly.qgis, { backgroundRender: 'unavailable', modeAViewer: 'prerequisites-met' })
+  assert.equal(viewerOnly.capabilities.qgis_cartography.reason.code, 'QGIS_RUNTIME_UNAVAILABLE')
+  const renderOnly = probe('gis-pyqgis-render-ok', null)
+  assert.deepEqual(renderOnly.qgis, { backgroundRender: 'ready', modeAViewer: 'unavailable' })
+  assert.equal(renderOnly.capabilities.qgis_cartography.reason.code, 'QGIS_VIEWER_UNAVAILABLE')
+  assert.equal(renderOnly.ready, true)
+  const both = probe('gis-pyqgis-render-ok')
+  assert.equal(both.capabilities.qgis_cartography.status, 'ready')
+  assert.equal(Object.keys(both.capabilities).length, 6)
+  assert.ok(Buffer.byteLength(JSON.stringify(both)) + 1 <= 64 * 1024)
 })
 
 test('Windows cleanup cannot confirm the tree after the Host exits before readiness', async t => {

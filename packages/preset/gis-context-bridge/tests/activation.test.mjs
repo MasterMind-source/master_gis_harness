@@ -456,7 +456,10 @@ test('discovery reads both Doctor versions and reports optional gaps while core 
   assert.equal(gpu.runtime.status, 'degraded')
   assert.equal(gpu.runtime.reasonCode, 'UNKNOWN')
   assert.equal(cpu.runtime.status, 'ready')
-  assert.equal(oci.runtime.status, 'blocked')
+  assert.deepEqual(oci, { capability: 'oci_sandbox', status: 'unknown', reason: 'runtime-tier' })
+  assert.deepEqual(current.runtimeCapabilities.oci_sandbox, {
+    status: 'not-applicable', reasonCode: 'OCI_NOT_PROBED', affectedPacks: [],
+  })
   assert.equal(dev.runtime.status, 'ready')
   assert.ok(!JSON.stringify(current).includes(privateValue))
 

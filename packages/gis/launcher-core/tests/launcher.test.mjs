@@ -141,8 +141,9 @@ function probes(os, answers = {}) {
       calls.push(cmd)
       if (Object.hasOwn(answers, cmd)) return answers[cmd]
       if (cmd === '/usr/bin/bwrap' && args.includes('--unshare-all')) {
-        return args.includes('/usr/bin/qgis_process') ? 'QGIS 3.44' : 'gis-hardware-ok'
+        return args.includes('offscreen') ? 'gis-pyqgis-render-ok' : 'gis-hardware-ok'
       }
+      if (cmd === 'xpra' && args[0] === '--version') return 'xpra v6.4'
       return 'ok'
     },
   }
@@ -201,7 +202,6 @@ test('doctor includes hardware evidence without changing prerequisite readiness'
       ram: { totalMiB: 9000, availableMiB: 4800 },
     }),
     run(command, ...args) {
-      if (command === '/usr/bin/bwrap' && args.includes('--unshare-all')) return 'gis-hardware-ok'
       if (command === 'nvidia-smi') return 'GPU-12345678-1234-1234-1234-123456789abc, sample, 2500, 2200, Disabled, 8.6'
       return run(command, ...args)
     },

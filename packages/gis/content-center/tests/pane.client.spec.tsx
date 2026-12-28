@@ -37,6 +37,7 @@ const inventory: GisContentInventory = {
   },
   doctor: {
     ready: true,
+    mode: 'native',
     capabilities: {
       core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: [] },
       qgis_cartography: { status: 'degraded', reasonCode: safeReason, affectedPacks: [] },
@@ -190,15 +191,43 @@ describe('GIS content center', () => {
     expect(openTab).toHaveBeenCalledWith('gis-content-center')
     expect(props.useResource).toHaveBeenCalledWith('dsh-resource://gis-content/workbench%2Fone')
 
-    const healthy = paneProps({ ...inventory, doctor: { ready: true,
+    const healthy = paneProps({ ...inventory, doctor: { ready: true, mode: 'native',
       capabilities: { core_vector_table: { status: 'ready', reasonCode: 'READY', affectedPacks: [] } } } })
     view.rerender(<StatusPill {...healthy} openTab={openTab} />)
     expect(screen.getByRole('button', { name: /0 degraded or blocked/ })).toBeTruthy()
 
-    const masked = paneProps({ ...inventory, packRevision: privatePath, doctor: { ready: null, capabilities: {} } })
+    const masked = paneProps({ ...inventory, packRevision: privatePath, doctor: { ready: null, mode: null, capabilities: {} } })
     view.rerender(<StatusPill {...masked} openTab={openTab} />)
     expect(screen.getByRole('button', { name: /Pack revision unavailable.*Capability status unavailable/ })).toBeTruthy()
     expect(view.container.innerHTML).not.toContain(privatePath)
+  })
+
+  it('shows one optional viewer degradation and neutral statuses for all four inapplicable native tiers', () => {
+    const notSelected = { status: 'not-applicable', reasonCode: 'PACK_NOT_SELECTED', affectedPacks: [] } as const
+    const props = paneProps({ ...inventory, doctor: { ...inventory.doctor, capabilities: {
+      ...inventory.doctor.capabilities,
+      geoai_cpu: notSelected, geoai_gpu: notSelected, dev_authoring: notSelected,
+      oci_sandbox: { status: 'not-applicable', reasonCode: 'OCI_NOT_PROBED', affectedPacks: [] },
+    } } })
+    const t = makeTranslate(zh)
+    render(<><StatusPill {...props} t={t} openTab={vi.fn()} /><Pane {...props} t={t} /></>)
+    expect(screen.getByText('1 项受影响').dataset.health).toBe('degraded')
+    const tiers = within(screen.getByLabelText('Doctor 能力状态'))
+    expect(tiers.getAllByText('未启用').map(badge => badge.dataset.health)).toEqual(Array(3).fill('not-applicable'))
+    expect(tiers.getByText('可选（原生模式）').dataset.health).toBe('not-applicable')
+    expect(tiers.getByText('可选查看器不可用').dataset.health).toBe('degraded')
+  })
+
+  it.each([
+    ['native', 'core_vector_table', 'SANDBOX_UNAVAILABLE'],
+    ['oci', 'oci_sandbox', 'OCI_NOT_PROBED'],
+  ] as const)('shows a red affected badge for a blocker in %s mode', (mode, tier, reasonCode) => {
+    const props = paneProps({ ...inventory, doctor: { ready: false, mode, capabilities: {
+      [tier]: { status: 'blocked', reasonCode, affectedPacks: [] },
+    } } })
+    render(<><StatusPill {...props} openTab={vi.fn()} /><Pane {...props} /></>)
+    expect(screen.getByText('1 affected').dataset.health).toBe('blocked')
+    expect(within(screen.getByLabelText('Doctor capabilities')).getByText('Blocked').dataset.health).toBe('blocked')
   })
 
   it('does not request or show owner inventory when access is denied', () => {

@@ -146,6 +146,27 @@ function extensionCards(inventory: ExtensionInventory, text: string, limit: numb
   return result
 }
 
+type RuntimeTiers = ReturnType<typeof projectRuntimeCapabilities>
+type RuntimeCapabilities = Record<keyof RuntimeTiers, RuntimeTiers[keyof RuntimeTiers] | {
+  status: 'not-applicable'
+  reasonCode: 'PACK_NOT_SELECTED' | 'OCI_NOT_PROBED'
+  affectedPacks: []
+}>
+
+function projectDoctor(doctor: Doctor | null) {
+  if (!doctor?.capabilities) return { doctor, runtimeCapabilities: undefined }
+  const tiers = projectRuntimeCapabilities(doctor.capabilities)
+  const runtimeCapabilities: RuntimeCapabilities = { ...tiers }
+  for (const tier of Object.keys(tiers) as (keyof RuntimeTiers)[]) {
+    const { reasonCode } = tiers[tier]
+    if (reasonCode !== 'PACK_NOT_SELECTED' && !(doctor.mode === 'native' && reasonCode === 'OCI_NOT_PROBED')) continue
+    runtimeCapabilities[tier] = { status: 'not-applicable', reasonCode, affectedPacks: [] }
+    // The runtime checks only use these statuses to find blockers for tools.
+    tiers[tier] = { status: 'ready', reasonCode, affectedPacks: [] }
+  }
+  return { doctor: { ...doctor, capabilities: tiers }, runtimeCapabilities }
+}
+
 /** Matching tools and skills with their current admission status. */
 export type RuntimeDiscoveryResult =
   | { status: 'STALE_SNAPSHOT'; catalogVersion: string }
@@ -161,8 +182,10 @@ export type RuntimeDiscoveryResult =
     truncated: boolean
     sources: CapabilitySourceMetadata[]
     backendReady: boolean | null
-    /** Readiness tiers from the current Doctor observation, when available. */
-    runtimeCapabilities?: ReturnType<typeof projectRuntimeCapabilities>
+    /** Runtime mode from a fresh tiered Doctor observation. */
+    mode?: 'native' | 'oci'
+    /** Readiness tiers and inapplicable checks from the current Doctor observation. */
+    runtimeCapabilities?: RuntimeCapabilities
     /** Present when exact capability requests were supplied, in request order. */
     capabilityGaps?: CapabilityGap[]
   }
@@ -406,10 +429,16 @@ export default class GisAgentToolDiscovery extends Service {
       return { status: 'STALE_SNAPSHOT', catalogVersion }
     }
     const { sources } = aggregate
-    const doctor: Doctor | null = sources.doctor.value
+    const { doctor, runtimeCapabilities } = projectDoctor(sources.doctor.value)
     const capabilityGaps = requested?.length ? classifyCapabilityGaps({
-      ctx: this.ctx, agent, presetId, sources, toolSet, routeAllowed, library: index.value, extensions,
-    }, requested) : requested && []
+      ctx: this.ctx, agent, presetId, toolSet, routeAllowed, library: index.value, extensions,
+      sources: { ...sources, doctor: { ...sources.doctor, value: doctor } },
+    }, requested).map((gap): CapabilityGap => {
+      if (gap.runtime && runtimeCapabilities?.[gap.runtime.tier].status === 'not-applicable') {
+        return { capability: gap.capability, status: 'unknown', reason: 'runtime-tier' }
+      }
+      return gap
+    }) : requested && []
     this.assertScope(agent, toolSet, signal)
     const currentTools = toolSet.view(agent)
     const admitted = new Set((sources.tools.value ?? []).filter(name => currentTools.has(name) && routeAllowed(name)
@@ -444,7 +473,8 @@ export default class GisAgentToolDiscovery extends Service {
       truncated: approvedExtensions.truncated || [admittedTools, candidates, skills].some(items => items.length > limit),
       sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),
       backendReady: doctor?.ready ?? null,
-      ...(doctor?.capabilities && { runtimeCapabilities: projectRuntimeCapabilities(doctor.capabilities) }),
+      ...(doctor?.mode && { mode: doctor.mode }),
+      ...(runtimeCapabilities && { runtimeCapabilities }),
       ...(capabilityGaps && { capabilityGaps }),
     }
   }

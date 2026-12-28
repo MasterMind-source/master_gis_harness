@@ -31,7 +31,7 @@ export interface Config extends ContextConfig {
   mcpToolAllowlist?: readonly string[]
   /** Absolute path to a private doctor report. Missing or invalid reports give unknown readiness. */
   doctorSnapshot?: string
-  /** Lifetime in milliseconds, defaulting to one minute and capped at fifteen minutes. */
+  /** Lifetime in milliseconds, defaulting to one minute. The report lifetime and fifteen-minute ceiling may shorten it. */
   doctorTtlMs?: number
   /** Host module configuration and authorization for deferred GIS tools. */
   thematicActivation?: ThematicActivationConfig
@@ -64,7 +64,8 @@ const capabilities = z.object({
 const report = z.discriminatedUnion('schemaVersion', [
   z.object({ schemaVersion: z.literal(1), observedAt: observedAt.optional(), profiles }),
   z.object({
-    schemaVersion: z.literal(2), observedAt, profiles, mode: z.enum(['native', 'oci']), capabilities,
+    schemaVersion: z.literal(2), observedAt, ttlMs: z.int().nonnegative().optional(), profiles,
+    mode: z.enum(['native', 'oci']), capabilities,
   }),
 ])
 const doctorLimit = 64 * 1024
@@ -111,7 +112,8 @@ async function readDoctor(config: Config, signal: AbortSignal): Promise<DoctorOb
     const now = Date.now()
     if (modified > now || checked > now) return undefined
     // The catalog retains expired source metadata and discards its readiness value.
-    const ttlMs = Math.min(config.doctorTtlMs ?? 60_000, maxDoctorTtl)
+    const publishedTtl = result.data.schemaVersion === 2 ? result.data.ttlMs : undefined
+    const ttlMs = Math.min(config.doctorTtlMs ?? 60_000, publishedTtl ?? maxDoctorTtl, maxDoctorTtl)
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) return undefined
     return {
       observedAt: Math.min(checked, modified),

@@ -94,6 +94,21 @@ fn wipe<T: Copy + Default>(buffer: &mut [T]) {
     }
 }
 
+#[cfg(any(test, target_os = "linux"))]
+const ZENITY_TITLE_ARG: &str = "--title=master_gis";
+
+#[cfg(any(test, target_os = "macos"))]
+const PASSWORD_DIALOG_SCRIPT: &str = r#"try
+            return text returned of (display dialog "DeepSeek API key" default answer "" with hidden answer with title "master_gis")
+        on error number -128
+            return ""
+        end try"#;
+
+#[cfg(any(test, windows))]
+const CREDUI_CAPTION: &str = "master_gis";
+#[cfg(any(test, windows))]
+const CREDUI_TARGET: &str = "master_gis (DeepSeek)";
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn native_credential_prompt() -> Result<CredentialInput, String> {
     const PROMPT: &str = "CHECK_NATIVE_CREDENTIAL_PROMPT";
@@ -103,7 +118,7 @@ fn native_credential_prompt() -> Result<CredentialInput, String> {
         command.args([
             "--entry",
             "--hide-text",
-            "--title=GIS Launcher",
+            ZENITY_TITLE_ARG,
             "--text=DeepSeek API key",
         ]);
         command
@@ -111,11 +126,7 @@ fn native_credential_prompt() -> Result<CredentialInput, String> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = Command::new("/usr/bin/osascript");
-        command.args(["-e", r#"try
-            return text returned of (display dialog "DeepSeek API key" default answer "" with hidden answer with title "GIS Launcher")
-        on error number -128
-            return ""
-        end try"#]);
+        command.args(["-e", PASSWORD_DIALOG_SCRIPT]);
         command
     };
     command.env_clear();
@@ -199,9 +210,9 @@ fn native_credential_prompt() -> Result<CredentialInput, String> {
     const KEEP_USERNAME: u32 = 0x100000;
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
     let (caption, message, target) = (
-        wide("GIS Launcher"),
+        wide(CREDUI_CAPTION),
         wide("Enter your DeepSeek API key."),
-        wide("GIS Launcher (DeepSeek)"),
+        wide(CREDUI_TARGET),
     );
     let info = PromptInfo {
         size: size_of::<PromptInfo>() as u32,
@@ -246,4 +257,17 @@ fn native_credential_prompt() -> Result<CredentialInput, String> {
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn native_credential_prompt() -> Result<CredentialInput, String> {
     Err("CHECK_NATIVE_CREDENTIAL_PROMPT".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CREDUI_CAPTION, CREDUI_TARGET, PASSWORD_DIALOG_SCRIPT, ZENITY_TITLE_ARG};
+
+    #[test]
+    fn native_password_dialogs_use_master_gis_brand() {
+        assert_eq!(ZENITY_TITLE_ARG, "--title=master_gis");
+        assert!(PASSWORD_DIALOG_SCRIPT.contains(r#"with title "master_gis")"#));
+        assert_eq!(CREDUI_CAPTION, "master_gis");
+        assert_eq!(CREDUI_TARGET, "master_gis (DeepSeek)");
+    }
 }

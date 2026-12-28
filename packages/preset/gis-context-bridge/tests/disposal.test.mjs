@@ -156,6 +156,23 @@ test('discovery leaves an expired one-minute observation unavailable across repe
   }
 })
 
+test('a v2 launcher report limits freshness even when the profile allows an older observation', async t => {
+  const { doctorSnapshot, read } = await setup(t, { doctorTtlMs: 900_000 })
+  const core = { status: 'ready', affectedPacks: [], reason: { code: 'READY' } }
+  const unselected = { status: 'degraded', affectedPacks: [], reason: { code: 'PACK_NOT_SELECTED' } }
+  const observedAt = Date.now() - 61_000
+  await writeFile(doctorSnapshot, JSON.stringify({
+    schemaVersion: 2, observedAt, ttlMs: 60_000, mode: 'native', profiles: [{ name: 'gis-core', ready: true }],
+    capabilities: { core_vector_table: core, qgis_cartography: unselected, geoai_cpu: unselected, geoai_gpu: unselected,
+      oci_sandbox: { ...unselected, reason: { code: 'OCI_NOT_PROBED' } }, dev_authoring: unselected },
+  }))
+  const result = await read()
+  assert.equal(result.backendReady, null)
+  assert.deepEqual(result.sources.find(item => item.source === 'gis-doctor'), {
+    source: 'gis-doctor', observedAt, ttlMs: 60_000, freshness: 'expired',
+  })
+})
+
 test('a new file timestamp cannot extend a check beyond the fifteen-minute limit', async t => {
   const { doctorSnapshot: path, read } = await setup(t, { doctorTtlMs: 3_600_000 })
   const publish = (observedAt, ready) => writeFile(path, JSON.stringify({

@@ -5,11 +5,34 @@ import { containsPrivateKey } from './extension-files.ts'
 import { isPayloadPath, type ExtensionCandidate } from './extension-manifest.ts'
 import { canonical, ReleaseError } from './extension-integrity.ts'
 
+type SchemaField = 'schema' | 'contract.output_schema'
+
+const unsupportedKeywordSuffix = ' is not a supported keyword (subset: type/oneOf/properties/required/additionalProperties/items/enum/const + annotations)'
+const keywordLocation = /^schema(?:\.properties\.[\p{L}\p{N}_-]+|\.items|\.oneOf\[\d+\])*\.(\$?[A-Za-z][A-Za-z0-9_]{0,31})$/u
+
+function unsupportedKeywordDetails(field: SchemaField, violations: readonly string[]) {
+  const keywords = new Set<string>()
+  let unsupported = false
+  for (const violation of violations) {
+    if (!violation.endsWith(unsupportedKeywordSuffix)) continue
+    unsupported = true
+    // Keep only the keyword token. The validator's property path can contain arbitrary candidate text.
+    const keyword = keywordLocation.exec(violation.slice(0, -unsupportedKeywordSuffix.length))?.[1]
+    if (keyword) keywords.add(keyword)
+    if (keywords.size === 8) break
+  }
+  return unsupported ? { kind: 'UNSUPPORTED_SCHEMA_KEYWORD', field, keywords: [...keywords] } : undefined
+}
+
 /** Parse an object schema within the byte and nesting limits for extensions.
  * @param input - Candidate JSON text.
  * @returns A supported object schema, or undefined on invalid or excessive input.
  */
 export function parseContract(input: string): ObjectJsonSchema | undefined {
+  return parseSchema(input)
+}
+
+function parseSchema(input: string, field?: SchemaField): ObjectJsonSchema | undefined {
   if (Buffer.byteLength(input) > 8192) return undefined
   try {
     const value: unknown = JSON.parse(input)
@@ -23,7 +46,11 @@ export function parseContract(input: string): ObjectJsonSchema | undefined {
     assertObjectJsonSchema(value)
     return value
   } catch (error) {
-    if (error instanceof SyntaxError || error instanceof JsonSchemaError) return undefined
+    if (error instanceof JsonSchemaError) {
+      if (field) throw new ReleaseError('INVALID_MANIFEST', unsupportedKeywordDetails(field, error.violations))
+      return undefined
+    }
+    if (error instanceof SyntaxError) return undefined
     throw error
   }
 }
@@ -42,7 +69,7 @@ export interface ExtensionInvocation {
 
 const leaf = z.string().regex(/^[\w-][\w.-]{0,127}$/u).refine(isPayloadPath)
 
-/** Reject a descriptor if either declared schema is unsupported.
+/** Reject unsupported schemas before invocation. Unsupported keywords carry bounded diagnostic metadata in the refusal's cause.
  * @param descriptor - Validated candidate or pinned snapshot descriptor.
  * @returns The supported object schemas for parameters and optional return value.
  */
@@ -50,10 +77,11 @@ export function extensionSchemas(descriptor: ExtensionCandidate): {
   input: ObjectJsonSchema
   value: ObjectJsonSchema | undefined
 } {
-  const input = parseContract(canonical(descriptor.schema))
+  const input = parseSchema(canonical(descriptor.schema), 'schema')
+  if (!input) throw new ReleaseError('INVALID_MANIFEST')
   const output = descriptor.contract.output_schema
-  const value = output === undefined ? undefined : parseContract(canonical(output))
-  if (!input || (output !== undefined && !value)) throw new ReleaseError('INVALID_MANIFEST')
+  const value = output === undefined ? undefined : parseSchema(canonical(output), 'contract.output_schema')
+  if (output !== undefined && !value) throw new ReleaseError('INVALID_MANIFEST')
   return { input, value }
 }
 

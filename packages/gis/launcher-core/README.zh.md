@@ -38,7 +38,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 在 Linux 上显式使用 `--authorize-memory` 时，两类报告都跳过桌面钥匙串检查。启动和转发仍要求相应模型具备有效的宿主凭据。
 
-只有原生桌面端的私有 `serve` 管道接受 `init-credential` 和 `take-workbench-reload`。在 Windows 上，若宿主先于进程树终止操作退出，启动器无法确认清理结果，整合包切换须转入人工恢复。
+只有原生桌面端的私有 `serve` 管道接受 `init-credential` 和 `take-workbench-reload`。在 Windows 上，若宿主先于进程树终止操作退出，启动器无法确认清理结果。若实例的 OCI 体检探针清理结果无法确认，启动器会将原因写入实例日志，并将停止操作的清理核验判为失败。清理结果无法确认时，整合包切换须转入人工恢复。
 
 通过私有标准输入输出管道运行 `serve`，每行发送一个 JSON 对象，如 `{"action":"start","id":"map"}`。响应包含 `result` 或 `error`。仅在内存保留返回的 Web 地址和令牌。用 `verify` 预览覆盖配置，`usage` 查看费用，`stop` 撤销单个会话。输入结束或 `shutdown` 会停止全部宿主。前台 CLI 的 `start` 独占根目录直到收到中断信号。只有管道能收到 Web 令牌。`usage` 与 `list.usage` 均返回账本中的共享汇总 `promptTokens`、`completionTokens` 和 `totalTokens`。待结算请求在提供方上报用量前不计入 Token 总数。配置发行目录后，`list` 从已验签版本加载可选包 `packOptions`。
 
@@ -48,6 +48,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 按[发行步骤](../../../scripts/gis-pack/README.zh.md)完成 `release-build`、`stage`、`sign`、`verify` 和 `install`。在 `root/policy.json` 中将 `directory`（即 `policy.directory`）设为 `install` 返回的绝对版本路径。启动器在列出、验证和启动实例前复核固定发行公钥、清单签名、运行文件和包摘要。开发包须单独安装，每次使用都要传入 `--authorize-geoai-dev` 或 IPC 字段 `authorizeGeoaiDev: true`，且不能与旗舰包组合。
 
 如需配置实例所选的 GIS 插件，将可选的 `pack-config.json` 直接放入实例私有目录 `instances/<id>` 的规范路径下。文件仅限所有者访问，且不存放凭据。`verify` 和 `start` 会把文件交给已验签的整合包编译器。以带 `gis-` 前缀的插件 ID 为键提供完整部署配置，设置和数据路径须符合所选整合包的授权。Web 宿主默认使用实例私有的 `assets` 和 `asset-imports` 目录。
+
+启动时，实例的私有 `workspace` 会保存为 `home/storages/workspace.json` 中的默认工作区。已有的工作区登记和会话归属会保留。
 
 启动已验签且本次获授权的开发包时，宿主在支持 POSIX 所有权和权限的文件系统上创建或重新打开 `instances/<id>/dev-extensions`。权限为 `0700` 的密钥目录仅存放该实例权限为 `0600` 的 `ed25519-private.pem`。公钥 PEM、快照存储区及撤销日志和检查点的预留路径均位于密钥目录及所有会话工作区之外。`verify` 只读。若启动报 `UNSAFE_DEV_EXTENSION_STORAGE`，请先检查目录所有权、权限及公私钥是否配对，必要时从私有备份恢复可信文件后再重试。
 

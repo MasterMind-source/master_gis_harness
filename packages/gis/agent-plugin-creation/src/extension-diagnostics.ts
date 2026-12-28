@@ -1,4 +1,5 @@
 /** Model-safe trial and audit diagnostics. The Host owns the single repair attempt. */
+import { z } from 'zod'
 import type { StaticAuditResult } from './extension-audit.ts'
 import type { TrialReceipt } from './extension-trial.ts'
 import { isPayloadPath } from './snapshot-fs.ts'
@@ -87,6 +88,40 @@ const trialDetails: Partial<Record<string, { detail: string; repairPhase?: Trial
   TIMEOUT: { detail: 'The trial exceeded its time limit.' },
 }
 
+const schemaDiagnostic = z.object({
+  kind: z.literal('UNSUPPORTED_SCHEMA_KEYWORD'),
+  field: z.enum(['schema', 'contract.output_schema']),
+  keywords: z.array(z.string()).max(8),
+})
+
+/** Bounded diagnostic metadata retained on a trial's contract refusal. */
+export type SchemaDiagnostic = z.infer<typeof schemaDiagnostic>
+
+const standardKeywords = new Set([
+  '$anchor', '$comment', '$defs', '$dynamicAnchor', '$dynamicRef', '$id', '$recursiveAnchor', '$recursiveRef',
+  '$ref', '$schema', '$vocabulary', 'additionalItems', 'allOf', 'anyOf', 'contains', 'contentEncoding',
+  'contentMediaType', 'contentSchema', 'definitions', 'dependencies', 'dependentRequired', 'dependentSchemas',
+  'deprecated', 'else', 'exclusiveMaximum', 'exclusiveMinimum', 'format', 'if', 'maxContains', 'maxItems',
+  'maxLength', 'maxProperties', 'maximum', 'minContains', 'minItems', 'minLength', 'minProperties', 'minimum',
+  'multipleOf', 'not', 'pattern', 'patternProperties', 'prefixItems', 'propertyNames', 'readOnly', 'then',
+  'unevaluatedItems', 'unevaluatedProperties', 'uniqueItems', 'writeOnly',
+])
+
+/** Retain only the descriptor field and recognized schema vocabulary from an unsupported-keyword refusal.
+ * @param value - Structured details supplied by schema validation.
+ * @returns Bounded diagnostic metadata when its fields are recognized.
+ */
+export function filterSchemaDiagnostic(value: unknown): SchemaDiagnostic | undefined {
+  const parsed = schemaDiagnostic.safeParse(value)
+  if (!parsed.success) return undefined
+  const { kind, field, keywords } = parsed.data
+  return { kind, field, keywords: [...new Set(keywords.filter(keyword => standardKeywords.has(keyword)))] }
+}
+
+const schemaSubset = 'Use an object root. The supported subset includes one type, exact-one oneOf, '
+  + 'object properties, required and boolean additionalProperties, array items, scalar enum/const, '
+  + 'and annotations (title, description, default and examples).'
+
 /** Project trial diagnostics for a model that may revise a candidate once.
  * @param trial - Original evidence held by the Host.
  * @returns Pass or bounded failure details. Only recognized candidate failures allow repair. The Host checks its remaining repair budget.
@@ -96,12 +131,14 @@ export function projectTrialDiagnostics(trial: TrialReceipt):
   | {
     passed: false
     selfRepair: SelfRepair
-    error: { phase: TrialPhase; code: string; detail: string }
+    error: { phase: TrialPhase; code: string; detail: string; schemaDiagnostic?: SchemaDiagnostic }
     audit?: AuditDiagnostics
   } {
   if (trial.passed) return { passed: true }
   const { phase, code } = trial.error
   const advice = Object.hasOwn(trialDetails, code) ? trialDetails[code] : undefined
+  const schema = phase === 'contract' && code === 'INVALID_MANIFEST'
+    ? filterSchemaDiagnostic(trial.error.schemaDiagnostic) : undefined
   const audit = trial.audit?.passed === false ? projectAuditDiagnostics(trial.audit) : undefined
   const failedAudit = audit?.passed === false ? audit : undefined
   const auditedRepair = phase === 'audit' && code === 'AUDIT_REQUIRED' && failedAudit?.selfRepair === 'once'
@@ -111,7 +148,9 @@ export function projectTrialDiagnostics(trial: TrialReceipt):
     error: {
       phase, code: advice ? code : 'TRIAL_FAILED',
       detail: phase === 'cleanup' ? 'Stop and ask the Host to verify cleanup.'
-        : advice?.detail ?? 'The trial failed. Ask the Host to inspect the failure.',
+        : schema ? `Remove unsupported JSON Schema keywords from ${schema.field}. ${schemaSubset}`
+          : advice?.detail ?? 'The trial failed. Ask the Host to inspect the failure.',
+      ...(schema && { schemaDiagnostic: schema }),
     },
     ...(failedAudit && { audit: { findings: failedAudit.findings,
       ...(failedAudit.security && { security: failedAudit.security }),

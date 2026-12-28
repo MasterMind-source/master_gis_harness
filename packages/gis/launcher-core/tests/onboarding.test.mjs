@@ -515,16 +515,16 @@ test('only the instance private deployment file supplies configuration to the si
 
 test('startup and explicit rechecks apply the same disk policy and replace only live snapshots',
   { skip: process.platform !== 'linux' }, async t => {
-    const minBytes = 4 * 2 ** 30
+    const minBytes = Number.MAX_SAFE_INTEGER
     const { app, start } = await workbench(t, { minBytes }, true)
-    let free = 2 * 2 ** 30
+    let free = minBytes - 1
     const disk = t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }))
     const run = childProcess.spawnSync
     const commands = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
       if (command === 'gdbus') return { status: 1, stdout: '' }
       if (['which', '/usr/bin/python3', '/usr/bin/bwrap'].includes(command) && options?.timeout === 5000) {
         if (command === '/usr/bin/bwrap' && args.includes('--unshare-all')) {
-          return { status: 0, stdout: args.includes('/usr/bin/qgis_process') ? 'QGIS 3.44' : 'gis-hardware-ok' }
+          return { status: 0, stdout: args.includes('offscreen') ? 'gis-pyqgis-render-ok' : 'gis-hardware-ok' }
         }
         return { status: 0, stdout: 'ok' }
       }
@@ -555,14 +555,16 @@ test('startup and explicit rechecks apply the same disk policy and replace only 
         assert.equal(info.mode & 0o777, 0o600)
         const report = read(file)
         assert.deepEqual(Object.keys(report).sort(),
-          ['capabilities', 'degraded', 'engine', 'mode', 'observedAt', 'packs', 'profiles', 'ready', 'schemaVersion'])
-        const { schemaVersion, observedAt, profiles, capabilities, mode, engine, packs, ready, degraded } = report
+          ['capabilities', 'degraded', 'engine', 'mode', 'observedAt', 'packs', 'profiles', 'ready', 'schemaVersion', 'ttlMs'])
+        const { schemaVersion, observedAt, profiles, capabilities, mode, engine, packs, ready, degraded, ttlMs } = report
         assert.ok(observedAt >= before && observedAt <= Date.now())
         assert.equal(schemaVersion, 2)
-        assert.equal(ready, true)
+        assert.equal(ttlMs, 60_000)
+        // The Worker samples the actual volume independently of the launcher's mocked statfs.
+        assert.equal(ready, false)
         assert.deepEqual(profiles, [{ name: profile, ready, degraded }])
         assert.deepEqual({ mode, engine, packs }, { mode: 'native', engine: 'docker', packs: ['gis-pack-vector-data'] })
-        assert.equal(capabilities.core_vector_table.status, 'ready')
+        assert.equal(capabilities.core_vector_table.status, 'blocked')
         assert.equal(capabilities.oci_sandbox.reason.code, 'OCI_NOT_PROBED')
       }
       assert.notEqual(statSync(snapshot).ino, previous.ino)

@@ -98,16 +98,19 @@ export async function dispatchGisTool(ctx: Context, agent: Agent, signal: AbortS
 
 function doctorProjection(value: unknown): GisContentInventory['doctor'] {
   const discovery = object(value)
+  const mode = discovery?.mode
   const capabilities = object(discovery?.runtimeCapabilities)
   const observed: Partial<Record<typeof tiers[number], DoctorTier>> = {}
   for (const tier of tiers) {
     const row = object(capabilities?.[tier])
     const status = row?.status
-    if (status !== 'ready' && status !== 'degraded' && status !== 'blocked') continue
+    if (status !== 'ready' && status !== 'degraded' && status !== 'blocked' && status !== 'not-applicable') continue
     observed[tier] = { status, reasonCode: safe(row?.reasonCode, /^[A-Z][A-Z0-9_]{0,63}$/u) ?? 'UNKNOWN',
-      affectedPacks: names(row?.affectedPacks, name => /^gis-pack-[a-z0-9-]{1,80}$/u.test(name)).slice(0, 20) }
+      affectedPacks: status === 'not-applicable' ? []
+        : names(row?.affectedPacks, name => /^gis-pack-[a-z0-9-]{1,80}$/u.test(name)).slice(0, 20) }
   }
-  return { ready: typeof discovery?.backendReady === 'boolean' ? discovery.backendReady : null, capabilities: observed }
+  return { ready: typeof discovery?.backendReady === 'boolean' ? discovery.backendReady : null,
+    mode: mode === 'native' || mode === 'oci' ? mode : null, capabilities: observed }
 }
 
 async function readPacks(ctx: Context, { agent, signal, check }: Access) {
@@ -132,8 +135,10 @@ async function readPacks(ctx: Context, { agent, signal, check }: Access) {
   const doctor = doctorProjection(discovery.status === 'fulfilled' ? discovery.value : undefined)
   const packs: PackContent[] = profilePacks.map((id) => {
     const observations = Object.values(doctor.capabilities).filter(row => row.affectedPacks.includes(id))
-    const issue = observations.find(row => row.status === 'blocked') ?? observations.find(row => row.status === 'degraded')
-    const health = issue?.status ?? (doctor.ready === null ? 'unknown' : doctor.ready ? 'ready' : 'degraded')
+    const blocked = observations.find(row => row.status === 'blocked')
+    const degraded = observations.find(row => row.status === 'degraded')
+    const issue = blocked ?? degraded
+    const health = blocked ? 'blocked' : degraded ? 'degraded' : doctor.ready === null ? 'unknown' : doctor.ready ? 'ready' : 'degraded'
     return { domain: 'packs', id: contentId(id), label: id, source: 'pack', trustDomain: 'release',
       kind: 'pack', toolNames: [], health, degradedReason: issue?.reasonCode
         ?? (health === 'unknown' ? 'DOCTOR_UNAVAILABLE' : health === 'degraded' ? 'BACKEND_NOT_READY' : null),
@@ -146,9 +151,10 @@ async function readPacks(ctx: Context, { agent, signal, check }: Access) {
     const mounted = deferred ? row.tools.some(name => selection.mounted.includes(name)) : runtime?.loader === 'active'
     const requested = row.tools.some(name => selection.requested.includes(name))
     const tier = row.id === 'gis-geoai-lab' ? doctor.capabilities.geoai_cpu : undefined
-    const issue = mounted && tier?.status !== 'ready' ? tier : undefined
-    const ready = mounted && doctor.ready !== false && issue === undefined
-    const health = issue?.status ?? (ready ? 'ready' : row.source === 'cloud' ? 'blocked' : 'unknown')
+    const issue = mounted && (tier?.status === 'blocked' || tier?.status === 'degraded') ? tier : undefined
+    const ready = mounted && doctor.ready !== false && issue === undefined && tier?.status !== 'not-applicable'
+    const health = mounted && (tier?.status === 'degraded' || tier?.status === 'blocked') ? tier.status
+      : ready ? 'ready' : row.source === 'cloud' ? 'blocked' : 'unknown'
     packs.push({ domain: 'packs', id: contentId(row.id), label: row.name, kind: row.source, toolNames: [...row.tools],
       source: 'built-in', trustDomain: 'release', health,
       degradedReason: issue?.reasonCode ?? (row.source === 'cloud' ? 'CLOUD_CAPABILITY_UNAVAILABLE' : null),

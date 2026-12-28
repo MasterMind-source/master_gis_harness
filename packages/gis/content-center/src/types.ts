@@ -121,9 +121,9 @@ export interface ExtensionRow extends ExtensionContent {
 export type DoctorCapability = 'core_vector_table' | 'qgis_cartography' | 'geoai_cpu'
   | 'geoai_gpu' | 'oci_sandbox' | 'dev_authoring'
 
-/** Safe Doctor observation for one capability. */
+/** Safe Doctor observation with health projected for the current deployment. */
 export interface DoctorTier {
-  readonly status: 'ready' | 'degraded' | 'blocked'
+  readonly status: 'ready' | 'degraded' | 'blocked' | 'not-applicable'
   readonly reasonCode: string
   readonly affectedPacks: readonly string[]
 }
@@ -149,6 +149,8 @@ export interface GisContentInventory extends ContentInventory {
   readonly libTools: LibSelection
   readonly doctor: {
     readonly ready: boolean | null
+    /** Null for legacy or unavailable observations. */
+    readonly mode: 'native' | 'oci' | null
     readonly capabilities: Readonly<Partial<Record<DoctorCapability, DoctorTier>>>
   }
   readonly assets: readonly AssetRow[]
