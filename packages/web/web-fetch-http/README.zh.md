@@ -76,7 +76,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 失败会抛出 `WebError`，其中包含可供程序路由的错误码：`WEB_INVALID_URL`、`WEB_BLOCKED_URL`、`WEB_FETCH_TOO_LARGE`、`WEB_FETCH_TIMEOUT`、`WEB_REDIRECT_BLOCKED`、`WEB_UNSUPPORTED_CONTENT_TYPE`、`WEB_ABORTED` 或 `WEB_PROVIDER_ERROR`。`WEB_UNSUPPORTED_CONTENT_TYPE` 涵盖不支持的媒体类型、不支持的 charset 声明，以及畸形声明恢复过程中遇到的非法 UTF-8。直接调用方可以按错误码路由；面向模型的 `web_fetch` 工具会在自己的错误包装层内把失败文本呈现给模型。
 
-DNS 答案落在 `198.18.0.0/15` 时，包括 IPv4 映射的 IPv6 答案，`WEB_BLOCKED_URL` 会附带 `subcode: FAKE_IP_PROXY_DETECTED`。消息提示疑似代理合成地址，不泄露解析 IP、域名、URL 或 DNS 答案列表。请停止重试，先修正代理的 DNS 配置。
+提供方将系统 DNS 返回的 `198.18.0.0/15`、对应的 IPv4 映射 IPv6 地址段 `::ffff:198.18.0.0/111` 和 `2001:2::/48` 内的地址视为合成地址。即使 Cloudflare 返回这些地址，提供方也不会连接它们。若系统解析结果同时包含合成地址和其他地址，或通过 HTTPS 查询 DNS 失败，`WEB_BLOCKED_URL` 会附带 `subcode: FAKE_IP_PROXY_DETECTED`。消息提示疑似代理合成地址，不泄露解析 IP、域名、URL 或 DNS 答案列表。请停止重试，先修正代理的 DNS 配置。
 
 -----
 

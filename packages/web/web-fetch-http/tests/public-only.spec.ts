@@ -74,9 +74,20 @@ describe('public destination policy', () => {
 
   it.each([
     '10.1.2.3', '127.0.0.1', '169.254.169.254', '0.0.0.0', '::', '::1', 'fe80::1', 'fc00::1',
-    '::ffff:127.0.0.1', '::ffff:198.18.0.1%eth0', '64:ff9b::c612:1', 'invalid', v4, v6,
+    '::ffff:127.0.0.1', '::ffff:198.18.0.1%eth0', '64:ff9b::c612:1', '2001:2:1::', 'invalid', v4, v6,
   ])('opens no socket for synthetic DNS mixed with %s on a public name', async (address) => {
     lookup.mockResolvedValue([synthetic, record(address)])
+    await expect(fetchPublicBytes(publicOptions)).rejects.toMatchObject(fakeIp)
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['2001:2::10', '::1'],
+    ['2001:2::10', 'fe80::1'],
+    ['2001:2::10', '127.0.0.1'],
+    ['198.18.0.10', '2001:2::10', '127.0.0.1'],
+  ].map(addresses => ({ addresses })))('opens no socket for mixed DNS answers $addresses', async ({ addresses }) => {
+    lookup.mockResolvedValue(addresses.map(record))
     await expect(fetchPublicBytes(publicOptions)).rejects.toMatchObject(fakeIp)
     expect(connect).not.toHaveBeenCalled()
   })
@@ -91,7 +102,7 @@ describe('public destination policy', () => {
     expect(connect).not.toHaveBeenCalled()
   })
 
-  it.each(['198.18.1.2', '[::ffff:198.19.1.2]'])('never resolves synthetic literal %s', async (host) => {
+  it.each(['198.18.1.2', '[::ffff:198.19.1.2]', '[2001:2::10]'])('never resolves synthetic literal %s', async (host) => {
     await expect(fetchPublicBytes({ ...options, url: 'https://' + host })).rejects.toMatchObject(blocked)
     expect(lookup).not.toHaveBeenCalled()
     expect(connect).not.toHaveBeenCalled()
@@ -208,7 +219,7 @@ describe('pinned HTTPS transport', () => {
 
     it.each([
       ['198.18.0.0'], ['198.19.255.255'], ['::ffff:198.18.1.1'], ['0:0:0:0:0:FFFF:C613:FFFF'],
-      ['198.18.0.2', '::ffff:c613:1'],
+      ['198.18.0.2', '::ffff:c613:1'], ['198.18.0.10', '2001:2::10'], ['2001:2::10'],
     ].map(addresses => ({ addresses })))('pins both queries and the origin for $addresses', async ({ addresses }) => {
       lookup.mockResolvedValue(addresses.map(record))
       const result = await fetchPublicBytes(publicOptions)
@@ -333,7 +344,7 @@ describe('pinned HTTPS transport', () => {
     it.each([
       '10.0.0.1', '127.0.0.1', '169.254.169.254', '198.19.0.1', '0.0.0.0', '192.0.2.5', '::', '::1', 'fe80::1',
       'fc00::1', '2001:db8::1', '::ffff:8.8.8.8', '::ffff:127.0.0.1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::a00:1',
-      '2002:7f00:1::1', '2001:0:7f00:1::f7f7:f7f7', '2001:0:808:808::80ff:fffe',
+      '2001:2::10', '2002:7f00:1::1', '2001:0:7f00:1::f7f7:f7f7', '2001:0:808:808::80ff:fffe',
     ])('rejects the entire answer set if it includes %s', async (data) => {
       const badType = isIP(data) === 4 ? 1 : 28
       respond = (type, res) => {

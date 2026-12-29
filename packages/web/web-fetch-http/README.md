@@ -76,7 +76,7 @@ A malformed comma- or whitespace-joined charset declaration containing a UTF-8 l
 
 Failures throw `WebError` with a machine-routable code: `WEB_INVALID_URL`, `WEB_BLOCKED_URL`, `WEB_FETCH_TOO_LARGE`, `WEB_FETCH_TIMEOUT`, `WEB_REDIRECT_BLOCKED`, `WEB_UNSUPPORTED_CONTENT_TYPE`, `WEB_ABORTED`, or `WEB_PROVIDER_ERROR`. `WEB_UNSUPPORTED_CONTENT_TYPE` covers unsupported media types, unsupported charset declarations, and invalid UTF-8 during malformed-declaration recovery. Direct callers can route on the code; the model-facing `web_fetch` tool surfaces the failure text to the model under its own error wrapper.
 
-A DNS answer in `198.18.0.0/15`, including an IPv4-mapped IPv6 answer, adds `subcode: FAKE_IP_PROXY_DETECTED` to `WEB_BLOCKED_URL`. The message identifies a suspected proxy synthetic address without exposing the resolved IP, domain, URL or DNS answer list. Stop retrying until the proxy DNS configuration is corrected.
+The provider treats system DNS addresses in `198.18.0.0/15`, its IPv4-mapped IPv6 range `::ffff:198.18.0.0/111`, and `2001:2::/48` as synthetic. It never connects to these addresses, even if Cloudflare returns them. If the system answer mixes synthetic and other addresses or the DNS over HTTPS lookup fails, `WEB_BLOCKED_URL` includes `subcode: FAKE_IP_PROXY_DETECTED`. The message identifies a suspected proxy synthetic address without exposing the resolved IP, domain, URL or DNS answer list. Stop retrying until the proxy DNS configuration is corrected.
 
 -----
 

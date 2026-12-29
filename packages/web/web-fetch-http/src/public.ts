@@ -120,6 +120,7 @@ async function resolveDestination(host: string, signal: AbortSignal, blocked: Bl
 
   const synthetic = new BlockList()
   synthetic.addSubnet(...fakeIpSubnet)
+  synthetic.addSubnet('2001:2::', 48, 'ipv6')
   const isSynthetic = ({ address, family }: LookupAddress) => isIP(address) === family && !address.includes('%') && (
     family === 4 ? synthetic.check(address) : family === 6 && synthetic.check(address, 'ipv6')
   )
