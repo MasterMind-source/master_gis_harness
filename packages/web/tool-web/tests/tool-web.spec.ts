@@ -753,11 +753,10 @@ describe('tool-web execution through the real registry', () => {
     const { ctx, fiber, call } = await mountTools({ webConfig: { fetchProvider: 'stub-fetch' }, fetchProvider })
     ctx.tools.register(publicDatasetDownload)
     const out = await call('web_fetch', { url: 'https://a.test' })
-    expect(out.content[0]).toMatchObject({
-      type: 'text',
-      text: expect.stringMatching(/\n\n\(Content truncated\. Fetch a more specific URL or section for the full text\.\)$/),
-    })
-    expect(out.content[0]).not.toMatchObject({ text: expect.stringContaining(publicDatasetDownload.name) })
+    const content = out.content[0]
+    if (content?.type !== 'text') throw new Error('Expected a text fetch result')
+    expect(content.text).toMatch(/\n\n\(Content truncated\. Fetch a more specific URL or section for the full text\.\)$/)
+    expect(content.text).not.toContain(publicDatasetDownload.name)
     expect(out.meta).toEqual({ url: 'https://a.test', statusCode: 200, truncated: true })
     const view = ctx.tools.get('web_fetch')?.presentResult?.({ url: 'https://a.test' }, { content: out.content, isError: out.isError, ...out.meta !== undefined ? { meta: out.meta } : {} })
     expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: 'https://a.test', statusCode: 200, truncated: true })

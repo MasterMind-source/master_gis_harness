@@ -90,9 +90,9 @@ export class GeometryEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
-      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) {
+      if (error instanceof SandboxError) {
         if (error.code === 'PATH_DENIED') fail('PATH', error.message)
-        throw error
+        if (error.code !== 'CANCELLED' || !signal.aborted) throw error
       }
       if (error instanceof GeometryError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
@@ -177,7 +177,8 @@ export class GeometryEngine {
    * @param operation - Fixed native geometry operation.
    * @param args - Closed JSON parameters.
    * @param exec - Host-issued Session identity and cancellation.
-   * @returns Receipt with source/output hashes; throws on refusal or uncertain publication.
+   * @returns Receipt with source and output hashes. Rejects with the sandbox diagnostic for
+   *   worker refusals, broker admission failures, input locks and uncertain publication.
    */
   process(operation: 'measure' | 'simplify' | 'repair' | 'buffer', args: Record<string, unknown>, exec: ExecutionContext): Promise<InferValue<typeof outputSchema>> {
     return this.operationCall(object(args), exec, operation)

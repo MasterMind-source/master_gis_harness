@@ -158,7 +158,7 @@ def test_generic_repair_promotes_one_family_and_independently_checks_result(tmp_
         second.SetGeometry(first.GetGeometryRef())
         layer.SetFeature(second)
         layer, first, second = None, None, None
-    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC'
+    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC_FAILED'
 
 
 def test_repair_qc_requires_concrete_output_layer_type(tmp_path):
@@ -167,7 +167,7 @@ def test_repair_qc_requires_concrete_output_layer_type(tmp_path):
     fixture.make(tmp_path, 'result', [multi], declared=ogr.wkbUnknown)
     q = request(tmp_path, 'repair', 'generic', mode='qc')
     before = digest(Path(q['output']))
-    assert run(q, False)['error']['code'] == 'GEOMETRY'
+    assert run(q, False)['error']['code'] == 'QC_FAILED'
     assert digest(Path(q['output'])) == before
     fixture.make(tmp_path, 'concrete', [multi], declared=multi_type)
     assert run(dict(q, output=str(tmp_path / 'concrete.gpkg')))['qc']['operationPassed']
@@ -237,7 +237,7 @@ def test_worker_diagnostic_is_accepted_by_sandbox_runner(workspace, monkeypatch)
 
 def test_meaningful_invalid_bowtie_and_explicit_type_policy(workspace):
     q = request(workspace, 'repair', 'bowtie', onTypeChange='reject')
-    assert run(q, False)['error']['code'] == 'GEOMETRY'
+    assert run(q, False)['error']['code'] == 'UNSUPPORTED_GEOMETRY'
     assert not Path(q['output']).exists()
     q['onTypeChange'] = 'preserve_multi'
     r = run(q)
@@ -273,12 +273,29 @@ def test_simplify_native_oracle_and_tolerance(workspace, preserve, name):
     q['mode'] = 'qc'; run(q)
 
 
-@pytest.mark.parametrize('name,code', [('geographic', 'CRS'), ('feet', 'UNIT'), ('missingcrs', 'CRS'), ('point', 'GEOMETRY'), ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('null', 'GEOMETRY'), ('empty', 'GEOMETRY'), ('mixed', 'HETEROGENEOUS_GEOMETRY'), ('nan', 'GEOMETRY'), ('bowtie', 'GEOMETRY'), ('emptylayer', 'LIMIT')])
-def test_refuse_uncertain_crs_type_dimension_validity(workspace, name, code):
+@pytest.mark.parametrize('name,code,reason', [
+    ('geographic', 'CRS_GEOGRAPHIC_UNSUPPORTED', 'UNSUPPORTED'),
+    ('feet', 'UNSUPPORTED_CRS', 'UNSUPPORTED'),
+    ('missingcrs', 'CRS_MISSING', 'MISSING'),
+    ('point', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'),
+    ('z', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'),
+    ('m', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'),
+    ('null', 'INVALID_GEOMETRY', 'NULL_GEOMETRY'),
+    ('empty', 'INVALID_GEOMETRY', 'EMPTY_GEOMETRY'),
+    ('mixed', 'HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES'),
+    ('nan', 'INVALID_GEOMETRY', 'INVALID'),
+    ('bowtie', 'INVALID_GEOMETRY', 'INVALID'),
+    ('emptylayer', 'INVALID_LAYER', 'EMPTY'),
+])
+def test_refuse_uncertain_crs_type_dimension_validity(workspace, name, code, reason):
     before = digest(workspace / (name + '.gpkg'))
     for operation in ['measure', 'simplify']:
         q = request(workspace, operation, name)
-        assert run(q, False)['error']['code'] == code
+        if operation == 'measure':
+            q['measures'] = ['length']
+        diagnostic = run(q, False)['error']
+        assert (diagnostic['code'], diagnostic['phase'], diagnostic['reason']) == (code, 'preflight', reason)
+        assert 'message' not in diagnostic
         assert not Path(q['output']).exists()
     assert digest(workspace / (name + '.gpkg')) == before
 
@@ -286,13 +303,15 @@ def test_refuse_uncertain_crs_type_dimension_validity(workspace, name, code):
 @pytest.mark.parametrize('name', ['collapse', 'collectionrepair'])
 def test_repair_does_not_drop_collections_or_dimensional_collapses(workspace, name):
     q = request(workspace, 'repair', name)
-    assert run(q, False)['error']['code'] in ('GEOMETRY', 'QC')
+    assert run(q, False)['error']['code'] == 'UNSUPPORTED_GEOMETRY'
     assert not Path(q['output']).exists()
 
 
 @pytest.mark.parametrize('value', [0, -1, float('inf'), float('nan'), True, '1', None])
 def test_tolerance_is_finite_positive_number(workspace, value):
-    assert run(request(workspace, 'simplify', 'wiggle', tolerance=value), False)['error']['code'] == 'PARAMETER'
+    assert run(request(workspace, 'simplify', 'wiggle', tolerance=value), False)['error'] == {
+        'code': 'INVALID_INPUT', 'phase': 'preflight', 'reason': 'INVALID',
+    }
 
 
 def test_fresh_qc_rejects_corrupted_attributes_measurements_geometry_and_count(workspace):
@@ -301,28 +320,31 @@ def test_fresh_qc_rejects_corrupted_attributes_measurements_geometry_and_count(w
     for field, value in [('label', 'tampered'), ('area_m2', 999)]:
         ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10); original = f.GetField(field)
         f.SetField(field, value); layer.SetFeature(f); f, layer, ds = None, None, None
-        assert run(q, False)['error']['code'] == 'QC'
+        assert run(q, False)['error']['code'] == 'QC_FAILED'
         ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10); f.SetField(field, original); layer.SetFeature(f); f, layer, ds = None, None, None
     ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); layer.DeleteFeature(10); layer, ds = None, None
-    assert run(q, False)['error']['code'] == 'QC'
+    assert run(q, False)['error']['code'] == 'QC_FAILED'
 
 
 def test_independent_simplify_qc_rejects_same_count_displaced_line(workspace):
     q = request(workspace, 'simplify', 'wiggle'); run(q); q['mode'] = 'qc'
     ds = ogr.Open(q['output'], 1); l = ds.GetLayer(0); f = l.GetFeature(10)
     f.SetGeometry(ogr.CreateGeometryFromWkt('LINESTRING (0 1,4 1)')); l.SetFeature(f); f, l, ds = None, None, None
-    assert run(q, False)['error']['code'] == 'QC'
+    assert run(q, False)['error']['code'] == 'QC_FAILED'
 
 
 def test_budgets_fields_conflicts_and_strict_parameters(workspace):
-    for kwargs in [{'maxFeatures': 1}, {'maxVertices': 3}, {'maxTotalVertices': 6}, {'maxFields': 6}, {'unexpected': 1}]:
-        assert run(request(workspace, **kwargs), False)['error']['code'] in ('LIMIT', 'SCHEMA')
+    for kwargs in [{'maxFeatures': 1}, {'maxVertices': 3}, {'maxTotalVertices': 6}, {'maxFields': 6}]:
+        assert run(request(workspace, **kwargs), False)['error']['code'] == 'RESOURCE_LIMIT'
         assert not (workspace / 'result.gpkg').exists()
-    assert run(request(workspace, name='line', measures=['area']), False)['error']['code'] == 'GEOMETRY'
-    assert run(request(workspace, measures=['area', 'area']), False)['error']['code'] == 'PARAMETER'
-    assert run(request(workspace, 'repair', method='buffer0'), False)['error']['code'] == 'PARAMETER'
+    assert run(request(workspace, unexpected=1), False)['error']['code'] == 'SCHEMA_INVALID'
+    assert run(request(workspace, name='line', measures=['area']), False)['error']['code'] == 'UNSUPPORTED_GEOMETRY'
+    assert run(request(workspace, measures=['area', 'area']), False)['error']['code'] == 'INVALID_INPUT'
+    assert run(request(workspace, 'repair', method='buffer0'), False)['error']['code'] == 'INVALID_INPUT'
     run(request(workspace)); before = digest(workspace / 'result.gpkg')
-    assert run(request(workspace), False)['error']['code'] == 'OUTPUT_EXISTS'
+    assert run(request(workspace), False)['error'] == {
+        'code': 'EXPORT_FAILED', 'phase': 'export', 'reason': 'CONFLICT', 'fieldRole': 'output',
+    }
     assert digest(workspace / 'result.gpkg') == before
 
 
@@ -357,7 +379,7 @@ def test_measure_utm_polygon_and_reject_changed_area(workspace):
     measured.SetField('area_m2', measured.GetField('area_m2') + 0.00001)
     assert layer.SetFeature(measured) == 0
     measured, layer, output = None, None, None
-    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC'
+    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC_FAILED'
 
 
 def test_public_natural_earth_all_three_operations_independent_properties(workspace):
@@ -404,7 +426,7 @@ def test_hole_and_multipart_topology_preserved_by_simplifier(workspace):
 def test_measure_field_collision_empty_units_and_repair_geographic_policy(workspace):
     ds = ogr.Open(str(workspace / 'polygon.gpkg'), 1); layer = ds.GetLayer(0)
     layer.CreateField(ogr.FieldDefn('Area_M2', ogr.OFTString)); layer, ds = None, None
-    assert run(request(workspace), False)['error']['code'] == 'SCHEMA'
+    assert run(request(workspace), False)['error']['code'] == 'FIELD_CONFLICT'
     q = request(workspace, 'repair', 'geographic')
     r = run(q)
     assert r['input']['coordinateUnit'] == 'degree'
@@ -417,11 +439,11 @@ def test_fresh_repair_qc_rejects_valid_but_changed_geometry(workspace):
     ds = ogr.Open(q['output'], 1); layer = ds.GetLayer(0); f = layer.GetFeature(10)
     f.SetGeometry(ogr.CreateGeometryFromWkt('MULTIPOLYGON (((0 0,2 0,2 2,0 2,0 0)))'))
     layer.SetFeature(f); f, layer, ds = None, None, None
-    assert run(q, False)['error']['code'] == 'QC'
+    assert run(q, False)['error']['code'] == 'QC_FAILED'
 
 
 def test_unsafe_json_feature_identity_is_refused_without_fid_rounding(workspace):
     ds = ogr.Open(str(workspace / 'line.gpkg'), 1); layer = ds.GetLayer(0); f = layer.GetFeature(10)
     f.SetFID(9007199254740993); layer.CreateFeature(f); f, layer, ds = None, None, None
-    assert run(request(workspace, name='line', measures=['length']), False)['error']['code'] == 'SCHEMA'
+    assert run(request(workspace, name='line', measures=['length']), False)['error']['code'] == 'INVALID_INPUT'
     assert not (workspace / 'result.gpkg').exists()

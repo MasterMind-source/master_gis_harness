@@ -37,11 +37,11 @@ it.each(['refusal', 'content_filter', 'MODEL_REFUSED'])('rejects %s before accep
     })
   const execute = vi.fn(() => { throw new Error('unexpected tool execution') })
   const { runTable } = await vi.importActual<{
-    runTable(
+    runTable: (
       rows: (typeof row)[],
       adapter: { provider: string; model: string; secrets: string[]; next: typeof next },
       deploy: (lane: string, after: (close: () => Promise<void>) => void) => Promise<object>,
-    ): Promise<unknown>
+    ) => Promise<unknown>
   }>('../../../../scripts/gis-e2e/table-runner.mjs')
   const report = await runTable([row], { provider: 'offline', model: 'mock', secrets: [], next }, async (lane, after) => {
     const ctx = new Context()

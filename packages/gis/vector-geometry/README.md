@@ -60,7 +60,7 @@ The [shared runner](../sandbox-runner/README.md) creates an online SQLite backup
 
 The runner publishes by exclusive same-volume rename. Cancellation/deadline and plugin disposal abort children and await exit and cleanup; one active call per tool returns `BUSY` for a concurrent same-tool request. Different tools may run concurrently under independent limits.
 
-Stable diagnostic categories include `PATH`, `WORKSPACE`, `INPUT_BUSY`, `INPUT_CHANGED`, `OUTPUT_EXISTS`, `PARAMETER`, `SCHEMA`, `GEOMETRY`, `CRS`, `UNIT`, `LIMIT`, `NOT_READY`, `BUSY`, `CANCELLED`, `TIMEOUT`, `QC`, `CLEANUP_FAILED`, and `PUBLICATION_UNKNOWN`. Refusal before publication creates no final file. Inspect the destination before retrying any uncertain publication. The package does not silently overwrite or delete another writer's output.
+The vector worker reports closed sandbox diagnostics with a code, phase and reason. Invalid operation parameters return `INVALID_INPUT`. Dataset checks distinguish `CRS_MISSING`, `CRS_GEOGRAPHIC_UNSUPPORTED`, `UNSUPPORTED_CRS`, `UNSUPPORTED_GEOMETRY` and `INVALID_GEOMETRY`. The Host reports `INPUT_BUSY` for SQLite contention or unpaired sidecars and `RESOURCE_BUSY` for insufficient broker capacity. Refusal before publication creates no final file. Inspect the destination before retrying any uncertain publication. The package preserves other writers' outputs.
 
 </details>
 

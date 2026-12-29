@@ -10,6 +10,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import * as Native from '@deepseek-ai/dsh-tool-executor-native'
 import { gated, barrier } from '../../sandbox-runner/tests/barrier.mjs'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import * as Plugin from '../lib/index.js'
 const python=process.env.GEOMETRY_BACKEND_PYTHON
 const digest=b=>createHash('sha256').update(b).digest('hex')
@@ -27,7 +28,11 @@ async function setup(options={}) {
   return {root,ctx,fiber,call,fixtures(){execFileSync(python,['-I','-B','tests/fixture.py',root],{timeout:30000,stdio:'pipe'})},async cleanup(){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true})}}
  }catch(error){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true});throw error}
 }
-function checkError(r,code){assert.equal(r.isError,true,JSON.stringify(r));if(code)assert.match(JSON.stringify(r),new RegExp(code));return r}
+function checkError(r, code) {
+ assert.equal(r.isError, true, JSON.stringify(r))
+ if (code) assert.equal(r.error?.info?.code, code, JSON.stringify(r))
+ return r
+}
 async function noPrivate(s){assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)}
 async function receipt(operation,args,s){const r=await s.call(operation,args);assert.equal(r.isError,false,JSON.stringify(r));assert.deepEqual(JSON.parse(r.content.find(item=>item.type==='text').text),r.value);return r.value}
 test('metre buffer expands and dissolves a valid GeoPackage and rejects unsafe segment counts', async () => {
@@ -51,7 +56,9 @@ test('metre buffer expands and dissolves a valid GeoPackage and rejects unsafe s
   assert.equal(dissolved.output.count, 1)
   assert.equal(dissolved.output.layer, args.layer)
   assert.equal(dissolved.qc.attributesPreserved, false)
-  checkError(await s.call('buffer', { ...args, output: 'refused.gpkg', quad_segs: 65 }), 'PARAMETER')
+  const refusal = checkError(await s.call('buffer', { ...args, output: 'refused.gpkg', quad_segs: 65 }), 'INVALID_INPUT')
+  assert.match(refusal.error.message, /phase=preflight reason=INVALID/)
+  assert.doesNotMatch(JSON.stringify(refusal), /refused\.gpkg|quad_segs/)
   await noPrivate(s)
  } finally { await s.cleanup() }
 })
@@ -80,15 +87,32 @@ test('public Natural Earth boundary: all three authorized native calls and indep
  }finally{await s.cleanup()}
 })
 test('strict schema and professional CRS unit geometry dimension invalid policies through native executor',async()=>{
- const s=await setup();try{s.fixtures();for(const [name,code] of [['geographic','CRS'],['feet','UNIT'],['missingcrs','CRS'],['point','GEOMETRY'],['z','GEOMETRY'],['m','GEOMETRY'],['null','GEOMETRY'],['empty','GEOMETRY'],['nan','GEOMETRY'],['bowtie','GEOMETRY'],['emptylayer','LIMIT']]){
- checkError(await s.call('measure',{...measure,input:name+'.gpkg'}),code)
+ const s=await setup();try{s.fixtures();for (const [name, code, reason, role] of [
+  ['geographic', 'CRS_GEOGRAPHIC_UNSUPPORTED', 'UNSUPPORTED', 'crs'],
+  ['feet', 'UNSUPPORTED_CRS', 'UNSUPPORTED', 'crs'],
+  ['missingcrs', 'CRS_MISSING', 'MISSING', 'crs'],
+  ['point', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'geometry'],
+  ['z', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'geometry'],
+  ['m', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'geometry'],
+  ['null', 'INVALID_GEOMETRY', 'NULL_GEOMETRY', 'geometry'],
+  ['empty', 'INVALID_GEOMETRY', 'EMPTY_GEOMETRY', 'geometry'],
+  ['nan', 'INVALID_GEOMETRY', 'INVALID', 'geometry'],
+  ['bowtie', 'INVALID_GEOMETRY', 'INVALID', 'geometry'],
+  ['emptylayer', 'INVALID_LAYER', 'EMPTY', 'layer'],
+ ]){
+  const refusal = checkError(await s.call('measure', { ...measure, input: name + '.gpkg', measures: ['length'] }), code)
+  assert.match(refusal.error.message, new RegExp(`phase=preflight reason=${reason} fieldRole=${role}`))
+  assert.doesNotMatch(JSON.stringify(refusal), /\.gpkg|\/input\//)
  }
  const mixed = checkError(await s.call('measure', { ...measure, input: 'mixed.gpkg' }), 'HETEROGENEOUS_GEOMETRY')
- assert.equal(mixed.error?.info?.code, 'HETEROGENEOUS_GEOMETRY')
  assert.match(mixed.content[0].text, /phase=preflight reason=MIXED_FAMILIES fieldRole=geometry expected=Polygon actual=LineString featureOrdinal=2/)
  for(const args of [{...simplify,tolerance:0},{...simplify,tolerance:-1},{...simplify,tolerance:null},{...simplify,tolerance:'1'},{...simplify,preserveTopology:'true'}])checkError(await s.call('simplify',args))
  for(const args of [{...measure,measures:[]},{...measure,measures:['area','area']},{...measure,extra:true},{...measure,measurementMode:'geodesic'},{...measure,unit:'feet'},{...measure,input:'line.gpkg',measures:['area']},{...measure,layer:'features;DROP TABLE features'}])checkError(await s.call('measure',args))
- checkError(await s.call('repair',{...repair,onTypeChange:'reject'}),'GEOMETRY');checkError(await s.call('repair',{...repair,method:'buffer0'}));for(const name of ['collapse','collectionrepair'])checkError(await s.call('repair',{...repair,input:name+'.gpkg'}),'GEOMETRY')
+ checkError(await s.call('repair', { ...repair, onTypeChange: 'reject' }), 'UNSUPPORTED_GEOMETRY')
+ checkError(await s.call('repair', { ...repair, method: 'buffer0' }), 'INVALID_ARGS')
+ for (const name of ['collapse', 'collectionrepair']) {
+  checkError(await s.call('repair', { ...repair, input: name + '.gpkg' }), 'UNSUPPORTED_GEOMETRY')
+ }
  await noPrivate(s);assert.equal((await readdir(s.root)).includes(measure.output),false)
  }finally{await s.cleanup()}
 })
@@ -130,8 +154,9 @@ test('competing output and output-parent substitution preserve other owners',asy
  const t=await gatedSetup();try{t.fixtures();await mkdir(join(t.root,'target'));const pending=t.call('measure',{...measure,output:'target/result.gpkg'});await barrier(t);await rename(join(t.root,'target'),join(t.root,'original'));await mkdir(join(t.root,'target'));await t.release();checkError(await pending,'PATH_CHANGED');assert.deepEqual(await readdir(join(t.root,'target')),[]);assert.deepEqual(await readdir(join(t.root,'original')),[]);await noPrivate(t)}finally{await t.cleanup()}
 })
 test('temporary directory or file substitution refuses unsafe cleanup and preserves foreign inodes',async()=>{
- const s=await gatedSetup();try{s.fixtures();const pending=s.call('repair',repair);await barrier(s);const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-task-')),original=join(s.root,name);await rename(original,join(s.root,'preserved-private'));await mkdir(original);await writeFile(join(original,'foreign'),'owner');await s.release();checkError(await pending,'CLEANUP_FAILED');assert.equal(await readFile(join(original,'foreign'),'utf8'),'owner');assert.ok((await readdir(join(s.root,'preserved-private','output'))).includes('result.gpkg'));assert.equal((await readdir(s.root)).includes(repair.output),false)}finally{await s.cleanup()}
- const t=await gatedSetup();try{t.fixtures();const pending=t.call('measure',measure);await barrier(t);const name=(await readdir(t.root)).find(n=>n.startsWith('.gis-task-')),file=join(t.root,name,'output','result.gpkg');await rename(file,join(t.root,'owned-result.gpkg'));await writeFile(file,'foreign inode');await t.release();checkError(await pending,'INPUT_CHANGED');await noPrivate(t);assert.ok((await readFile(join(t.root,'owned-result.gpkg'))).length)}finally{await t.cleanup()}
+ const s=await gatedSetup();try{s.fixtures();const pending=s.call('measure',measure);await barrier(s);const name=(await readdir(s.root)).find(n=>n.startsWith('.gis-task-')),file=join(s.root,name,'output','result.gpkg');await rename(file,join(s.root,'owned-result.gpkg'));await writeFile(file,'foreign inode');await s.release();checkError(await pending,'INPUT_CHANGED');await noPrivate(s);assert.ok((await readFile(join(s.root,'owned-result.gpkg'))).length)}finally{await s.cleanup()}
+ // Directory substitution retains a quarantined lease in this test's broker.
+ const t=await gatedSetup();try{t.fixtures();const pending=t.call('repair',repair);await barrier(t);const name=(await readdir(t.root)).find(n=>n.startsWith('.gis-task-')),original=join(t.root,name);await rename(original,join(t.root,'preserved-private'));await mkdir(original);await writeFile(join(original,'foreign'),'owner');await t.release();checkError(await pending,'CLEANUP_FAILED');assert.equal(await readFile(join(original,'foreign'),'utf8'),'owner');assert.ok((await readdir(join(t.root,'preserved-private','output'))).includes('result.gpkg'));assert.equal((await readdir(t.root)).includes(repair.output),false)}finally{await t.cleanup()}
 })
 test('a competing owner after independent QC wins the exclusive rename',async()=>{
  const s=await gatedSetup(30000,'qc')

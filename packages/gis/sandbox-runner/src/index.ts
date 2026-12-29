@@ -260,7 +260,7 @@ export type SandboxDiagnostic = Pick<DiagnosticFields, 'code' | 'phase' | 'reaso
  */
 export function parseSandboxDiagnostic(value: unknown): SandboxDiagnostic | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
-  const prototype = Object.getPrototypeOf(value)
+  const prototype: unknown = Object.getPrototypeOf(value)
   if (prototype !== Object.prototype && prototype !== null) return
   const fields: Partial<Record<keyof DiagnosticFields, string | number>> = {}
   for (const key of Reflect.ownKeys(value)) {
@@ -293,7 +293,7 @@ function retryPolicy(code: string) {
 function diagnosticMessage(diagnostic: SandboxDiagnostic) {
   const details = Object.keys(sandboxDiagnosticSchema)
     .filter(key => key !== 'code' && Object.hasOwn(diagnostic, key))
-    .map(key => key + '=' + diagnostic[key as keyof DiagnosticFields])
+    .map(key => key + '=' + String(diagnostic[key as keyof DiagnosticFields]))
   const action = retryPolicy(diagnostic.code) === 'correct-input'
     ? 'Correct the input before retrying.' : 'Inspect the failure before retrying. Do not retry automatically.'
   return diagnostic.code + ' — ' + details.join(' ') + '. ' + action

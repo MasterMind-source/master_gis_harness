@@ -107,8 +107,9 @@ describe('Messages Files requests', () => {
     vi.stubGlobal('fetch', fetchImpl)
     const h = harness()
     const result = await chunks(h.adapter.stream(request()))
+    const message: unknown = expect.any(String)
     expect(result).toEqual([{ type: 'finish', reason: { kind: 'error', failure: {
-      code: 'MODEL_REFUSED', status: 400, requestId: 'refused', message: expect.any(String),
+      code: 'MODEL_REFUSED', status: 400, requestId: 'refused', message,
     } } }])
     expect(JSON.stringify(result)).not.toContain('file-a')
     expect(h.invalidate).not.toHaveBeenCalled()

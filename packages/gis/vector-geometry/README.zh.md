@@ -60,7 +60,7 @@ kind: package-bundle
 
 执行器通过同卷独占重命名发布。取消/截止时间及插件卸载会终止子进程，并等待实际退出和清理；每个 Tool 仅允许一个活动调用，同 Tool 并发请求返回 `BUSY`。不同 Tool 可在独立限制下并发。
 
-稳定错误类别包括 `PATH`、`WORKSPACE`、`INPUT_BUSY`、`INPUT_CHANGED`、`OUTPUT_EXISTS`、`PARAMETER`、`SCHEMA`、`GEOMETRY`、`CRS`、`UNIT`、`LIMIT`、`NOT_READY`、`BUSY`、`CANCELLED`、`TIMEOUT`、`QC`、`CLEANUP_FAILED` 及 `PUBLICATION_UNKNOWN`。发布前拒绝不产生最终文件。发布状态不明时应先核查目标再重试。包不会静默覆盖或删除其他写入者的输出。
+矢量工作进程返回由固定字段组成的沙箱诊断，包含错误码、阶段和原因。无效操作参数返回 `INVALID_INPUT`。数据集检查区分 `CRS_MISSING`、`CRS_GEOGRAPHIC_UNSUPPORTED`、`UNSUPPORTED_CRS`、`UNSUPPORTED_GEOMETRY` 和 `INVALID_GEOMETRY`。SQLite 争用或旁文件未配对时，宿主返回 `INPUT_BUSY`，资源账本可用配额不足时返回 `RESOURCE_BUSY`。发布前拒绝不产生最终文件。发布状态不明时应先核查目标再重试。该包保留其他写入者的输出。
 
 </details>
 

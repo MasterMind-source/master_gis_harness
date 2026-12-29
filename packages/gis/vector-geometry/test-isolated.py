@@ -55,9 +55,10 @@ def main():
                         artifact=Path(directory)/'artifact';artifact.mkdir();packed.extractall(artifact,filter='data')
                     if any('/src/' in name for name in names): raise RuntimeError('Artifact contains source import path')
                     report['artifact']={'path':str(archive),'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':names,'manifestWorkspaceRangesResolved':True}
-                    barrier=artifact/'sandbox-runner/tests/barrier.mjs'
-                    barrier.parent.mkdir(parents=True)
-                    shutil.copy2(peerhost/'packages/gis/sandbox-runner/tests/barrier.mjs',barrier)
+                    helpers=artifact/'sandbox-runner/tests'
+                    helpers.mkdir(parents=True)
+                    for filename in ('barrier.mjs', 'isolated-broker.mjs'):
+                        shutil.copy2(peerhost/'packages/gis/sandbox-runner/tests'/filename,helpers/filename)
                     executable=artifact/'package';(executable/'node_modules').symlink_to(modules,target_is_directory=True);shutil.copytree(package/'tests',executable/'tests');package=executable
                 run=subprocess.run(cmd,cwd=package,env=env,text=True,capture_output=True,timeout=180); report['runs'].append({'command':cmd,'returncode':run.returncode,'stdout':run.stdout,'stderr':run.stderr});print(run.stdout,end='');print(run.stderr,end='',file=sys.stderr)
                 if run.returncode: return run.returncode
