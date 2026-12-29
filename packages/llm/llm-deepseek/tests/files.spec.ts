@@ -100,6 +100,21 @@ describe('Messages Files requests', () => {
     expect(attempts[1]).toContain(fallback ? 'base64' : 'file_id')
   })
 
+  it('keeps a structured HTTP refusal ahead of stale file recovery and retry hints', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      error: { type: 'invalid_request_error', code: 'content_filter', message: 'file-a expired' },
+    }, { status: 400, headers: { 'request-id': 'refused', 'retry-after': '5' } }))
+    vi.stubGlobal('fetch', fetchImpl)
+    const h = harness()
+    const result = await chunks(h.adapter.stream(request()))
+    expect(result).toEqual([{ type: 'finish', reason: { kind: 'error', failure: {
+      code: 'MODEL_REFUSED', status: 400, requestId: 'refused', message: expect.any(String),
+    } } }])
+    expect(JSON.stringify(result)).not.toContain('file-a')
+    expect(h.invalidate).not.toHaveBeenCalled()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('invalidates the named stale id once and prepares extensions for each HTTP attempt', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(rejected('file-a expired')).mockImplementation(async () => success())
     vi.stubGlobal('fetch', fetchImpl)

@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import pytest
@@ -13,6 +14,7 @@ from osgeo import ogr
 ogr.UseExceptions()
 HERE = Path(__file__).parent
 BACKEND = HERE.parent / 'src/backend.py'
+RUNNER = HERE.parent.parent / 'sandbox-runner/host/runner.py'
 spec = importlib.util.spec_from_file_location('geometry_fixture', HERE / 'fixture.py')
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
@@ -32,15 +34,22 @@ def request(root, operation='measure', name='polygon', **params):
         q.update(measures=['area', 'length'], measurementMode='planar_projected', unit='metre', includePerFeature=True)
     elif operation == 'simplify':
         q.update(tolerance=.2, unit='metre', preserveTopology=True)
-    else:
+    elif operation == 'repair':
         q.update(method='make_valid', onTypeChange='preserve_multi')
+    elif operation == 'buffer':
+        q.update(distance_m=2)
     q.update(params)
     return q
 
 
+def invoke(q):
+    return subprocess.run([sys.executable, '-I', '-B', str(BACKEND)], input=json.dumps(q), text=True,
+                          capture_output=True, timeout=40,
+                          env=dict(os.environ, QT_QPA_PLATFORM='offscreen', PROJ_NETWORK='OFF'))
+
+
 def run(q, ok=True):
-    p = subprocess.run([sys.executable, '-I', '-B', str(BACKEND)], input=json.dumps(q), text=True, capture_output=True, timeout=40,
-                       env=dict(os.environ, QT_QPA_PLATFORM='offscreen', PROJ_NETWORK='OFF'))
+    p = invoke(q)
     try:
         result = json.loads(p.stdout)
     except Exception:
@@ -57,7 +66,7 @@ def digest(path):
 def compare_attributes(root, name):
     a = ogr.Open(str(root / (name + '.gpkg')))
     b = ogr.Open(str(root / 'result.gpkg'))
-    for fa, fb in zip(a.GetLayer(0), b.GetLayer(0)):
+    for fa, fb in zip(a.GetLayer(0), b.GetLayer(0), strict=True):
         assert fa.GetFID() == fb.GetFID()
         assert all(fa.GetField(i) == fb.GetField(i) and fa.IsFieldNull(i) == fb.IsFieldNull(i) for i in range(fa.GetFieldCount()))
 
@@ -93,6 +102,137 @@ def test_valid_repair_all_families_and_exact_attributes(workspace, name):
         if ga.GetGeometryType() != gb.GetGeometryType():
             ga = ga.Clone(); multi = ogr.Geometry(gb.GetGeometryType()); multi.AddGeometry(ga); ga = multi
         assert ga.Equals(gb)
+
+
+MULTIPART_CASES = [
+    (ogr.wkbPolygon, ogr.wkbMultiPolygon,
+     'POLYGON ((0 0,4 0,4 4,0 4,0 0))',
+     'MULTIPOLYGON (((6 0,7 0,7 1,6 1,6 0)),((8 0,9 0,9 1,8 1,8 0)))'),
+    (ogr.wkbLineString, ogr.wkbMultiLineString, 'LINESTRING (0 0,2 2)',
+     'MULTILINESTRING ((6 0,7 1),(8 0,9 1))'),
+    (ogr.wkbPoint, ogr.wkbMultiPoint, 'POINT (1 2)', 'MULTIPOINT ((6 0),(8 0))'),
+]
+
+
+@pytest.mark.parametrize('single,multi,single_wkt,multi_wkt', MULTIPART_CASES)
+@pytest.mark.parametrize('multi_first', [False, True])
+def test_generic_repair_promotes_one_family_and_independently_checks_result(tmp_path, single, multi, single_wkt, multi_wkt, multi_first):
+    pairs = [(single, single_wkt), (multi, multi_wkt)]
+    if multi_first:
+        pairs.reverse()
+    fixture.make(tmp_path, 'generic', [wkt for _, wkt in pairs], declared=ogr.wkbUnknown,
+                 epsg=4326 if multi_first else 32631, attrs=['café', '東京'])
+    q = request(tmp_path, 'repair', 'generic')
+    source_digest = digest(Path(q['input']))
+    processed = run(q)
+    output_digest = digest(Path(q['output']))
+    qc = run(dict(q, mode='qc'))
+    assert digest(Path(q['input'])) == source_digest
+    assert digest(Path(q['output'])) == output_digest
+    assert qc == processed
+    assert qc['qc']['operationPassed'] and qc['qc']['attributesPreserved']
+    assert qc['report']['repaired'] == 0 and qc['report']['changed'] == 1
+    assert qc['report']['validAfter'] == 2
+    assert qc['output']['geometryType'] == ogr.GeometryTypeToName(multi)
+    assert [(row['fid'], row['beforeType'], row['afterType'], row['changed'])
+            for row in qc['report']['perFeature']] == [
+        (10 + i * 7, ogr.GeometryTypeToName(typ), ogr.GeometryTypeToName(multi), typ == single)
+        for i, (typ, _) in enumerate(pairs)
+    ]
+    compare_attributes(tmp_path, 'generic')
+    with ogr.Open(q['input']) as source, ogr.Open(q['output']) as output:
+        a, b = source.GetLayer(0), output.GetLayer(0)
+        assert a.GetGeomType() == ogr.wkbUnknown and b.GetGeomType() == multi
+        assert a.GetSpatialRef().IsSame(b.GetSpatialRef())
+        for feature, (typ, wkt) in zip(b, pairs, strict=True):
+            geometry = feature.GetGeometryRef()
+            expected = ogr.CreateGeometryFromWkt(wkt)
+            if typ == single:
+                geometry = geometry.GetGeometryRef(0)
+            assert feature.GetGeometryRef().GetGeometryType() == multi and geometry.Equals(expected)
+        a, b, feature, geometry = None, None, None, None
+
+    with ogr.Open(q['output'], 1) as output:
+        layer = output.GetLayer(0)
+        first, second = layer.GetFeature(10), layer.GetFeature(17)
+        second.SetGeometry(first.GetGeometryRef())
+        layer.SetFeature(second)
+        layer, first, second = None, None, None
+    assert run(dict(q, mode='qc'), False)['error']['code'] == 'QC'
+
+
+def test_repair_qc_requires_concrete_output_layer_type(tmp_path):
+    _, multi_type, _, multi = MULTIPART_CASES[0]
+    fixture.make(tmp_path, 'generic', [multi], declared=ogr.wkbUnknown)
+    fixture.make(tmp_path, 'result', [multi], declared=ogr.wkbUnknown)
+    q = request(tmp_path, 'repair', 'generic', mode='qc')
+    before = digest(Path(q['output']))
+    assert run(q, False)['error']['code'] == 'GEOMETRY'
+    assert digest(Path(q['output'])) == before
+    fixture.make(tmp_path, 'concrete', [multi], declared=multi_type)
+    assert run(dict(q, output=str(tmp_path / 'concrete.gpkg')))['qc']['operationPassed']
+
+
+def assert_closed_refusal(q, code, reason, expected, actual, ordinal=None):
+    child = invoke(q)
+    diagnostic = dict(code=code, phase='preflight', reason=reason, fieldRole='geometry',
+                      expected=expected, actual=actual)
+    if ordinal is not None:
+        diagnostic['featureOrdinal'] = ordinal
+    assert child.returncode == 1 and child.stderr == ''
+    assert json.loads(child.stdout) == {'error': diagnostic}
+    return child.stdout.encode('utf-8'), diagnostic
+
+
+@pytest.mark.parametrize('mode', ['process', 'qc'])
+@pytest.mark.parametrize('operation', ['measure', 'simplify', 'buffer', 'repair'])
+def test_generic_homogeneous_layer_requires_preserve_multi(tmp_path, mode, operation):
+    _, _, single, multi = MULTIPART_CASES[0]
+    fixture.make(tmp_path, 'generic', [single, multi], declared=ogr.wkbUnknown)
+    params = {'onTypeChange': 'reject'} if operation == 'repair' else {}
+    q = request(tmp_path, operation, 'generic', mode=mode, **params)
+    assert_closed_refusal(q, 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'Polygon', 'Geometry')
+    assert not Path(q['output']).exists()
+
+
+@pytest.mark.parametrize('mode', ['process', 'qc'])
+@pytest.mark.parametrize('declared,expected,ordinal', [
+    (ogr.wkbUnknown, 'Polygon', 2),
+    (ogr.wkbGeometryCollection, 'Geometry', None),
+    (ogr.wkbPolygon, 'Polygon', 2),
+])
+def test_repair_rejects_geometry_collection(tmp_path, mode, declared, expected, ordinal):
+    polygon = MULTIPART_CASES[0][2]
+    collection = 'GEOMETRYCOLLECTION (POINT (987654321 42))'
+    wkts = [collection] if ordinal is None else [polygon, collection]
+    fixture.make(tmp_path, 'private-collection', wkts, declared=declared, attrs=['private-attribute'])
+    q = request(tmp_path, 'repair', 'private-collection', mode=mode)
+    assert_closed_refusal(q, 'HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', expected, 'GeometryCollection', ordinal)
+    assert not Path(q['output']).exists()
+
+
+@pytest.mark.parametrize('mode', ['process', 'qc'])
+def test_repair_rejects_mixed_families(workspace, mode):
+    q = request(workspace, 'repair', 'mixed', mode=mode)
+    assert_closed_refusal(q, 'HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES', 'Polygon', 'LineString', 2)
+    assert not Path(q['output']).exists()
+
+
+def test_worker_diagnostic_is_accepted_by_sandbox_runner(workspace, monkeypatch):
+    # S2a and S3a can be staged in separate worktrees.
+    runner = Path(os.environ.get('GIS_SANDBOX_RUNNER_HOST', RUNNER))
+    monkeypatch.syspath_prepend(str(runner.parent))
+    parse = runpy.run_path(str(runner)).get('parse_worker_diagnostic')
+    if parse is None:
+        pytest.skip('S2a sandbox runner parser is absent in this checkout')
+    stdout, diagnostic = assert_closed_refusal(request(workspace, 'repair', 'mixed'),
+                                              'HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES', 'Polygon', 'LineString', 2)
+    assert parse(stdout) == diagnostic
+    assert parse(json.dumps({'error': {**diagnostic, 'message': '/private/path'}}).encode()) is None
+    fixture.make(workspace, 'collection', ['GEOMETRYCOLLECTION (POINT (1 2))'])
+    stdout, diagnostic = assert_closed_refusal(request(workspace, 'repair', 'collection', mode='qc'),
+                                              'HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', 'Geometry', 'GeometryCollection')
+    assert parse(stdout) == diagnostic
 
 
 def test_meaningful_invalid_bowtie_and_explicit_type_policy(workspace):
@@ -133,7 +273,7 @@ def test_simplify_native_oracle_and_tolerance(workspace, preserve, name):
     q['mode'] = 'qc'; run(q)
 
 
-@pytest.mark.parametrize('name,code', [('geographic', 'CRS'), ('feet', 'UNIT'), ('missingcrs', 'CRS'), ('point', 'GEOMETRY'), ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('null', 'GEOMETRY'), ('empty', 'GEOMETRY'), ('mixed', 'GEOMETRY'), ('nan', 'GEOMETRY'), ('bowtie', 'GEOMETRY'), ('emptylayer', 'LIMIT')])
+@pytest.mark.parametrize('name,code', [('geographic', 'CRS'), ('feet', 'UNIT'), ('missingcrs', 'CRS'), ('point', 'GEOMETRY'), ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('null', 'GEOMETRY'), ('empty', 'GEOMETRY'), ('mixed', 'HETEROGENEOUS_GEOMETRY'), ('nan', 'GEOMETRY'), ('bowtie', 'GEOMETRY'), ('emptylayer', 'LIMIT')])
 def test_refuse_uncertain_crs_type_dimension_validity(workspace, name, code):
     before = digest(workspace / (name + '.gpkg'))
     for operation in ['measure', 'simplify']:

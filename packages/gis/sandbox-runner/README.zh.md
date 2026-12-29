@@ -93,6 +93,10 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 
 提交决策前取消、超时、工作失败、容器 OOM 或质检拒绝均清理暂存。开始独占重命名后等待结果。若返回 `CLEANUP_FAILED`、`PUBLICATION_UNKNOWN` 或 `OUTCOME_UNKNOWN`，重试前须检查目标、暂存所有权与容器状态。
 
+非零退出时，向标准输出写入单个 UTF-8 JSON 对象，例如 `{"error":{"code":"INVALID_GEOMETRY","phase":"preflight","reason":"SELF_INTERSECTION","fieldRole":"geometry","featureOrdinal":0}}`。大小须同时满足 4096 字节和任务的标准输出上限。前三个字段必填。[`sandboxDiagnosticSchema`](src/index.ts) 列出允许的取值和整数上限。多余字段、重复键或非法值会使整条诊断失效，普通失败此时返回 `PROCESS_FAILED`。退出码 120 和 121 分别保留给磁盘和输入检查。
+
+若进程以零退出码报告失败，将解码后的诊断对象传给 `SandboxError.fromDiagnostic`。宿主决定 `retryPolicy`，并在工具消息中展示通过校验的字段。会话错误元数据保留 `SandboxError` 名称和错误码。诊断不包含工作进程的自由文本或标准错误输出。只有宿主可以报告准入、清理或发布结果。
+
 <a id="dev-note"></a>
 ## 开发备注
 

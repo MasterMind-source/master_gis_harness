@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage, createSystemMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, resolveRetryPolicy , createMessage } from '@deepseek-ai/dsh-llm'
@@ -69,15 +69,10 @@ class StepwiseToolAdapter extends LlmAdapter {
 class OverflowRecoveryAdapter extends LlmAdapter {
   readonly conversationRequests: GenerateOptions[] = []
   readonly summaryRequests: GenerateOptions[] = []
-  private readonly retryPolicy = resolveRetryPolicy({
-    mode: 'normal',
-    maxRetries: 1,
-    backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 },
-  }, 'compaction test provider retryPolicy')
-
   constructor(
     private readonly delivery: 'thrown' | 'in-band',
     private readonly transientAfterOverflow = false,
+    private readonly terminalCode?: string,
   ) {
     super()
   }
@@ -92,7 +87,10 @@ class OverflowRecoveryAdapter extends LlmAdapter {
   }
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy {
-    return this.retryPolicy
+    return resolveRetryPolicy({
+      ...this.terminalCode === undefined ? { mode: 'normal', maxRetries: 1 } : { mode: 'always' },
+      backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 },
+    }, 'compaction test provider retryPolicy')
   }
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -110,6 +108,10 @@ class OverflowRecoveryAdapter extends LlmAdapter {
     }
 
     this.conversationRequests.push(options)
+    if (this.terminalCode !== undefined && this.conversationRequests.length <= 2) {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: this.terminalCode, message: 'terminal fixture' } } }
+      return
+    }
     if (this.conversationRequests.length === 1) {
       if (this.delivery === 'thrown') {
         throw new LlmError('request too large for model context', CONTEXT_WINDOW_EXCEEDED_CODE)
@@ -369,6 +371,50 @@ describe('token pressure after loop-admitted system prompts', () => {
 })
 
 describe('context-overflow recovery across the real loop and compaction-basic', () => {
+  it.each([
+    { name: 'overflow retry cap', code: CONTEXT_WINDOW_EXCEEDED_CODE, progress: true, requests: 2, recoveries: 1, summaries: 1 },
+    { name: 'no durable progress', code: CONTEXT_WINDOW_EXCEEDED_CODE, progress: false, requests: 1, recoveries: 1, summaries: 0 },
+    { name: 'model refusal', code: 'MODEL_REFUSED', progress: false, requests: 1, recoveries: 0, summaries: 0 },
+  ])('stops an always-policy turn at $name', async ({ code, progress, requests, recoveries, summaries }) => {
+    const ctx = new Context()
+    const adapter = new OverflowRecoveryAdapter('in-band', false, code)
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(LlmRetry)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(TokenMeter)
+      ctx.llm.registerAdapter(['mock'], adapter)
+      const compact = new BasicCompactionEngine(ctx, {
+        headroomTokens: 0, thresholdRatio: 1, retainTokens: 100, maxTokens: 64,
+        compactionRetries: 0, maxOverflowRetries: 1,
+      })
+      const attempt = vi.spyOn(compact, 'compactIfNeeded')
+      if (!progress && code === CONTEXT_WINDOW_EXCEEDED_CODE) attempt.mockResolvedValue(null)
+
+      const { agent } = await ctx.agentLoop.createAgent(ctx, {
+        sessionId: SessionId('terminal-compaction'),
+        seed: overflowHistorySeed(),
+        agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue from history' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+
+      // A later automatic pressure check may also invoke compactIfNeeded.
+      expect(attempt.mock.calls.filter(([, reason]) => reason === 'context-overflow'))
+        .toHaveLength(recoveries)
+      expect(adapter.conversationRequests).toHaveLength(requests)
+      expect(adapter.summaryRequests).toHaveLength(summaries)
+      expect(agent.session.surface.replaceGeneration).toBe(summaries)
+      const events = agent.session.snapshotEvents()
+      expect(events.some(event => event.type === 'llm/retry' || event.type === 'llm/retry-started')).toBe(false)
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end', data: { reason: { kind: 'error', error: { code } } },
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it.each(['thrown', 'in-band'] as const)(
     'force-compacts a %s overflow within the retried step',
     async (delivery) => {

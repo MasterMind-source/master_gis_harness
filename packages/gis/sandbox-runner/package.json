@@ -27,6 +27,7 @@
   },
   "files": ["lib/*.js", "lib/types/**/*.d.ts", "host/*.py", "hardware/*", "README.md", "README.zh.md"],
   "dependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "zod": "4.4.3"
   },

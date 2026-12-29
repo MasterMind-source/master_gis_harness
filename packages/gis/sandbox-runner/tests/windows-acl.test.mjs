@@ -1,6 +1,7 @@
 /** Exercise the private helper protocol without a Windows host or a Python process. */
 import assert from 'node:assert/strict'
 import child from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -112,12 +113,16 @@ test('no retry, fallback or private diagnostics after refusal, incomplete reply 
 })
 
 test('Windows broker reads and writes require trusted Python and verified SQLite siblings', t => {
-  const db = join(tmpdir(), 'refused-broker.sqlite')
+  const directory = mkdtempSync(join(tmpdir(), 'gis-windows-acl-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const db = join(directory, 'refused-broker.sqlite')
   const calls = mockWindows(t, () => ({ status: 1 }))
   const env = { ...process.env, GIS_RESOURCE_BROKER_DB: db }
   delete env.GIS_HOST_PYTHON
   t.mock.property(process, 'env', env)
   assert.throws(() => resourceBrokerPath(), denied)
+  assert.equal(readGpuLeases(), undefined)
+  writeFileSync(db, '', { flag: 'wx' })
   assert.throws(() => readGpuLeases(), denied)
   assert.throws(() => new ResourceBroker(db), denied)
   assert.equal(calls.callCount(), 0)

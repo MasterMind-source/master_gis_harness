@@ -93,6 +93,10 @@ For archives and signed file references, `exactBytes` rejects a live journal or 
 
 Cancellation, deadlines, worker failure, OCI OOM and rejected QC discard staging before the commit decision. Once the exclusive rename begins the caller waits for settlement. On `CLEANUP_FAILED`, `PUBLICATION_UNKNOWN` or `OUTCOME_UNKNOWN`, inspect the destination, staging ownership and container state before retrying.
 
+On nonzero exit, write a single UTF-8 JSON object such as `{"error":{"code":"INVALID_GEOMETRY","phase":"preflight","reason":"SELF_INTERSECTION","fieldRole":"geometry","featureOrdinal":0}}` to stdout within 4096 bytes and the job’s stdout limit. The first three fields are required. [`sandboxDiagnosticSchema`](src/index.ts) lists allowed values and integer maxima. Extra keys, duplicate keys and invalid values discard the entire diagnostic. Ordinary failures then return `PROCESS_FAILED`. Exit statuses 120 and 121 remain reserved for disk and input checks.
+
+For exit-zero failure replies, pass the decoded diagnostic object to `SandboxError.fromDiagnostic`. The Host derives `retryPolicy` and renders validated fields in the tool message. Session error metadata retains the `SandboxError` name and code. Worker text and stderr stay out of the diagnostic. Only the Host can report admission, cleanup or publication outcomes.
+
 <a id="dev-note"></a>
 ## Dev Note
 

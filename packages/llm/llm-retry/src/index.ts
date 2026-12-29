@@ -10,6 +10,7 @@ import type { Context, Events } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { RetryId } from './brand.ts'
@@ -109,7 +110,8 @@ const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(),
 })) as unknown as zod.ZodType<LlmRetryState>
 
 /**
- * Install provider-routed normal or unbounded request recovery.
+ * Install provider-routed recovery. Refusals, pauses and unknown stop reasons
+ * end recovery. Only downstream compaction may retry context overflow.
  * Recovery admitted during activation awaits projection registration. A
  * registration failure propagates; cancellation or disposal suppresses retries.
  * @param ctx - plugin context that owns the listener and active waits.
@@ -191,9 +193,11 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     { agent, turn, step, provider, failure, retryPolicy: policy, signal }: Parameters<Events['agent/request-error']>[0],
     next: () => Promise<RequestErrorAction>,
   ): Promise<RequestErrorAction> {
+    if (failure.code === 'MODEL_REFUSED' || failure.code === 'PAUSE_TURN' || failure.code === 'UNKNOWN_STOP_REASON') return
     if (policy === undefined) return next()
     const llmRetryProjectionHandle = await projectionReady
     if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
+    if (failure.code === CONTEXT_WINDOW_EXCEEDED_CODE) return next()
     if (policy.mode === 'always') {
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.

@@ -2,6 +2,16 @@
 
 import { isContextWindowExceededError, isQuotaExceededError, LlmError, ProviderRequestId } from '@deepseek-ai/dsh-llm'
 
+/** Fixed diagnostic for structured refusals, independent of provider text. */
+export const MODEL_REFUSAL = {
+  code: 'MODEL_REFUSED',
+  message: 'DeepSeek declined the request. Review the request before trying again.',
+} as const
+
+function isRefusal(value: unknown): boolean {
+  return typeof value === 'string' && ['refusal', 'content_filter', 'sensitive', 'model_refused'].includes(value.toLowerCase())
+}
+
 // Loopback Messages proxy codes and their eligible LLM retry policy codes.
 const proxyFailures = {
   UPSTREAM_DNS_ERROR: 'TRANSPORT',
@@ -34,12 +44,15 @@ export function providerError(raw: unknown, status: number | undefined, headers?
   const envelope = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   const id = headers?.get('request-id') ?? headers?.get('x-request-id') ?? headers?.get('x-deepseek-request-id')
   const identity = id ? { requestId: ProviderRequestId(id) } : {}
+  const error = typeof envelope.error === 'object' && envelope.error !== null ? envelope.error as Record<string, unknown> : {}
+  if ([error.code, error.type, error.stop_reason, envelope.code, envelope.type, envelope.stop_reason, envelope.error].some(isRefusal)) {
+    return new LlmError(MODEL_REFUSAL.message, MODEL_REFUSAL.code, { ...identity, ...status === undefined ? {} : { status } })
+  }
   if (status === 502 && typeof envelope.error === 'string' && Object.hasOwn(proxyFailures, envelope.error)) {
     const proxyCode = envelope.error as keyof typeof proxyFailures
     const retryCode = envelope.retryable === true ? proxyFailures[proxyCode] : null
     return new LlmError(`DeepSeek Messages proxy failed (${proxyCode})`, retryCode ?? proxyCode, { status, ...identity })
   }
-  const error = typeof envelope.error === 'object' && envelope.error !== null ? envelope.error as Record<string, unknown> : {}
   const message = typeof error.message === 'string' ? error.message : `DeepSeek Messages request failed (${status ?? 'stream error'})`
   const type = typeof error.type === 'string' ? error.type : ''
   const detail = `${type} ${typeof error.code === 'string' ? error.code : ''} ${message}`

@@ -15,7 +15,7 @@ import { ToolNames } from './tool-names.ts'
 import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
-import { providerError, providerErrorDetail } from './transport.ts'
+import { MODEL_REFUSAL, providerError, providerErrorDetail } from './transport.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { resolveRequestImageTarget } from './request-pricing.ts'
 
@@ -162,14 +162,18 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
           try { raw = JSON.parse(text) } catch (_nonJsonGatewayError) {
             // HTTP status is authoritative when a gateway does not return JSON.
           }
+          const error = providerError(raw, response.status, response.headers)
+          if (error.code === MODEL_REFUSAL.code) {
+            yield { type: 'finish', reason: { kind: 'error', failure: error.failure } }
+            return
+          }
           const detail = providerErrorDetail(raw)
           if (!inline && await files.retry(detail)) {
             requestId = LlmAttemptId()
             continue
           }
-          const failure = providerError(raw, response.status, response.headers)
-          const message = files.errorMessage(response.status, failure.message, detail)
-          throw new LlmError(message, failure.code, { ...failure.failure, cause: new Error(text) })
+          const message = files.errorMessage(response.status, error.message, detail)
+          throw new LlmError(message, error.code, { ...error.failure, cause: new Error(text) })
         }
         await extensions.accept()
         if (response.body === null) throw new LlmError('DeepSeek Messages returned no response body', 'EMPTY_RESPONSE')

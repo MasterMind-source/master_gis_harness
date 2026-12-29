@@ -41,11 +41,11 @@ kind: package-bundle
 
 ### Operation semantics
 
-每个 Tool 都要求 `input`、`layer` 和新的 `output` 路径。路径为 Session 相对 `.gpkg` 文件，禁止 URI、路径穿越、符号链接分量、硬链接源文件及不稳定的数据库版本。父目录必须存在。输出保留精确源图层名、属性、字段定义、FID 和空值状态。FID 必须为 JSON 安全整数范围内的非负整数。源图层必须非空、同型、有限 XY 坐标，且具有明确的非复合 CRS。拒绝集合、曲线、Z/M、空/NULL 几何及混合类型。修复支持 Point/MultiPoint、LineString/MultiLineString、Polygon/MultiPolygon；测量和简化支持线与面。
+每个 Tool 都要求 `input`、`layer` 和新的 `output` 路径。路径为 Session 相对 `.gpkg` 文件，禁止 URI、路径穿越、符号链接分量、硬链接源文件及不稳定的数据库版本。父目录必须存在。输出保留精确源图层名、属性、字段定义、FID 和空值状态。FID 必须为 JSON 安全整数范围内的非负整数。源图层必须非空，具有有限 XY 坐标和明确的非复合 CRS。除下述修复策略外，每个图层须采用一种具体几何类型。工具拒绝集合、曲线、Z/M、空几何和 NULL 几何。测量和简化支持线与面。
 
 - `vector.geometry.measure`：明确提供唯一的 `measures: ["area", "length"]` 或支持的子集、`measurementMode: "planar_projected"`、`unit: "metre"` 和布尔 `includePerFeature`。面面积写入 `area_m2`；面的 `length` 是包含洞的全部环周长，写入 `perimeter_m`。线仅支持 `length`，写入 `length_m`。源字段同名即拒绝。始终写入逐要素测量字段；`includePerFeature` 仅控制收据行。汇总值及单位明确标注。无效几何被拒绝。
 - `vector.geometry.simplify`：提供有限正数米制 `tolerance`、`unit: "metre"` 和明确布尔 `preserveTopology`。true 调用 `QgsTopologyPreservingSimplifier`；false 调用 `QgsGeometry.simplify`。两者都要求结果有效、非空且保持类型，顶点数不增加，与独立 OGR 简化一致，双向线/边界的保守包含性验证满足容差。true 还核对单要素部件/洞结构。不承诺跨要素拓扑或共享边界保持。
-- `vector.geometry.repair`：`method: "make_valid"` 调用 QGIS linework MakeValid，不使用零缓冲。`onTypeChange: "reject"` 要求原几何类型。`"preserve_multi"` 将整个图层规范到对应 Multi 类型，包括已有效要素，仅允许单部件升级为对应 Multi。集合、空结果或维度塌缩使整次调用失败。独立进程的 OGR MakeValid 与相等性校验验证每个结果。收据报告修复前无效数及修复后有效数。
+- `vector.geometry.repair` 使用 `method: "make_valid"` 调用 QGIS linework MakeValid。`onTypeChange: "reject"` 要求原有的具体几何类型。声明为 `GEOMETRY` 的图层若所有要素同属一个几何族（Point/MultiPoint、LineString/MultiLineString 或 Polygon/MultiPolygon），可使用 `"preserve_multi"`。该策略写入具体的 Multi 类型图层，并将单部件要素升级，包括原本有效的要素。混合几何族和源 `GeometryCollection` 在写入前返回 `HETEROGENEOUS_GEOMETRY`。集合、空结果或维度塌缩会导致调用失败。独立进程用 OGR MakeValid 与相等性校验验证每个结果。逐要素收据行记录原始类型。收据包含修复前后的有效性计数。
 
 测量/简化要求投影 CRS，线性单位换算在 1e-12 内等于米。拒绝地理/英尺/局部/缺失/复合 CRS；不隐式转换，也不回退到测地线算法。修复通过原生 linework 保留 CRS 和 XY 坐标；地理 CRS 修复报告角度单位，不宣称米制测量。存储轴约定为 XY，不转换。平面网格值不等于地面距离或大地测量认证。
 

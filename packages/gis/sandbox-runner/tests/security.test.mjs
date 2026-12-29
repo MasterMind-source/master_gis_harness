@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
-import { withSandbox } from '../src/index.ts'
+import { SandboxError, withSandbox } from '../src/index.ts'
 
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'gis-security-'))
@@ -46,6 +46,22 @@ for (const action of ['kill', 'exit', 'missing', 'extra', 'link', 'flood']) {
     clean(spec.root)
   })
 }
+
+test('worker diagnostics survive cleanup and cannot impersonate a Host refusal', async t => {
+  const spec = setup(t)
+  const diagnostic = { code: 'CRS_MISMATCH', phase: 'input', reason: 'MISMATCH', fieldRole: 'crs' }
+  for (const error of [diagnostic, { ...diagnostic, code: 'CLEANUP_FAILED' }, { ...diagnostic, message: '/secret' }]) {
+    await assert.rejects(withSandbox(spec, AbortSignal.timeout(5000), job => job.run({ action: 'diagnostic', error })),
+      failure => {
+        assert.ok(failure instanceof SandboxError)
+        assert.equal(failure.code, error === diagnostic ? diagnostic.code : 'PROCESS_FAILED')
+        assert.deepEqual(failure.diagnostic, error === diagnostic ? diagnostic : undefined)
+        assert.doesNotMatch(failure.message, /Traceback|secret/)
+        return true
+      })
+    clean(spec.root)
+  }
+})
 
 test('consumer rejects altered private bytes before starting the worker', async t => {
   const spec = setup(t)

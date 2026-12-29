@@ -261,6 +261,23 @@ describe('direct Messages HTTP', () => {
     await stopped
   })
 
+  it('preserves cancellation while waiting for message_stop after a refusal', async () => {
+    const closed = Promise.withResolvers<undefined>()
+    const http = await endpoint((response) => {
+      response.once('close', () => { closed.resolve(undefined) })
+      response.write(sse([...textEvents.slice(0, 4), end('refusal')[0]]))
+    })
+    const controller = new AbortController()
+    const stream = adapter({ baseURL: http.url }).stream(options({ signal: controller.signal }))[Symbol.asyncIterator]()
+    for (const type of ['block-start', 'text-delta', 'block-end']) {
+      expect((await stream.next()).value).toMatchObject({ type })
+    }
+    const pending = expect(stream.next()).rejects.toMatchObject({ code: 'ABORTED' })
+    controller.abort()
+    await pending
+    await closed.promise
+  })
+
   it('times out an idle HTTP response and closes the connection', async () => {
     const stopped = Promise.withResolvers<undefined>()
     const http = await endpoint((response) => {
@@ -369,6 +386,35 @@ describe('Cordis provider composition', () => {
     await profileComposition(ctx, home, join(home, 'cordis.yml'))
     return { ctx, http }
   }
+
+  it.each([
+    ['refusal', 'MODEL_REFUSED'], ['content_filter', 'MODEL_REFUSED'], ['pause_turn', 'PAUSE_TURN'],
+    ['model_context_window_exceeded', 'CONTEXT_WINDOW_EXCEEDED'], ['future', 'UNKNOWN_STOP_REASON'],
+  ])('ends %s with one failed attempt and no tool execution', async (wire, code) => {
+    const failure = sse([start,
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'valid', name: 'read', input: {} } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'unknown', name: 'missing', input: {} } },
+      { type: 'content_block_stop', index: 1 }, ...end(wire),
+    ])
+    const { ctx, http } = await boot((response, count) => response.end(count === 1 ? failure : sse(textEvents)))
+    const execute = vi.fn(async () => [])
+    ctx.effect(() => ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read', parameters: {}, execute })))
+    const agent = await ctx.agentLoop.create(SessionId('terminal-error'), { provider: 'deepseek-official', model: MODEL })
+    agent.followup(user('inspect'))
+    await agent.whenIdle()
+    const log = agent.session.snapshotEvents()
+    expect(http.requests).toHaveLength(1)
+    expect(execute).not.toHaveBeenCalled()
+    expect(log.some(event => event.type === 'assistant/message' || event.type === 'tool/call' || event.type === 'tool/result')).toBe(false)
+    const attempts = log.filter(event => event.type === 'assistant/attempt')
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]?.data.stream.slice(-2)).toMatchObject([
+      { chunk: { type: 'usage', usage: { totalTokens: 17 } } },
+      { chunk: { type: 'finish', reason: { kind: 'error', failure: { code } } } },
+    ])
+    expect(log.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code } } } })
+  })
 
   it('settles mixed retries, truncation and a fresh explicit recovery through Messages', async () => {
     const broken = (reason: string) => sse([start, ...textEvents.slice(1, 4),

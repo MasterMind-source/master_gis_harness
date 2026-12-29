@@ -18,7 +18,7 @@ describe('Messages stream', () => {
     const stream = translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input } },
       { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } },
-      { type: 'content_block_stop', index: 0 }, ...end(name),
+      { type: 'content_block_stop', index: 0 }, ...end('tool_use'),
     ]), MODEL, readNames)
     await expect(stream.next()).resolves.toEqual({ done: false, value: { type: 'usage', usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } } })
     const rejection = stream.next()
@@ -35,7 +35,7 @@ describe('Messages stream', () => {
       { type: 'message_delta', usage: { output_tokens: 3, cache_read_input_tokens: 4 } },
     ]), MODEL, names)
     await expect(stream.next()).resolves.toMatchObject({ value: { type: 'usage', usage: { inputTokens: 12, outputTokens: 3, cacheReadTokens: 4, totalTokens: 19 } } })
-    await expect(stream.next()).rejects.toMatchObject({ message: 'DeepSeek Messages returned an unknown or inactive tool (inactive)' })
+    await expect(stream.next()).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
   })
 
   it('streams text already present in the starting block', async () => {
@@ -78,14 +78,14 @@ describe('Messages stream', () => {
     expect(result.message.content[0]).toMatchObject({ arguments: JSON.stringify(input) })
   })
 
-  it('preserves signature-only thinking and prunes truncated tools with their replay entries', async () => {
+  it.each(['length', 'max_tokens'])('preserves signature-only thinking and prunes truncated tools and replay entries for %s', async (reason) => {
     const result = await assemble(translate(events([start,
       { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
       { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'opaque' } },
       { type: 'content_block_stop', index: 0 },
       { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'a', name: 'read', input: {} } },
       { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{' } },
-      { type: 'content_block_stop', index: 1 }, ...end('max_tokens')]), MODEL, readNames))
+      { type: 'content_block_stop', index: 1 }, ...end(reason)]), MODEL, readNames))
     expect(result.message.content).toEqual([{ type: 'reasoning', text: '' }])
     expect(result.message.source.replayState).toMatchObject({ blocks: [{ type: 'reasoning', signature: 'opaque' }] })
   })
@@ -99,13 +99,12 @@ describe('Messages stream', () => {
     [start, textEvents[1], textEvents[3], textEvents[3]],
     [start, { ...textEvents[1], content_block: { type: 'text', text: 2 } }],
     [start, textEvents[1], { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'bad' } }],
-    [start, { type: 'message_delta', delta: { stop_reason: 'mystery' } }],
     [start, { type: 'message_stop' }],
     [start, textEvents[1], ...end()],
     [start, { type: 'message_delta', delta: {}, usage: { input_tokens: -1 } }],
     [start, { type: 'message_delta', delta: { stop_reason: 'end_turn' } }, textEvents[1]],
-    [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: '', name: 'read', input: {} } }],
-    [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'x', name: 'read', input: [] } }],
+    [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: '', name: 'read', input: {} } }, ...end('tool_use')],
+    [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'x', name: 'read', input: [] } }, ...end('tool_use')],
   ])('rejects malformed event ordering or fields %#', async (...values) => {
     await expect(chunks(translate(events(values as Record<string, unknown>[]), MODEL, readNames))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
   })
@@ -137,6 +136,88 @@ describe('SSE framing and provider failures', () => {
     const result = await chunks(translate(parseSse(body, () => { activity++ }), MODEL, names))
     return { result, activity }
   }
+  const toolStart = (name: string, input: unknown = {}) => ({
+    type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input },
+  })
+  const toolStop = { type: 'content_block_stop', index: 0 }
+  const finalUsage = { type: 'usage', usage: {
+    inputTokens: 12, outputTokens: 9, cacheReadTokens: 4, cacheWriteTokens: 2, totalTokens: 27,
+  } }
+  const terminalErrors = [
+    ['refusal', 'MODEL_REFUSED'], ['content_filter', 'MODEL_REFUSED'], ['pause_turn', 'PAUSE_TURN'],
+    ['model_context_window_exceeded', 'CONTEXT_WINDOW_EXCEEDED'], ['private-future-reason', 'UNKNOWN_STOP_REASON'],
+  ]
+
+  it.each([
+    ['end_turn', 'stop'], ['stop_sequence', 'stop'], ['tool_use', 'tool-calls'],
+    ['max_tokens', 'max-tokens'], ['length', 'max-tokens'],
+  ])('settles %s once after the last cumulative counters', async (wire, kind) => {
+    const content = wire === 'tool_use' ? [toolStart('read'), toolStop] : textEvents.slice(1, 4)
+    const { result } = await read(sse([start, ...content,
+      { type: 'message_delta', delta: {}, usage: { cache_read_input_tokens: 4, output_tokens: 3 } },
+      end(wire)[0], { type: 'message_delta', delta: {}, usage: { output_tokens: 9, cache_creation_input_tokens: 2 } },
+      { type: 'message_stop' }, { type: 'message_stop' },
+    ]))
+    expect(result.filter(chunk => chunk.type === 'usage' || chunk.type === 'finish')).toEqual([
+      finalUsage, expect.objectContaining({ type: 'finish', reason: { kind } }),
+    ])
+  })
+
+  it.each(terminalErrors)('keeps a content-free %s distinct from an empty success', async (wire, code) => {
+    const { result } = await read(sse([start, ...end(wire)]))
+    expect(result).toMatchObject([
+      { type: 'usage', usage: { totalTokens: 17 } }, { type: 'finish', reason: { kind: 'error', failure: { code } } },
+    ])
+  })
+
+  it.each(terminalErrors)('drains %s after an unknown tool and ignores later content and success', async (wire, code) => {
+    const { result } = await read(sse([start, toolStart('private-tool'), toolStop,
+      { type: 'message_delta', delta: { stop_reason: wire }, usage: { output_tokens: 3, cache_read_input_tokens: 4 } },
+      toolStart('read'), toolStop, end('tool_use')[0],
+      { type: 'message_delta', usage: { output_tokens: 9, cache_creation_input_tokens: 2 } },
+      { type: 'message_stop' }, { type: 'message_stop' },
+    ]))
+    expect(result).toMatchObject([finalUsage, { type: 'finish', reason: { kind: 'error', failure: { code } } }])
+    expect(result.at(-1)).not.toHaveProperty('replayState')
+    expect(JSON.stringify(result)).not.toContain('private-')
+  })
+
+  it.each(terminalErrors)('prioritizes %s over malformed completed tool JSON', async (wire, code) => {
+    const { result } = await read(sse([start, toolStart('read'),
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{' } },
+      toolStop, end('tool_use')[0], ...end(wire),
+    ]))
+    expect(result.slice(-2)).toMatchObject([
+      { type: 'usage', usage: { totalTokens: 17 } }, { type: 'finish', reason: { kind: 'error', failure: { code } } },
+    ])
+  })
+
+  it.each([
+    [toolStart('read', [])],
+    [toolStart('read'), { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: 1 } }],
+    [toolStart('read')],
+  ])('keeps refusal despite malformed or open tool input and conflicting terminal deltas %#', async (...content) => {
+    const { result } = await read(sse([start, ...content, end('mystery')[0], end('refusal')[0],
+      end('refusal')[0], end('model_context_window_exceeded')[0], ...end('end_turn')]))
+    expect(result.filter(chunk => chunk.type === 'finish')).toMatchObject([
+      { reason: { kind: 'error', failure: { code: 'MODEL_REFUSED' } } },
+    ])
+  })
+
+  it.each(['refusal', 'mystery', 'tool_use'])('reports EOF before message_stop despite %s', async (wire) => {
+    await expect(read(sse([start, toolStart('missing'), end(wire)[0]]))).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+  })
+
+  it.each([{ type: 'refusal' }, { code: 'content_filter' }, { code: 'sensitive' }])('recognizes a structured SSE error %j', async (error) => {
+    const { result } = await read(sse([start, toolStart('missing'), end('tool_use')[0],
+      { type: 'error', error: { ...error, message: 'private details' } },
+    ]))
+    expect(result).toMatchObject([
+      { type: 'usage', usage: { totalTokens: 17 } }, { type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_REFUSED' } } },
+    ])
+    expect(JSON.stringify(result)).not.toContain('private details')
+  })
+
   it('decodes both tool starts before emitting bytewise SSE with split JSON and signed thinking', async () => {
     const tools = ['raster.clip_by_polygon', 'io.convert'].map(name => ({ name, parameters: {}, description: '' }))
     const names = new ToolNames(tools, [])
@@ -181,6 +262,9 @@ describe('SSE framing and provider failures', () => {
     [undefined, { type: 'invalid_request_error' }, 'INVALID_REQUEST'], [undefined, {}, 'SERVER'],
     [400, { message: 'maximum context length exceeded' }, 'CONTEXT_WINDOW_EXCEEDED'],
     [400, { message: 'insufficient balance' }, 'QUOTA'],
+    [400, { message: 'refusal content_filter sensitive' }, 'INVALID_REQUEST'],
+    [403, { type: 'refusal' }, 'MODEL_REFUSED'], [429, { code: 'CONTENT_FILTER' }, 'MODEL_REFUSED'],
+    [500, { stop_reason: 'refusal' }, 'MODEL_REFUSED'],
   ])('classifies status %s and error %j', (status, error, code) => {
     expect(providerError({ error }, status)).toMatchObject({ code })
   })

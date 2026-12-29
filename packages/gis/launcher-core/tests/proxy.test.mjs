@@ -13,6 +13,7 @@ import { Ledger } from '../src/ledger.ts'
 import { policySettings } from '../src/policy-store.ts'
 import { listen } from '../src/proxy.ts'
 import { pin } from '../src/transport.ts'
+import messagesDeltas from '../../../llm/token-meter/tests/fixtures/messages-multi-delta.json' with { type: 'json' }
 
 const key = 'fake-key-never-echo'
 const rate = { context: 100, input: 1, output: 2 }
@@ -810,14 +811,20 @@ test('one-time Bearer admits one racing call and rejects both replay and expired
   assert.equal(hits.length, 1)
 })
 
-test('Messages SSE uses terminal totals including cached input and retains unknown charges', async t => {
+test('Messages SSE settles the same multi-delta refusal usage as token-meter', async t => {
   const { send, db } = await rig(t, { respond(res) {
-    res.write('data: {"type":"message_start","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":10}}}\r\n\r\n')
-    res.write('data: {"type":"message_delta","usage":{"output_tokens":7}}\n')
-    res.end('\ndata: {"type":"message_stop"}\n\n')
+    res.end(messagesDeltas.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join(''))
   } })
-  assert.match((await send('stream', undefined, { stream: true })).text, /message_stop/)
-  assert.equal(db.summary().committed, 28)
+  const response = await send('stream', undefined, { stream: true })
+  assert.equal(response.status, 200)
+  assert.match(response.text, /"stop_reason":"refusal"/u)
+  assert.match(response.text, /message_stop/u)
+  const { promptTokens, completionTokens, totalTokens, committed } = db.summary()
+  assert.deepEqual({ promptTokens, completionTokens, totalTokens, committed },
+    { promptTokens: 21, completionTokens: 7, totalTokens: 28, committed: 35 })
+})
+
+test('Messages responses without verifiable usage retain the full debit', async t => {
   const broken = await rig(t, { respond(res) { res.end(JSON.stringify({ type: 'message', text: key })) } })
   assert.equal((await broken.send('missing')).status, 502)
   assert.equal(broken.db.summary().committed, 200)

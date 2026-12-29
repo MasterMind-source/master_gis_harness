@@ -290,6 +290,24 @@ void test('network, deadline, proxy budget and output exhaustion discard partial
   }
 })
 
+void test('model refusal discards the candidate and consumes the only QA attempt', async () => {
+  const chunk = failure('MODEL_REFUSED', 403)
+  const finish = fixture([delta(valid), chunk])
+  const dispatch = fixture()
+  dispatch.prepared.stream = () => {
+    dispatch.calls.push('stream')
+    throw Object.assign(new Error('model declined'), { failure: { code: 'MODEL_REFUSED', status: 403 } })
+  }
+  for (const { run, calls, events, results, task } of [finish, dispatch]) {
+    assert.deepEqual(await run(), { semanticQaSkippedReason: 'invalid-critique' })
+    assert.deepEqual(await run(), { semanticQaSkippedReason: 'budget' })
+    assert.equal(calls.filter(call => call === 'stream').length, 1)
+    assert.equal(events.length, 1)
+    assert.deepEqual(results, [])
+    assert.equal(task.takeCandidate(), undefined)
+  }
+})
+
 void test('auth failures from preparation, thrown dispatch and terminal chunks halt the task', async () => {
   for (const chunk of [failure('AUTH'), failure('INVALID_CREDENTIAL'), failure('INVALID_AUTH_STATE'),
     failure('TRANSPORT', 401), failure('SERVER', 403)]) {

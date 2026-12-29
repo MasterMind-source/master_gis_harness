@@ -113,6 +113,7 @@ function modelFailure(error: unknown): Skip {
   const facts = record(error) && record(error.failure) ? error.failure : error
   if (!record(facts)) throw new Error('Map critique failed.', { cause: error })
   const { code, status, name } = facts
+  if (code === 'MODEL_REFUSED') return 'invalid-critique'
   if (status === 401 || status === 403 || code === 'HTTP_401' || code === 'HTTP_403'
     || code === 'AUTH' || code === 'INVALID_AUTH' || code === 'INVALID_AUTH_STATE' || code === 'INVALID_CREDENTIAL'
     || code === 'MISSING_CREDENTIAL' || code === 'UNAUTHORIZED' || code === 'FORBIDDEN') {
@@ -302,7 +303,8 @@ export class SemanticQaTask {
    * @param host - Trusted Session services, absent when offline.
    * @param policy - Explicit Host authorization and limits. Absence denies image access.
    * @param input - Lazy baseline read, task cancellation and map data.
-   * @returns A critique or a deterministic fallback reason. Cancellation, auth, read-back and audit errors propagate.
+   * @returns A critique or a deterministic fallback reason. Model refusals consume the attempt and discard the critique.
+   * Cancellation, auth, read-back and audit errors propagate.
    */
   async critique(
     host: SemanticQaHost | undefined, policy: SemanticQaPolicy | undefined, input: SemanticQaInput,

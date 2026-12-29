@@ -203,6 +203,49 @@ describe('retry projection', () => {
 })
 
 describe('provider-routed retry policy', () => {
+  const excluded = ['MODEL_REFUSED', 'PAUSE_TURN', 'UNKNOWN_STOP_REASON', 'CONTEXT_WINDOW_EXCEEDED']
+  describe.each([
+    ['default', { mode: 'normal' } as const],
+    ['always', alwaysConfig()],
+    ['custom', normalConfig({ retryableCodes: excluded })],
+  ])('%s policy', (_mode, policy) => {
+    it.each(excluded)('never schedules %s even with Retry-After', async (code) => {
+      const adapter = new ScriptedAdapter([
+        [{ type: 'finish', reason: { kind: 'error', failure: { code, message: 'terminal', providerRetryAfterMs: 1 } } }],
+        textResponse('unexpected retry'),
+      ])
+      ;({ ctx: context } = await harness(adapter, { mock: policy }))
+      if (code !== 'CONTEXT_WINDOW_EXCEEDED') context.on('agent/request-error', async () => ({ kind: 'retry' }))
+      const agent = await context.agentLoop.create(SessionId('excluded'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      const log = agent.session.snapshotEvents()
+      expect(adapter.requests).toHaveLength(1)
+      expect(log.some(event => event.type === 'llm/retry' || event.type === 'llm/retry-started')).toBe(false)
+      expect(log.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code } } } })
+    })
+  })
+
+  it('honors a downstream overflow retry and stops when its budget is exhausted under always', async () => {
+    const overflow = new LlmError('context overflow', 'CONTEXT_WINDOW_EXCEEDED')
+    const adapter = new ScriptedAdapter([overflow, overflow, textResponse('unexpected fallback')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }))
+    let recoveries = 0
+    context.on('agent/request-error', async (_payload, next) => {
+      if (++recoveries === 1) return { kind: 'retry' }
+      return next()
+    })
+    const agent = await context.agentLoop.create(SessionId('overflow-cap'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(2)
+    expect(recoveries).toBe(2)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry')).toBe(false)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'CONTEXT_WINDOW_EXCEEDED' } } },
+    })
+  })
+
   it('records the scheduled delay before retrying the request', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([

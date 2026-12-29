@@ -5,6 +5,7 @@
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
-    { "path": "../../core/tools" }
+    { "path": "../../core/tools" },
+    { "path": "../../llm/llm" }
   ]
 }

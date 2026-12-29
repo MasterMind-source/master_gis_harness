@@ -6,6 +6,7 @@ import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import {
   ResourceBroker, SHARED_RAM_LIMIT_MIB, allowsScientificMemory, resolveSandboxBudget,
   type SandboxBudget, type ResourceBusy, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
@@ -206,32 +207,148 @@ export interface Sandbox {
   artifact(name: string, content: string | Buffer): Promise<void>
 }
 
+const correctableCodes = [
+  'INVALID_INPUT', 'INVALID_LAYER', 'HETEROGENEOUS_GEOMETRY', 'INVALID_GEOMETRY', 'UNSUPPORTED_GEOMETRY',
+  'CRS_MISSING', 'CRS_MISMATCH', 'UNSUPPORTED_CRS', 'CRS_GEOGRAPHIC_UNSUPPORTED',
+  'FIELD_CONFLICT', 'FIELD_MISSING', 'SCHEMA_INVALID', 'SCHEMA_MISMATCH', 'TOPOLOGY_INVALID',
+  'INVALID_LAYOUT', 'LAYOUT_OVERFLOW', 'INVALID_STYLE', 'INVALID_LABELING', 'INVALID_ATLAS', 'INVALID_QPT',
+] as const
+
+const diagnosticValues = Object.freeze([
+  'Geometry', 'Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon',
+  'GeometryCollection', 'Unknown', 'None', 'Integer', 'Integer64', 'Real', 'String', 'Date', 'DateTime',
+  'Projected', 'Geographic', 'Success', 'Canceled', 'MemoryError', 'FileError', 'PrintError', 'SvgLayerError',
+  'IteratorError',
+] as const)
+
+/** Worker JSON fields. Arrays list legal strings and numbers give inclusive maxima with a lower bound of zero. */
+export const sandboxDiagnosticSchema = Object.freeze({
+  code: Object.freeze([
+    ...correctableCodes, 'TOPOLOGY_FAILED', 'QC_FAILED', 'OUTPUT_QC_FAILED', 'LAYOUT_FAILED', 'EXPORT_FAILED',
+    'CARTOGRAPHY_FAILED', 'ATLAS_FAILED', 'RENDER_FAILED', 'STYLE_FAILED', 'LABELING_FAILED', 'COMPLIANCE_FAILED',
+    'FONT_UNAVAILABLE', 'GEOPDF_UNAVAILABLE', 'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'RUNTIME_FAILED',
+    'PROCESS_FAILED', 'RESOURCE_LIMIT', 'TIMEOUT',
+  ] as const),
+  phase: Object.freeze(['preflight', 'input', 'execute', 'layout', 'export'] as const),
+  reason: Object.freeze([
+    'MISSING', 'EMPTY', 'INVALID', 'UNSUPPORTED', 'MISMATCH', 'CONFLICT', 'DUPLICATE', 'RESERVED',
+    'MIXED_TYPES', 'MIXED_FAMILIES', 'GEOMETRY_COLLECTION', 'INVALID_TYPE', 'NULL_GEOMETRY', 'EMPTY_GEOMETRY',
+    'SELF_INTERSECTION', 'REPAIR_FAILED', 'MISSING_GRID', 'TYPE_MISMATCH', 'RULE_VIOLATION',
+    'OVERLAP', 'GAP', 'LEGEND_OVERFLOW', 'SCALE_BAR_OVERFLOW', 'EXPORT_RESULT', 'READ_FAILED',
+    'WRITE_FAILED', 'UNAVAILABLE', 'LIMIT_EXCEEDED', 'NONZERO_EXIT', 'FAILED',
+  ] as const),
+  fieldRole: Object.freeze(['geometry', 'crs', 'attribute', 'lineage', 'output', 'layer'] as const),
+  expected: diagnosticValues,
+  actual: diagnosticValues,
+  featureOrdinal: 2_147_483_647,
+  actualMm: 1_000_000,
+  availableMm: 1_000_000,
+  exitCode: 255,
+})
+
+type DiagnosticFields = {
+  readonly [K in keyof typeof sandboxDiagnosticSchema]: typeof sandboxDiagnosticSchema[K] extends readonly (infer V)[] ? V : number
+}
+
+/** A worker refusal always identifies its code, operation phase and reason. */
+export type SandboxDiagnostic = Pick<DiagnosticFields, 'code' | 'phase' | 'reason'> & Partial<DiagnosticFields>
+
+/**
+ * Validate a decoded worker error without accepting extra keys, coercions or inherited fields.
+ * @param value - Untrusted JSON value inside the worker's error envelope.
+ * @returns An immutable copy, or undefined for an invalid diagnostic.
+ */
+export function parseSandboxDiagnostic(value: unknown): SandboxDiagnostic | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return
+  const fields: Partial<Record<keyof DiagnosticFields, string | number>> = {}
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string' || !Object.hasOwn(sandboxDiagnosticSchema, key)) return
+    const name = key as keyof DiagnosticFields
+    const rule: number | readonly string[] = sandboxDiagnosticSchema[name]
+    const field: unknown = Object.getOwnPropertyDescriptor(value, key)?.value
+    if (typeof rule === 'number') {
+      if (typeof field !== 'number' || !Number.isInteger(field) || field < 0 || field > rule) return
+    } else if (typeof field !== 'string' || !rule.includes(field)) return
+    fields[name] = field
+  }
+  if (!Object.hasOwn(fields, 'code') || !Object.hasOwn(fields, 'phase') || !Object.hasOwn(fields, 'reason')) return
+  return Object.freeze(fields) as SandboxDiagnostic
+}
+
+/**
+ * @param value - Decoded worker diagnostic.
+ * @returns Whether all required fields and every supplied detail are valid.
+ */
+export function isSandboxDiagnostic(value: unknown): value is SandboxDiagnostic {
+  return parseSandboxDiagnostic(value) !== undefined
+}
+
+function retryPolicy(code: string) {
+  return correctableCodes.some(candidate => candidate === code) ? 'correct-input' : 'no-auto-retry'
+}
+
+function diagnosticMessage(diagnostic: SandboxDiagnostic) {
+  const details = Object.keys(sandboxDiagnosticSchema)
+    .filter(key => key !== 'code' && Object.hasOwn(diagnostic, key))
+    .map(key => key + '=' + diagnostic[key as keyof DiagnosticFields])
+  const action = retryPolicy(diagnostic.code) === 'correct-input'
+    ? 'Correct the input before retrying.' : 'Inspect the failure before retrying. Do not retry automatically.'
+  return diagnostic.code + ' — ' + details.join(' ') + '. ' + action
+}
+
+/**
+ * @param value - Decoded worker diagnostic.
+ * @returns Session-safe details and Host guidance, or a generic process failure for invalid data.
+ */
+export function formatSandboxDiagnostic(value: unknown): string {
+  return SandboxError.fromDiagnostic(value).message
+}
+
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
-export class SandboxError extends Error {
+export class SandboxError extends HarnessError {
   /** Only a broker refusal before execution carries this phase. */
   readonly phase?: 'admission'
   /** A broker admission refusal requires an explicit retry decision. */
   readonly retryable?: false
+  /** Host guidance. Workers cannot authorize another attempt. */
+  readonly retryPolicy: 'correct-input' | 'no-auto-retry'
+  /** Validated worker details, absent for Host refusals and malformed replies. */
+  readonly diagnostic: SandboxDiagnostic | undefined
 
   /** A retained GPU requires operator inspection and explicit broker reconciliation. */
   quarantine?: { deviceUuid: string; reason: string }
 
   /**
-   * @param code - Host refusal or settlement status.
+   * @param refusal - Trusted Host code or a structured worker refusal.
    * @param denial - Requested and remaining resources on admission failure.
    * @param cause - Underlying host failure, if available.
    */
-  constructor(readonly code: string, readonly denial?: ResourceDenial, cause?: unknown) {
-    super(code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
-      : code === 'APPROVAL_DIGEST_MISMATCH'
-        ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
-        : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. Check active leases or reduce the request.'
-          : denial ? code + ' — Check the device lease and host telemetry before retrying.'
-            : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
+  constructor(refusal: string | SandboxDiagnostic, readonly denial?: ResourceDenial, cause?: unknown) {
+    const diagnostic = typeof refusal === 'string' ? undefined : parseSandboxDiagnostic(refusal)
+    const code = typeof refusal === 'string' ? refusal : diagnostic?.code ?? 'PROCESS_FAILED'
+    super(diagnostic ? diagnosticMessage(diagnostic)
+      : code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
+        : code === 'APPROVAL_DIGEST_MISMATCH'
+          ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
+          : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. Check active leases or reduce the request.'
+            : denial ? code + ' — Check the device lease and host telemetry before retrying.'
+              : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', code, { cause })
+    this.diagnostic = diagnostic
+    this.retryPolicy = retryPolicy(code)
     if (code === 'RESOURCE_BUSY' && denial?.code === code) {
       this.phase = 'admission'
       this.retryable = false
     }
+  }
+
+  /**
+   * @param value - Untrusted decoded error from a worker, including exit-zero failure replies.
+   * @returns A trusted refusal, falling back to PROCESS_FAILED without retaining invalid data.
+   */
+  static fromDiagnostic(value: unknown): SandboxError {
+    return new SandboxError(parseSandboxDiagnostic(value) ?? 'PROCESS_FAILED')
   }
 
   /**
@@ -269,6 +386,36 @@ function phase(timing: Timing, name: WorkerPhase | 'prepare_lease' | 'input_snap
 }
 
 const helper = join(import.meta.dirname, '../host/runner.py')
+
+// Only trusted helpers can send scalar refusals. Worker diagnostics have their own closed code list.
+const hostRefusals = new Set([
+  'APPROVAL_DIGEST_MISMATCH', 'BACKEND_UNAVAILABLE', 'BUDGET_EXCEEDED', 'CANCELLED', 'CLEANUP_FAILED', 'CONFIG',
+  'DISK_FULL', 'EXTENSION_NOT_ACTIVE', 'EXTENSION_REVOCATION_INVALID', 'EXTENSION_REVOKED', 'IMAGE_MISMATCH',
+  'IMAGE_UNAVAILABLE', 'INPUT_BUSY', 'INPUT_CHANGED', 'INPUT_SIZE', 'INVALID_ACTIVE', 'INVALID_DATABASE',
+  'INVALID_MANIFEST', 'INVALID_PAYLOAD', 'INVALID_PHASE', 'MISSING_SIDECAR', 'OCI_BINDING', 'OCI_DAEMON_UNAVAILABLE',
+  'OCI_ENDPOINT_NOT_LOCAL', 'OCI_ENDPOINT_UNAVAILABLE', 'OCI_ENGINE_MISSING', 'OCI_GDAL_PROJ_FAILED',
+  'OCI_IMAGE_MISMATCH', 'OCI_IMAGE_UNAVAILABLE', 'OCI_NON_ROOT_REQUIRED', 'OCI_PROBE_CLEANUP_FAILED', 'OCI_PROBE_TIMEOUT',
+  'OUTCOME_UNKNOWN', 'OUTPUT_CHANGED', 'OUTPUT_EXISTS', 'OUTPUT_LIMIT', 'OUTPUT_QC_FAILED', 'PATH_CHANGED', 'PATH_DENIED',
+  'PROCESS_FAILED', 'PUBLICATION_UNKNOWN', 'SECRET_DENIED', 'SIGNATURE_INVALID', 'STAGING_LIMIT',
+  'UNSUPPORTED_ARCH_IMAGE', 'UNSUPPORTED_SIDECAR', 'VERIFIER_UNAVAILABLE',
+])
+
+const gpuRefusals = new Set([
+  ...hostRefusals, 'BLOCKED_NO_HW_VRAM_ISOLATION', 'CGROUP_UNAVAILABLE', 'CONTAINER_REMAINS', 'CONTEXT_REMAINS',
+  'DRIVER_FAILED', 'GPU_BUSY', 'GPU_LEASE_REQUIRED', 'HOLDOUT_UNAVAILABLE', 'INVALID_ARTIFACT', 'INVALID_INPUT',
+  'INVALID_SPLIT', 'MONITOR_LOST', 'NONFINITE', 'NO_VALID_SAMPLES', 'ONNX_READBACK_FAILED', 'OOM', 'QUARANTINED',
+  'SPLIT_MISMATCH', 'TIMEOUT', 'UNAPPROVED_WEIGHTS', 'UNSAFE_LEASE', 'UNSUPPORTED_ARTIFACT', 'UNSUPPORTED_DTYPE',
+  'UNSUPPORTED_ONNX', 'VISION_GRAPH_REQUIRED', 'VRAM', 'WATCHDOG_LOST',
+])
+
+function helperReply(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch (_invalidJson) {
+    // SyntaxError messages can include the rejected bytes.
+    throw new SandboxError('OUTCOME_UNKNOWN')
+  }
+}
 
 function hostPython() {
   try { return extensionPython() }
@@ -642,10 +789,12 @@ async function transaction<T>(
   async function receive<R>(): Promise<R> {
     const response = await lines.next()
     if (failed || response.done) throw new SandboxError('OUTCOME_UNKNOWN')
-    const data: unknown = JSON.parse(response.value)
+    const data = helperReply(response.value)
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new SandboxError('OUTCOME_UNKNOWN')
     if ('error' in data) {
-      throw new SandboxError(typeof data.error === 'string' && /^[A-Z_]{1,48}$/.test(data.error) ? data.error : 'OUTCOME_UNKNOWN')
+      if (Object.keys(data).length !== 1) throw new SandboxError('OUTCOME_UNKNOWN')
+      if (typeof data.error !== 'string') throw SandboxError.fromDiagnostic(data.error)
+      throw new SandboxError(hostRefusals.has(data.error) ? data.error : 'OUTCOME_UNKNOWN')
     }
     return data as R
   }
@@ -795,7 +944,7 @@ async function transaction<T>(
     }
     const remaining = await lines.next()
     if (!remaining.done) {
-      const message: unknown = JSON.parse(remaining.value)
+      const message = helperReply(remaining.value)
       if (message && typeof message === 'object' && 'error' in message && message.error === 'CLEANUP_FAILED') {
         throw new SandboxError('CLEANUP_FAILED')
       }
@@ -870,8 +1019,12 @@ export function evaluateStatic(request: { root: string; model: StaticArtifactRef
       const code = await exit
       let result: unknown
       try { result = JSON.parse(Buffer.concat(parts).toString('utf8')) } catch (_error) { /* Invalid helper output. */ }
-      if (size <= 16384 && result && typeof result === 'object' && 'error' in result &&
-          typeof result.error === 'string' && /^[A-Z_]{1,48}$/.test(result.error)) {
+      if (size <= 16384 && result && typeof result === 'object' && 'error' in result) {
+        // A successful helper returns worker data. Only its own failure exit can report cleanup.
+        if (code === 0) throw new SandboxError('OUTPUT_QC_FAILED')
+        if (code !== 1 || typeof result.error !== 'string' || !gpuRefusals.has(result.error)) {
+          throw new SandboxError('OUTCOME_UNKNOWN')
+        }
         if (result.error === 'CLEANUP_FAILED') throw new SandboxError(result.error)
         active.throwIfAborted()
         throw new SandboxError(result.error)
@@ -985,10 +1138,11 @@ async function runSupervisor(request: object, signal: AbortSignal, observe: (eve
   try {
     child.stdin.write(JSON.stringify(request) + '\n')
     for await (const line of lines) {
-      const event: unknown = JSON.parse(line)
+      const event = helperReply(line)
       if (event && typeof event === 'object' && 'error' in event) {
-        failure = new SandboxError(typeof event.error === 'string' && /^[A-Z_]+$/.test(event.error)
-          ? event.error : 'OUTCOME_UNKNOWN', undefined, 'evidence' in event ? event.evidence : undefined)
+        const code = typeof event.error === 'string' && gpuRefusals.has(event.error) ? event.error : 'OUTCOME_UNKNOWN'
+        const evidence = code === 'CONTEXT_REMAINS' && 'evidence' in event ? event.evidence : undefined
+        failure = new SandboxError(code, undefined, evidence)
       } else {
         observe(event)
         if (!child.stdin.writableEnded && event && typeof event === 'object' && 'event' in event &&

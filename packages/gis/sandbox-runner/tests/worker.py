@@ -31,6 +31,10 @@ match data.get('action'):
         os.kill(os.getpid(), signal.SIGKILL)
     case 'flood':
         print('x' * 65536)
+    case 'diagnostic':
+        print('Traceback /private/secret', file=sys.stderr)
+        print(json.dumps({'error': data['error']}))
+        sys.exit(1)
     case 'exit':
         sys.exit(2)
     case 'extra':

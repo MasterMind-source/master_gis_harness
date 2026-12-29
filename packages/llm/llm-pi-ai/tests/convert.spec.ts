@@ -844,6 +844,40 @@ describe('toStreamChunks', () => {
     })
   })
 
+  it.each(['content_filter', 'sensitive', 'refusal'])('reports usage before a structured %s refusal', async (rawStopReason) => {
+    const error = assistant({
+      stopReason: 'error', rawStopReason, errorMessage: 'Prompt is too long', usage: usage(12, 3),
+    })
+    const chunks = await collect(toStreamChunks(feed({ type: 'error', reason: 'error', error })))
+    expect(chunks).toEqual([
+      { type: 'usage', usage: { inputTokens: 12, outputTokens: 3, totalTokens: 15 } },
+      { type: 'finish', reason: {
+        kind: 'error', failure: {
+          code: 'MODEL_REFUSED', message: 'The model declined the request. Review the request before trying again.',
+        },
+      } },
+    ])
+  })
+
+  it('keeps caller cancellation when a refusal arrives after abort', async () => {
+    const error = assistant({ stopReason: 'error', rawStopReason: 'refusal' })
+    const chunks = await collect(toStreamChunks(feed({ type: 'error', reason: 'error', error }), undefined, AbortSignal.abort()))
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'aborted' } })
+  })
+
+  it('keeps a structured refusal when a completed event follows malformed tool arguments', async () => {
+    const message = assistant({ stopReason: 'stop', rawStopReason: 'refusal' })
+    const chunks = await collect(toStreamChunks(feed(
+      {
+        type: 'toolcall_end', contentIndex: 0, partial: partialWithToolCall,
+        toolCall: { type: 'toolCall', id: 'call-1', name: 'f', arguments: {}, argumentsError: 'invalid JSON' },
+      },
+      { type: 'done', reason: 'stop', message },
+    )))
+    expect(chunks.map(chunk => chunk.type)).toEqual(['usage', 'finish'])
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_REFUSED' } } })
+  })
+
   it('rejects a stream that ends without done or error', async () => {
     await expect(collect(toStreamChunks(feed({ type: 'start', partial: assistant() }))))
       .rejects.toThrow(/without done\/error/)
@@ -895,6 +929,15 @@ describe('mapStopReason / mapUsage', () => {
   it('defaults the error message when pi-ai omits it', () => {
     expect(mapStopReason(assistant({ stopReason: 'error' })))
       .toEqual({ kind: 'error', failure: { message: 'pi-ai stream error', code: 'PI_AI_ERROR' } })
+  })
+
+  it.each(['content_filter', 'sensitive', 'refusal'])('leaves mentions of %s as ordinary text', (word) => {
+    const text = `The provider documents ${word} as a stop reason.`
+    expect(mapStopReason(assistant({
+      stopReason: 'stop', rawStopReason: 'end_turn', content: [{ type: 'text', text }],
+    }))).toEqual({ kind: 'stop' })
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: text })))
+      .toEqual({ kind: 'error', failure: { code: 'PI_AI_ERROR', message: text } })
   })
 
   it('maps routable HTTP-ish error messages to stable codes', () => {

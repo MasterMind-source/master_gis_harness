@@ -22,6 +22,12 @@ for key, value in {'OGR_SQLITE_LOAD_EXTENSIONS': '', 'GDAL_PAM_ENABLED': 'NO', '
 RECEIPT_ROWS = 1_000
 GEOMS = {ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon}
 MULTI = {ogr.wkbPoint: ogr.wkbMultiPoint, ogr.wkbLineString: ogr.wkbMultiLineString, ogr.wkbPolygon: ogr.wkbMultiPolygon}
+GEOMETRY_VALUES = {
+    ogr.wkbUnknown: 'Geometry', ogr.wkbPoint: 'Point', ogr.wkbMultiPoint: 'MultiPoint',
+    ogr.wkbLineString: 'LineString', ogr.wkbMultiLineString: 'MultiLineString',
+    ogr.wkbPolygon: 'Polygon', ogr.wkbMultiPolygon: 'MultiPolygon',
+    ogr.wkbGeometryCollection: 'GeometryCollection',
+}
 LINES = {ogr.wkbLineString, ogr.wkbMultiLineString}
 POLYGONS = {ogr.wkbPolygon, ogr.wkbMultiPolygon}
 FIELDS = {ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal, ogr.OFTString, ogr.OFTDate, ogr.OFTDateTime, ogr.OFTBinary}
@@ -36,6 +42,19 @@ class Refusal(Exception):
 
 def fail(code, message):
     raise Refusal(code, message)
+
+
+class GeometryPreflightRefusal(Refusal):
+    """Geometry type refusals use the sandbox runner's closed worker diagnostic."""
+    def __init__(self, code, reason, expected, actual, ordinal=None):
+        super().__init__(code, reason)
+        self.diagnostic = {
+            'code': code, 'phase': 'preflight', 'reason': reason, 'fieldRole': 'geometry',
+            'expected': GEOMETRY_VALUES[expected],
+            'actual': 'None' if actual is None else GEOMETRY_VALUES.get(ogr.GT_Flatten(actual), 'Unknown'),
+        }
+        if ordinal is not None:
+            self.diagnostic['featureOrdinal'] = ordinal
 
 
 def validate(q):
@@ -80,7 +99,36 @@ def engine():
             'algorithm': 'QgsGeometry.area/length; QgsGeometry.simplify or QgsTopologyPreservingSimplifier; QgsGeometry.makeValid(Linework, keepCollapsed=False)'}
 
 
-def open_layer(q, path):
+def generic_family(layer, count, q):
+    """Infer one 2D multipart family from the bounded source features."""
+    first = None
+    for ordinal, feature in enumerate(layer, 1):
+        if ordinal > count:
+            fail('LIMIT', 'Source feature budget exceeded')
+        geometry = feature.GetGeometryRef()
+        actual = geometry.GetGeometryType() if geometry is not None else None
+        expected = ogr.wkbUnknown if first is None else first
+        if actual is not None and ogr.GT_Flatten(actual) == ogr.wkbGeometryCollection:
+            raise GeometryPreflightRefusal('HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', expected, actual, ordinal)
+        if geometry is None:
+            raise GeometryPreflightRefusal('INVALID_GEOMETRY', 'NULL_GEOMETRY', expected, actual, ordinal)
+        if actual not in GEOMS:
+            raise GeometryPreflightRefusal('UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', expected, actual, ordinal)
+        if geometry.IsEmpty():
+            raise GeometryPreflightRefusal('INVALID_GEOMETRY', 'EMPTY_GEOMETRY', expected, actual, ordinal)
+        if first is None:
+            first = actual
+        elif MULTI.get(actual, actual) != MULTI.get(first, first):
+            raise GeometryPreflightRefusal('HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES', first, actual, ordinal)
+    if first is None or ordinal != count:
+        fail('QC', 'Source feature count disagrees')
+    if q['operation'] != 'repair' or q['onTypeChange'] != 'preserve_multi':
+        raise GeometryPreflightRefusal('UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', first, ogr.wkbUnknown)
+    layer.ResetReading()
+    return MULTI.get(first, first)
+
+
+def open_layer(q, path, *, source=False):
     try:
         ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
     except RuntimeError:
@@ -90,7 +138,11 @@ def open_layer(q, path):
     layer = ds.GetLayerByName(q['layer'])
     if layer is None:
         fail('LAYER', 'Explicit layer not found')
-    if layer.GetGeomType() not in GEOMS:
+    declared = layer.GetGeomType()
+    generic = source and declared == ogr.wkbUnknown
+    if source and ogr.GT_Flatten(declared) == ogr.wkbGeometryCollection:
+        raise GeometryPreflightRefusal('HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', ogr.wkbUnknown, declared)
+    if declared not in GEOMS and not generic:
         fail('GEOMETRY', 'Only homogeneous nonempty 2D point, line or polygon families are supported')
     count = layer.GetFeatureCount()
     if not 1 <= count <= q['maxFeatures']:
@@ -98,14 +150,14 @@ def open_layer(q, path):
     srs = layer.GetSpatialRef()
     if srs is None or srs.IsLocal() or not (srs.IsProjected() or srs.IsGeographic()) or srs.GetName().startswith('Undefined') or srs.IsCompound():
         fail('CRS', 'An explicit non-compound horizontal geographic or projected CRS is required')
-    if q['operation'] != 'repair':
+    if not generic and q['operation'] != 'repair':
         if not srs.IsProjected():
             fail('CRS', 'Planar geometry operations require a projected metre CRS; no conversion is performed')
         if srs.GetLinearUnitsName().lower() not in ('metre', 'meter', 'metres', 'meters') or not math.isclose(srs.GetLinearUnits(), 1.0, rel_tol=0, abs_tol=1e-12):
             fail('UNIT', 'CRS linear units must be metres; reproject explicitly before this tool')
-        if q['operation'] != 'buffer' and layer.GetGeomType() not in LINES | POLYGONS:
+        if q['operation'] != 'buffer' and declared not in LINES | POLYGONS:
             fail('GEOMETRY', 'Measurement and simplification support line and polygon families only')
-        if q['operation'] == 'measure' and 'area' in q['measures'] and layer.GetGeomType() not in POLYGONS:
+        if q['operation'] == 'measure' and 'area' in q['measures'] and declared not in POLYGONS:
             fail('GEOMETRY', 'Area measurement requires polygon geometry')
     definition = layer.GetLayerDefn()
     if definition.GetGeomFieldCount() != 1 or definition.GetFieldCount() > q['maxFields']:
@@ -113,15 +165,23 @@ def open_layer(q, path):
     fields = [definition.GetFieldDefn(i) for i in range(definition.GetFieldCount())]
     if any(f.GetType() not in FIELDS for f in fields) or len({f.GetName().lower() for f in fields}) != len(fields):
         fail('SCHEMA', 'Unsupported or case-conflicting attribute fields')
-    return ds, layer, fields, count
+    geometry_type = generic_family(layer, count, q) if generic else declared
+    return ds, layer, fields, count, geometry_type
 
 
 def field_schema(fields):
     return [(f.GetName(), f.GetType(), f.GetSubType(), f.GetWidth(), f.GetPrecision(), f.IsNullable(), f.GetDefault()) for f in fields]
 
 
-def inspect_geometry(g, expected, q, ordinal, valid=True):
-    if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or g.GetGeometryType() != expected:
+def inspect_geometry(g, expected, q, ordinal, valid=True, *, source=False):
+    actual = g.GetGeometryType() if g is not None else None
+    if source and actual is not None and actual != expected:
+        if ogr.GT_Flatten(actual) == ogr.wkbGeometryCollection:
+            raise GeometryPreflightRefusal('HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', expected, actual, ordinal)
+        if actual in GEOMS:
+            reason = 'MIXED_TYPES' if MULTI.get(actual, actual) == MULTI.get(expected, expected) else 'MIXED_FAMILIES'
+            raise GeometryPreflightRefusal('HETEROGENEOUS_GEOMETRY', reason, expected, actual, ordinal)
+    if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or actual != expected:
         fail('GEOMETRY', f'Feature {ordinal}: null, empty, mixed type or non-2D geometry is refused')
     count = 0
     def walk(part):
@@ -239,7 +299,7 @@ def operation_qc(a, b, q):
 
 
 def buffer(q):
-    source, layer, fields, count = open_layer(q, q['input'])
+    source, layer, fields, count, source_type = open_layer(q, q['input'], source=True)
     srs = layer.GetSpatialRef()
     radius, segments = q['distance_m'], q['segments']
     dissolved = q['dissolve']
@@ -248,7 +308,7 @@ def buffer(q):
     features = []
     total = 0
     for i, feature in enumerate(layer, 1):
-        total += inspect_geometry(feature.GetGeometryRef(), layer.GetGeomType(), q, i)
+        total += inspect_geometry(feature.GetGeometryRef(), source_type, q, i, source=True)
         if total > q['maxTotalVertices'] or i > count:
             fail('LIMIT', 'Source feature or vertex budget exceeded')
         features.append(feature)
@@ -313,7 +373,7 @@ def buffer(q):
 
     if Path(q['output']).stat().st_size > q['outputLimit']:
         fail('LIMIT', 'Output byte budget exceeded')
-    read, result, result_fields, result_count = open_layer(q, q['output'])
+    read, result, result_fields, result_count, _ = open_layer(q, q['output'])
     expected_count = 1 if dissolved else count
     if (read.GetLayerCount() != 1 or result_count != expected_count
             or result.GetGeomType() != ogr.wkbMultiPolygon or not srs.IsSame(result.GetSpatialRef())
@@ -353,9 +413,9 @@ def buffer(q):
 
 
 def process(q):
-    source, layer, fields, count = open_layer(q, q['input'])
+    source, layer, fields, count, resolved_type = open_layer(q, q['input'], source=True)
     source_type = layer.GetGeomType()
-    target_type = MULTI.get(source_type, source_type) if q['operation'] == 'repair' and q['onTypeChange'] == 'preserve_multi' else source_type
+    target_type = MULTI.get(resolved_type, resolved_type) if q['operation'] == 'repair' and q['onTypeChange'] == 'preserve_multi' else resolved_type
     output = None
     rows = []
     totals = {}
@@ -365,7 +425,8 @@ def process(q):
         if not 0 <= f.GetFID() <= 9007199254740991:
             fail('SCHEMA', 'FID must be a nonnegative JSON-safe integer for exact receipts')
         g = f.GetGeometryRef()
-        before_vertices = inspect_geometry(g, source_type, q, ordinal, q['operation'] != 'repair')
+        expected = g.GetGeometryType() if source_type == ogr.wkbUnknown and g is not None else source_type
+        before_vertices = inspect_geometry(g, expected, q, ordinal, q['operation'] != 'repair', source=True)
         total_vertices += before_vertices
         if ordinal > count or total_vertices > q['maxTotalVertices']:
             fail('LIMIT', 'Layer vertex budget exceeded')
@@ -416,7 +477,7 @@ def process(q):
             dest, output = None, None
     if Path(q['output']).stat().st_size > q['outputLimit']:
         fail('LIMIT', 'Output byte budget exceeded')
-    read, result, result_fields, result_count = open_layer(q, q['output'])
+    read, result, result_fields, result_count, _ = open_layer(q, q['output'])
     if read.GetLayerCount() != 1 or result_count != count or result.GetGeomType() != target_type or not layer.GetSpatialRef().IsSame(result.GetSpatialRef()):
         fail('QC', 'Readback layer count, type, count or CRS differs')
     if field_schema(result_fields[:len(fields)]) != field_schema(fields) or [f.GetName() for f in result_fields[len(fields):]] != extra:
@@ -441,7 +502,7 @@ def process(q):
         repaired += not isvalid
         modified = bytes(a.ExportToWkb()) != bytes(b.ExportToWkb())
         changed += modified
-        row = {'fid': f.GetFID(), 'beforeType': ogr.GeometryTypeToName(source_type), 'afterType': ogr.GeometryTypeToName(target_type), 'beforeValid': isvalid, 'afterValid': True, 'beforeVertices': before_vertices, 'afterVertices': after_vertices, 'empty': False, 'changed': modified}
+        row = {'fid': f.GetFID(), 'beforeType': ogr.GeometryTypeToName(a.GetGeometryType()), 'afterType': ogr.GeometryTypeToName(target_type), 'beforeValid': isvalid, 'afterValid': True, 'beforeVertices': before_vertices, 'afterVertices': after_vertices, 'empty': False, 'changed': modified}
         if q['operation'] == 'measure':
             expected = measures(a, q['measures'])
             for key, value in expected.items():
@@ -486,6 +547,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except GeometryPreflightRefusal as error:
+        print(json.dumps({'error': error.diagnostic}))
+        sys.exit(1)
     except Refusal as error:
         print(json.dumps({'error': {'code': error.code, 'message': error.message}}))
         sys.exit(1)

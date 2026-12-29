@@ -10,6 +10,9 @@ import type { ContextPressureProjection, TokenUsageProjection } from '@deepseek-
 import { RetryId } from '@deepseek-ai/dsh-llm-retry'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
+import { ToolNames } from '../../llm-deepseek/src/tool-names.ts'
+import { translate } from '../../llm-deepseek/src/translate.ts'
+import messagesDeltas from './fixtures/messages-multi-delta.json' with { type: 'json' }
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -101,6 +104,28 @@ function appendSummaryMeter(ctx: Context, session: Session, start: SessionSeq, e
 }
 
 describe('tokenUsage session projection', () => {
+  it('meters the terminal Messages counters for a refused request with multiple usage deltas', async () => {
+    const { ctx, session } = await harness()
+    try {
+      async function* upstream() {
+        yield* messagesDeltas
+      }
+      const chunks = await Array.fromAsync(translate(upstream(), 'deepseek-flash', new ToolNames([], [])))
+      expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_REFUSED' } } })
+      startStep(session, 1, 1)
+      session.append('assistant/attempt', {
+        turn: 1, step: 1,
+        stream: chunks.map((chunk, time) => ({ type: 'chunk', time, chunk })),
+      })
+      const usage = projected(ctx, session)
+      expect(usage).toEqual({ uncachedInputTokens: 8, cacheReadTokens: 10, cacheWriteTokens: 3, outputTokens: 7 })
+      // The launcher proxy bills every input bucket at its prompt tariff.
+      expect(usage.uncachedInputTokens + usage.cacheReadTokens + usage.cacheWriteTokens).toBe(21)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('serves zero buckets without usage samples', async () => {
     const { ctx, session } = await harness()
     expect(projected(ctx, session)).toEqual(ZERO)

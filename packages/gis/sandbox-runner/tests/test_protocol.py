@@ -18,7 +18,57 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 from files import Directory, Refusal, Snapshot, regular
 from scratch import Scratch, check_limits
-from runner import command, peer_volume, pin_bytecode_cache, worker_python
+from runner import WorkerRefusal, command, execute, parse_worker_diagnostic, peer_volume, pin_bytecode_cache, worker_python
+
+
+class WorkerDiagnostics(unittest.TestCase):
+    diagnostic = dict(code='INVALID_GEOMETRY', phase='preflight', reason='SELF_INTERSECTION',
+                      fieldRole='geometry', actual='Polygon', featureOrdinal=0)
+
+    def run_worker(self, payload, status=1):
+        worker = """import json, sys
+print('Traceback: /private/path secret', file=sys.stderr)
+print(json.dumps(json.load(sys.stdin)))
+sys.exit(int(sys.argv[1]))
+"""
+        return execute([sys.executable, '-IB', '-c', worker, str(status)], payload, 4096, lambda: None)
+
+    def test_only_closed_stdout_diagnostic_survives_worker_exit(self):
+        with self.assertRaises(WorkerRefusal) as caught:
+            self.run_worker(dict(error=self.diagnostic))
+        self.assertEqual(caught.exception.diagnostic, self.diagnostic)
+        self.assertEqual(str(caught.exception), 'INVALID_GEOMETRY')
+        self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(json.loads(self.run_worker({'success': True}, 0)), {'success': True})
+
+    def test_forged_states_and_raw_details_collapse_to_process_failure(self):
+        for patch in [dict(code='RESOURCE_BUSY'), dict(code='PUBLICATION_UNKNOWN'), dict(code='CLEANUP_FAILED'),
+                      dict(message='Traceback /private/key'), dict(retryPolicy='correct-input')]:
+            with self.subTest(patch=patch), self.assertRaisesRegex(Refusal, '^PROCESS_FAILED$') as caught:
+                self.run_worker(dict(error={**self.diagnostic, **patch}))
+            self.assertNotIsInstance(caught.exception, WorkerRefusal)
+        for status, code in [(120, 'DISK_FULL'), (121, 'INPUT_CHANGED')]:
+            with self.assertRaisesRegex(Refusal, '^' + code + '$'):
+                self.run_worker({}, status)
+
+    def test_reject_malformed_envelopes_and_unbounded_fields(self):
+        for raw in [b'Traceback /private/key', b'\xff', b'[]', b'{"error":"RESOURCE_BUSY"}',
+                    b'{"error":{"code":"INVALID_GEOMETRY"}}', b'{"error":null}',
+                    b'{"error":{"code":"INVALID_GEOMETRY","phase":"input","reason":"SECRET","reason":"INVALID"}}',
+                    json.dumps(dict(error=self.diagnostic, stderr='/private')).encode(),
+                    b' ' * 4096 + json.dumps(dict(error=self.diagnostic)).encode()]:
+            self.assertIsNone(parse_worker_diagnostic(raw))
+        for patch in [
+            dict(code='OUTCOME_UNKNOWN'), dict(code='SECRET'), dict(reason='RAW_DATA'), dict(fieldRole='name'),
+            dict(expected='/private/feature'), dict(actual='user value'), dict(actual=['Point']),
+            dict(stderr='secret'), dict(traceback='raw'), dict(denial={}), dict(retryable=True),
+            dict(phase='admission'), dict(phase='cleanup'), dict(phase='publish'), dict(phase='commit'),
+            dict(featureOrdinal=True), dict(featureOrdinal=2**31), dict(exitCode=256), dict(exitCode=-1),
+            dict(actualMm=0.5), dict(availableMm=1_000_001), dict(actualMm='100'),
+        ]:
+            with self.subTest(patch=patch):
+                raw = json.dumps(dict(error={**self.diagnostic, **patch})).encode()
+                self.assertIsNone(parse_worker_diagnostic(raw))
 
 
 class Protocol(unittest.TestCase):

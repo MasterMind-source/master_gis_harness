@@ -1,8 +1,9 @@
 /** Translate Messages events while preserving block order and cumulative usage. */
 
-import { LlmError, MALFORMED_TOOL_ARGS_JSON, ToolCallId, UNKNOWN_OR_INACTIVE_TOOL } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, MALFORMED_TOOL_ARGS_JSON, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { object, replayState } from './replay.ts'
+import { MODEL_REFUSAL } from './transport.ts'
 import type { ToolNames } from './tool-names.ts'
 import type { ReplayBlock } from './replay.ts'
 
@@ -48,8 +49,7 @@ function usageChunk(usage: TokenUsage): StreamChunk {
   return { type: 'usage', usage: { ...usage, totalTokens } }
 }
 
-function startBlock(event: Record<string, unknown>, index: number, names: ToolNames): Block {
-  const native = object(event.content_block)
+function startBlock(native: Record<string, unknown>, index: number, names: ToolNames): Block {
   let content: Block['content']
   let replay: ReplayBlock
   switch (native.type) {
@@ -99,8 +99,28 @@ function stopReason(raw: unknown): FinishReason {
   switch (raw) {
     case 'end_turn': case 'stop_sequence': return { kind: 'stop' }
     case 'tool_use': return { kind: 'tool-calls' }
-    case 'max_tokens': return { kind: 'max-tokens' }
-    default: return malformed(`unsupported stop reason ${String(raw)}`)
+    case 'max_tokens': case 'length': return { kind: 'max-tokens' }
+    case 'refusal': case 'content_filter': return { kind: 'error', failure: { ...MODEL_REFUSAL } }
+    case 'pause_turn': return { kind: 'error', failure: {
+      code: 'PAUSE_TURN', message: 'DeepSeek paused the turn. Review the partial response before continuing.',
+    } }
+    case 'model_context_window_exceeded': return { kind: 'error', failure: {
+      code: CONTEXT_WINDOW_EXCEEDED_CODE, message: 'DeepSeek exceeded the model context window. Reduce the request size.',
+    } }
+    default: return { kind: 'error', failure: {
+      code: 'UNKNOWN_STOP_REASON', message: 'DeepSeek returned an unsupported stop reason. Check the provider protocol.',
+    } }
+  }
+}
+
+// Conflicting deltas cannot turn a terminal failure into a retry or an executable tool call.
+function priority(reason: FinishReason): number {
+  if (reason.kind !== 'error') return reason.kind === 'max-tokens' ? 1 : 0
+  switch (reason.failure.code) {
+    case MODEL_REFUSAL.code: return 5
+    case 'UNKNOWN_STOP_REASON': return 4
+    case 'PAUSE_TURN': return 3
+    default: return 2
   }
 }
 
@@ -108,7 +128,8 @@ function stopReason(raw: unknown): FinishReason {
  * @param events - framed, decoded provider events in arrival order.
  * @param model - requested model id stored in durable replay state.
  * @param names - request mapping that admits only active tool calls before emitting a block.
- * @returns blocks and usage followed by a finish or a sanitized tool rejection.
+ * @returns final cumulative usage before settlement. Terminal errors override tool failures.
+ * @throws STREAM_CLOSED on EOF before message_stop, even after a rejected tool.
  */
 export async function* translate(
   events: AsyncIterable<Record<string, unknown>>, model: string, names: ToolNames,
@@ -118,79 +139,101 @@ export async function* translate(
   let rejectedTool: LlmError | undefined
   let started = false
   let reason: FinishReason | undefined
-  for await (const event of events) {
-    // After rejection only cumulative usage matters. Never inspect the rejected call's payload.
-    if (rejectedTool) {
-      if (event.type === 'message_stop') break
-      if (event.type === 'message_delta' && event.usage !== undefined) updateUsage(usage, event.usage)
-      continue
-    }
-    if (event.type === 'message_start') {
-      if (started) return malformed('duplicate message_start')
-      updateUsage(usage, object(event.message).usage)
-      started = true
-      continue
-    }
-    if (!['content_block_start', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop'].includes(String(event.type))) {
-      // Anthropic permits additional event types; content-bearing events remain validated below.
-      continue
-    }
-    if (!started) return malformed('event precedes message_start')
-    if (event.type === 'content_block_start') {
-      const wireIndex = indexOf(event)
-      if (blocks.has(wireIndex) || reason !== undefined) return malformed('block starts after settlement or repeats an index')
-      let block: Block
-      try {
-        block = startBlock(event, blocks.size, names)
-      } catch (error) {
-        if (!(error instanceof LlmError) || error.code !== UNKNOWN_OR_INACTIVE_TOOL) throw error
-        rejectedTool = error
+  let stopped = false
+  try {
+    for await (const event of events) {
+      if (event.type === 'message_start') {
+        if (started) return malformed('duplicate message_start')
+        updateUsage(usage, object(event.message).usage)
+        started = true
         continue
       }
-      blocks.set(wireIndex, block)
-      yield { type: 'block-start', index: block.index, blockType: block.content.type }
-      if (block.content.type === 'text' || block.content.type === 'reasoning') {
-        if (block.content.text) yield { type: block.content.type === 'text' ? 'text-delta' : 'reasoning-delta', index: block.index, text: block.content.text }
-      } else {
-        yield { type: 'tool-call-delta', index: block.index, id: block.content.id, name: block.content.name, argumentsDelta: '' }
+      if (!['content_block_start', 'content_block_delta', 'content_block_stop', 'message_delta', 'message_stop'].includes(String(event.type))) {
+        // Anthropic permits additional event types.
+        continue
       }
-    } else if (event.type === 'content_block_delta' || event.type === 'content_block_stop') {
-      const block = blocks.get(indexOf(event))
-      if (block === undefined || block.closed) return malformed('delta/stop without an open block')
-      if (event.type === 'content_block_delta') {
-        const chunk = deltaChunk(block, event.delta)
-        if (chunk !== undefined) yield chunk
-      } else {
-        block.closed = true
-        if (block.content.type === 'tool-call' && block.json.length > 0) block.content.arguments = block.json
-        yield { type: 'block-end', index: block.index, block: { ...block.content } }
+      if (!started) return malformed('event precedes message_start')
+      if (event.type === 'message_stop') {
+        stopped = true
+        break
       }
-    } else if (event.type === 'message_delta') {
-      const delta = object(event.delta)
-      if (delta.stop_reason != null) reason = stopReason(delta.stop_reason)
-      if (event.usage !== undefined) updateUsage(usage, event.usage)
-    } else {
-      yield usageChunk(usage)
-      if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
-      if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
-      // Truncated tool JSON is retained in the stream, then pruned by the shared assembler.
-      if (reason.kind !== 'max-tokens') {
-        for (const { content } of blocks.values()) {
-          if (content.type !== 'tool-call') continue
-          let parsed: unknown
-          try { parsed = JSON.parse(content.arguments) } catch (cause) {
-            throw new LlmError('DeepSeek Messages stream: tool input is invalid JSON', MALFORMED_TOOL_ARGS_JSON, { cause })
+      if (event.type === 'message_delta') {
+        if (event.usage !== undefined) updateUsage(usage, event.usage)
+        const raw = event.delta === undefined && event.usage !== undefined ? undefined : object(event.delta).stop_reason
+        if (raw != null) {
+          const candidate = stopReason(raw)
+          if (!reason || priority(candidate) > priority(reason)) reason = candidate
+        }
+        continue
+      }
+      // Keep reading stop reasons and counters without inspecting rejected content.
+      if (rejectedTool || reason?.kind === 'error') continue
+      const wireIndex = indexOf(event)
+      if (event.type === 'content_block_start') {
+        if (blocks.has(wireIndex) || reason !== undefined) return malformed('block starts after settlement or repeats an index')
+        const native = object(event.content_block)
+        let block: Block
+        try {
+          block = startBlock(native, blocks.size, names)
+        } catch (error) {
+          if (native.type !== 'tool_use' || !(error instanceof LlmError)) throw error
+          rejectedTool = error
+          continue
+        }
+        blocks.set(wireIndex, block)
+        yield { type: 'block-start', index: block.index, blockType: block.content.type }
+        if (block.content.type === 'text' || block.content.type === 'reasoning') {
+          if (block.content.text) yield { type: block.content.type === 'text' ? 'text-delta' : 'reasoning-delta', index: block.index, text: block.content.text }
+        } else {
+          yield { type: 'tool-call-delta', index: block.index, id: block.content.id, name: block.content.name, argumentsDelta: '' }
+        }
+      } else {
+        const block = blocks.get(wireIndex)
+        if (block === undefined || block.closed) return malformed('delta/stop without an open block')
+        if (event.type === 'content_block_delta') {
+          let chunk: StreamChunk | undefined
+          try {
+            chunk = deltaChunk(block, event.delta)
+          } catch (error) {
+            if (block.content.type !== 'tool-call' || !(error instanceof LlmError)) throw error
+            rejectedTool = error
+            continue
           }
-          object(parsed)
+          if (chunk !== undefined) yield chunk
+        } else {
+          block.closed = true
+          if (block.content.type === 'tool-call' && block.json.length > 0) block.content.arguments = block.json
+          yield { type: 'block-end', index: block.index, block: { ...block.content } }
         }
       }
-      yield { type: 'finish', reason, replayState: replayState(model, [...blocks.values()].map(block => block.replay)) }
-      return
+    }
+  } catch (error) {
+    // An in-band error frame terminates the SSE parser independently of message_stop.
+    if (!(error instanceof LlmError) || error.code !== MODEL_REFUSAL.code) throw error
+    if (started) yield usageChunk(usage)
+    yield { type: 'finish', reason: { kind: 'error', failure: error.failure } }
+    return
+  }
+  // Rejected tools retain partial counters even if the provider closes early.
+  if (stopped || rejectedTool) yield usageChunk(usage)
+  if (!stopped) throw new LlmError('DeepSeek Messages stream ended before message_stop', 'STREAM_CLOSED')
+  if (reason?.kind === 'error') {
+    yield { type: 'finish', reason }
+    return
+  }
+  if (rejectedTool) throw rejectedTool
+  if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
+  if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
+  // Truncated tool JSON is retained in the stream, then pruned by the shared assembler.
+  if (reason.kind !== 'max-tokens') {
+    for (const { content } of blocks.values()) {
+      if (content.type !== 'tool-call') continue
+      let parsed: unknown
+      try { parsed = JSON.parse(content.arguments) } catch (cause) {
+        throw new LlmError('DeepSeek Messages stream: tool input is invalid JSON', MALFORMED_TOOL_ARGS_JSON, { cause })
+      }
+      object(parsed)
     }
   }
-  if (rejectedTool) {
-    yield usageChunk(usage)
-    throw rejectedTool
-  }
-  throw new LlmError('DeepSeek Messages stream ended before message_stop', 'STREAM_CLOSED')
+  yield { type: 'finish', reason, replayState: replayState(model, [...blocks.values()].map(block => block.replay)) }
 }

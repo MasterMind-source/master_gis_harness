@@ -71,13 +71,24 @@ function classifyPiAiError(message: string): string {
  * Map a terminal pi-ai event to the harness finish reason.
  * @param message - the assistant message carried by the `done` or `error` event.
  * @param contextWindow - resolved catalog capacity for usage-based overflow detection.
- * @returns the mapped harness reason. Recognized error text, `stop` usage above
+ * @returns the mapped harness reason. Structured provider refusals map to
+ *   `MODEL_REFUSED`. Recognized error text, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
  *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks maps to an
  *   `EMPTY_RESPONSE` error, while terminal `pending` and `deferred` states map
  *   to non-retryable `PI_AI_ERROR` failures.
  */
 export function mapStopReason(message: AssistantMessage, contextWindow?: number): FinishReason {
+  const raw = message.rawStopReason
+  if (message.stopReason !== 'aborted' && (raw === 'content_filter' || raw === 'sensitive' || raw === 'refusal')) {
+    return {
+      kind: 'error',
+      failure: {
+        code: 'MODEL_REFUSED',
+        message: 'The model declined the request. Review the request before trying again.',
+      },
+    }
+  }
   const piAiOverflow = isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
     && message.errorMessage !== undefined
@@ -212,17 +223,20 @@ export async function* toStreamChunks(
           },
         }
         break
-      case 'done':
+      case 'done': {
         yield { type: 'usage', usage: mapUsage(event.message.usage) }
-        if (argumentsError !== undefined && event.message.stopReason !== 'length') {
+        const reason = mapStopReason(event.message, contextWindow)
+        if (argumentsError !== undefined && event.message.stopReason !== 'length'
+          && !(reason.kind === 'error' && reason.failure.code === 'MODEL_REFUSED')) {
           throw new LlmError(argumentsError, 'MALFORMED_RESPONSE')
         }
         yield {
           type: 'finish',
-          reason: mapStopReason(event.message, contextWindow),
+          reason,
           replayState: toPiReplayState(event.message, requestedModel),
         }
         return
+      }
       case 'error':
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).

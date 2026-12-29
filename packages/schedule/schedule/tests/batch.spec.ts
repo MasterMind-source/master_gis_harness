@@ -286,6 +286,32 @@ it('routes only the closed payload over UDS and stops on proxy budget denial', a
   expect(actual).toEqual({ ...input, elapsedMs: actual.elapsedMs })
 })
 
+it.each(['refusal', 'content_filter', 'MODEL_REFUSED'])('pauses without retry when the proxy rejects watchdog output with %s', async (refusal) => {
+  const socket = join(root, 'refusal.sock')
+  const respond = vi.fn()
+  const server = createServer((req, res) => {
+    req.resume()
+    respond()
+    if (refusal === 'MODEL_REFUSED') {
+      res.writeHead(403).end(JSON.stringify({ error: { code: refusal } }))
+      return
+    }
+    res.end(JSON.stringify({ stop_reason: refusal, content: [
+      { type: 'tool_use', name: 'decide', input: { action: 'RETRY_ONCE' } },
+    ] }))
+  })
+  server.listen(socket)
+  await once(server, 'listening')
+  cleanup.push(() => new Promise<void>((resolve) => { server.close(() => { resolve() }) }))
+  const execute = vi.fn<ExecuteStep>(async () => transient)
+  const q = queue(execute, proxyWatchdog(socket, 'mock'))
+  const id = q.enqueue(workflow(), root, ['in/a'])
+  await q.drain()
+  expect(q.audit(id)).toMatchObject({ paused: 1, wakeupsUsed: 1, items: [{ wakeups: 1, retries: 0 }] })
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(respond).toHaveBeenCalledTimes(1)
+})
+
 it('pauses a timed-out publisher without offering a duplicate write to the watchdog', async () => {
   const adapter = vi.fn<Watchdog>(async () => ({ action: 'RETRY_ONCE' }))
   const q = queue(async () => transient, adapter)

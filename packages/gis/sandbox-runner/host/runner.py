@@ -509,6 +509,78 @@ def remove_container(engine, name):
             raise Refusal('CLEANUP_FAILED')
 
 
+DIAGNOSTIC_VALUES = (
+    'Geometry', 'Point', 'MultiPoint', 'LineString', 'MultiLineString', 'Polygon', 'MultiPolygon',
+    'GeometryCollection', 'Unknown', 'None', 'Integer', 'Integer64', 'Real', 'String', 'Date', 'DateTime',
+    'Projected', 'Geographic', 'Success', 'Canceled', 'MemoryError', 'FileError', 'PrintError', 'SvgLayerError',
+    'IteratorError',
+)
+DIAGNOSTIC_SCHEMA = {
+    'code': (
+        'INVALID_INPUT', 'INVALID_LAYER', 'HETEROGENEOUS_GEOMETRY', 'INVALID_GEOMETRY', 'UNSUPPORTED_GEOMETRY',
+        'CRS_MISSING', 'CRS_MISMATCH', 'UNSUPPORTED_CRS', 'CRS_GEOGRAPHIC_UNSUPPORTED',
+        'FIELD_CONFLICT', 'FIELD_MISSING', 'SCHEMA_INVALID', 'SCHEMA_MISMATCH', 'TOPOLOGY_INVALID',
+        'INVALID_LAYOUT', 'LAYOUT_OVERFLOW', 'INVALID_STYLE', 'INVALID_LABELING', 'INVALID_ATLAS', 'INVALID_QPT',
+        'TOPOLOGY_FAILED', 'QC_FAILED', 'OUTPUT_QC_FAILED', 'LAYOUT_FAILED', 'EXPORT_FAILED',
+        'CARTOGRAPHY_FAILED', 'ATLAS_FAILED', 'RENDER_FAILED', 'STYLE_FAILED', 'LABELING_FAILED', 'COMPLIANCE_FAILED',
+        'FONT_UNAVAILABLE', 'GEOPDF_UNAVAILABLE', 'BACKEND_UNAVAILABLE', 'BACKEND_FAILED', 'RUNTIME_FAILED',
+        'PROCESS_FAILED', 'RESOURCE_LIMIT', 'TIMEOUT',
+    ),
+    'phase': ('preflight', 'input', 'execute', 'layout', 'export'),
+    'reason': (
+        'MISSING', 'EMPTY', 'INVALID', 'UNSUPPORTED', 'MISMATCH', 'CONFLICT', 'DUPLICATE', 'RESERVED',
+        'MIXED_TYPES', 'MIXED_FAMILIES', 'GEOMETRY_COLLECTION', 'INVALID_TYPE', 'NULL_GEOMETRY', 'EMPTY_GEOMETRY',
+        'SELF_INTERSECTION', 'REPAIR_FAILED', 'MISSING_GRID', 'TYPE_MISMATCH', 'RULE_VIOLATION',
+        'OVERLAP', 'GAP', 'LEGEND_OVERFLOW', 'SCALE_BAR_OVERFLOW', 'EXPORT_RESULT', 'READ_FAILED',
+        'WRITE_FAILED', 'UNAVAILABLE', 'LIMIT_EXCEEDED', 'NONZERO_EXIT', 'FAILED',
+    ),
+    'fieldRole': ('geometry', 'crs', 'attribute', 'lineage', 'output', 'layer'),
+    'expected': DIAGNOSTIC_VALUES,
+    'actual': DIAGNOSTIC_VALUES,
+    'featureOrdinal': 2_147_483_647,
+    'actualMm': 1_000_000,
+    'availableMm': 1_000_000,
+    'exitCode': 255,
+}
+
+
+class WorkerRefusal(Refusal):
+    """Only structured worker failures use the object-valued error channel."""
+
+    def __init__(self, diagnostic):
+        super().__init__(diagnostic['code'])
+        self.diagnostic = diagnostic
+
+
+def parse_worker_diagnostic(stdout):
+    """Accept one bounded JSON error envelope. No worker text survives a malformed reply."""
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError('duplicate key')
+        return fields
+
+    if len(stdout) > 4096:
+        return None
+    try:
+        reply = json.loads(stdout.decode('utf-8'), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(reply, dict) or reply.keys() != {'error'}:
+        return None
+    fields = reply['error']
+    if not isinstance(fields, dict) or not {'code', 'phase', 'reason'} <= fields.keys():
+        return None
+    for key, value in fields.items():
+        rule = DIAGNOSTIC_SCHEMA.get(key)
+        if isinstance(rule, int):
+            if type(value) is not int or not 0 <= value <= rule:
+                return None
+        elif not rule or not isinstance(value, str) or value not in rule:
+            return None
+    return fields
+
+
 def execute(argv, payload, maximum, check, timings=None, start=None, cache_fd=None):
     stderr = subprocess.PIPE if timings is not None else subprocess.DEVNULL
     fds = () if cache_fd is None else (cache_fd,)
@@ -565,13 +637,9 @@ def execute(argv, payload, maximum, check, timings=None, start=None, cache_fd=No
         check()
         require(chunks and len(chunks[0]) <= maximum, 'OUTPUT_LIMIT')
         if child.returncode:
-            try:
-                error = json.loads(chunks[0])['error']
-                if (isinstance(error, dict) and isinstance(error.get('code'), str)
-                        and re.fullmatch('[A-Z_]{1,48}', error['code'])):
-                    raise Refusal(error['code'])
-            except (ValueError, TypeError, KeyError):
-                pass  # A killed or failed process need not emit a JSON diagnostic.
+            diagnostic = parse_worker_diagnostic(chunks[0])
+            if diagnostic is not None:
+                raise WorkerRefusal(diagnostic)
             raise Refusal({120: 'DISK_FULL', 121: 'INPUT_CHANGED'}.get(child.returncode, 'PROCESS_FAILED'))
         return chunks[0].decode()
 
@@ -921,6 +989,8 @@ if __name__ == '__main__':
         sys.exit(0)
     try:
         main()
+    except WorkerRefusal as error:
+        reply(error=error.diagnostic)
     except Refusal as error:
         reply(error=str(error))
     except FileExistsError:
