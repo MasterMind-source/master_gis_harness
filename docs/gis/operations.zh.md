@@ -235,8 +235,16 @@ master_gis 按界面语言显示英文或简体中文恢复提示。OCI 守护�
 
 启动器的普通 Messages 请求代理返回 HTTP 502 时，可能附带分类原因。`UPSTREAM_DNS_ERROR`、`UPSTREAM_TIMEOUT` 或 `UPSTREAM_HTTP_ERROR` 标明可重试时，可以重试。遇到 `UPSTREAM_TLS_ERROR`，检查证书或代理设置。遇到 `CLIENT_ABORTED`、`UPSTREAM_SSE_TRUNCATED` 或 `USAGE_MISSING`，先核查中断的请求和已记录的用量，再决定是否重新提交。
 
+DeepSeek 将模型拒绝或内容过滤报告为 `MODEL_REFUSED`，结束本轮且不自动重试。重新提交前先检查请求。遇到 `PAUSE_TURN`，继续前先查看部分回复。遇到 `UNKNOWN_STOP_REASON`，检查供应商配置。如果上下文恢复后仍出现 `CONTEXT_WINDOW_EXCEEDED`，请缩小请求。
+
+GIS 沙箱诊断使用固定的错误码、阶段和原因，附带信息也有明确限制。无效的 worker 错误会显示为 `PROCESS_FAILED`。根据报告的原因修正输入或排查故障，再决定是否重试。
+
+为制图成果指定相对于工作区的新路径，例如 `runs/overview`。在 Linux 上，工作台会在已授权的工作区内创建缺失的父目录。路径含符号链接、父目录发生变化或成果已存在时，工作台会拒绝操作。任务失败后，新建目录可能保留。
+
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
+| `LAYOUT_OVERFLOW` | 图例或比例尺超出预留空间。`actualMm` 和 `availableMm` 以整数毫米报告超出范围的尺寸。 | 扩大预留空间或简化该元素，再重试。 |
+| 带 `EXPORT_RESULT` 的 `EXPORT_FAILED` | QGIS 返回了导出失败结果，例如 `FileError` 或 `MemoryError`。无法识别的结果显示为 `Unknown`。 | 查看报告的结果，解决问题后再重试。 |
 | GeoTIFF 无法打开 | 栅格截断或损坏。 | 只读检查，向数据提供方取得已核实备份并重新打开。 |
 | 地块与底图错位 | 声明的 CRS 与存储坐标不符，例如 X 580,000 / Y 4,510,000 附近的米制坐标被标成度。 | 只读检查，与数据提供方确认真实 CRS，基于核实后的原件重投影。 |
 | 操作员拒绝后，运行仍等待审批 | 操作员拒绝了审批卡。 | 请求新审批卡，核对摘要并点击**允许**。 |

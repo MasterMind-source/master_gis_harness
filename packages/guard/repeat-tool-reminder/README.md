@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package helps a model escape loops in which it calls the same tool with identical arguments without making progress. At configured repeat counts, it asks the model to inspect the previous result and change approach or finish. The reminder is advisory: it never blocks or delays a legitimate repeated call. Repeats are tracked separately for each agent and cleared by a new user message. The `dsh` base bundle enables the package with reminders at 3, 5, and 8 repeats.
+This package reminds the model to inspect results when it repeats an identical call or encounters the same tool failure. It advises the model to change its approach or finish. The `dsh` base bundle enables the package with reminders at 3, 5, and 8 repeats.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Mount this plugin when the model should catch itself looping on identical tool c
 
 ### When to choose it
 
-Choose it when the model works autonomously for long stretches and a stuck loop is the failure you want to break with advice rather than force. Avoid it when identical repeats are legitimate and must run undisturbed — the guard only reminds, and a reminder is a small extra message after the repeated call — and when near-identical variants must be caught, because only exact repeats (same tool, same arguments regardless of property order) are detected.
+Use the guard to steer autonomous runs away from repeated calls and failures. Exclude tools used for regular polling when the reminders are distracting.
 
 ### Setting the thresholds and scope
 
@@ -48,7 +48,7 @@ When you want to change when reminders fire or which tools they cover, mount the
 |---|---|---|
 | `thresholds` | `[3, 5, 8]` | Repeat counts that trigger a reminder |
 | `include` | `[]` | Only these tools are tracked; empty means every tool |
-| `exclude` | `[]` | These tools are never tracked; calls to them neither count nor reset |
+| `exclude` | `[]` | Excludes matching tools from both counts. Their successes still clear failure counts. |
 | `argumentsPreviewChars` | `500` | How many characters of the repeated arguments the detailed reminder shows |
 
 Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, or a duplicate — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
@@ -56,6 +56,8 @@ Invalid configuration fails at startup with a clear error — an empty `threshol
 ### What you get
 
 With the defaults, a model that repeats the same call with identical arguments receives a short reminder on the third repeat — to analyze the previous result before calling again — and detailed reminders on the fifth and eighth, naming the tool and the repeated arguments so it can decide whether to change approach, gather more evidence, or finish. A new user message clears the count, so a fresh instruction is never treated as a loop. Reminders appear in the conversation after the repeated call's result, attributed to the plugin, so the model reads them like any other message.
+
+The same thresholds apply to repeated failures. Any successful tool result from that agent clears all its failure counts. A call that reaches both thresholds produces both reminders.
 
 -----
 
@@ -65,15 +67,15 @@ With the defaults, a model that repeats the same call with identical arguments r
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-This section explains how the guard detects repeats and delivers reminders, and points at the code that realizes it; the observable behavior is fully covered in [Use this package](#use-this-package).
+The guard tracks consecutive identical calls and recurring failures for each agent.
 
 ### Design philosophy
 
 The guard is built on four commitments:
 
 - **Advisory, not veto.** The guard enriches post-execute decisions with model context; it never blocks or rewrites a call, so `PostToolDecision` blocking stays a later listener's job.
-- **Count in post-execute.** Detection runs on `tools/post-execute`, which also fires for denied calls; counting there lets one listener cover every attempt with no cross-event state.
-- **Exact-match canonicalization.** Arguments reach the guard as the loop's `JSON.parse` output (or its raw-string fallback), so JSON's value domain is the whole input domain and a deep key-sort plus `JSON.stringify` is a complete, deterministic identity — no bigint, cycle, or `undefined` handling exists because no input path can produce them.
+- **Count in post-execute.** Detection runs on `tools/post-execute`, including calls denied by `tools/pre-execute`. A final `tools/result` success clears failure counts.
+- **Canonicalization.** Sorting JSON object keys makes identity independent of property order and preserves array order.
 - **Fail loud at load.** `thresholds` and `argumentsPreviewChars` validate in `apply` and throw, never falling back to defaults.
 
 ### Detection: the repeat chain
@@ -86,9 +88,11 @@ Each agent's chain is keyed by `(tool name, canonical arguments)` — two calls 
 - **Per-agent keying, reset on user prompts.** One agent's repetition never trips another's reminder; a user prompt (`agent/pre-step`) deletes the submitting agent's chain, and object lifetime bounds the weak entry without a disposal listener.
 - **In-memory only.** A session resumed from persistence starts with a fresh chain — the guard is a heuristic nudge, not a logged invariant, so reminders after a resume are the accepted cost.
 
+The failure counter accumulates matches by tool name, error code when present, and canonical arguments. Intervening failures with other keys leave those counts available. A user prompt also clears all failure counts. The guard ignores top-level destination strings in `gis_format_decode` (`output_dir`, `output_path`) and in `gis.delivery.export`, `map.layout.render`, `map.produce`, `map.produce_cartography`, `map.statistics.area_legend`, `map.statistics.chart`, `map.statistics.classify`, and `map.styling.export` (`output`). Argument presence and all other values participate in matching.
+
 ### Reminder delivery
 
-Reminders ride the post-execute decision's `additionalContexts` (source `{kind: 'repeat-tool-reminder', form: 'notice', summary: '<tool> × <count>'}`), never a `content` replacement: the `tool/result` event stays the tool's own output for audit. The loop buffers the context and appends it as an injected `user/message` after the step's tool results, which the session renders as a plain synthetic user message — model-visible, source-attributed, and reconstructable from the session log with no new session event. The guard always delegates via `next()` and prepends its reminder to the downstream decision's context array, so both decision variants (a blocked call included) still get the nudge while every entry retains its own source and metadata.
+The guard prepends its reminders to the downstream decision's `additionalContexts` after calling `next()`. Each reminder uses source kind `repeat-tool-reminder` and form `notice`. The summary is `<tool> × <count>` for identical calls and `<tool> failed × <count>` for recurring failures. The loop appends the contexts as `user/message` events after the step's tool results.
 
 ### Source map
 
@@ -158,6 +162,24 @@ Each reminder is retained history; `argumentsPreviewChars` bounds its data-depen
 
 Append-only; newly visible content follows the reusable request prefix and does not invalidate existing KV-cache entries.
 
+### Repeat-failure context message
+
+#### What the model sees
+
+Each matching failure that reaches a configured threshold adds this reminder. For tools with allowlisted output paths, the guard appends `Renaming the output path alone is unlikely to help.`
+
+```markdown
+<toolName> has failed <count> times with matching inputs. Inspect the latest error diagnostic. Change your strategy or inputs before retrying.
+```
+
+#### Token effect
+
+Each reminder adds one short message to the agent's retained history.
+
+#### KV Cache effect
+
+The reminder appends to the reusable request prefix.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -165,7 +187,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 These limits define when the guard is a poor fit. They are current package constraints, not a task backlog.
 
-- **Exact-match detection only** — canonicalization is a deep key-sort, so near-identical variants (a tweaked path, extra whitespace inside a value) evade the chain; fuzzy matching is rejected pending evidence of need.
+- **Exact matching for other arguments.** Changes such as added whitespace inside a value produce distinct keys.
 - **Compaction does not reset chains** — a chain spanning a compaction checkpoint keeps counting.
 - **Advisory only** — escalating to a blocking form at a high threshold is not implemented, though `PostToolDecision` already supports blocking.
 - **No subagent chain-sharing** — chains stay isolated per agent; a parent and its subagent repeating the same call never combine.

@@ -15,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_worker
 from files import Refusal as LayerRefusal
 from label_worker import export_labels, measure_positions
-from print_worker import COMPONENTS, ITEM_PREFIX, SPEC_TAG, compose, export_qpt, load_layers, parse_qpt, validate_spec
+from print_worker import (COMPONENTS, ITEM_PREFIX, SPEC_TAG, WORKER_FAILURES, DiagnosticRefusal, compose, export_qpt,
+                          load_layers, parse_qpt, refusal_diagnostic, require_export_success, require_fitted_size,
+                          validate_spec)
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 from style_worker import inspect_style, make_symbol, qml, sld
 from symbol_worker import SymbolError, encode, prepare_symbols
@@ -343,8 +345,7 @@ def layout_png(layout, page, path, fitted=(), spec=None):
     settings.exportMetadata = False
     settings.generateWorldFile = False
     exporter = QgsLayoutExporter(layout)
-    require(exporter.exportToImage(str(path), settings) == QgsLayoutExporter.Success,
-            "EXPORT_FAILED", "PyQGIS could not export the layout image.")
+    require_export_success(exporter.exportToImage(str(path), settings))
     image = QImageReader(str(path), b"png").read()
     require(not image.isNull() and abs(image.width() - page["width"] * page["dpi"] / 25.4) <= 1
             and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
@@ -444,9 +445,7 @@ def print_layout(project, layers, spec, output, inputs=None, template=None, revi
         revise_layout(layout, inputs, revision)
     placed, metrics = layout_png(layout, page, output / "layout.png", fitted, spec)
     for item, box in fitted:
-        size = item.sizeWithUnits()
-        require(size.width() <= box["width"] and size.height() <= box["height"],
-                "INVALID_LAYOUT", "Reserve more room for the legend or scale bar.")
+        require_fitted_size(item, box)
     qpt = output / LAYOUT_NAME
     data = export_baseline(layout, spec) if bind_items else export_qpt(layout, spec)
     if template or revision:
@@ -851,25 +850,26 @@ def run(request, inputs, output):
         failure = None
         try:
             result = plan_all_atlas_pages(request, inputs, policy) if planning else render(request, inputs, output, scratch)
+        except DiagnosticRefusal as error:
+            failure = DiagnosticRefusal(error.diagnostic)
         except (Refusal, LayerRefusal) as error:
-            failure = (error.code, str(error))
+            failure = Refusal(error.code, str(error))
+        except SymbolError as error:
+            failure = DiagnosticRefusal(refusal_diagnostic(Refusal(str(error), ""), "CARTOGRAPHY_FAILED"))
+        except WORKER_FAILURES as error:
+            failure = DiagnosticRefusal(refusal_diagnostic(error, "CARTOGRAPHY_FAILED"))
         finally:
             app.exitQgis()
         if failure:
-            raise Refusal(*failure)
+            raise failure
         return result
 
 
-def main():
+def main(inputs=Path("/input"), output=Path("/output")):
     try:
-        inputs = Path("/input")
-        value = run(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output"))
-    except (Refusal, LayerRefusal) as error:
-        value = {"error": error.code, "message": str(error)}
-    except SymbolError as error:
-        value = {"error": str(error), "message": "Verify the SVG selector and pinned asset snapshot."}
-    except (ImportError, OSError, RuntimeError, ValueError, OverflowError, ET.ParseError):
-        value = {"error": "CARTOGRAPHY_FAILED", "message": "Check the PyQGIS deployment and cartography inputs."}
+        value = run(json.loads((inputs / "request.json").read_bytes()), inputs, output)
+    except WORKER_FAILURES as error:
+        value = {"success": False, "error": refusal_diagnostic(error, "CARTOGRAPHY_FAILED")}
     print(json.dumps(value, ensure_ascii=False, allow_nan=False))
 
 

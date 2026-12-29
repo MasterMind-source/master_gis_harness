@@ -235,8 +235,16 @@ In a signed desktop installation, Doctor can read live Resource Broker capacity 
 
 An HTTP 502 from the launcher's ordinary Messages proxy can carry a classified cause. Retry `UPSTREAM_DNS_ERROR`, `UPSTREAM_TIMEOUT`, or `UPSTREAM_HTTP_ERROR` when marked retryable. For `UPSTREAM_TLS_ERROR`, check the certificate or proxy settings. For `CLIENT_ABORTED`, `UPSTREAM_SSE_TRUNCATED`, or `USAGE_MISSING`, review the interrupted request and any recorded usage before resubmitting.
 
+DeepSeek reports a refusal or content filter as `MODEL_REFUSED` and stops the turn without automatic retry. Review the request before resubmitting. For `PAUSE_TURN`, review the partial response before continuing. For `UNKNOWN_STOP_REASON`, check the provider configuration. If context recovery still leaves `CONTEXT_WINDOW_EXCEEDED`, reduce the request size.
+
+GIS sandbox diagnostics use a fixed set of codes, phases, reasons and bounded details. Invalid worker errors appear as `PROCESS_FAILED`. Use the reported reason to correct inputs or inspect the failure before retrying.
+
+For a new cartography output, use a workspace-relative path such as `runs/overview`. On Linux the workbench creates missing parent folders inside the authorized workspace. Symlinks, changed parents and existing outputs are refused. New folders can remain after a failed job.
+
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |
+| `LAYOUT_OVERFLOW` | The legend or scale bar exceeds its reserved size. `actualMm` and `availableMm` report the failing dimension in whole millimetres. | Enlarge the reserved area or simplify the item before retrying. |
+| `EXPORT_FAILED` with `EXPORT_RESULT` | QGIS returned a named export failure such as `FileError` or `MemoryError`. Unrecognized results appear as `Unknown`. | Inspect the reported result and correct the cause before retrying. |
 | GeoTIFF fails to open | Truncated or damaged raster. | Inspect read-only, obtain a verified backup from the data provider, and reopen. |
 | Parcels misaligned with basemap | Declared CRS disagrees with stored coordinates, such as degrees declared for metre coordinates near X 580,000 / Y 4,510,000. | Inspect read-only, confirm the true CRS with the provider, and reproject from the verified original. |
 | Run remains awaiting approval after an operator rejection | The operator declined the approval card. | Request a fresh card, review the digests, and select **Allow**. |

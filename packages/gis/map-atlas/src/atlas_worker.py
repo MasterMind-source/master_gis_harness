@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from files import Refusal as LayerRefusal
 from labeling import apply_labels, label_fonts, literal_expression, real
-from print_worker import load_layers
+from print_worker import DiagnosticRefusal, WORKER_FAILURES, load_layers, refusal_diagnostic, require_export_success
 from safe_xml import Refusal, configure_qgis, require
 
 FORMATS = {"png": "png", "tiff": "tif", "geotiff": "geo.tif", "pdf": "pdf", "svg": "svg", "geopdf": "geo.pdf"}
@@ -216,10 +216,11 @@ def export_page(layout, primary, spec, index, output, scratch, remaining):
         if fmt in {"png", "tiff", "geotiff"}:
             if raster is None:
                 raster = scratch / "page.png"
-                image = exporter.renderPageToImage(0, dpi=dpi)
-                require(not image.isNull() and image.save(str(raster), "PNG"),
-                        "EXPORT_FAILED", "QGIS could not render the atlas page image.")
-                del image
+                settings = QgsLayoutExporter.ImageExportSettings()
+                settings.dpi = dpi
+                settings.exportMetadata = False
+                settings.generateWorldFile = False
+                require_export_success(exporter.exportToImage(str(raster), settings))
             if fmt == "png":
                 copyfile(raster, path)
             else:
@@ -252,7 +253,7 @@ def export_page(layout, primary, spec, index, output, scratch, remaining):
                 settings.includeGeoPdfFeatures = False
                 settings.appendGeoreference = settings.writeGeoPdf
                 status = exporter.exportToPdf(str(path), settings)
-            require(status == QgsLayoutExporter.Success, "EXPORT_FAILED", f"QGIS could not export the {fmt} atlas page.")
+            require_export_success(status)
 
         size = path.stat().st_size
         require(0 < size <= remaining, "BUDGET_EXCEEDED", "The atlas exceeds the configured export byte limit.")
@@ -308,10 +309,18 @@ def run(request, inputs, output):
     with TemporaryDirectory(prefix="gis-atlas-", dir="/tmp") as temp:
         scratch = Path(temp)
         app = configure_qgis(scratch, request["qgisPrefix"], request["qgisVersion"])
+        failure = None
         try:
             return run_with_qgis(request, inputs, output, scratch)
+        except DiagnosticRefusal as error:
+            failure = DiagnosticRefusal(error.diagnostic)
+        except (Refusal, LayerRefusal) as error:
+            failure = Refusal(error.code, str(error))
+        except WORKER_FAILURES as error:
+            failure = DiagnosticRefusal(refusal_diagnostic(error, "ATLAS_FAILED"))
         finally:
             app.exitQgis()
+        raise failure
 
 
 def run_with_qgis(request, inputs, output, scratch):
@@ -350,10 +359,8 @@ def main():
     try:
         inputs = Path("/input")
         result = run(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output"))
-    except (Refusal, LayerRefusal) as error:
-        result = {"error": error.code, "message": str(error)}
-    except (ImportError, OSError, RuntimeError, ValueError, OverflowError, ET.ParseError):
-        result = {"error": "ATLAS_FAILED", "message": "Check the PyQGIS runtime, atlas coverage and output formats."}
+    except WORKER_FAILURES as error:
+        result = {"success": False, "error": refusal_diagnostic(error, "ATLAS_FAILED")}
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 

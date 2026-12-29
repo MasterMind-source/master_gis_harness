@@ -1,8 +1,7 @@
 /**
- * Advisory per-agent repeat-call detector. It enriches post-execute decisions
- * with logged model context without vetoing or rewriting calls. Configuration
- * and chain semantics live in the package README; rationale lives in the
- * repeat-tool-reminder Agent Note.
+ * Per-agent reminders for identical calls and recurring failures. Reminders
+ * become logged model context through post-execute decisions. See the package
+ * README for configuration and counting rules.
  * @module @deepseek-ai/dsh-repeat-tool-reminder
  */
 
@@ -19,7 +18,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
 export const name = 'repeat-tool-reminder'
 
@@ -33,11 +32,11 @@ export const name = 'repeat-tool-reminder'
  * (`exclude: [mcp_*]` must stay legal in a deployment that loads no MCP tools).
  */
 export interface Config {
-  /** Consecutive-repeat counts that trigger a reminder (default `[3, 5, 8]`). */
+  /** Counts that trigger either reminder (default `[3, 5, 8]`). */
   thresholds?: number[]
   /** Tool-name patterns to track; empty means every tool is tracked. */
   include?: string[]
-  /** Tool-name patterns transparent to the chain (neither count nor reset). */
+  /** Tool-name patterns to omit from both counters. Every success still clears failure counts. */
   exclude?: string[]
   /**
    * Maximum characters of canonical arguments quoted in the DETAILED reminder
@@ -73,6 +72,19 @@ const GENTLE_REMINDER =
   + 'not complete, try a different approach or different arguments instead of '
   + 'repeating the call.'
 
+/** Top-level destination fields declared by these GIS tool input schemas. */
+const GIS_OUTPUT_PATHS = new Map<string, readonly string[]>([
+  ['gis.delivery.export', ['output']],
+  ['gis_format_decode', ['output_dir', 'output_path']],
+  ['map.layout.render', ['output']],
+  ['map.produce', ['output']],
+  ['map.produce_cartography', ['output']],
+  ['map.statistics.area_legend', ['output']],
+  ['map.statistics.chart', ['output']],
+  ['map.statistics.classify', ['output']],
+  ['map.styling.export', ['output']],
+])
+
 /** The detailed later-threshold reminder naming the tool, the run length, and the canonical arguments. */
 function detailedReminder(toolName: string, count: number, canonicalArguments: string): string {
   return 'Repeated tool call detected:\n'
@@ -93,13 +105,14 @@ function detailedReminder(toolName: string, count: number, canonicalArguments: s
  * bigint, cycle, or `undefined` handling exists because no input path can
  * produce them.
  */
-function sortJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJsonValue)
+function sortJsonValue(value: unknown, preserveOwnKeys = false): unknown {
+  if (Array.isArray(value)) return value.map(item => sortJsonValue(item, preserveOwnKeys))
   if (value !== null && typeof value === 'object') {
     const record = value as Record<string, unknown>
-    const sorted: Record<string, unknown> = {}
+    // Keep the established identical-call encoding. Failure keys must retain own keys such as __proto__.
+    const sorted: Record<string, unknown> = preserveOwnKeys ? { __proto__: null } : {}
     for (const key of Object.keys(record).sort()) {
-      sorted[key] = sortJsonValue(record[key])
+      sorted[key] = sortJsonValue(record[key], preserveOwnKeys)
     }
     return sorted
   }
@@ -109,6 +122,15 @@ function sortJsonValue(value: unknown): unknown {
 /** Canonical string form of a call's arguments: deep key-sort, then stringify. */
 function canonicalize(argumentsValue: unknown): string {
   return JSON.stringify(sortJsonValue(argumentsValue))
+}
+
+/** Ignore destination names while preserving field presence, output mode, and every nested argument. */
+function failureInput(toolName: string, input: unknown): unknown {
+  const paths = GIS_OUTPUT_PATHS.get(toolName)
+  if (paths === undefined || input === null || typeof input !== 'object' || Array.isArray(input)) return input
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [
+    key, paths.includes(key) && typeof value === 'string' ? '' : value,
+  ]))
 }
 
 /** Compile one `*`-wildcard pattern to an anchored RegExp (every other regex metacharacter is matched literally). */
@@ -147,14 +169,6 @@ function validateThresholds(values: number[]): number[] {
   return [...values].sort((a, b) => a - b)
 }
 
-/**
- * Prepend the guard's reminder while preserving every downstream context's
- * source and metadata.
- */
-function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): UserMessage[] {
-  return [ours, ...theirs ?? []]
-}
-
 /** One agent's consecutive-repeat chain: the last tracked call's identity key and its run length. */
 interface Chain {
   key: string
@@ -178,6 +192,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const chains = new WeakMap<Agent, Chain>()
+  const failureCounts = new WeakMap<Agent, Map<string, number>>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -213,28 +228,60 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
+  /** Count matching failures between successful tool results or user prompts. */
+  function observeFailure(exec: ToolExecution, result: Readonly<ToolExecutionResult>): UserMessage | undefined {
+    if (!result.isError || !exec.agent || !tracked(exec.name)) return undefined
+    const code = result.error.info?.code
+    const input = sortJsonValue(failureInput(exec.name, exec.arguments), true)
+    const key = JSON.stringify([exec.name, code, input])
+    let counts = failureCounts.get(exec.agent)
+    if (counts === undefined) {
+      counts = new Map()
+      failureCounts.set(exec.agent, counts)
+    }
+    const count = (counts.get(key) ?? 0) + 1
+    counts.set(key, count)
+    if (!thresholdSet.has(count)) return undefined
+    const text = `${exec.name} has failed ${count} times with matching inputs. `
+      + 'Inspect the latest error diagnostic. Change your strategy or inputs before retrying.'
+      + (GIS_OUTPUT_PATHS.has(exec.name) ? ' Renaming the output path alone is unlikely to help.' : '')
+    return createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { ...REMINDER_SOURCE, form: 'notice', summary: `${exec.name} failed × ${count}` },
+    })
+  }
+
   // Observe-and-enrich, never veto: count first (state advances regardless of
   // the downstream outcome), DELEGATE so a later listener can still block or
   // replace, then fold the reminder onto whatever came back — additionalContexts
   // rides both decision variants, so a blocked call still gets the nudge.
-  ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+  ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
     const reminder = observe(exec)
+    const failureReminder = observeFailure(exec, result)
     const downstream = await next()
-    if (!reminder) return downstream
-    if (downstream.kind === 'block') {
-      return { kind: 'block', feedback: downstream.feedback, additionalContexts: prependContext(reminder, downstream.additionalContexts) }
-    }
+    if (!reminder && !failureReminder) return downstream
     return {
       ...downstream,
-      additionalContexts: prependContext(reminder, downstream.additionalContexts),
+      additionalContexts: [
+        ...reminder ? [reminder] : [],
+        ...failureReminder ? [failureReminder] : [],
+        ...downstream.additionalContexts ?? [],
+      ],
     }
+  })
+
+  ctx.on('tools/result', (exec, result) => {
+    if (!result.isError && exec.agent) failureCounts.delete(exec.agent)
   })
 
   // A user interjection changes the context; repetition across it is not a
   // loop. Pure reset hook: always delegates (attaching nothing, vetoing
   // nothing).
   ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
-    if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
+    if (messages.some(message => message.source.kind === 'user')) {
+      chains.delete(agent)
+      failureCounts.delete(agent)
+    }
     return next()
   })
 }

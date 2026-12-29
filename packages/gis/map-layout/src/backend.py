@@ -29,6 +29,19 @@ WIDTH, HEIGHT = 1260, 840
 REPORT_LIMIT = 8 << 20  # Maximum artifact size of the upstream statistics tool.
 
 
+class ExportRefusal(Exception):
+    """A closed diagnostic from the fixed layout renderer."""
+
+    def __init__(self, diagnostic):
+        self.diagnostic = diagnostic
+
+
+def layout_overflow(reason, actual, available):
+    return ExportRefusal(dict(code='LAYOUT_OVERFLOW', phase='layout', reason=reason,
+                              actualMm=min(1_000_000, math.ceil(actual)),
+                              availableMm=math.floor(available)))
+
+
 def unique_object(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), 'STATISTICS', 'Duplicate JSON member')
@@ -234,16 +247,18 @@ def render(layer, band, path, style):
     legend.attemptMove(QgsLayoutPoint(152, 27))
     # Measure the actual export pixels. adjustBoxSize only requests a resize
     # and its immediate layout width may still be the old value.
-    export_pixels_per_point = (WIDTH / 210) * 25.4 / 72
+    pixels_per_mm = WIDTH / 210
+    export_pixels_per_point = pixels_per_mm * 25.4 / 72
     for size in range(11, 4, -1):
         probe = QFont('DejaVu Sans')
         probe.setPixelSize(math.ceil(size * export_pixels_per_point))
         metrics = QFontMetricsF(probe)
-        if all(metrics.horizontalAdvance(label) <= 270 for label, _ in legend_rows):
+        required_px = max(metrics.horizontalAdvance(label) for label, _ in legend_rows)
+        if required_px <= 270:
             legend.setStyleFont(QgsLegendStyle.SymbolLabel, QFont('DejaVu Sans', size))
             break
     else:
-        raise Refusal('INVALID_STYLE', 'Style label is too wide for the fixed legend')
+        raise layout_overflow('LEGEND_OVERFLOW', required_px / pixels_per_mm, 270 / pixels_per_mm)
     legend.adjustBoxSize()
 
     scale = QgsLayoutItemScaleBar(layout)
@@ -266,15 +281,22 @@ def render(layer, band, path, style):
     scale.setFont(QFont('DejaVu Sans', 10))
     scale.attemptMove(QgsLayoutPoint(8, 119))
     scale.refresh()
-    require(scale.linkedMap() == item and 2 < scale.sizeWithUnits().width() < 137,
+    scale_width = scale.sizeWithUnits().width()
+    if math.isfinite(scale_width) and scale_width >= 137:
+        raise layout_overflow('SCALE_BAR_OVERFLOW', scale_width, 137)
+    require(scale.linkedMap() == item and 2 < scale_width < 137,
             'LAYOUT', 'Metric scale bar does not fit its reserved space')
 
     settings = QgsLayoutExporter.ImageExportSettings()
     settings.imageSize = QSize(WIDTH, HEIGHT)
     settings.generateWorldFile = False
     settings.exportMetadata = False
-    require(QgsLayoutExporter(layout).exportToImage(str(path), settings) == QgsLayoutExporter.Success,
-            'EXPORT_FAILED', 'PyQGIS did not export the layout PNG')
+    status = QgsLayoutExporter(layout).exportToImage(str(path), settings)
+    if status != QgsLayoutExporter.Success:
+        names = ('Canceled', 'MemoryError', 'FileError', 'PrintError', 'SvgLayerError', 'IteratorError')
+        actual = next((name for name in names if status == getattr(QgsLayoutExporter, name)), 'Unknown')
+        raise ExportRefusal(dict(code='EXPORT_FAILED', phase='export', reason='EXPORT_RESULT',
+                                 fieldRole='output', expected='Success', actual=actual))
     return {'crs': layer.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': TITLE, 'legendTitle': LEGEND_TITLE,
             'legend': [{'label': label, 'color': color} for label, color in legend_rows], 'band': band,
             'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': scale.numberOfSegments()}}
@@ -384,6 +406,8 @@ def run(job):
 def result_or_refusal(operation, *args):
     try:
         return operation(*args)
+    except ExportRefusal as error:
+        return {'success': False, 'error': error.diagnostic}
     except Refusal as error:
         return {'success': False, 'code': error.code, 'message': str(error)}
     except (MemoryError, OverflowError):

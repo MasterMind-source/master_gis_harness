@@ -13,6 +13,13 @@ FIXED_TEXT = {'en': ('Raster classes', 'Fixed thematic map production'), 'zh-CN'
 CJK_FAMILIES = ['Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Zen Hei', 'Droid Sans Fallback']
 
 
+class ExportRefusal(Exception):
+    """A closed diagnostic from the fixed thematic renderer."""
+
+    def __init__(self, diagnostic):
+        self.diagnostic = diagnostic
+
+
 def unique_object(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), 'STYLE', 'Duplicate JSON member')
@@ -224,9 +231,18 @@ def render(raster_path, overlay_path, overlay_name, style, title, png_path):
     unit = 'km' if segment_m >= 1000 else 'm'; scale.setUnits(Qgis.DistanceUnit.Kilometers if unit == 'km' else Qgis.DistanceUnit.Meters)
     scale.setUnitsPerSegment(segment_m / 1000 if unit == 'km' else segment_m); scale.setUnitLabel(unit); scale.setNumberOfSegments(2); scale.setNumberOfSegmentsLeft(0)
     scale.setHeight(2.5); scale.setFont(QFont('DejaVu Sans', 10)); scale.attemptMove(QgsLayoutPoint(8, 119)); scale.refresh()
-    require(2 < scale.sizeWithUnits().width() < 137, 'LAYOUT', 'Metric scale bar does not fit')
+    scale_width = scale.sizeWithUnits().width()
+    if math.isfinite(scale_width) and scale_width >= 137:
+        raise ExportRefusal(dict(code='LAYOUT_OVERFLOW', phase='layout', reason='SCALE_BAR_OVERFLOW',
+                                 actualMm=min(1_000_000, math.ceil(scale_width)), availableMm=137))
+    require(2 < scale_width < 137, 'LAYOUT', 'Metric scale bar does not fit')
     settings = QgsLayoutExporter.ImageExportSettings(); settings.imageSize = QSize(WIDTH, HEIGHT); settings.generateWorldFile = False; settings.exportMetadata = False
-    require(QgsLayoutExporter(layout).exportToImage(str(png_path), settings) == QgsLayoutExporter.Success, 'EXPORT_FAILED', 'PyQGIS did not export the PNG')
+    status = QgsLayoutExporter(layout).exportToImage(str(png_path), settings)
+    if status != QgsLayoutExporter.Success:
+        names = ('Canceled', 'MemoryError', 'FileError', 'PrintError', 'SvgLayerError', 'IteratorError')
+        actual = next((name for name in names if status == getattr(QgsLayoutExporter, name)), 'Unknown')
+        raise ExportRefusal(dict(code='EXPORT_FAILED', phase='export', reason='EXPORT_RESULT',
+                                 fieldRole='output', expected='Success', actual=actual))
     return {'crs': raster.crs().authid(), 'width': WIDTH, 'height': HEIGHT, 'title': title, 'legendTitle': legend_title,
             'legend': [{'label': label, 'color': color} for label, color in zip(style['labels'] + [style['noData']['label']], style['colors'] + [style['noData']['color']])],
             'overlay': overlay is not None, 'scale': {'unit': unit, 'unitsPerSegment': scale.unitsPerSegment(), 'segments': 2}}
@@ -362,6 +378,7 @@ def run(job):
 def worker_reply(execute_request, *args):
     try:
         return execute_request(*args)
+    except ExportRefusal as error: return {'success': False, 'error': error.diagnostic}
     except Refusal as error: return {'success': False, 'code': error.code, 'message': str(error)}
     except (MemoryError, OverflowError): return {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Worker resource limit exceeded'}
     except FileNotFoundError: return {'success': False, 'code': 'NOT_FOUND', 'message': 'An input or its directory is missing'}
@@ -377,7 +394,13 @@ def read_job():
 
 
 def main():
-    sys.stdout.buffer.write(serialize(worker_reply(read_job)))
+    reply = worker_reply(read_job)
+    if 'error' in reply:
+        # The sandbox consumes this failure before the legacy receipt parser runs.
+        sys.stdout.buffer.write(serialize({'error': reply['error']}))
+        return 1
+    sys.stdout.buffer.write(serialize(reply))
+    return 0
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__': sys.exit(main())

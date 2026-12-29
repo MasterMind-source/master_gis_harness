@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包帮助模型跳出以相同参数反复调用同一工具却没有进展的循环。达到配置的重复次数时，它会要求模型检查上一次结果并改变方法或结束任务。提醒只是建议，绝不会阻止或延迟合理的重复调用。每个 agent 的重复分别跟踪，新的用户消息会清除计数。`dsh` 基础组合包默认启用本包，并在重复 3、5、8 次时提醒。
+当模型重复相同的调用或遇到相同的工具故障时，本包会提醒模型检查结果，并建议调整方法或结束任务。`dsh` 基础组合包默认启用本包，并在重复 3、5、8 次时提醒。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 何时选择
 
-当模型长时间自主工作、且卡住的循环是你想用建议而非强制来打破的失败模式时，选择它。当相同的重复是合理且必须不受打扰地运行时——guard 只会提醒，提醒只是重复调用之后的一条小消息——以及必须捕获近似变体时（因为只有精确重复——同一工具、同一参数且与属性顺序无关——才会被检测到），避免使用它。
+当模型自主运行并陷入重复调用或反复失败时，使用本插件引导模型调整方法。如果提醒干扰定期轮询，可以排除用于轮询的工具。
 
 ### 设置阈值与范围
 
@@ -48,7 +48,7 @@ kind: "package-reference"
 |---|---|---|
 | `thresholds` | `[3, 5, 8]` | 触发提醒的重复次数 |
 | `include` | `[]` | 只跟踪这些工具；空表示所有工具 |
-| `exclude` | `[]` | 绝不跟踪这些工具；对它们的调用既不计数也不重置 |
+| `exclude` | `[]` | 匹配的工具不纳入两类计数。其成功结果仍会清空失败计数。 |
 | `argumentsPreviewChars` | `500` | 详细提醒中显示多少字符的重复参数 |
 
 无效配置会在启动时以清晰错误失败——空的 `thresholds` 列表、小于 2 的重复次数或重复值——绝不会静默改变行为。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-repeat-tool-reminder)记录每个受支持的值。
@@ -56,6 +56,8 @@ kind: "package-reference"
 ### 你会得到什么
 
 按默认值，以相同参数重复同一调用的模型会在第三次重复时收到简短提醒——先分析上一次结果再调用——并在第五次和第八次收到详细提醒，列出工具与重复参数，使其决定改变方法、收集更多证据还是结束任务。新的用户消息会清零计数，因此全新指令绝不会被当作循环。提醒出现在重复调用的结果之后、归属于插件，模型像阅读任何其他消息一样阅读它。
+
+重复失败沿用相同的阈值。同一 agent 的任何工具调用成功后，都会清空该 agent 的所有失败计数。一条调用如果同时达到两类阈值，就会收到两条提醒。
 
 -----
 
@@ -65,15 +67,15 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-本节解释 guard 如何检测重复并投递提醒，并指出实现它的代码位置；可观察行为已在[使用本包](#use-this-package)中完整说明。
+插件为每个 agent 分别追踪连续的相同调用与反复出现的失败。
 
 ### 设计理念
 
 guard 建立在四项承诺之上：
 
 - **仅建议，不否决。** guard 用模型上下文丰富 post-execute 决策；它从不阻止或改写调用，因此 `PostToolDecision` 阻止仍是后续监听器的事。
-- **在 post-execute 中计数。** 检测运行在 `tools/post-execute` 上，被拒绝的调用同样会经过它；在那里计数让一个监听器即可覆盖所有尝试，无需跨事件状态。
-- **精确匹配规范化。** 参数以循环的 `JSON.parse` 输出（或畸形参数 JSON 的原始字符串回退）到达 guard，因此 JSON 的值域就是全部输入域，深度键排序加 `JSON.stringify` 是完整、确定性的同一性判定——不存在 bigint、循环引用或 `undefined` 处理，因为没有输入路径能产生它们。
+- **在 post-execute 中计数。** 检测运行在 `tools/post-execute` 上，也涵盖被 `tools/pre-execute` 拒绝的调用。最终的 `tools/result` 成功结果会清空失败计数。
+- **规范化。** 排序 JSON 对象的键后，匹配不受属性顺序影响，数组元素的顺序仍参与匹配。
 - **加载时快速失败。** `thresholds` 与 `argumentsPreviewChars` 在 `apply` 中校验并抛出错误，绝不回退到默认值。
 
 ### 检测：重复链
@@ -86,9 +88,11 @@ guard 建立在四项承诺之上：
 - **按 agent 分键，用户提示词时重置。** 一个 agent 的重复绝不会触发另一个 agent 的提醒；用户提示词（`agent/pre-step`）会删除提交该提示词的 agent 链，对象生命周期限制弱引用条目的寿命，无需 dispose（资源释放）监听器。
 - **仅驻留内存。** 从持久化恢复的会话以全新链开始——guard 是启发式提醒，而非记录在案的不变量，因此恢复后的提醒延后是可接受的代价。
 
+失败计数按工具名、错误码（如果有）和规范化参数累积。中途出现不同键的失败时，原有计数继续保留。新的用户提示词也会清空所有失败计数。插件在匹配时忽略以下顶层字段的路径字符串：`gis_format_decode` 的 `output_dir` 和 `output_path`，以及 `gis.delivery.export`、`map.layout.render`、`map.produce`、`map.produce_cartography`、`map.statistics.area_legend`、`map.statistics.chart`、`map.statistics.classify` 和 `map.styling.export` 的 `output`。字段是否存在和其他所有值均参与匹配。
+
 ### 提醒传递
 
-提醒随 post-execute 决策的 `additionalContexts`（来源为 `{kind: 'repeat-tool-reminder', form: 'notice', summary: '<tool> × <count>'}`）传递，绝不替换 `content`：用于审计的 `tool/result` 事件仍保留工具自己的输出。循环会缓冲这段上下文，并在该步骤的工具结果之后作为注入的 `user/message` 追加，会话将其渲染为普通的合成用户消息——模型可见、带有来源归属，且无需新会话事件即可从会话日志重建。guard 始终通过 `next()` 委派，并把提醒放在下游决策的上下文数组之前，因此两种决策变体（包括被阻止的调用）都会收到提醒，同时每个条目保留自己的来源与元数据。
+插件调用 `next()` 后，将提醒放在下游决策的 `additionalContexts` 开头。每条提醒的来源类型是 `repeat-tool-reminder`，形式是 `notice`。相同调用的摘要为 `<tool> × <count>`，重复失败的摘要为 `<tool> failed × <count>`。循环在该步骤的工具结果之后追加相应的 `user/message` 事件。
 
 ### 源码地图
 
@@ -158,6 +162,24 @@ The repeated calls are not making progress. Do not call this tool with these exa
 
 仅追加；新出现的内容位于可复用请求前缀之后，不会使现有 KV Cache 条目失效。
 
+### 重复失败的上下文消息
+
+#### 模型看到什么
+
+匹配的失败达到配置阈值时，会追加下方的提醒。对具有允许忽略的输出路径字段的工具，插件会追加 `Renaming the output path alone is unlikely to help.`
+
+```markdown
+<toolName> has failed <count> times with matching inputs. Inspect the latest error diagnostic. Change your strategy or inputs before retrying.
+```
+
+#### Token 影响
+
+每条提醒都会作为一条简短消息计入 agent 保留的历史记录。
+
+#### KV Cache 影响
+
+提醒追加在可复用请求前缀之后。
+
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -165,7 +187,7 @@ The repeated calls are not making progress. Do not call this tool with these exa
 
 这些限制说明 guard 何时不合适。它们是当前包约束，不是任务积压。
 
-- **仅精确匹配检测**——规范化是深度键排序，因此近似变体（稍作修改的路径、值内多余的空白）会绕过链；在没有需求证据前，不采用模糊匹配。
+- **其他参数精确匹配。** 在值内增加空白等变化会产生不同的键。
 - **压缩（compaction）不会重置链**——跨越压缩检查点的链会继续计数。
 - **仅提供建议**——尚未实现高阈值时升级为阻止形式，但 `PostToolDecision` 已支持阻止。
 - **subagent 之间不共享链**——链始终按 agent 隔离；父 agent 与其 subagent 重复相同调用也绝不合并。

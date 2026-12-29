@@ -34,13 +34,24 @@ async function harness(config: Config = {}): Promise<Context> {
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(RepeatToolGuard, config)
-  ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'p', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
-  ctx.tools.register(defineContentToolFixture({ name: 'other', description: 'o', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
+  ctx.tools.register(defineContentToolFixture({
+    name: 'probe', description: 'p', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] },
+  }))
+  ctx.tools.register(defineContentToolFixture({
+    name: 'other', description: 'o', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] },
+  }))
   return ctx
 }
 
 function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
-  return new Promise((resolve) => { const d = ctx.on('agent/status', ({ agent: s, status: st }) => { if (s === agent && st === 'idle') { d(); resolve() } }) })
+  return new Promise((resolve) => {
+    const dispose = ctx.on('agent/status', ({ agent: current, status }) => {
+      if (current === agent && status === 'idle') {
+        dispose()
+        resolve()
+      }
+    })
+  })
 }
 
 /** Every injected-context user message in the agent's log, flattened to joined text + source for terse assertions. */
@@ -295,7 +306,10 @@ describe('chain semantics', () => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, agent)
 
-    expect(reminders(agent)).toHaveLength(1)
+    expect(reminders(agent).map(message => message.source)).toEqual([
+      guardSource('probe', 2),
+      failureSource('probe', 2),
+    ])
   })
 
   it('ignores direct executes with no agent (they neither crash nor advance any chain)', async () => {
@@ -312,6 +326,146 @@ describe('chain semantics', () => {
     await waitForIdle(ctx, agent)
 
     expect(reminders(agent)).toHaveLength(0)
+  })
+})
+
+const failureSource = (tool: string, count: number) => ({
+  ...guardSource(tool, count),
+  summary: `${tool} failed × ${count}`,
+})
+
+interface Attempt {
+  tool: string
+  input: object
+  code: string | null
+}
+
+function failed(tool: string, input: object, code = 'INVALID_INPUT'): Attempt {
+  return { tool, input, code }
+}
+
+async function runAttempts(attempts: Attempt[], config: Config = {}) {
+  const ctx = await harness(config)
+  for (const name of new Set(attempts.map(attempt => attempt.tool))) {
+    if (name === 'probe' || name === 'other') continue
+    ctx.tools.register(defineContentToolFixture({ name, description: 'Fixture tool', parameters: {}, async execute() { return [] } }))
+  }
+  const codes = new Map(attempts.map(({ code }, index) => [ToolCallId(`c${index}`), code]))
+  ctx.on('tools/pre-execute', (exec, next) => {
+    const code = codes.get(exec.callId)
+    if (code === undefined || code === null) return next()
+    return Promise.resolve({ kind: 'deny', reason: 'Check the input.', info: { name: 'FixtureError', code } })
+  })
+  ctx.llm.registerAdapter(['mock'], new MockAdapter([
+    ...attempts.map(({ tool, input }, index) => toolCallResponse(`c${index}`, tool, input)),
+    textResponse('done'),
+  ]))
+  const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+  await waitForIdle(ctx, agent)
+  return reminders(agent)
+}
+
+describe('repeat failure reminders', () => {
+  it.each([
+    { thresholds: [3, 5, 8], config: {} },
+    { thresholds: [2, 4], config: { thresholds: [4, 2] } },
+  ])('delivers both reminders at thresholds $thresholds', async ({ thresholds, config }) => {
+    const found = await runAttempts(Array.from({ length: 9 }, () => failed('probe', { input: 'source.gpkg' })), config)
+    expect(found.map(message => message.source)).toEqual(thresholds.flatMap(count => [
+      guardSource('probe', count), failureSource('probe', count),
+    ]))
+    expect(found[1]?.text).toBe(`probe has failed ${thresholds[0]} times with matching inputs. `
+      + 'Inspect the latest error diagnostic. Change your strategy or inputs before retrying.')
+  })
+
+  it.each([
+    ['gis.delivery.export', 'output'],
+    ['gis_format_decode', 'output_dir'],
+    ['gis_format_decode', 'output_path'],
+    ['map.layout.render', 'output'],
+    ['map.produce', 'output'],
+    ['map.produce_cartography', 'output'],
+    ['map.statistics.area_legend', 'output'],
+    ['map.statistics.chart', 'output'],
+    ['map.statistics.classify', 'output'],
+    ['map.styling.export', 'output'],
+  ])('counts failures of %s across changes to %s', async (tool, key) => {
+    const found = await runAttempts(['first', 'second', 'third'].map(output => failed(tool, { [key]: output, layer: 'roads' })))
+    expect(found).toEqual([{
+      source: failureSource(tool, 3),
+      text: `${tool} has failed 3 times with matching inputs. `
+        + 'Inspect the latest error diagnostic. Change your strategy or inputs before retrying. '
+        + 'Renaming the output path alone is unlikely to help.',
+    }])
+  })
+
+  it.each([
+    ['layer', 'roads', 'rails'],
+    ['input', 'first.gpkg', 'second.gpkg'],
+    ['crs', 'EPSG:4326', 'EPSG:3857'],
+    ['style', { color: 'blue' }, { color: 'green' }],
+    ['filter', { classes: ['a', 'b'] }, { classes: ['b', 'a'] }],
+    ['options', { output: 'a' }, { output: 'b' }],
+    ['output_path', 'a', 'b'],
+    ['__proto__', { value: 1 }, { value: 2 }],
+  ] as const)('keeps changes to %s in the failure identity', async (key, first, last) => {
+    const found = await runAttempts([first, first, last].map((value, index) =>
+      failed('map.produce', { output: `map${index}.png`, [key]: value }),
+    ))
+    expect(found).toEqual([])
+  })
+
+  it('keeps output paths in the failure identity for other tools', async () => {
+    const found = await runAttempts(['a', 'b', 'c'].map(output => failed('map.styling.inspect', { output })))
+    expect(found).toEqual([])
+  })
+
+  it('keeps the difference between decoding to a file, a directory, and neither', async () => {
+    const found = await runAttempts([
+      failed('gis_format_decode', { input_path: 'source.nc', output_path: 'file.tif' }),
+      failed('gis_format_decode', { input_path: 'source.nc', output_dir: 'dir' }),
+      failed('gis_format_decode', { input_path: 'source.nc' }),
+    ])
+    expect(found).toEqual([])
+  })
+
+  it('keeps a different tool or error code below the threshold for matching failures', async () => {
+    const found = await runAttempts([
+      failed('map.produce', { output: 'a', input: 'in' }),
+      failed('map.produce', { input: 'in', output: 'b' }),
+      failed('map.produce', { input: 'in', output: 'c' }, 'UNAVAILABLE'),
+      failed('map.layout.render', { output: 'd', input: 'in' }),
+    ])
+    expect(found).toEqual([])
+  })
+
+  it('counts matching failures across interleaved failures', async () => {
+    const found = await runAttempts([
+      failed('map.produce', { output: 'a', input: 'in' }),
+      failed('map.produce', { input: 'in', output: 'b' }, 'UNAVAILABLE'),
+      failed('map.produce', { input: 'in', output: 'c' }),
+      failed('map.layout.render', { output: 'd', input: 'in' }),
+      failed('map.produce', { input: 'in', output: 'e' }),
+    ])
+    expect(found.map(message => message.source)).toEqual([failureSource('map.produce', 3)])
+  })
+
+  it('clears every failure count when an excluded tool succeeds', async () => {
+    const failures = ['map.produce', 'map.layout.render'].flatMap(tool => [failed(tool, { output: 'a' }), failed(tool, { output: 'b' })])
+    const found = await runAttempts([
+      ...failures,
+      { tool: 'other', input: {}, code: null },
+      ...failures,
+      failed('map.produce', { output: 'c' }),
+    ], { exclude: ['other'] })
+    expect(found.map(message => message.source)).toEqual([failureSource('map.produce', 3)])
+  })
+
+  it('keeps counting identical calls when a success clears the failure counter', async () => {
+    const attempt = failed('probe', { input: 'in' })
+    const found = await runAttempts([attempt, attempt, { ...attempt, code: null }, attempt])
+    expect(found.map(message => message.source)).toEqual([guardSource('probe', 3)])
   })
 })
 

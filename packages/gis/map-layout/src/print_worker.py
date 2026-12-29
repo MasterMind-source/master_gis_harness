@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from files import Refusal as LayerRefusal
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -18,6 +19,89 @@ RECT = {"x", "y", "width", "height"}
 FRAME = RECT | {"id", "role", "layers", "crs", "extent"}
 COMPONENTS = {"title", "metadata", "legend", "scaleBar", "northArrow", "neatline"}
 ITEM_PREFIX = "dsh-"
+WORKER_FAILURES = (Refusal, LayerRefusal, ImportError, OSError, RuntimeError, ValueError, MemoryError, OverflowError,
+                   ET.ParseError)
+
+
+class DiagnosticRefusal(Refusal):
+    """Carry a closed diagnostic across QGIS teardown."""
+
+    def __init__(self, diagnostic):
+        super().__init__(diagnostic["code"], diagnostic["reason"])
+        self.diagnostic = diagnostic
+
+
+def require_export_success(result):
+    """Refuse a QGIS export with a recognized result name or Unknown."""
+    from qgis.core import QgsLayoutExporter
+
+    if result == QgsLayoutExporter.Success:
+        return
+    failures = ("Canceled", "MemoryError", "FileError", "PrintError", "SvgLayerError", "IteratorError")
+    actual = next((name for name in failures if result == getattr(QgsLayoutExporter, name)), "Unknown")
+    raise DiagnosticRefusal(dict(code="EXPORT_FAILED", phase="export", reason="EXPORT_RESULT",
+                                 fieldRole="output", expected="Success", actual=actual))
+
+
+def require_fitted_size(item, box):
+    """Refuse if the rendered legend or scale bar exceeds its reserved size."""
+    from qgis.core import QgsLayoutItemLegend
+
+    size = item.sizeWithUnits()
+    reason = "LEGEND_OVERFLOW" if isinstance(item, QgsLayoutItemLegend) else "SCALE_BAR_OVERFLOW"
+    for actual, available in ((size.width(), box["width"]), (size.height(), box["height"])):
+        require(math.isfinite(actual) and math.isfinite(available), "INVALID_LAYOUT", "Use finite layout dimensions.")
+        if actual > available:
+            raise DiagnosticRefusal(dict(code="LAYOUT_OVERFLOW", phase="layout", reason=reason,
+                                         actualMm=min(1_000_000, max(0, math.ceil(actual))),
+                                         availableMm=min(1_000_000, max(0, math.floor(available)))))
+
+
+def refusal_diagnostic(error, fallback):
+    """Project an expected failure onto the closed diagnostic fields."""
+    if isinstance(error, DiagnosticRefusal):
+        return error.diagnostic
+    code = error.code if isinstance(error, (Refusal, LayerRefusal)) else None
+    if isinstance(error, (MemoryError, OverflowError)) or code in (
+        "BUDGET_EXCEEDED", "ATLAS_QA_PAGE_LIMIT", "ATLAS_QA_BUDGET_EXCEEDED"
+    ):
+        fields = ("RESOURCE_LIMIT", "execute", "LIMIT_EXCEEDED")
+    elif isinstance(error, ImportError) or code in ("VERSION", "BACKEND_UNAVAILABLE"):
+        fields = ("BACKEND_UNAVAILABLE", "preflight", "UNAVAILABLE")
+    elif isinstance(error, FileNotFoundError):
+        fields = ("INVALID_INPUT", "input", "MISSING")
+    elif code in ("INVALID_LAYOUT", "INVALID_QPT"):
+        fields = (code, "layout", "INVALID")
+    elif code in ("INVALID_LAYOUT_REVISION", "LAYOUT_REVISION_BINDING_MISMATCH", "INVALID_VISUAL_QA"):
+        fields = ("INVALID_LAYOUT", "layout", "INVALID")
+    elif code in ("INVALID_LAYER", "INVALID_STYLE", "INVALID_LABELING", "INVALID_ATLAS"):
+        fields = (code, "input", "INVALID")
+    elif code in ("DRIVER", "ZONE_LAYER"):
+        fields = ("INVALID_LAYER", "input", "INVALID")
+    elif code in ("INVALID_SELECTION", "UNSAFE_XML", "INPUT_FORMAT", "UNSAFE_SVG"):
+        fields = ("INVALID_INPUT", "input", "INVALID")
+    elif code in ("SELECTION_DRIFT", "ASSET_SNAPSHOT_DRIFT"):
+        fields = ("INVALID_INPUT", "input", "MISMATCH")
+    elif code == "UNKNOWN_SYMBOL":
+        fields = ("INVALID_STYLE", "input", "MISSING")
+    elif code == "FONT_UNAVAILABLE":
+        fields = (code, "layout", "UNAVAILABLE")
+    elif code == "GEOPDF_UNAVAILABLE":
+        fields = (code, "export", "UNAVAILABLE")
+    elif code == "EMPTY_ATLAS":
+        fields = ("INVALID_ATLAS", "layout", "EMPTY")
+    elif code in ("INVALID_EXPRESSION", "INVALID_ATLAS_QA_POLICY"):
+        fields = ("INVALID_ATLAS", "input", "INVALID")
+    elif code == "OUTPUT_QC_FAILED":
+        fields = (code, "export", "FAILED")
+    elif code == "EXPORT_FAILED":
+        fields = (code, "export", "WRITE_FAILED")
+    elif code == "ATLAS_FAILED":
+        fields = (code, "layout", "FAILED")
+    else:
+        fields = (fallback, "execute", "FAILED")
+    code, phase, reason = fields
+    return dict(code=code, phase=phase, reason=reason)
 
 
 def fields(value, required, optional=()):
@@ -184,11 +268,12 @@ def load_layers(bindings, inputs, project):
         is_raster = driver == "GTiff"
         mode = gdal.OF_RASTER if is_raster else gdal.OF_VECTOR
         dataset = gdal.OpenEx(str(path), mode | gdal.OF_READONLY, allowed_drivers=[driver], sibling_files=[])
-        require(dataset and dataset.GetFileList() == [str(path)], "INVALID_LAYER", "Use a self-contained dataset of the declared file type.")
+        require(dataset is not None, "INVALID_LAYER", "Use a dataset of the declared file type.")
+        with dataset:
+            require(dataset.GetFileList() == [str(path)], "INVALID_LAYER", "Use a self-contained dataset.")
         if driver == "GPKG":
             from files import verify_gpkg
             verify_gpkg(path, row["layerName"])
-        dataset = None
         uri = str(path)
         if driver == "GPKG":
             uri += "|layername=" + row["layerName"]
@@ -352,10 +437,10 @@ def render(request, inputs, output):
     spec = parse_qpt(inputs / "template.qpt", layer_ids) if request["import"] else validate_spec(request["spec"], layer_ids)
     with TemporaryDirectory(prefix="gis-layout-", dir="/tmp") as scratch:
         app = configure_qgis(Path(scratch), request["qgisPrefix"], request["qgisVersion"])
-        reply = render_with_qgis(spec, rows, inputs, output, layer_ids)
-        app.exitQgis()
-        del app
-    return reply
+        try:
+            return render_reply(render_with_qgis, spec, rows, inputs, output, layer_ids)
+        finally:
+            app.exitQgis()
 
 
 def render_with_qgis(spec, rows, inputs, output, layer_ids):
@@ -371,12 +456,9 @@ def render_with_qgis(spec, rows, inputs, output, layer_ids):
     settings.dpi = spec["page"]["dpi"]
     settings.exportMetadata = False
     settings.generateWorldFile = False
-    require(QgsLayoutExporter(layout).exportToImage(str(png), settings) == QgsLayoutExporter.Success,
-            "EXPORT_FAILED", "PyQGIS could not export the layout image.")
+    require_export_success(QgsLayoutExporter(layout).exportToImage(str(png), settings))
     for item, box in fitted:
-        size = item.sizeWithUnits()
-        require(size.width() <= box["width"] and size.height() <= box["height"],
-                "INVALID_LAYOUT", "Reserve more room for the styled legend or scale bar.")
+        require_fitted_size(item, box)
     reader = QImageReader(str(png), b"png")
     image = reader.read()
     width, height = image.width(), image.height()
@@ -395,14 +477,17 @@ def render_with_qgis(spec, rows, inputs, output, layer_ids):
     return result
 
 
-def main():
+def render_reply(operation, *args):
+    """Convert known failures before QGIS unloads the providers."""
     try:
-        inputs = Path("/input")
-        result = render(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output"))
-    except Refusal as error:
-        result = {"error": error.code, "message": str(error)}
-    except (ImportError, OSError, RuntimeError, ValueError, OverflowError):
-        result = {"error": "LAYOUT_FAILED", "message": "Check the QGIS runtime, local layer files and layout dimensions."}
+        return operation(*args)
+    except WORKER_FAILURES as error:
+        return {"success": False, "error": refusal_diagnostic(error, "LAYOUT_FAILED")}
+
+
+def main():
+    inputs = Path("/input")
+    result = render_reply(lambda: render(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output")))
     print(json.dumps(result, ensure_ascii=True, allow_nan=False))
 
 

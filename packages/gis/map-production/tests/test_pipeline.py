@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,154 @@ from symbol_worker import encode
 
 
 class ProductionPipelineTests(unittest.TestCase):
+    def test_repaired_multipart_choropleth_and_closed_diagnostics(self):
+        from osgeo import gdal, ogr
+        from qgis.core import Qgis
+
+        def ring(x, y):
+            return [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]
+
+        gdal.AllRegister()
+        gdal.UseExceptions()
+        with TemporaryDirectory(prefix="gis-choropleth-") as folder:
+            root = Path(folder)
+            source = root / "mixed.geojson"
+            geometries = [
+                dict(type="Polygon", coordinates=[ring(0, 0)]),
+                dict(type="MultiPolygon", coordinates=[[ring(2, 0)], [ring(4, 0)]]),
+            ]
+            source.write_bytes(encode(dict(type="FeatureCollection", features=[
+                dict(type="Feature", geometry=geometry, properties={"score": score})
+                for score, geometry in enumerate(geometries, 1)
+            ])))
+            generic = root / "generic.gpkg"
+            with gdal.VectorTranslate(str(generic), str(source), format="GPKG", layerName="zones",
+                                      geometryType="GEOMETRY") as dataset:
+                layer = dataset.GetLayer(0)
+                self.assertEqual(layer.GetGeomType(), ogr.wkbUnknown)
+                self.assertEqual([feature.GetGeometryRef().GetGeometryType() for feature in layer],
+                                 [ogr.wkbPolygon, ogr.wkbMultiPolygon])
+                del layer
+
+            repaired = root / "repaired.gpkg"
+            repair = dict(input=str(generic), output=str(repaired), layer="zones", operation="repair",
+                          mode="process", method="make_valid", onTypeChange="preserve_multi",
+                          outputLimit=2**20, maxFeatures=10, maxFields=8, maxVertices=1000,
+                          maxTotalVertices=2000, maxMemoryBytes=2**31, timeoutMs=30000)
+            repair_reply = subprocess.run(
+                [sys.executable, "-B", str(GIS / "vector-geometry/src/backend.py")],
+                input=encode(repair), capture_output=True, timeout=40,
+                env=dict(os.environ, QT_QPA_PLATFORM="offscreen", PROJ_NETWORK="OFF"))
+            self.assertEqual(repair_reply.returncode, 0, repair_reply.stdout.decode())
+            self.assertTrue(json.loads(repair_reply.stdout)["qc"]["readbackPassed"])
+            with gdal.OpenEx(str(repaired), gdal.OF_VECTOR | gdal.OF_READONLY) as dataset:
+                layer = dataset.GetLayerByName("zones")
+                self.assertEqual(layer.GetGeomType(), ogr.wkbMultiPolygon)
+                self.assertEqual([(feature["score"], feature.GetGeometryRef().GetGeometryCount()) for feature in layer],
+                                 [(1, 1), (2, 2)])
+                del layer
+
+            assets = dict(schemaVersion=1, activePacks=[])
+            digest = sha256(encode(assets)).hexdigest()
+            (root / "snapshot.json").write_bytes(encode(dict(**assets, assetSnapshotDigest=digest)))
+            legend = dict(x=107, y=18, width=54, height=55, title="Score")
+            layout = dict(page=dict(width=165, height=110, dpi=100), legend=legend,
+                          title=dict(x=4, y=2, width=100, height=14, text="Choropleth", fontSize=14),
+                          frames=[dict(id="main", role="primary", x=4, y=18, width=100, height=75, layers=["zones"],
+                                       crs="EPSG:3857", extent=[-20000, -20000, 580000, 155000])])
+            rows = [dict(id="zones", title="Zones", alias=repaired.name, layerName="zones", labelRequested=False)]
+            styles = [dict(id="zones", kind="categorized", geometry="polygon", field="score", categories=[
+                dict(value=1, label="Low", symbol=dict(color="#267d95")),
+                dict(value=2, label="High", symbol=dict(color="#c86435")),
+            ])]
+            request = dict(layers=rows, styles=styles, layout=layout, qgisPrefix="/usr", qgisVersion=Qgis.QGIS_VERSION,
+                           assetSnapshotDigest=digest, outputBytes=4 * 2**20, symbols=[], tweaks=[])
+
+            def produce(name, spec):
+                output = root / name
+                output.mkdir()
+                (root / "request.json").write_bytes(encode(dict(request, layout=spec)))
+                worker = """
+import json, sys
+from pathlib import Path
+
+sys.path[:0] = json.loads(sys.argv[1])
+# The sandbox stages the layout package's GeoPackage validator beside the worker.
+import files
+import pipeline
+
+pipeline.__file__ = sys.argv[2]
+inputs, output = map(Path, sys.argv[3:])
+if output.name == "file-error":
+    render_png = pipeline.layout_png
+
+    def blocked_png(layout, page, path, *args):
+        path.mkdir()
+        return render_png(layout, page, path, *args)
+
+    pipeline.layout_png = blocked_png
+pipeline.main(inputs, output)
+"""
+                result = subprocess.run(
+                    [sys.executable, "-B", "-X", "faulthandler", "-c", worker, json.dumps(SOURCES),
+                     str(GIS / "map-assets/src/pipeline.py"), str(root), str(output)],
+                    capture_output=True, timeout=40)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                return json.loads(result.stdout), output
+
+            success, output = produce("success", layout)
+            manifest = (output / "production.json").read_bytes()
+            self.assertEqual(success["manifestSha256"], sha256(manifest).hexdigest())
+            self.assertEqual([json.loads(manifest)[key] for key in ("layerCount", "styledLayerCount", "frameCount")],
+                             [1, 1, 1])
+            with gdal.Open(str(output / "layout.png")) as png:
+                pixels = set(zip(*(png.GetRasterBand(band).ReadRaster() for band in (1, 2, 3))))
+                self.assertIn((0x26, 0x7D, 0x95), pixels)
+                self.assertIn((0xC8, 0x64, 0x35), pixels)
+
+            overflow_spec = dict(layout, legend=dict(legend, width=1, height=1))
+            overflow, overflow_output = produce("legend-overflow", overflow_spec)
+            scale_spec = dict(layout, scaleBar=dict(x=4, y=96, width=1, height=1))
+            scale_overflow, scale_output = produce("scale-overflow", scale_spec)
+            export, export_output = produce("file-error", layout)
+            for failure, reason in ((overflow, "LEGEND_OVERFLOW"), (scale_overflow, "SCALE_BAR_OVERFLOW")):
+                diagnostic = failure["error"]
+                self.assertEqual(failure, dict(success=False, error=dict(
+                    code="LAYOUT_OVERFLOW", phase="layout", reason=reason,
+                    actualMm=diagnostic["actualMm"], availableMm=1)))
+                self.assertGreater(diagnostic["actualMm"], diagnostic["availableMm"])
+            self.assertEqual(export, dict(success=False, error=dict(
+                code="EXPORT_FAILED", phase="export", reason="EXPORT_RESULT",
+                fieldRole="output", expected="Success", actual="FileError")))
+            for refused in (overflow_output, scale_output, export_output):
+                self.assertFalse((refused / "production.json").exists())
+
+            host = """
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parseCartographyReply } from './packages/gis/map-styling/src/cartography.ts'
+import { parseSandboxDiagnostic, SandboxError } from './packages/gis/sandbox-runner/src/index.ts'
+
+const [success, ...refusals] = JSON.parse(readFileSync(0, 'utf8'))
+assert.deepEqual(parseCartographyReply(JSON.stringify(success)), success)
+for (const reply of refusals) {
+  const diagnostic = reply.error
+  assert.deepEqual(parseSandboxDiagnostic(diagnostic), diagnostic)
+  assert.throws(() => parseCartographyReply(JSON.stringify(reply)), error => {
+    assert.deepEqual(error.diagnostic, diagnostic)
+    assert.equal(error.code, diagnostic.code)
+    assert.equal(error.retryPolicy, diagnostic.code === 'LAYOUT_OVERFLOW' ? 'correct-input' : 'no-auto-retry')
+    return true
+  })
+  assert.equal(SandboxError.fromDiagnostic({ ...diagnostic, message: 'private detail' }).code, 'PROCESS_FAILED')
+}
+"""
+            host_reply = subprocess.run(
+                ["node", "--import", "tsx/esm", "--input-type=module", "-e", host], cwd=GIS.parents[1],
+                input=encode([success, overflow, scale_overflow, export]), capture_output=True, timeout=30,
+                env=dict(os.environ, TSX_TSCONFIG_PATH="tsconfig.base.json"))
+            self.assertEqual(host_reply.returncode, 0, host_reply.stderr.decode())
+
     def test_joint_print_and_multi_page_atlas(self):
         from osgeo import gdal, osr
         from qgis.core import Qgis
