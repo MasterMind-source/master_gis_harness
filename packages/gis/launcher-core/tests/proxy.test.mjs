@@ -374,7 +374,7 @@ test('SSE abort after headers withholds the terminal event and retains the full 
 test('legacy ordinary unknown reservations remain fully charged and cannot be finished again', async t => {
   const location = directory(t)
   const first = await rig(t, { location })
-  const ids = ['ae47a9e8', '61733825', 'eb95188d']
+  const ids = ['legacy-request-1', 'legacy-request-2', 'legacy-request-3']
   const historicalRate = { context: 1_048_576, input: 140, output: 280 }
   for (const id of ids) {
     first.db.reserve(id, 'first', 'flash', historicalRate)

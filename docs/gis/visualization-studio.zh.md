@@ -129,6 +129,8 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 
 Mode B 提供无界面 PyQGIS 预览与 Processing。CLI、API 和 MCP 仍是正式支持的主要使用方式。使用 Mode A 时，在 Linux 上准备图层路径相对工作区的 `.qgz` 工程，并配置 QGIS、Xvfb、带 HTML5 资源的 Xpra 和 Bubblewrap。交接前保存或放弃 Mode B 的待处理编辑。
 
+桌面启动器将 QGIS 的 `trustedRoots` 绑定到当前实例工作区的规范路径。资产登记使用工作区的同级 `assets` 目录。请在当前实例工作区内进行交接。
+
 Mode A 在内核强制实施的 `L1_BWRAP` 隔离环境中打开工程的私有副本，使用独立的挂载、PID、IPC 和网络命名空间以及私有显示环境。交接期间暂停 Mode B 的预览和编辑。隔离无法启动时返回 `ISOLATION_UNAVAILABLE`，绝不回退到宿主执行。Web 查看器只接收单向 `QGF1` PNG 帧，支持只读查看，不转发键盘或指针输入。
 
 **计算机操作（测试版）**须主动启用。交接后，在 Web 工作台通过**桌面助手**打开**浮动助手面板（测试版）**并获取独占租约，同一时间只有一个控制端可持有。审批或拒绝点击、文字输入或快捷键操作前，先查看待执行动作和脱敏目标。每次审批只能使用一次，并绑定当前帧、目标和租约。脱敏审计时间线记录动作和结果，不保存截图或输入文字。LiveShare 查看者始终无权访问 Mode A 查看器和计算机操作控件。
@@ -159,7 +161,10 @@ QGIS Studio 负责工程预览与桌面串流。独立的 `qgis-desktop-mcp` 连
 | `OUTPUT_QC_FAILED` | 制图成果未通过独立读回核验。 | 重新生成图册或使用成果前，检查输出文件与清单。 |
 | 范围裁剪失败并返回 `BACKEND_ERROR` | `gdal:cliprasterbyextent` 使用 `qgis_process`，且可能需要原生计算进程的 `/usr/bin:/bin` PATH 中存在 `gdal_translate`。 | 运行 `gis-doctor` 或在**设置 → 环境诊断**中重新检查，比对宿主与计算进程的 PATH 检查结果并补齐命令。 |
 | `DIRTY_PROJECT` | Mode B 预览有待处理编辑。 | 保存或放弃这些改动后重新交接。 |
-| `MODE_A_UNAVAILABLE`、`ISOLATION_UNAVAILABLE` 或 `MODE_A_FAILED` | 缺少助手程序、Linux 隔离无法启动，或隔离桌面故障。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括 Bubblewrap 和用户命名空间。若已开始交接，取消并返回 Mode B。 |
+| `UNTRUSTED_WORKSPACE` | 会话工作区未通过实例的信任检查。 | 从当前实例的可信工作区重新打开会话。 |
+| `CLOSED` / `NO_QGIS_PROJECT` | 会话未打开 QGIS 工程。 | 任务需要工程时，在 Mode B 打开获准的 `.qgz` 或 `.qgs`。独立数据集可用文件或格式工具处理。 |
+| `QGIS_VIEWER_UNAVAILABLE` / `MODE_A_UNAVAILABLE` | 可选的桌面查看器无法启动。 | 取消尚未完成的交接，使用 Mode B 及无界面 PyQGIS 打开获准工程。如需 Mode A，检查 Xpra 和 HTML5 客户端后重新运行 Doctor。 |
+| `ISOLATION_UNAVAILABLE` 或 `MODE_A_FAILED` | Linux 隔离无法启动，或隔离桌面故障。 | 核对 [Mode A 要求](#stream-the-optional-mode-a-desktop)，包括 Bubblewrap 和用户命名空间。若已开始交接，取消并返回 Mode B。 |
 | `CAS_CONFLICT` 或 `WRITE_UNKNOWN` | 原工程已变化，或写入结果未知。 | 冲突时取消副本并检查原件。结果未知时停止编辑，核验已保存文件后再打开。 |
 
 预览返回 `RESOURCE_BUSY` 时，检查活动租约。界面提示运行时或引擎不可用时，请操作员检查沙箱和服务日志。遇到 `CLEANUP_FAILED` 或 `OUTCOME_UNKNOWN`，等待操作员核实清理及租约状态。在 QGIS Studio 中，先修正无效参数再提交。遇到工程租约过期或运行故障时，先检查当前工程和环境。

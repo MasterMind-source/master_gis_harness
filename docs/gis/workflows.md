@@ -25,6 +25,7 @@ Use the node canvas to connect geospatial computations, rerun affected nodes aft
 - [Node canvas, four-digest approval, and incremental recompute](#use-the-workbench-and-confirm-the-run)
 - [CSV batch execution and cross-run comparison](#run-a-table-driven-batch)
 - [Engineering ZIP and RO-Crate delivery](#deliver-engineering-and-ro-crate)
+- [Standalone chart delivery](#deliver-a-standalone-chart)
 - [Troubleshooting](#recover-from-common-errors)
 - [Runtime boundaries and next steps](#honest-boundaries-and-advanced-tips)
 
@@ -103,6 +104,12 @@ The batch normalizes composite `keyFields` by field type before matching. A dupl
 **Expected result.** The engineering ZIP delivers verified outputs. The RO-Crate traces those outputs back to inputs, parameters, and receipts.
 
 ![Batch comparison summary and delivery archive locations](../assets/manual/batch-research-delivery.png)
+
+<a id="deliver-a-standalone-chart"></a>
+
+## Standalone chart delivery
+
+Render a PNG with `map.statistics.chart`. In the same session, pass the completed call ID, the exact PNG path from `outputs`, and a new ZIP path to `gis.delivery.export` from [delivery-export](../../packages/gis/delivery-export/README.md#dev-note). The exporter checks successful readback and the current SHA-256 before packaging the PNG as a non-spatial artifact. The chart needs no CRS.
 
 <a id="recover-from-common-errors"></a>
 

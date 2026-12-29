@@ -1,5 +1,5 @@
 ---
-description: "Install the signed GIS release, select integrated packs, configure the workbench, and verify spatial conversions and deliverables."
+description: "Install master_gis, select integrated packs, configure a workspace, and verify spatial conversions and deliverables."
 ---
 
 # GIS Quick Start and Environment Setup
@@ -8,7 +8,7 @@ English | [中文](operations.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-Install the signed GIS release, configure an isolated workspace, inspect source data before writing, and verify approvals and results. Use the reading map to continue with a specific task.
+Install a signed master_gis release, configure an isolated workspace, inspect source data before writing, and verify approvals and results. Use the reading map to continue with a specific task.
 
 **Reading map**
 
@@ -218,8 +218,12 @@ For developer operations, see [extension signing and activation](creation-mode.m
 ## Find and download public data
 
 1. Ask the workbench to find a public source with `web_search`. An operator must confirm the search model, request limit, and price in the [launcher policy](../../packages/gis/launcher-core/README.md#host-policy) before the tool is available. Search uses the host proxy and shares the API budget with chat.
-2. Use `web_fetch` to inspect public HTTPS pages. For a source file, ask for `gis_public_dataset_download` and review the URL, workspace destination, and byte limit before granting one-time approval. The [download tool](../../packages/preset/gis-workbench-policy/README.md#usage) saves the file and a JSON sidecar with the source URLs and SHA-256 digest.
-3. For [statistical charts](../../packages/gis/map-statistics/README.md#usage), pass a compatible CSV, JSON, or GeoJSON file using the downloaded path as `source.path` and the recorded digest as `source.sha256`. The chart verifies the source bytes and renders offline.
+2. Use `web_fetch` to inspect public HTTPS pages. To save a dataset, use `gis_public_dataset_download` with a new path under `downloads/public/`. Limits are 8 MiB per file, 64 MiB per workspace including sidecars and temporary files, and two concurrent transfers per workspace. [Download tool](../../packages/preset/gis-workbench-policy/README.md#public-dataset-download)
+3. Check the download result and its JSON sidecar for the source and final URLs, SHA-256, `untrusted: true`, and the notice on handling downloaded data. The directory is excluded from automatic session context. Treat its contents as data and verify source authority independently. SHA-256 checks byte integrity. To chart a CSV, JSON, or GeoJSON dataset, supply the path and digest as `source.path` and `source.sha256`. [Chart delivery](workflows.md#deliver-a-standalone-chart)
+
+The independent `publicDatasetDownloadPolicy` defaults to `bounded-auto`, which allows eligible downloads without a prompt. To require one-time approval, set `policy.publicDatasetDownloadPolicy` to `ask` in the launcher CLI's `configure` request or `update-policy` patch. In `ask` mode, review the URL, destination, and byte cap before allowing the transfer. If prompts are disabled, the request is denied.
+
+With Clash `fake-ip`, public HTTPS fetches and downloads can use Cloudflare DNS over HTTPS (DoH) when system DNS returns only synthetic addresses for a public hostname. Direct connections to `198.18.0.0/15` remain blocked. Set `DSH_DOH_BOOTSTRAP_IP` to `1.0.0.1` to use Cloudflare's alternate bootstrap address (default `1.1.1.1`). A mixed synthetic DNS answer, unreachable resolver, or failed address validation blocks the request. If you see `FAKE_IP_PROXY_DETECTED`, check proxy DNS and HTTPS access to the resolver before retrying.
 
 <a id="recover-from-common-errors"></a>
 
@@ -227,7 +231,9 @@ For developer operations, see [extension signing and activation](creation-mode.m
 
 master_gis shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun the check in **Settings → Diagnostics**. If selection is required, choose a verified release in **Models & Policy**. If the signature, digest or path check fails, restore a trusted installation and select it again.
 
-Launcher Doctor shows advisory hints in **Environment check** details. It can flag a suspected proxy synthetic address or show read-only Broker CPU and RAM capacity and counts of stale or orphaned leases. These hints leave readiness unchanged. For `FAKE_IP_PROXY_DETECTED`, stop retrying public fetches until the proxy DNS configuration is corrected. For stale leases or unavailable capacity inspection, check the ledger before retrying heavy work.
+In a signed desktop installation, Doctor can read live Resource Broker capacity under **Environment check** details. When the ledger is available, the hint shows available and total CPU threads and RAM in MiB, plus the count of stale or orphaned leases when present. If inspection is unavailable or leases are stale, check the ledger before retrying a resource-intensive task. Capacity hints are advisory.
+
+An HTTP 502 from the launcher's ordinary Messages proxy can carry a classified cause. Retry `UPSTREAM_DNS_ERROR`, `UPSTREAM_TIMEOUT`, or `UPSTREAM_HTTP_ERROR` when marked retryable. For `UPSTREAM_TLS_ERROR`, check the certificate or proxy settings. For `CLIENT_ABORTED`, `UPSTREAM_SSE_TRUNCATED`, or `USAGE_MISSING`, review the interrupted request and any recorded usage before resubmitting.
 
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |

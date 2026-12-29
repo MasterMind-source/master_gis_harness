@@ -232,7 +232,7 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>${identifier}</string>
-  <key>CFBundleName</key><string>GIS Launcher</string>
+  <key>CFBundleName</key><string>master_gis</string>
   <key>CFBundleExecutable</key><string>GIS-Launcher</string>
   <key>CFBundlePackageType</key><string>APPL</string>
 </dict>

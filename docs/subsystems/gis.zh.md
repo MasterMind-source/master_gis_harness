@@ -820,6 +820,12 @@ Source: [`packages/gis/qgis-studio/src/index.ts`](../../packages/gis/qgis-studio
 The Host owns approval and file access. Each Session has at most one live project.
 
 ```ts cordis-catalog
+/** Require a canonical workspace inside the deployment's approved roots before listing projects, checking status or opening a project.
+ * @param root - Workspace from the authenticated Session.
+ * @returns Completion after canonical workspace verification. Rejects with UNTRUSTED_WORKSPACE otherwise.
+ */
+async requireTrustedWorkspace(root: string): Promise<void>
+
 /** Reserve the Session and inspect its approved project.
  * @param sessionId - Authenticated Session.
  * @param binding - Approved file and trusted style and template documents.
@@ -1044,6 +1050,25 @@ Ask the project owner to revalidate a linked output against the current grants a
 Types: [ToolRunContext](tools.zh.md)
 
 Source: [`packages/preset/gis-workbench-policy/src/receipt.ts`](../../packages/preset/gis-workbench-policy/src/receipt.ts)
+
+<a id="gispublic-dataset-authorized--emit"></a>
+
+#### `gis/public-dataset-authorized` — emit
+
+One dataset request passed the workspace guards and download policy.
+
+```ts cordis-catalog
+/**
+ * One dataset request passed the workspace guards and download policy.
+ * @mode emit
+ * @param decision - Session, call and authorization method before transport.
+ */
+'gis/public-dataset-authorized'( decision: { sessionId: NonNullable<ToolExecution['agent']>['session']['id']; callId: ToolExecution['callId'] } & { policy: PublicDatasetDownloadPolicy; outcome: 'bounded-auto' | 'allowed-once' }, ): void
+```
+
+Types: [ToolExecution](tools.zh.md)
+
+Source: [`packages/preset/gis-workbench-policy/src/index.ts`](../../packages/preset/gis-workbench-policy/src/index.ts)
 
 <a id="gisrevoke-thematic-tools--serial"></a>
 

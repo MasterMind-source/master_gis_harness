@@ -16,7 +16,7 @@ import type { DevExtensionStorage } from './dev-extensions.ts'
 import { credentialStatus, type CredentialStatus } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { prepare, type Release } from './packs.ts'
-import type { PublicDatasetDownloadPolicy } from './policy-store.ts'
+import type { LauncherDatasetDownloadPolicy } from './policy-store.ts'
 import type { WebSearch } from './pricing.ts'
 import type { Domain } from './release.ts'
 import { replaceJson, type settings } from './instances.ts'
@@ -29,7 +29,7 @@ type Launch = {
   packConfigPath?: string | undefined
   memory?: boolean
   credential?: CredentialStatus | undefined
-  config: ReturnType<typeof settings> & { publicDatasetDownloadPolicy?: PublicDatasetDownloadPolicy }
+  config: ReturnType<typeof settings> & { publicDatasetDownloadPolicy?: LauncherDatasetDownloadPolicy }
   semanticQa?: string
   /** Approved search model and per-call cap. Omission disables search in the child. */
   webSearch?: Pick<WebSearch, 'model' | 'maxUses'>

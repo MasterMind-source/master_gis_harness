@@ -30,6 +30,39 @@ describe('concrete terminology policy', () => {
   })
 
   it.each([
+    ['src/index.ts', `required: ['untrusted', '${blockedTerm}']`],
+    ['src/index.ts', `  'fetchedAt', 'untrusted', '${blockedTerm}', 'authorization'],`],
+    ['src/index.ts', `  ${blockedTerm}: { type: 'string', const: datasetP${blockedTerm.slice(1)} }`],
+    ['src/public-dataset-download.ts', `${blockedTerm}: typeof datasetP${blockedTerm.slice(1)}`],
+    ['src/public-dataset-download.ts', `untrusted: true, ${blockedTerm}: datasetP${blockedTerm.slice(1)}`],
+    ['src/public-dataset-download.ts', String.raw`/\.${blockedTerm}\.json$/iu`],
+    ['tests/public-dataset-download.test.mjs', `'x.csv.${blockedTerm.toUpperCase()}.json'`],
+    ['tests/public-dataset-tool.test.mjs', `metadata.${blockedTerm}`],
+    ['tests/public-dataset-tool.test.mjs', `schema.properties.${blockedTerm}.const`],
+    ['tests/public-dataset-tool.test.mjs', `schema.required.includes('${blockedTerm}')`],
+    ['tests/public-dataset-tool.test.mjs', `authorization: 'allowed-once', untrusted: true, ${blockedTerm}: metadata.${blockedTerm}`],
+  ])('preserves dataset identifiers and checks adjacent text in %s', (path, identifier) => {
+    const file = `packages/preset/gis-workbench-policy/${path}`
+    expect(findConcreteTermViolations(file, identifier)).toEqual([])
+    expect(findConcreteTermViolations(file, `${identifier} // ${blockedTerm}`)).toEqual([{ file, line: 1 }])
+    expect(findConcreteTermViolations('packages/gis/example/tests/fixture.test.mjs', identifier)).toHaveLength(1)
+  })
+
+  it('rejects dataset prose and unrelated string literals in an exempted source file', () => {
+    const file = 'packages/preset/gis-workbench-policy/src/index.ts'
+    const lines = [
+      `// ${blockedTerm}: explain the source`,
+      `// Describe ${blockedTerm}: before transport`,
+      ` * ${blockedTerm}: explain the source`,
+      `'${blockedTerm}'`,
+      `const label = "${blockedTerm}"`,
+      `// '${blockedTerm}'`,
+    ]
+    expect(findConcreteTermViolations(file, lines.join('\n')))
+      .toEqual(lines.map((_, index) => ({ file, line: index + 1 })))
+  })
+
+  it.each([
     ['agent-plugin-creation/src/lifecycle.ts', `  ${blockedTerm}: { receipt: 'gis.receipt.v2' }`],
     ['agent-plugin-creation/tests/lifecycle.test.mjs', `manifest.${blockedTerm}.receipt`],
     ['agent-plugin-creation/tests/lifecycle.test.mjs', `['sandbox', '${blockedTerm}', 'resourceBudget']`],

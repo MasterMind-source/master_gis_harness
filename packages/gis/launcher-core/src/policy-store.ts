@@ -11,14 +11,14 @@ const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency
 const maxPolicyBytes = 16 * 2 ** 20
 
 /** Authorization setting passed to the GIS Host for public dataset downloads. */
-export type PublicDatasetDownloadPolicy = 'bounded-auto' | 'ask'
+export type LauncherDatasetDownloadPolicy = 'bounded-auto' | 'ask'
 
 type PolicySettings = {
   rates: Record<string, Rate>
   webSearch?: WebSearch
   visionModels?: string[]
   semanticQa?: ReturnType<typeof mapPolicy>
-  publicDatasetDownloadPolicy: PublicDatasetDownloadPolicy
+  publicDatasetDownloadPolicy: LauncherDatasetDownloadPolicy
   budgetCap: number | null
   concurrency: number
   minBytes: number

@@ -6,8 +6,8 @@
   en: 4a53e320b68bb2f3
   zh: 1707da08532e6645
 /computation-workflows-batching-and-reproducible-delivery:
-  en: a7da6e9fb9d37b95
-  zh: f69ebfb87fed83a0
+  en: 3e5fa9dbbe0f1d5e
+  zh: 44e3824af9b52c2d
 /computation-workflows-batching-and-reproducible-delivery/prerequisites-and-integrated-packs:
   en: 227f8e9a881da978
   zh: 7ed719ba1234aa94
@@ -18,8 +18,11 @@
   en: 4c908191d5952481
   zh: c88e21e74a87a359
 /computation-workflows-batching-and-reproducible-delivery/engineering-zip-and-ro-crate-delivery:
-  en: be8eecd9a078977b
-  zh: 6cee8226409cc52d
+  en: 1fe5a23f4cf138b1
+  zh: b09babd115cb5946
+/computation-workflows-batching-and-reproducible-delivery/standalone-chart-delivery:
+  en: 17464e72dc22325f
+  zh: aa186096850b597a
 /computation-workflows-batching-and-reproducible-delivery/troubleshooting:
   en: 2f5a66aef60b1094
   zh: e24bbf639c189fad

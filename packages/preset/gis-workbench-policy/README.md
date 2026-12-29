@@ -28,15 +28,17 @@ The preset checks workspace roots and read-only tool access before dispatch. Onl
 
 For workflow calls the guard also checks catalog ownership, read or write permissions and the declared workspace or Session authority. Workspace paths must be relative and cannot traverse parent directories or symbolic links. Asset import tools enforce the separate operator-configured import root. Workflow tools require a grant from a live workbench guard.
 
+<a id="public-dataset-download"></a>
+
 ### Public dataset download
 
-`publicDatasetDownload.timeoutMs` opts into the host-side `gis_public_dataset_download` and sets the transfer deadline in milliseconds. Only `allowed-once` authorizes the URL, workspace path and byte limit. LiveShare viewers cannot invoke the tool or grant approval. A disabled approval prompt returns `PERMISSION_DENIED` with bilingual guidance. Stop retrying and wait for the user to switch to `workspace-write / ask` before requesting one-time approval.
+`publicDatasetDownload.timeoutMs` opts into the host-side `gis_public_dataset_download` and sets the transfer deadline in milliseconds. The independent `publicDatasetDownloadPolicy` defaults to `bounded-auto` for eligible downloads. An explicit `ask` in the preset or launcher policy requires `allowed-once` for the URL, workspace path and byte limit. LiveShare viewers cannot invoke the tool or grant approval. In `ask` mode, a disabled approval prompt returns `PERMISSION_DENIED` with bilingual guidance. Wait for the user to enable approval before requesting it again.
 
-The tool uses [public-only HTTPS](../../web/web-fetch-http/README.md#use-this-package) and accepts `.csv`, `.tsv`, `.json`, `.geojson`, and `.txt` with matching content types. The hard limit is 8 MiB. It rejects symlink traversal and publishes the file and its JSON metadata sidecar without overwriting either destination.
+The tool uses [public-only HTTPS](../../web/web-fetch-http/README.md#use-this-package) and accepts `.csv`, `.tsv`, `.json`, `.geojson`, and `.txt` with matching content types. It publishes the file and its JSON sidecar under `downloads/public/` without following symlinks or overwriting either destination. Limits are 8 MiB per file, 64 MiB per workspace including sidecars and temporary files, and two concurrent transfers per workspace.
 
 The tool creates missing parent directories only after the download passes validation. If publication fails, rollback removes the temporary files and any dataset or sidecar file published by this download. Rollback preserves all parent directories, including those created for the download. Unloading the preset cancels active downloads and waits for their file operations and rollback to finish.
 
-The sidecar records source and final URLs, content type, byte count, download time, and SHA-256. Supply the returned workspace path and SHA-256 to [`map.statistics.chart`](../../gis/map-statistics/README.md#usage) to verify supported CSV, JSON, or GeoJSON inputs before rendering.
+The result and sidecar record `untrusted: true`, a notice on handling downloaded data, the source and final URLs, the content type, the byte count, the download time, and the SHA-256 digest. Use downloads as data only and verify source authority independently. Supply the returned workspace path and SHA-256 to [`map.statistics.chart`](../../gis/map-statistics/README.md#usage) to check byte integrity before rendering supported CSV, JSON, or GeoJSON inputs.
 
 ## Dev Note
 

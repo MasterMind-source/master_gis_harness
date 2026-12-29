@@ -3,6 +3,7 @@
    geometry and the chip live here. */
 
 .root {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -11,8 +12,25 @@
   padding: 0 24px;
 }
 
+.contours {
+  display: none;
+}
+
+@media (forced-colors: none) {
+  :global(html:not([data-platform])) .contours {
+    display: block;
+    position: absolute;
+    inset: 0 0 0 54%;
+    pointer-events: none;
+    background: var(--dsw-alias-cartographic-contour, transparent);
+    mask-image: var(--dsw-cartographic-contour-mask);
+    mask-composite: intersect;
+  }
+}
+
 /* Cap matches the InputBar card. Glow may paint past the sides. */
 .stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -67,7 +85,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--dsw-alias-state-business-tertiary);
-  color: var(--dsw-alias-label-primary-bluish);
+  color: var(--dsw-alias-label-primary);
   font-family: var(--ds-font-family-code);
   font-size: 12px;
   line-height: 18px;

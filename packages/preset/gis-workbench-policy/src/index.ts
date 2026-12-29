@@ -34,12 +34,10 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      * @param decision - Session, call and authorization method before transport.
      */
-    'gis/public-dataset-authorized'(decision: {
-      sessionId: NonNullable<ToolExecution['agent']>['session']['id']
-      callId: ToolExecution['callId']
-      policy: PublicDatasetDownloadPolicy
-      outcome: 'bounded-auto' | 'allowed-once'
-    }): void
+    'gis/public-dataset-authorized'(
+      decision: { sessionId: NonNullable<ToolExecution['agent']>['session']['id']; callId: ToolExecution['callId'] }
+      & { policy: PublicDatasetDownloadPolicy; outcome: 'bounded-auto' | 'allowed-once' },
+    ): void
   }
   interface Context {
     /** Optional Host-only provider for signed GIS extension authoring. */

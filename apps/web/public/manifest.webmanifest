@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "master_gis",
+  "short_name": "master_gis",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

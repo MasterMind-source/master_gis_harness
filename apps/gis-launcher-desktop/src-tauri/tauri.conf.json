@@ -1,5 +1,5 @@
 {
-  "productName": "GIS Launcher",
+  "productName": "master_gis",
   "version": "0.1.0",
   "identifier": "org.mastergis.launcher",
   "build": {

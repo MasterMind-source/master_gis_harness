@@ -1134,6 +1134,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ActionCardView: 'packages/experimental/action-cards/README.md',
   RecommendationDetails: 'packages/experimental/plugin-recommendations/README.md',
   ProjectReceiptRequest: 'Project revision and linked Session receipt fields are owned by packages/preset/gis-workbench-policy/src/receipt.ts',
+  PublicDatasetDownloadPolicy: 'packages/preset/gis-workbench-policy/README.md#public-dataset-download',
   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',
   ConnectionFetchHandler: 'shared Fetch dispatch is owned by packages/client/connection/src/rpc.ts',
   ConnectionRequestRejection: 'transport rejection status is owned by packages/client/connection/src/rpc.ts',

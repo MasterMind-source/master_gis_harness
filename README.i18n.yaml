@@ -2,45 +2,45 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
-/master-gis-harness:
-  en: aaa865573ce36074
-  zh: 2a63a8f7c813090d
-/master-gis-harness/core-capabilities:
-  en: 5ad717cf2350d991
-  zh: 7baa77e10796b3ea
-/master-gis-harness/core-capabilities/1-spatial-agent-loop-task-planning:
+/master-gis:
+  en: c271f914b8ed4ca4
+  zh: 8b508b06bd6071b5
+/master-gis/core-capabilities:
+  en: bc494c0733b09ab4
+  zh: 6e6d5b38a6efcb6e
+/master-gis/core-capabilities/1-spatial-agent-loop-task-planning:
   en: 2b04bb8990c4f7b8
   zh: 92e6e3341b09081f
-/master-gis-harness/core-capabilities/2-spatial-data-formats-core-operators-cartography:
+/master-gis/core-capabilities/2-spatial-data-formats-core-operators-cartography:
   en: b00f1e6f64f3d46c
   zh: 56a5774fee5c9693
-/master-gis-harness/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
+/master-gis/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
   en: 7a92f51e8062e91d
   zh: 1ca709edce080cd2
-/master-gis-harness/core-capabilities/4-geoai-modeling-training-evaluation:
+/master-gis/core-capabilities/4-geoai-modeling-training-evaluation:
   en: 12bca8c11044f86c
   zh: 502a538897605f54
-/master-gis-harness/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
+/master-gis/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
   en: 4c4fea55209e8014
   zh: 0c8807f3119cfdb5
-/master-gis-harness/integrated-packs-and-manuals:
+/master-gis/integrated-packs-and-manuals:
   en: 2607a9629fc0fe50
   zh: ccba960b534e7309
-/master-gis-harness/quick-start:
-  en: 1b2a19532cfcffa6
-  zh: 49a74e3f6b0c08d2
-/master-gis-harness/quick-start/source-launch-on-linux-x86-64:
+/master-gis/quick-start:
+  en: 27ac26a884324386
+  zh: 67aebfb96c975a34
+/master-gis/quick-start/source-launch-on-linux-x86-64:
   en: 16c95a97b91d3ae7
   zh: cb4a4239f7ca5766
-/master-gis-harness/live-gis-showcase:
+/master-gis/live-gis-showcase:
   en: 0de4870e098da31c
   zh: 449545171b7041a7
-/master-gis-harness/safety-and-runtime-limits:
+/master-gis/safety-and-runtime-limits:
   en: 36aa21d545265811
   zh: 17abb912a8792fa1
-/master-gis-harness/workbench-components:
+/master-gis/workbench-components:
   en: 1e118a8f2e83dedb
-  zh: 7cb2d31c14c2ac46
-/master-gis-harness/license-and-notices:
+  zh: 486d971f16e75519
+/master-gis/license-and-notices:
   en: 1cb804546c357eef
   zh: 11c5139cd25c3826

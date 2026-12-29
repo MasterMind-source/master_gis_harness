@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/gis/operations.md
 /:
-  en: 7e7b3e44696375ba
-  zh: 002a820ed9186f2e
+  en: 4e4e6cc3a6ac8b43
+  zh: 67e595106d122533
 /gis-quick-start-and-environment-setup:
-  en: 8b87cb753ccd386a
-  zh: 65084419edfdba8f
+  en: 355a51c7424f42aa
+  zh: 71647edf3ba3f24c
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
   en: 9021a005b9adb994
   zh: bc574741fb8431ba
@@ -39,11 +39,11 @@
   en: 00f3900ef34e56ff
   zh: 748ce51050e16e5c
 /gis-quick-start-and-environment-setup/find-and-download-public-data:
-  en: a8e30887aeecb5aa
-  zh: 7e0769d378c68803
+  en: fa92611668d2a833
+  zh: 9188c846d2263d94
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery:
-  en: 3d08840c68f33a32
-  zh: 77a75ad464e28958
+  en: 231aa8a8f2da9117
+  zh: 78629e2387e06d01
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery/new-york-terrain-and-parcel-recovery:
   en: 98c761daf812f851
   zh: e91783a18ef1a37d

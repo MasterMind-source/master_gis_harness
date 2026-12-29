@@ -25,6 +25,7 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 - [节点画布、四摘要审批与增量重算](#use-the-workbench-and-confirm-the-run)
 - [CSV 多维批处理与跨运行对比](#run-a-table-driven-batch)
 - [工程归档与 RO-Crate 交付](#deliver-engineering-and-ro-crate)
+- [独立图表交付](#deliver-a-standalone-chart)
 - [故障排查](#recover-from-common-errors)
 - [运行边界与进阶导读](#honest-boundaries-and-advanced-tips)
 
@@ -103,6 +104,12 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 **预期结果。** 工程归档包含可直接使用的核验成果，RO-Crate 完整保留数据、参数与回执溯源链。
 
 ![批处理对比摘要及交付归档位置](../assets/manual/batch-research-delivery.png)
+
+<a id="deliver-a-standalone-chart"></a>
+
+## 独立图表交付
+
+使用 `map.statistics.chart` 生成 PNG。在同一会话中，将已完成的调用 ID、`outputs` 中的准确 PNG 路径和新的 ZIP 路径传给 [delivery-export](../../packages/gis/delivery-export/README.zh.md#dev-note) 提供的 `gis.delivery.export`。导出工具核对回读成功且当前 SHA-256 一致后，将 PNG 作为非空间成果打包。图表无需 CRS。
 
 <a id="recover-from-common-errors"></a>
 

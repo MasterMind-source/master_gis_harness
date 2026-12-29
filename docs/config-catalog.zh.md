@@ -2007,7 +2007,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-delivery-export`
 
 - `inject`: `tools` · `workspaceFiles` · `fs` · `sandboxPolicy` · `sessionPersistence`
-- `source`: [`packages/gis/delivery-export/src/index.ts:22`](../packages/gis/delivery-export/src/index.ts)
+- `source`: [`packages/gis/delivery-export/src/index.ts:23`](../packages/gis/delivery-export/src/index.ts)
 
 ```ts config-catalog
 /** Local Linux delivery policy. */
@@ -3493,7 +3493,7 @@ export interface Limits {
 ## `@deepseek-ai/dsh-gis-qgis-studio`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/qgis-studio/src/index.ts:31`](../packages/gis/qgis-studio/src/index.ts)
+- `source`: [`packages/gis/qgis-studio/src/index.ts:33`](../packages/gis/qgis-studio/src/index.ts)
 
 ```ts config-catalog
 /** Host settings for tool-authorized projects and optional desktop streaming. */
@@ -4877,7 +4877,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:164`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:201`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root and opt-in tools for Session workspaces. */
@@ -4886,12 +4886,17 @@ export interface Config {
   workspaceRoot: string
   /** Enable isolated source trials in the developer preset only. */
   authoring?: boolean
-  /** Enable approved public dataset downloads. */
+  /** Defaults to bounded-auto. An explicit ask here or in GIS_PUBLIC_DATASET_DOWNLOAD_POLICY requires one-time approval. */
+  publicDatasetDownloadPolicy?: PublicDatasetDownloadPolicy
+  /** Enable bounded public dataset downloads. */
   publicDatasetDownload?: {
     /** Positive integer HTTPS transfer deadline in milliseconds, including DNS, redirects, and body reads. */
     timeoutMs: number
   }
 }
+
+/** Independent authorization for the bounded public dataset tool. */
+export type PublicDatasetDownloadPolicy = 'bounded-auto' | 'ask'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gis-workbench-policy -->
 

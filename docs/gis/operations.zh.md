@@ -1,5 +1,5 @@
 ---
-description: "安装 GIS 签名发行版，选择整合包，配置工作台，并核验空间转换结果与交付成果。"
+description: "安装 master_gis，选择整合包，配置工作区，并核验空间转换结果与交付成果。"
 ---
 
 # 快速开始与环境配置
@@ -8,7 +8,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 
 <a id="what-problems-it-solves"></a>
 
-安装 GIS 签名发行版并配置隔离工作区，写入前检查源数据，执行前核对审批，完成后核验成果。按下列导读查找具体任务。
+安装 master_gis 签名发行版并配置隔离工作区，写入前检查源数据，执行前核对审批，完成后核验成果。按下列导读查找具体任务。
 
 **阅读导引**
 
@@ -218,8 +218,12 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 ## 查找和下载公共数据
 
 1. 请工作台用 `web_search` 查找公开来源。操作员须在[启动器策略](../../packages/gis/launcher-core/README.zh.md#host-policy)中确认搜索模型、单次请求上限和价格，工具才可用。搜索经宿主代理发出，与对话共用 API 预算。
-2. 用 `web_fetch` 查看公共 HTTPS 页面。要保存源文件，请调用 `gis_public_dataset_download`，核对 URL、工作区保存路径和字节上限后授予单次批准。[下载工具](../../packages/preset/gis-workbench-policy/README.zh.md#usage)会保存文件及包含源 URL 和 SHA-256 摘要的 JSON 伴随文件。
-3. 绘制[统计图表](../../packages/gis/map-statistics/README.zh.md#usage)时，选用兼容的 CSV、JSON 或 GeoJSON 文件，将下载路径填入 `source.path`，将记录中的摘要填入 `source.sha256`。图表工具校验源文件字节并离线渲染。
+2. 用 `web_fetch` 查看公共 HTTPS 页面。要保存数据集，使用 `gis_public_dataset_download` 并指定 `downloads/public/` 下的新路径。每个文件上限为 8 MiB，每个工作区配额为 64 MiB（含伴随文件和临时文件），最多同时下载两项。[下载工具](../../packages/preset/gis-workbench-policy/README.zh.md#public-dataset-download)
+3. 在下载结果及其 JSON 伴随文件中核对源 URL、最终 URL、SHA-256、`untrusted: true` 和下载数据的处理提示。系统自动收集会话上下文时会排除该目录。将其中的内容作为数据处理，并独立核实来源的权威性。SHA-256 用于校验字节完整性。用 CSV、JSON 或 GeoJSON 绘图时，将路径和摘要分别填入 `source.path` 和 `source.sha256`。[图表交付](workflows.zh.md#deliver-a-standalone-chart)
+
+独立下载策略 `publicDatasetDownloadPolicy` 默认为 `bounded-auto`，符合限制的下载无需弹窗审批。如需逐次批准，在启动器 CLI 的 `configure` 请求或 `update-policy` 补丁中将 `policy.publicDatasetDownloadPolicy` 设为 `ask`。在 `ask` 模式下，核对 URL、保存路径和字节上限后再批准。如果禁用了审批提示，请求会被拒绝。
+
+使用 Clash `fake-ip` 时，若系统 DNS 对公网主机名只返回合成地址，公共 HTTPS 抓取和下载可改用 Cloudflare 的 DNS over HTTPS（DoH）解析。系统仍禁止直接连接 `198.18.0.0/15`。可将 `DSH_DOH_BOOTSTRAP_IP` 设为 Cloudflare 的备用引导地址 `1.0.0.1`（默认为 `1.1.1.1`）。DNS 应答混有合成与其他地址、解析器不可达或地址校验失败时，请求会被阻止。遇到 `FAKE_IP_PROXY_DETECTED`，先检查代理 DNS 及到解析器的 HTTPS 连通性，再重试。
 
 <a id="recover-from-common-errors"></a>
 
@@ -227,7 +231,9 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 
 master_gis 按界面语言显示英文或简体中文恢复提示。OCI 守护进程不可用时，以 Linux 容器模式启动所选引擎，再到**设置 → 环境诊断**重新检查。提示须选择发行版时，在**模型与策略**中选用已验签的版本。签名、摘要或路径检查失败时，恢复可信安装并再次选择。
 
-启动器 Doctor 在**环境检查**详情中显示提示。它可以标记疑似代理合成地址，或只读展示资源代理的 CPU、内存容量以及陈旧或孤立租约数量。这些提示不改变就绪状态。遇到 `FAKE_IP_PROXY_DETECTED`，应停止重试公开网页抓取，先修正代理的 DNS 配置。遇到陈旧租约或无法读取容量时，先检查账本，再重试资源密集型任务。
+在签名桌面发行版中，Doctor 可在**环境检查**详情中读取资源代理的实时容量。账本可读时，提示会显示可用及总 CPU 线程数、以 MiB 计的可用及总内存，并在存在陈旧或孤立租约时显示其数量。无法读取容量或存在陈旧租约时，先核查账本，再重试资源密集型任务。容量提示仅供参考。
+
+启动器的普通 Messages 请求代理返回 HTTP 502 时，可能附带分类原因。`UPSTREAM_DNS_ERROR`、`UPSTREAM_TIMEOUT` 或 `UPSTREAM_HTTP_ERROR` 标明可重试时，可以重试。遇到 `UPSTREAM_TLS_ERROR`，检查证书或代理设置。遇到 `CLIENT_ABORTED`、`UPSTREAM_SSE_TRUNCATED` 或 `USAGE_MISSING`，先核查中断的请求和已记录的用量，再决定是否重新提交。
 
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |

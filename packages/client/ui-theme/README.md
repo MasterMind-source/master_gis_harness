@@ -59,6 +59,8 @@ Shared menus use `--dsw-menu-surface-fill` and blur through `MenuSurface`; platf
 
 The service owns theme, font-size, and font-family state and publishes snapshots. The ui-layout presenter applies those snapshots, and the token sheets own the color and conversation text scales.
 
+The workbench palette overrides `--dsw-alias-state-error-primary` in both light and dark mode for at least 4.5:1 contrast against the changed-files card and welcome dialog backgrounds.
+
 ### Stylesheets
 
 The style installer publishes `--dsh-hairline-width` on the document root and updates it through one device-pixel-ratio listener when the document has a window. Documents without a window receive the stylesheets and use the CSS fallback width. Its width matches a 0.5px border rounded down to whole device pixels, with a one-device-pixel minimum. Only styles that explicitly consume this variable use the width; plugin disposal releases the listener and restores the previous root declaration.

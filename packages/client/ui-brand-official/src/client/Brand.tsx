@@ -1,4 +1,5 @@
-import { BrandWordmark, FishLogo } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
+import { FishLogo } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 
 /**
@@ -11,9 +12,10 @@ export function OfficialBrandMark({ size }: SidebarBrandMarkOwnerProps) {
 }
 
 /**
- * Render the official name artwork without its independently slotted mark.
- * @returns the official name wordmark.
+ * Render the sidebar name alongside the independently slotted mark.
+ * @param props - Shared locale translation seat.
+ * @returns The decorative product name.
  */
-export function OfficialBrandName() {
-  return <BrandWordmark includeMark={false} />
+export function OfficialBrandName({ t }: { t: TranslateNS<'common'> }) {
+  return <span aria-hidden="true">{t('brand.localBuild')}</span>
 }

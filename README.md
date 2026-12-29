@@ -1,4 +1,4 @@
-# Master GIS Harness
+# master_gis
 
 **An open-source AI workbench for geospatial engineering with five core capabilities and a full catalog of 20 signed integrated packs.**
 
@@ -12,7 +12,7 @@ English | [中文](README.zh.md)
 
 ## Core capabilities
 
-Master GIS Harness pairs AI planning with geospatial engines, visual workflows, GeoAI pipelines, and QGIS Studio. Approval-gated compute and write jobs go through spatial preflight, human approval, sandboxed execution, independent readback, and traceable delivery.
+master_gis pairs AI planning with geospatial engines, visual workflows, GeoAI pipelines, and QGIS Studio. Approval-gated compute and write jobs go through spatial preflight, human approval, sandboxed execution, independent readback, and traceable delivery.
 
 ### 1. Spatial Agent Loop & Task Planning
 
@@ -74,6 +74,8 @@ The catalog contains 120 canonical entries (30 core, 88 library, and 2 cloud), w
 1. **Install from the platform archive.** Verify the publisher’s archive digest, then use the bundled Node to run the first-run installer. It installs the signed release in your private application data directory. Open the included **master_gis** desktop launcher.
 2. **Start a workspace.** If prompted, enter your API key in the native OS password dialog. Pick a workspace and scenario, then select **Launch master_gis**. Open the right-sidebar **Content center** to inspect available capabilities and extensions. [Launcher setup and diagnostics](docs/gis/operations.md#set-up-the-workbench) · [Content center](docs/gis/creation-mode.md#gis-content-center)
 3. **Run, approve, and verify.** Work on copies of your data. Inspect CRS and geometry first, review approval digests before execution, and reopen output files independently. [Approvals and verification](docs/gis/operations.md#use-the-workbench-and-review-approvals)
+
+[Download public data](docs/gis/operations.md#find-and-download-public-data) · [Deliver a statistical chart](docs/gis/workflows.md#deliver-a-standalone-chart)
 
 ![GIS Web workspace with DeepSeek Flash selected](docs/assets/showcase/workspace.png)
 

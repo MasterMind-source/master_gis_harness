@@ -165,7 +165,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![launcher])
         .build(tauri::generate_context!())
-        .expect("Cannot initialize GIS Launcher");
+        .expect("Cannot initialize master_gis");
     app.run(|app, event| match event {
         RunEvent::WindowEvent {
             label,

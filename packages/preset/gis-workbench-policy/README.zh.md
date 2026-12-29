@@ -29,15 +29,17 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 
 对工作流调用，守卫还核对目录中的工具归属、读写权限及声明的工作区或会话授权范围。工作区路径必须是相对路径，不能穿越父目录或符号链接。资产导入工具负责核验运营方配置的独立导入根目录。守卫未放行或预设已卸载时，工作流工具无法执行。
 
+<a id="public-dataset-download"></a>
+
 ### 公共数据集下载
 
-`publicDatasetDownload.timeoutMs` 启用宿主侧的 `gis_public_dataset_download`，并设置以毫秒计的传输时限。只有 `allowed-once` 才授权 URL、工作区路径及字节上限。LiveShare 查看者无法调用工具或授予批准。审批提示被禁用时，工具返回 `PERMISSION_DENIED` 和双语指导。请停止重试，等待用户切换到 `workspace-write / ask` 后再申请单次批准。
+`publicDatasetDownload.timeoutMs` 启用宿主侧的 `gis_public_dataset_download`，并设置以毫秒计的传输时限。独立策略 `publicDatasetDownloadPolicy` 默认为 `bounded-auto`，自动放行符合限制的下载。在预设或启动器策略中显式设为 `ask` 时，须以 `allowed-once` 单次批准 URL、工作区路径和字节上限。LiveShare 查看者无法调用工具或授予批准。在 `ask` 模式下，若禁用了审批提示，工具返回 `PERMISSION_DENIED` 和双语指导。等待用户启用审批后再申请。
 
-工具通过[仅公网 HTTPS](../../web/web-fetch-http/README.zh.md#use-this-package)下载，支持 `.csv`、`.tsv`、`.json`、`.geojson` 和 `.txt`，并要求内容类型匹配。硬上限为 8 MiB。工具拒绝穿越符号链接，将文件和记录下载元数据的 JSON 伴随文件写入工作区，且不会覆盖已有目标。
+工具通过[仅公网 HTTPS](../../web/web-fetch-http/README.zh.md#use-this-package)下载，支持 `.csv`、`.tsv`、`.json`、`.geojson` 和 `.txt`，并要求内容类型匹配。工具将文件与 JSON 伴随文件写入 `downloads/public/`，拒绝穿越符号链接或覆盖已有目标。每个文件上限为 8 MiB，每个工作区配额为 64 MiB（含伴随文件和临时文件），最多同时下载两项。
 
 下载通过校验后，工具才会创建缺失的父目录。发布失败时，回滚会移除临时文件和本次下载已发布的数据集或伴随文件。所有父目录都会保留，包括为本次下载创建的目录。卸载预设会取消在途下载，并等待文件操作和回滚结束。
 
-伴随文件记录源 URL、最终 URL、内容类型、字节数、下载时间和 SHA-256。将返回的工作区路径和 SHA-256 传给 [`map.statistics.chart`](../../gis/map-statistics/README.zh.md#usage)，可在渲染前核验受支持的 CSV、JSON 或 GeoJSON 输入。
+结果与伴随文件均记录 `untrusted: true`、下载数据的处理提示、源 URL、最终 URL、内容类型、字节数、下载时间和 SHA-256 摘要。下载内容仅作为数据使用，并独立核实来源的权威性。将返回的工作区路径和 SHA-256 传给 [`map.statistics.chart`](../../gis/map-statistics/README.zh.md#usage)，可在渲染受支持的 CSV、JSON 或 GeoJSON 输入前校验字节完整性。
 
 <a id="dev-note"></a>
 ## 开发备注

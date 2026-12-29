@@ -2122,6 +2122,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'async requireTrustedWorkspace(root: string): Promise<void>',
+        description: 'Require a canonical workspace inside the deployment\'s approved roots before listing projects, checking status or opening a project.',
+        parameters: [{ name: 'root', description: 'Workspace from the authenticated Session.' }],
+        returns: 'Completion after canonical workspace verification. Rejects with UNTRUSTED_WORKSPACE otherwise.',
+      },
+      {
         signature: 'async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>',
         description: 'Reserve the Session and inspect its approved project.',
         parameters: [{ name: 'sessionId', description: 'Authenticated Session.' }, { name: 'binding', description: 'Approved file and trusted style and template documents.' }],
@@ -5837,6 +5843,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'exec', description: 'Tool invocation and cancellation signal.' }, { name: 'request', description: 'Project revision, source Session and linked call to verify.' }],
   },
   {
+    name: 'gis/public-dataset-authorized',
+    mode: 'emit',
+    signature: '\'gis/public-dataset-authorized\'( decision: { sessionId: NonNullable<ToolExecution[\'agent\']>[\'session\'][\'id\']; callId: ToolExecution[\'callId\'] } & { policy: PublicDatasetDownloadPolicy; outcome: \'bounded-auto\' | \'allowed-once\' }, ): void',
+    summary: 'One dataset request passed the workspace guards and download policy.',
+    description: 'One dataset request passed the workspace guards and download policy.',
+    parameters: [{ name: 'decision', description: 'Session, call and authorization method before transport.' }],
+  },
+  {
     name: 'gis/revoke-thematic-tools',
     mode: 'serial',
     signature: '\'gis/revoke-thematic-tools\'(payload: { agent: Agent }): undefined | Promise<undefined>',
@@ -8522,7 +8536,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModeAAdapter',
-    declaration: 'export class ModeAAdapter {\n    readonly gateway: ModeAGateway;\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly binding: (sessionId: string) => ProjectBinding, config: ModeAConfig);\n    async probe(): Promise<ModeAStatus>;\n    async start(key: LeaseKey): Promise<{\n        backend: \'xpra\';\n    }>;\n    async stop(sessionId: string): Promise<void>;\n}',
+    declaration: 'export class ModeAAdapter {\n    readonly gateway: ModeAGateway;\n    constructor(private readonly studio: Pick<QgisStudio, \'lease\' | \'onLeaseChange\'>, private readonly binding: (sessionId: string) => ProjectBinding, config: ModeAConfig);\n    async probe(): Promise<ModeAViewerStatus>;\n    async start(key: LeaseKey): Promise<{\n        backend: \'xpra\';\n    }>;\n    async stop(sessionId: string): Promise<void>;\n}',
   },
   {
     name: 'ModeAConfig',
@@ -8551,6 +8565,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModeAStatus',
     declaration: 'export type ModeAStatus = {\n    backend: \'xpra\';\n    display: \'xvfb\' | null;\n} & ({\n    available: true;\n    xpraVersion: string;\n    missingHelpers: Helper[];\n    reason: null;\n} | {\n    available: false;\n    xpraVersion: null;\n    missingHelpers: Helper[];\n    fallbackMode: \'mode-b\';\n    reason: {\n        code: \'MISSING_HELPERS\' | \'XPRA_VERSION_CHECK_FAILED\' | \'XPRA_HTML5_UNAVAILABLE\';\n        guidance: string;\n    };\n});',
+  },
+  {
+    name: 'ModeAViewerStatus',
+    declaration: 'export type ModeAViewerStatus = Extract<ModeAStatus, {\n    available: true;\n}> | (Extract<ModeAStatus, {\n    available: false;\n}> & typeof viewerUnavailable);',
   },
   {
     name: 'ModeBWorker',
@@ -9133,6 +9151,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PtcRunSpec extends PtcRunRequest {\n    cwd: string;\n    timeoutMs: number | null;\n}',
   },
   {
+    name: 'PublicDatasetDownloadPolicy',
+    declaration: 'export type PublicDatasetDownloadPolicy = \'bounded-auto\' | \'ask\';',
+  },
+  {
     name: 'QgisAttributeOrder',
     declaration: 'export interface QgisAttributeOrder {\n    field: string;\n    direction: \'asc\' | \'desc\';\n}',
   },
@@ -9214,7 +9236,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'QgisProjectError',
-    declaration: 'export type QgisProjectError = QgisInteractionError | \'DRAFT_STALE\' | \'BUSY\' | \'WRITE_UNKNOWN\' | \'REFUSED\';',
+    declaration: 'export type QgisProjectError = QgisInteractionError | \'DRAFT_STALE\' | \'BUSY\' | \'WRITE_UNKNOWN\' | \'REFUSED\' | \'UNTRUSTED_WORKSPACE\' | \'NO_QGIS_PROJECT\' | \'QGIS_VIEWER_UNAVAILABLE\';',
   },
   {
     name: 'QgisProjectGuard',
@@ -9226,7 +9248,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'QgisProjectResult',
-    declaration: 'export type QgisProjectResult = {\n    ok: false;\n    code: QgisProjectError;\n} | {\n    ok: true;\n    kind: \'project\';\n    project: QgisProject | null;\n    frame: QgisFrame | null;\n} | {\n    ok: true;\n    kind: \'projects\';\n    projects: string[];\n    truncated: boolean;\n    fallbackMode?: \'mode-b\';\n} | {\n    ok: true;\n    kind: \'layout\';\n    items: QgisLayoutItem[];\n    png: string | null;\n};',
+    declaration: 'export type QgisProjectResult = {\n    ok: false;\n    code: QgisProjectError;\n} | {\n    ok: true;\n    kind: \'project\';\n    project: QgisProject;\n    frame: QgisFrame | null;\n} | {\n    ok: true;\n    kind: \'project\';\n    project: null;\n    frame: null;\n    code: \'NO_QGIS_PROJECT\';\n} | {\n    ok: true;\n    kind: \'projects\';\n    projects: string[];\n    truncated: boolean;\n} & ({\n    code?: never;\n    fallbackMode?: never;\n} | {\n    code: \'QGIS_VIEWER_UNAVAILABLE\';\n    fallbackMode: \'mode-b\';\n}) | {\n    ok: true;\n    kind: \'layout\';\n    items: QgisLayoutItem[];\n    png: string | null;\n};',
   },
   {
     name: 'QgisSelect',
@@ -9242,7 +9264,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'QgisStudio',
-    declaration: 'export class QgisStudio {\n    readonly modeA: ModeAAdapter;\n    readonly desktop: DesktopCalls;\n    readonly computerUse: ComputerUseHost;\n    constructor(config: ModeAConfig = {}, ctx?: Context);\n    async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>;\n    listProjects(root: string): Promise<{\n        projects: string[];\n        truncated: boolean;\n    }>;\n    async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker;\n    lease(sessionId: string): ProjectLease;\n    projectState(sessionId: string, root: string): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: ProjectLease;\n        preview: FrameKey & Omit<z.output<typeof wire.frame>, \'png\'> & {\n            png: Buffer;\n        };\n        draftRecovery: {\n            readonly available: false;\n        };\n    }>;\n    discardDraft(key: LeaseKey, draft: {\n        projectDigest: string;\n        revision: number;\n        lease: number;\n    }, projectRevision: number): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: Proje /* …truncated — full shape in source */',
+    declaration: 'export class QgisStudio {\n    readonly modeA: ModeAAdapter;\n    readonly desktop: DesktopCalls;\n    readonly computerUse: ComputerUseHost;\n    constructor({ trustedRoots = [], helpers, ticketTtlMs }: ModeAConfig & Pick<Config, \'trustedRoots\'> = {}, ctx?: Context);\n    async requireTrustedWorkspace(root: string): Promise<void>;\n    async open(sessionId: string, binding: ProjectBinding): Promise<ModeBWorker>;\n    listProjects(root: string): Promise<{\n        projects: string[];\n        truncated: boolean;\n    }>;\n    async switchProject(key: LeaseKey, binding: ProjectBinding): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    current(sessionId: string, root: string, key?: LeaseKey): ModeBWorker;\n    lease(sessionId: string): ProjectLease;\n    projectState(sessionId: string, root: string): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        draftRecovery: DraftRecovery;\n        lease: ProjectLease;\n    }>;\n    recoverDraft(key: LeaseKey, guard: z.input<typeof draftGuard> = {}, view?: z.input<typeof wire.view>): Promise<{\n        state: z.output<typeof wire.snapshot>;\n        lease: ProjectLease;\n        preview: FrameKey & Omit<z.output<typeof wire.frame>, \'png\'> & {\n            png: Buffer;\n        };\n        draftRecovery: {\n            readonly available: false;\n        };\n    }>;\n    discardDraft(key: LeaseKey, draft: {\n        projectDigest: string;\n        revision: number;\n  /* …truncated — full shape in source */',
   },
   {
     name: 'QgisStyleEdit',

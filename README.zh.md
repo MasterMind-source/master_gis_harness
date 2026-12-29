@@ -1,4 +1,4 @@
-# Master GIS Harness
+# master_gis
 
 **开源 AI 地理空间工程工作台，提供五大核心能力，完整目录含 20 个签名整合包。**
 
@@ -12,7 +12,7 @@
 
 ## 核心能力体系
 
-Master GIS Harness 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建模和 QGIS 工作室结合起来。需要审批的计算与写入任务经过空间预检、人工审批、沙箱执行、独立回读与可追溯交付。
+master_gis 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建模和 QGIS 工作室结合起来。需要审批的计算与写入任务经过空间预检、人工审批、沙箱执行、独立回读与可追溯交付。
 
 ### 1. 适配空间数据处理的 Agent 闭环与任务规划
 
@@ -74,6 +74,8 @@ Master GIS Harness 将 AI 规划与 GIS 引擎、可视化工作流、GeoAI 建�
 1. **从平台归档安装。** 核对发布者提供的归档摘要，再使用随附 Node 运行首次安装程序。签名发行版会安装到当前用户的私有应用数据目录。打开随附的 **master_gis** 桌面启动器。
 2. **启动工作区。** 如有提示，在操作系统原生密码对话框中输入 API 密钥。选择工作区和场景，点击**启动 master_gis**。打开右侧栏的**内容中心**，查看可用能力与扩展。[启动器配置与诊断](docs/gis/operations.zh.md#set-up-the-workbench) · [内容中心](docs/gis/creation-mode.zh.md#gis-content-center)
 3. **核对、审批与回读。** 在数据副本上作业，先检查坐标系与几何，核对审批摘要再执行，完成后独立打开成果文件复核。[审批与成果核验](docs/gis/operations.zh.md#use-the-workbench-and-review-approvals)
+
+[下载公共数据](docs/gis/operations.zh.md#find-and-download-public-data) · [交付统计图表](docs/gis/workflows.zh.md#deliver-a-standalone-chart)
 
 ![已选中 DeepSeek Flash 的 GIS Web 工作台](docs/assets/showcase/workspace.png)
 
@@ -137,7 +139,7 @@ Linux x86_64 已通过端到端验证。Windows、macOS、Docker Desktop 与 Pod
 
 ## 工作台组件
 
-Master GIS Harness 基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 与 [Cordis](https://github.com/cordiverse/cordis) 构建。延伸阅读：[GIS 服务](docs/subsystems/gis.zh.md) · [桌面启动器](apps/gis-launcher-desktop/README.zh.md) · [部署方式](deploy/README.zh.md)。
+master_gis 基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 与 [Cordis](https://github.com/cordiverse/cordis) 构建。延伸阅读：[GIS 服务](docs/subsystems/gis.zh.md) · [桌面启动器](apps/gis-launcher-desktop/README.zh.md) · [部署方式](deploy/README.zh.md)。
 
 <a id="license"></a>
 

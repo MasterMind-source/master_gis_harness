@@ -150,6 +150,49 @@ const BUILTIN_THEMES: readonly ThemeDefinition[] = Object.freeze([
   Object.freeze({ id: 'dark', colorScheme: 'dark' as const, tokens: Object.freeze({}) }),
 ])
 
+const workbenchAccent = { light: '#07533e', dark: '#72e6ac' }
+const workbenchRadius = { light: 'var(--dsw-radius-workbench)', dark: 'var(--dsw-radius-workbench)' }
+
+/** Browser workbench palette, paired with the V17 launcher's slate and mint. */
+const WORKBENCH_TOKENS: ThemeTokenOverrides = {
+  '--dsw-alias-bg-base': { light: '#f8fafb', dark: '#202832' },
+  '--dsw-alias-bg-layer-1': { light: '#ffffff', dark: '#28333e' },
+  '--dsw-alias-bg-layer-2': { light: '#f2f6f8', dark: '#2c3945' },
+  '--dsw-alias-bg-layer-3': { light: '#e9eff3', dark: '#34424e' },
+  '--dsw-alias-bg-overlay': { light: '#e3ebf0', dark: '#34424e' },
+  '--dsw-alias-border-l1': { light: '#dde6eb', dark: '#32404d' },
+  '--dsw-alias-border-l2': { light: '#c9d5dd', dark: '#394550' },
+  '--dsw-alias-border-l3': { light: '#b8c7d0', dark: '#485867' },
+  '--dsw-alias-border-l4': { light: '#667b89', dark: '#8595a2' },
+  '--dsw-alias-label-primary': { light: '#172631', dark: '#f2f6f7' },
+  '--dsw-alias-label-primary-foreground': { light: '#ffffff', dark: '#161b22' },
+  '--dsw-alias-label-secondary': { light: '#344754', dark: '#c1cdd5' },
+  '--dsw-alias-label-tertiary': { light: '#3e515e', dark: '#b4c3cd' },
+  '--dsw-alias-label-caption': { light: '#3e515e', dark: '#b4c3cd' },
+  '--dsw-alias-label-dimmed': { light: '#4e6270', dark: '#a9b9c3' },
+  '--dsw-alias-brand-primary': workbenchAccent,
+  '--dsw-alias-button-primary-hover': { light: '#064432', dark: '#a1f1c5' },
+  '--dsw-alias-link': workbenchAccent,
+  '--dsw-alias-state-business-primary': workbenchAccent,
+  '--dsw-alias-state-business-tertiary': { light: '#dcefe6', dark: '#1a423a' },
+  '--dsw-alias-state-error-primary': { light: '#b4232c', dark: '#ff9595' },
+  '--dsw-alias-markdown-code-block': { light: '#edf2f5', dark: '#192129' },
+  '--dsw-alias-markdown-code-block-banner': { light: '#e7eef2', dark: '#28333e' },
+  '--dsw-specific-bubble': { light: '#e7eef2', dark: '#2c3945' },
+  '--dsw-specific-bubble-highlight': { light: '#cedde6', dark: '#3b4e5c' },
+  '--dsw-specific-input-major': { light: '#ffffff', dark: '#28333e' },
+  '--dsw-specific-sidebar-fill': { light: '#edf2f5', dark: '#161b22' },
+  '--dsw-alias-cartographic-contour': {
+    light: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)',
+    dark: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent)',
+  },
+  '--dsw-radius-sm': workbenchRadius,
+  '--dsw-radius-md': workbenchRadius,
+  '--dsw-radius-lg': workbenchRadius,
+  '--dsw-radius-xl': workbenchRadius,
+  '--dsw-radius-panel': workbenchRadius,
+}
+
 const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
   { name: '--dsw-alias-bg-base', description: 'Application base background.', valueType: 'CSS color', requiresLightAndDark: true, cssVariable: '--dsw-alias-bg-base' },
   { name: '--dsw-alias-bg-layer-1', description: 'Primary raised surface background.', valueType: 'CSS color', requiresLightAndDark: true, cssVariable: '--dsw-alias-bg-layer-1' },
@@ -589,8 +632,8 @@ export const inject = ['slots', 'locale', 'remote', 'configForms']
 /**
  * Client plugin body: provide the theme service and register the
  * feature-owned Appearance and font settings rows into the General section's item
- * slot (a feature owns its settings surface). Desktop font-size shortcuts share
- * all three font-size settings when the keyboard service is available.
+ * slot. Browser workbenches get a disposable cartographic token layer.
+ * Desktop font-size shortcuts adjust all three settings when the keyboard service is available.
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
@@ -598,6 +641,9 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-theme: settings row dictionaries')
   const host = ctx.configForms.get<ThemeSettings>(THEME_SETTINGS_NAMESPACE)
   const theme = new ThemeRuntime(ctx, host)
+  if (typeof document !== 'undefined' && !document.documentElement.hasAttribute('data-platform')) {
+    ctx.effect(() => theme.overrideTokens('cartographic-workbench', WORKBENCH_TOKENS), 'ui-theme: cartographic workbench tokens')
+  }
   ctx.provide('theme', theme)
   installIconSprite(ctx, theme.getTheme().active.icons)
 

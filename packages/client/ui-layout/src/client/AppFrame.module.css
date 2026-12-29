@@ -65,6 +65,23 @@
   border-right: 0.5px solid var(--dsw-alias-border-l3);
 }
 
+@media (forced-colors: none) {
+  :global(html:not([data-platform])) .frame:not([data-sidebar-drawer]) .sidebarCol {
+    position: relative;
+  }
+
+  :global(html:not([data-platform])) .frame:not([data-sidebar-collapsed]) .sidebarCol::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: min(100%, 6rem);
+    pointer-events: none;
+    background: var(--dsw-alias-cartographic-contour, transparent);
+    mask-image: var(--dsw-cartographic-contour-mask);
+    mask-composite: intersect;
+  }
+}
+
 .centerCol {
   grid-column: 2;
   grid-row: 1;

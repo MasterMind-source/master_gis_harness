@@ -43,7 +43,16 @@ const datasetDownloadOwners = new Set([
   'packages/preset/gis-workbench-policy/tests/public-dataset-tool.test.mjs',
 ])
 const datasetDownloadIdentity = new RegExp(
-  String.raw`\b${blockedTerm}Path\b|\.${blockedTerm}\.json\b|\bgis-harness/public-dataset-${blockedTerm}@1\.0\b`, 'gu',
+  [
+    String.raw`\b${blockedTerm}Path\b|\bdatasetP${blockedTerm.slice(1)}\b`,
+    String.raw`^\s*${blockedTerm}(?=: (?:typeof\b|\{|datasetP${blockedTerm.slice(1)}\b))`,
+    String.raw`^\s*(?:authorization: 'allowed-once', )?untrusted: true, ${blockedTerm}(?=:)`,
+    String.raw`(?<=\bmetadata\.|\bschema\.properties\.)${blockedTerm}\b`,
+    String.raw`^\s*(?:required: \[)?(?:'\w+', )*'untrusted', '${blockedTerm}'(?=,|\])`,
+    String.raw`(?<=\bschema\.required\.includes\(')${blockedTerm}(?='\))`,
+    String.raw`\.(?:${blockedTerm}|${blockedTerm.toUpperCase()})\.json\b|\\\.${blockedTerm}\\\.json\$`,
+    String.raw`\bgis-harness/public-dataset-${blockedTerm}@1\.0\b`,
+  ].join('|'), 'gu',
 )
 
 function containsBlockedTerm(file: string, value: string): boolean {
@@ -78,7 +87,7 @@ function containsBlockedTerm(file: string, value: string): boolean {
   if (file === 'packages/preset/gis-workbench-policy/tests/v63-receipts.json') {
     value = value.replace(`"${blockedTerm}": {`, '').replace(`"path": "basin/${blockedTerm}.json"`, '')
   }
-  // Preserve the dataset tool result key, sidecar filename suffix, and on-disk schema ID.
+  // Preserve the dataset result key, schema ID, sidecar suffix, and exported notice name.
   if (datasetDownloadOwners.has(file)) value = value.replace(datasetDownloadIdentity, '')
   const owner = /^packages\/gis\/([^/]+)\//u.exec(file)?.[1]
   if (owner && receiptOwners.has(owner)) value = value.replace(receiptField, '')
