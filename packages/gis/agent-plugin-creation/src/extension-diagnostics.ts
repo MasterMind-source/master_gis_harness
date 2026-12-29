@@ -1,5 +1,6 @@
 /** Model-safe trial and audit diagnostics. The Host owns the single repair attempt. */
 import { z } from 'zod'
+import { formatSandboxDiagnostic, parseSandboxDiagnostic } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { StaticAuditResult } from './extension-audit.ts'
 import type { TrialReceipt } from './extension-trial.ts'
 import { isPayloadPath } from './snapshot-fs.ts'
@@ -136,6 +137,8 @@ export function projectTrialDiagnostics(trial: TrialReceipt):
   } {
   if (trial.passed) return { passed: true }
   const { phase, code } = trial.error
+  const parsed = parseSandboxDiagnostic(trial.error.sandboxDiagnostic)
+  const diagnostic = parsed?.code === code ? parsed : undefined
   const advice = Object.hasOwn(trialDetails, code) ? trialDetails[code] : undefined
   const schema = phase === 'contract' && code === 'INVALID_MANIFEST'
     ? filterSchemaDiagnostic(trial.error.schemaDiagnostic) : undefined
@@ -146,10 +149,11 @@ export function projectTrialDiagnostics(trial: TrialReceipt):
   return {
     passed: false, selfRepair: canRepair ? 'once' : 'stop',
     error: {
-      phase, code: advice ? code : 'TRIAL_FAILED',
+      phase, code: diagnostic || advice ? code : 'TRIAL_FAILED',
       detail: phase === 'cleanup' ? 'Stop and ask the Host to verify cleanup.'
-        : schema ? `Remove unsupported JSON Schema keywords from ${schema.field}. ${schemaSubset}`
-          : advice?.detail ?? 'The trial failed. Ask the Host to inspect the failure.',
+        : diagnostic ? formatSandboxDiagnostic(diagnostic)
+          : schema ? `Remove unsupported JSON Schema keywords from ${schema.field}. ${schemaSubset}`
+            : advice?.detail ?? 'The trial failed. Ask the Host to inspect the failure.',
       ...(schema && { schemaDiagnostic: schema }),
     },
     ...(failedAudit && { audit: { findings: failedAudit.findings,

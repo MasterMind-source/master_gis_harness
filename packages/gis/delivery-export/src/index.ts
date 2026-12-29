@@ -333,12 +333,13 @@ export function apply(ctx: Context, config: Config): void {
           try {
             return await pending
           } catch (error) {
-            if (error instanceof ExportError) throw error
+            if (error instanceof ExportError || error instanceof SandboxError && error.diagnostic) throw error
             tick()
             if (error instanceof SandboxError) {
               if (error.code === 'APPROVAL_DIGEST_MISMATCH' || error.code === 'INPUT_CHANGED') fail('SOURCE_CHANGED')
               if (error.code === 'INVALID_DATABASE') fail('GPKG_FORMAT')
               if (error.code === 'OUTPUT_EXISTS') fail('OUTPUT_EXISTS')
+              throw error
             }
             return fail('UNAVAILABLE')
           } finally {

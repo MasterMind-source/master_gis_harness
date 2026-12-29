@@ -1,4 +1,4 @@
-import { withSandbox, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, withSandbox, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { readFile, lstat, mkdtemp, open, realpath, rm, type FileHandle } from 'node:fs/promises'
@@ -404,7 +404,8 @@ async function stageExport(host: ImageExportArtifactHost, plan: Plan, checkpoint
       await stageFd.close()
     }
   } catch (error) {
-    if (error instanceof ImageExportArtifactError && error.code === 'RECOVERY_REQUIRED') preserve = true
+    if (SandboxError.requiresInspection(error) ||
+      error instanceof ImageExportArtifactError && error.code === 'RECOVERY_REQUIRED') preserve = true
     // A cancelled committer may have crossed the atomic boundary before its response.
     if (!published && !preserve && !await pathExists(stage)) {
       preserve = true
@@ -453,7 +454,7 @@ export function collectImageExport(
     try {
       return await stageExport(host, plan, checkpoint, signal, parent, runs)
     } catch (error) {
-      if (error instanceof ImageExportArtifactError) throw error
+      if (error instanceof ImageExportArtifactError || error instanceof SandboxError) throw error
       return fail('IO_FAILED')
     } finally {
       clearTimeout(clock)

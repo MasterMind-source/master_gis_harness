@@ -74,7 +74,7 @@ export class PostgisRunner {
         this.recoveryRequired = true
         throw error
       }
-      if (SandboxError.isResourceBusy(error) || isRecipeError(error)) throw error
+      if (error instanceof SandboxError || isRecipeError(error)) throw error
       fail('BACKEND_UNAVAILABLE')
     }
   }
@@ -188,6 +188,7 @@ export class PostgisRunner {
         this.recoveryRequired = true
         throw error
       }
+      if (error instanceof SandboxError && error.diagnostic) throw error
       if (!(error instanceof SandboxError) && isRecipeError(error)) throw error
       const capacityRefused = SandboxError.isResourceBusy(error)
       if (!capacityRefused && isAborted(signal)) fail(interrupted())
@@ -241,6 +242,7 @@ export class PostgisRunner {
     } catch (error) {
       if (!operation.admitted && SandboxError.isResourceBusy(error)) throw error
       this.recoveryRequired = true
+      if (error instanceof SandboxError && error.diagnostic) throw error
       return fail('REMOTE_STATE_UNKNOWN')
     }
   }

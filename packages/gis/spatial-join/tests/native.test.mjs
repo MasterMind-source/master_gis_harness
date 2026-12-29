@@ -56,7 +56,7 @@ async function setup(overrides={},loader=false) {
  }catch(error){await ctx.fiber.dispose();await rm(root,{recursive:true,force:true});throw error}
 }
 async function expectClean(s){assert.equal((await readdir(s.root)).some(n=>n.startsWith('.gis-task-')),false)}
-test('spatial.relate explains how to resolve a CRS mismatch reported through the sandbox', async () => {
+test('spatial.relate preserves the closed CRS mismatch reported through the sandbox', async () => {
   const s = await setup()
   try {
     s.fixture()
@@ -67,7 +67,8 @@ make(sys.argv[1], ['POINT(500000 4000000)'], epsg=32654)
 `, join(s.root, 'projected.gpkg'), fixturePath])
     const result = await s.call({ ...args, b: { ...args.b, input: 'projected.gpkg' } })
     assert.equal(result.isError, true)
-    assert.match(result.content[0].text, /CRS_MISMATCH.*Reproject both inputs to a common CRS before running the spatial join/)
+    assert.equal(result.error?.info?.code, 'CRS_MISMATCH')
+    assert.match(result.content[0].text, /CRS_MISMATCH.*phase=preflight reason=MISMATCH fieldRole=crs/)
     assert.ok(!(await readdir(s.root)).includes(args.output))
   } finally { await s.cleanup() }
 })

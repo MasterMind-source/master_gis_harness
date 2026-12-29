@@ -45,7 +45,6 @@ function object(value: unknown): ObjectValue {
 }
 function childObject(value: ObjectValue, key: string): ObjectValue { return object(value[key]) }
 function inside(root: string, path: string): boolean { return path === root || path.startsWith(root + sep) }
-function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 
 /** One active operation per instance; teardown aborts and joins the complete operation. */
 export class CoordinateEngine {
@@ -87,8 +86,9 @@ export class CoordinateEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
-      if (error instanceof SandboxError && (!signal.aborted || ['CLEANUP_FAILED', 'PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN'].includes(error.code))) {
-        fail(error.code === 'PATH_DENIED' ? 'PATH' : error.code, error.message)
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) {
+        if (error.code === 'PATH_DENIED') fail('PATH', error.message)
+        throw error
       }
       if (error instanceof CoordinateError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
       if (isAborted(signal)) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
@@ -170,9 +170,14 @@ export class CoordinateEngine {
           sessionId: exec.sessionId, callId: exec.callId, started, completed: new Date().toISOString() } }
       })
     } catch (error) {
-      const category = error instanceof CoordinateError ? error.code : 'NOT_READY'
-      const code = category === 'RANGE' ? 'INVALID_ARGUMENT' : category
-      return { ok: false, error: { code, message: errorText(error), retryable: code === 'BUSY' } }
+      if (error instanceof SandboxError) {
+        return { ok: false, error: { code: error.code, message: error.message, retryable: false } }
+      }
+      if (error instanceof CoordinateError) {
+        const code = error.code === 'RANGE' ? 'INVALID_ARGUMENT' : error.code
+        return { ok: false, error: { code, message: error.message, retryable: code === 'BUSY' } }
+      }
+      return { ok: false, error: { code: 'NOT_READY', message: 'Coordinate transformation failed.', retryable: false } }
     }
   }
 }

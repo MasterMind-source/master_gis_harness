@@ -181,6 +181,7 @@ async function inspect(ctx: Context, config: Config, request: z.infer<typeof req
     if (error instanceof ProductError || error instanceof MetadataError || error instanceof ProfileError) throw error
     if (SandboxError.requiresInspection(error)) throw error
     if (error instanceof SandboxError && error.code === 'OUTPUT_CONFLICT') return fail('OUTPUT_CONFLICT')
+    if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
     if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !lifetime.aborted ? 'TIMEOUT' : 'CANCELLED')
     return fail('OUTPUT_QC_FAILED')
   }

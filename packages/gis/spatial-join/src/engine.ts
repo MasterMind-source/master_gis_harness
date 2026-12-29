@@ -115,12 +115,7 @@ export class SpatialJoinEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
-      if (error instanceof SandboxError) {
-        if (error.code === 'CRS_MISMATCH') {
-          throw new SpatialJoinError(error.code, 'Reproject both inputs to a common CRS before running the spatial join.', error)
-        }
-        throw error
-      }
+      if (error instanceof SandboxError) throw error
       if (error instanceof SpatialJoinError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'OUTCOME_UNKNOWN'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'Spatial relation stopped; managed process and cleanup joined')
       if (error instanceof SpatialJoinError) throw error
@@ -163,7 +158,7 @@ export class SpatialJoinEngine {
    * Preserve source identity, verify independent readback and exclusively publish one new GeoPackage.
    * @param args - Closed Tool JSON; mode-specific validation also runs inside the worker.
    * @param exec - Host Session authorization and live cancellation.
-   * @returns Verified receipt; unknown effects retain their output for operator recovery.
+   * @returns Verified receipt. Sandbox refusals reject with their Host diagnostic.
    */
   relate(args: Record<string,unknown>, exec: ExecutionContext): Promise<Receipt> {
     const value = object(args)

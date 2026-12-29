@@ -74,7 +74,8 @@ export class FilterRunner {
         return parseReceipt(value, request, identity)
       })
     } catch (error) {
-      if (isAborted(signal) && !SandboxError.requiresInspection(error)) throw interruption()
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
+      if (isAborted(signal)) throw interruption()
       throw error
     }
   }

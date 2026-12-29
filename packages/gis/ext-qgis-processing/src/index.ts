@@ -280,8 +280,7 @@ export function apply(ctx: Context, config: Config): void {
               return receipt
             })
           } catch (error) {
-            if (error instanceof SandboxError
-              && ['CLEANUP_FAILED', 'OUTCOME_UNKNOWN', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
+            if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
             if (signal.aborted) throw failure(deadline.aborted ? 'TIMEOUT' : 'CANCELLED', 'Processing stopped before publication')
             throw error
           }

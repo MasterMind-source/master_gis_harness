@@ -113,8 +113,7 @@ def test_invalid_or_unsupported_geometry(tmp_path,wkt,typ):
 def test_crs_mismatch(tmp_path):
     make(tmp_path/'a.gpkg',['POINT(0 0)']);make(tmp_path/'b.gpkg',['POINT(0 0)'],epsg=3857)
     error = run(request(tmp_path), False)['error']
-    assert error['code'] == 'CRS_MISMATCH'
-    assert 'Reproject the inputs to a common CRS before spatial joining' in error['message']
+    assert error == {'code': 'CRS_MISMATCH', 'phase': 'preflight', 'reason': 'MISMATCH', 'fieldRole': 'crs'}
     assert not (tmp_path/'result.gpkg').exists()
 
 

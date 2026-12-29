@@ -49,6 +49,13 @@ export class HttpFetchProvider implements WebFetchProvider {
     return true
   }
 
+  /**
+   * Fetch text within the configured limits. Public mode refuses byte or character overflow
+   * with `WEB_FETCH_TOO_LARGE` instead of returning a partial body.
+   * @param request - URL to retrieve.
+   * @param signal - caller cancellation.
+   * @returns the decoded body and its truncation status.
+   */
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
     if (signal?.aborted) throw new WebError('web fetch aborted', 'WEB_ABORTED')
 

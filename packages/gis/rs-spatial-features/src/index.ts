@@ -325,7 +325,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof SandboxError && error.denial) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (error instanceof TextureError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')

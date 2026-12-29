@@ -357,9 +357,9 @@ class Runner {
         this.uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (error instanceof ProjectionError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      if (error instanceof SandboxError && error.denial) throw error
       return fail('OUTPUT_QC_FAILED')
     } finally {
       if (!this.uncertain) await this.remove(stage)

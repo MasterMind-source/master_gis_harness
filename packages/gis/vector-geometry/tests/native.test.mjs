@@ -80,9 +80,12 @@ test('public Natural Earth boundary: all three authorized native calls and indep
  }finally{await s.cleanup()}
 })
 test('strict schema and professional CRS unit geometry dimension invalid policies through native executor',async()=>{
- const s=await setup();try{s.fixtures();for(const [name,code] of [['geographic','CRS'],['feet','UNIT'],['missingcrs','CRS'],['point','GEOMETRY'],['z','GEOMETRY'],['m','GEOMETRY'],['null','GEOMETRY'],['empty','GEOMETRY'],['mixed','GEOMETRY'],['nan','GEOMETRY'],['bowtie','GEOMETRY'],['emptylayer','LIMIT']]){
+ const s=await setup();try{s.fixtures();for(const [name,code] of [['geographic','CRS'],['feet','UNIT'],['missingcrs','CRS'],['point','GEOMETRY'],['z','GEOMETRY'],['m','GEOMETRY'],['null','GEOMETRY'],['empty','GEOMETRY'],['nan','GEOMETRY'],['bowtie','GEOMETRY'],['emptylayer','LIMIT']]){
  checkError(await s.call('measure',{...measure,input:name+'.gpkg'}),code)
  }
+ const mixed = checkError(await s.call('measure', { ...measure, input: 'mixed.gpkg' }), 'HETEROGENEOUS_GEOMETRY')
+ assert.equal(mixed.error?.info?.code, 'HETEROGENEOUS_GEOMETRY')
+ assert.match(mixed.content[0].text, /phase=preflight reason=MIXED_FAMILIES fieldRole=geometry expected=Polygon actual=LineString featureOrdinal=2/)
  for(const args of [{...simplify,tolerance:0},{...simplify,tolerance:-1},{...simplify,tolerance:null},{...simplify,tolerance:'1'},{...simplify,preserveTopology:'true'}])checkError(await s.call('simplify',args))
  for(const args of [{...measure,measures:[]},{...measure,measures:['area','area']},{...measure,extra:true},{...measure,measurementMode:'geodesic'},{...measure,unit:'feet'},{...measure,input:'line.gpkg',measures:['area']},{...measure,layer:'features;DROP TABLE features'}])checkError(await s.call('measure',args))
  checkError(await s.call('repair',{...repair,onTypeChange:'reject'}),'GEOMETRY');checkError(await s.call('repair',{...repair,method:'buffer0'}));for(const name of ['collapse','collectionrepair'])checkError(await s.call('repair',{...repair,input:name+'.gpkg'}),'GEOMETRY')

@@ -139,7 +139,10 @@ describe('HttpFetchProvider caps', () => {
   it('rejects an over-cap Content-Length with WEB_FETCH_TOO_LARGE', async () => {
     handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '999999' }); res.end('x'.repeat(999999)) }
     await expect(provider({ maxResponseBytes: 10 }).fetch({ url: base }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_FETCH_TOO_LARGE' }))
+      .rejects.toMatchObject({
+        code: 'WEB_FETCH_TOO_LARGE',
+        message: 'response exceeds the maximum of 10 bytes',
+      })
   })
 
   it('truncates a stream that grows past the byte cap', async () => {

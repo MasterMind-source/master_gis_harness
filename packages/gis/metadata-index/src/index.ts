@@ -1,4 +1,5 @@
 /** Native metadata consumer. Host deployment owns authorization and producer selection. */
+import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { WorkspaceDirectoryReader } from '@deepseek-ai/dsh-gis-data-workspace'
 import { fileURLToPath } from 'node:url'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -182,6 +183,7 @@ export class MetadataIndex extends Service {
       if (++budget.operations > this.options.maxSessionOperations) fail('LIMIT_EXCEEDED')
       return operation(scope, current, budget)
     })().catch((error: unknown) => {
+      if (error instanceof SandboxError) throw error
       if (error instanceof IndexError && error.code === 'CONTAINMENT_UNVERIFIED') throw error
       if (current.signal.aborted) throw new IndexError(exec.signal.aborted ? 'CANCELLED' : this.stopped.signal.aborted ? 'INDEX_UNAVAILABLE' : 'TIMEOUT')
       throw error instanceof IndexError ? error : new IndexError('SOURCE_UNAVAILABLE')

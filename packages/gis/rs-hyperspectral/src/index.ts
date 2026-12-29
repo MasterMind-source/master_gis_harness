@@ -284,6 +284,7 @@ class Runner {
     } catch (error) {
       if (error instanceof MatchError || error instanceof ProfileError || SandboxError.requiresInspection(error)) throw error
       if (error instanceof SandboxError && error.code === 'OUTPUT_CONFLICT') return fail('OUTPUT_CONFLICT')
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_FAILED')
     }

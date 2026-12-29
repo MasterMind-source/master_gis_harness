@@ -31,12 +31,14 @@ export async function inspectScientific(config: ScientificConfig, absolute: stri
     }, signal)
     return JSON.parse(stdout)
   } catch (error) {
+    if (error instanceof SandboxError && error.diagnostic) throw error
     if (SandboxError.requiresInspection(error)) throw new IndexError('CONTAINMENT_UNVERIFIED')
     signal.throwIfAborted()
     if (error instanceof SandboxError) {
       if (error.code === 'RESOURCE_BUSY') throw new IndexError('BUSY')
       if (error.code === 'OCI_NON_ROOT_REQUIRED') throw new IndexError('NOT_IMPLEMENTED')
       if (error.code === 'PATH' || error.code === 'LIMIT_EXCEEDED') throw new IndexError(error.code)
+      if (error.code !== 'WORKER_FAILED') throw error
     }
     throw new IndexError('PRODUCER_UNAVAILABLE')
   }

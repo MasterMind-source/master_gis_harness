@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Agents receive the same file-link and result-delivery instructions in Web and SDK sessions. Use this guidance when a host can expose links or delivered files. It adds one fixed system-prompt paragraph; hosts retain responsibility for file access and rendering.
+Web and SDK sessions share file-link guidance and receive delivery instructions when the session can execute `present`. Use this guidance when a host can expose links or delivered files. It adds one system-prompt paragraph. Hosts retain responsibility for file access and rendering.
 
 ## Table of Contents
 
@@ -62,7 +62,7 @@ The [plugin entry](src/index.ts) registers `ui:deliverable-file-references` at t
 
 #### What the model sees
 
-Each assembly includes the same static paragraph:
+Each assembly includes the file-reference paragraph below. The two instructions naming `present` and the sentence about presented file cards appear only when the tool is executable in the current step.
 
 ##### Shared guidance
 
@@ -72,11 +72,11 @@ Prefer showing the primary results within your final response alongside a brief 
 
 #### Token effect
 
-One fixed paragraph while mounted, with no tool schema or extra model request.
+The paragraph adds prompt tokens while mounted. The delivery instructions add tokens only when `present` is executable.
 
 #### KV Cache effect
 
-The paragraph stays at first-party order 9000 across turns. Mounting, removing, or changing it changes the assembled prompt prefix; it adds no per-turn values.
+The paragraph stays at first-party order 9000 across turns. A change in whether the step can execute `present` changes the assembled prompt prefix.
 
 ## Known Limitations and Deferred Work
 

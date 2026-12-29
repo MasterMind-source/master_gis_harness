@@ -306,7 +306,7 @@ export class CubeRunner {
         this.unknownExit = true
         throw error
       }
-      if (error instanceof SandboxError && error.denial) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted?'CANCELLED':'TIMEOUT')
       if (error instanceof Error && 'code' in error && typeof error.code==='string' && Object.hasOwn(messages,error.code)) throw error

@@ -266,9 +266,10 @@ export class DistanceRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof AnalysisError || (error instanceof SandboxError && (error.denial || error.code === 'OUTPUT_EXISTS'))) throw error
+      if (error instanceof AnalysisError) throw error
       fail('QC_FAILED')
     } finally {
       if (!this.unknownExit) await this.remove(stage)

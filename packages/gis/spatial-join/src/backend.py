@@ -406,7 +406,11 @@ def main():
         print(json.dumps(result,allow_nan=False,separators=(',',':')))
         return 0
     except Refusal as error:
-        print(json.dumps({'error':{'code':error.code,'message':str(error)}}));return 1
+        if error.code == 'CRS_MISMATCH':
+            print(json.dumps({'error': {'code': 'CRS_MISMATCH', 'phase': 'preflight', 'reason': 'MISMATCH', 'fieldRole': 'crs'}}))
+        else:
+            print(json.dumps({'error': {'code': error.code, 'message': str(error)}}))
+        return 1
     except Exception:
         print(json.dumps({'error':{'code':'BACKEND','message':'QGIS/OGR operation failed; inspect approved runtime and input types'}}));return 1
     finally:

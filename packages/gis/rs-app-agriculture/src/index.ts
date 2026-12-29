@@ -334,6 +334,7 @@ function createAdapter(profile: SelectedProfile['profile']) {
           this.state.uncertain = true
           throw error
         }
+        if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
         if (error instanceof CropProgressError || error instanceof ProfileError) throw error
         if (signal.aborted) {
           const timedOut = timeout.aborted && !exec.signal.aborted && !this.state.lifetime.signal.aborted

@@ -279,17 +279,11 @@ class Runner {
       if (signal.aborted) throw new SpectralError('OUTPUT_COMMITTED', summary.receiptRef)
       return summary
     } catch (error) {
-      if (error instanceof SandboxError && error.denial) throw error
+      if (SandboxError.requiresInspection(error)) this.uncertain = true
+      if (error instanceof SandboxError && error.code === 'OUTPUT_EXISTS') return fail('OUTPUT_CONFLICT')
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (error instanceof SpectralError) throw error
-      if (error instanceof SandboxError && ['CLEANUP_FAILED', 'PUBLICATION_UNKNOWN', 'OUTCOME_UNKNOWN'].includes(error.code)) {
-        this.uncertain = true
-        return fail('OUTCOME_UNKNOWN')
-      }
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      if (error instanceof SandboxError) {
-        if (error.code === 'OUTPUT_EXISTS') return fail('OUTPUT_CONFLICT')
-        if (Object.hasOwn(errors, error.code)) return fail(error.code as keyof typeof errors)
-      }
       return fail('OUTPUT_QC_FAILED')
     }
   }

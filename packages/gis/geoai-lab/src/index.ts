@@ -267,6 +267,7 @@ export async function apply(ctx: Context, config: Config) {
         uncertain = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (signal.aborted) throw new LabError(deadline.aborted ? 'TIMEOUT' : 'CANCELLED')
       throw error
     }

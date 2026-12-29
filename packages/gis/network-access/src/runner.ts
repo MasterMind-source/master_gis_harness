@@ -342,7 +342,7 @@ export class AccessRunner {
         this.unknownExit = true
         throw error
       }
-      if (error instanceof SandboxError && error.denial) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof AccessError) throw error

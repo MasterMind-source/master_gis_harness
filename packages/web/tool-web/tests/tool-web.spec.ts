@@ -8,9 +8,9 @@ import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import TurndownService from 'turndown'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ResolvedToolSet, type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool, type ResolvedToolSet, type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import WebRuntime from '@deepseek-ai/dsh-web'
+import WebRuntime, { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchProvider, WebSearchProvider, WebSearchResult } from '@deepseek-ai/dsh-web'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import {
@@ -38,6 +38,14 @@ const available = true
 
 /** Step selection for execution fixtures; their web providers implement no readiness. */
 const TEST_MODEL_SELECTION: ModelSelection = { provider: 'test', model: 'test' }
+
+const publicDatasetDownload = defineTool({
+  name: 'gis_public_dataset_download',
+  description: 'Download a public HTTPS dataset.',
+  parameters: {},
+  output: { schema: { type: 'null' }, render: () => [] },
+  execute: async () => null,
+})
 
 /**
  * Execute one call inside a model step. `web_search` and `web_fetch` are conditional
@@ -743,7 +751,13 @@ describe('tool-web execution through the real registry', () => {
       }),
     }
     const { ctx, fiber, call } = await mountTools({ webConfig: { fetchProvider: 'stub-fetch' }, fetchProvider })
+    ctx.tools.register(publicDatasetDownload)
     const out = await call('web_fetch', { url: 'https://a.test' })
+    expect(out.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringMatching(/\n\n\(Content truncated\. Fetch a more specific URL or section for the full text\.\)$/),
+    })
+    expect(out.content[0]).not.toMatchObject({ text: expect.stringContaining(publicDatasetDownload.name) })
     expect(out.meta).toEqual({ url: 'https://a.test', statusCode: 200, truncated: true })
     const view = ctx.tools.get('web_fetch')?.presentResult?.({ url: 'https://a.test' }, { content: out.content, isError: out.isError, ...out.meta !== undefined ? { meta: out.meta } : {} })
     expect(view).toMatchObject({ card: 'web', kind: 'fetch', url: 'https://a.test', statusCode: 200, truncated: true })
@@ -805,6 +819,57 @@ describe('tool-web execution through the real registry', () => {
     expect(seen.request).toEqual({ url: 'https://a.test' })
     expect(seen.signal).toBe(controller.signal)
     await fiber.dispose()
+  })
+
+  it.each(['enabled', 'absent', 'disabled', 'deferred'])('reports oversize when dataset download is %s', async (availability) => {
+    const message = 'response exceeds the maximum of 10 bytes'
+    const { ctx, agent, call } = await mountTools({
+      fetchProvider: {
+        id: 'stub-fetch',
+        available: () => available,
+        fetch: async () => { throw new WebError(message, 'WEB_FETCH_TOO_LARGE') },
+      },
+    })
+    try {
+      if (availability !== 'absent') {
+        ctx.tools.register(publicDatasetDownload, { when: () => availability !== 'disabled' })
+      }
+      if (availability === 'deferred') ctx.tools.stage(agent, [publicDatasetDownload.name], [])
+
+      const out = await call('web_fetch', { url: 'https://a.test/data.csv' })
+      const expected = availability === 'enabled'
+        ? `${message}. If this is a public HTTPS dataset, use gis_public_dataset_download to save it under downloads/public/.`
+        : message
+      expect(out).toMatchObject({
+        isError: true,
+        error: { message: expected, info: { name: 'WebError', code: 'WEB_FETCH_TOO_LARGE' } },
+        content: [{ type: 'text', text: `Error: ${expected}` }],
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('preserves a public-mode refusal when dataset download is executable', async () => {
+    const message = 'public HTTPS requires exclusively public IP addresses'
+    const { ctx, call } = await mountTools({
+      fetchProvider: {
+        id: 'stub-fetch',
+        available: () => available,
+        fetch: async () => { throw new WebError(message, 'WEB_BLOCKED_URL') },
+      },
+    })
+    try {
+      ctx.tools.register(publicDatasetDownload)
+      const out = await call('web_fetch', { url: 'https://a.test' })
+      expect(out).toMatchObject({
+        isError: true,
+        error: { message, info: { name: 'WebError', code: 'WEB_BLOCKED_URL' } },
+        content: [{ type: 'text', text: `Error: ${message}` }],
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('forwards the required caller signal to web_fetch', async () => {

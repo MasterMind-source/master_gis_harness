@@ -554,7 +554,10 @@ describe('pinned HTTPS transport', () => {
 
   it('rejects an over-limit declaration before receiving body bytes', async () => {
     serve = (_req, res) => { res.writeHead(200, { 'content-length': 5 }).flushHeaders() }
-    await expect(fetchPublicBytes(options)).rejects.toMatchObject({ code: 'WEB_FETCH_TOO_LARGE' })
+    await expect(new HttpFetchProvider(limits).fetch({ url: options.url })).rejects.toMatchObject({
+      code: 'WEB_FETCH_TOO_LARGE',
+      message: 'response exceeds the maximum of 4 bytes',
+    })
   })
 
   it('closes an overflowing chunked response immediately without waiting for EOF', async () => {
@@ -578,7 +581,10 @@ describe('pinned HTTPS transport', () => {
     expect(result.contentLength).toBeNull()
     expect(result.body.byteLength).toBe(4)
     await expect(new HttpFetchProvider({ ...limits, maxBodyChars: 1 }).fetch({ url: options.url }))
-      .rejects.toMatchObject({ code: 'WEB_FETCH_TOO_LARGE' })
+      .rejects.toMatchObject({
+        code: 'WEB_FETCH_TOO_LARGE',
+        message: 'response exceeds the maximum of 1 characters',
+      })
   })
 
   it('destroys an unfinished response on cancellation', async () => {

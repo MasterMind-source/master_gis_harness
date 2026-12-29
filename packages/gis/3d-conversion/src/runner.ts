@@ -271,9 +271,9 @@ export class ModelRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.lifecycle.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {
@@ -347,9 +347,9 @@ export class ModelRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('RECOVERY_REQUIRED')
       if (signal.aborted) fail(exec.signal.aborted || this.lifecycle.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof SandboxError && error.denial) throw error
       if (error instanceof Error && 'code' in error && typeof error.code === 'string' && Object.hasOwn(messages, error.code)) throw error
       fail('QC_FAILED')
     } finally {

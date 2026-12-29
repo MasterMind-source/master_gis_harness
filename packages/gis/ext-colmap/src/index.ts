@@ -327,7 +327,8 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof ColmapError || SandboxError.isResourceBusy(error)) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
+      if (error instanceof ColmapError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       throw error
     } finally {

@@ -266,7 +266,7 @@ export class OtbRunner {
         throw error
       }
       if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
-      if (SandboxError.isResourceBusy(error)) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       throw error
     } finally {

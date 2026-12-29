@@ -213,7 +213,7 @@ export async function deliverDag<I extends DeliveryInput, M extends Fingerprint>
     if (error instanceof SandboxError && error.code === 'INPUT_CHANGED') {
       throw new ExportError('DAG_ARTIFACT_MISMATCH', 'compare the delivery bytes with the workflow receipt')
     }
-    if (error instanceof SandboxError && error.code === 'PROCESS_FAILED') {
+    if (error instanceof SandboxError && error.code === 'PROCESS_FAILED' && !error.diagnostic) {
       throw new ExportError('ZIP_INVALID', 'check the structure of each delivery source before retrying')
     }
     job.tick()

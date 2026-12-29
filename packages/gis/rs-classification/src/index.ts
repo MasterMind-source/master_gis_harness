@@ -1,5 +1,5 @@
 /** Prepare a reference mask from authorized categorical labels. */
-import { pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, pinnedPath, runStaged, publishArtifacts } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-session'
@@ -466,6 +466,8 @@ class Runner {
     try {
       return await operation(input, { root, stage, signal, sessionId: String(session.id), started: new Date().toISOString(), commit })
     } catch (error) {
+      if (SandboxError.requiresInspection(error)) this.uncertain = true
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (error instanceof ReferenceMaskError) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
       return fail('OUTPUT_QC_FAILED')

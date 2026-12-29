@@ -319,6 +319,7 @@ export class RegressionRunner {
         this.unknownExit = true
         throw error
       }
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       if (error instanceof RegressionError || error instanceof ProfileError

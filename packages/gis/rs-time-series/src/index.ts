@@ -359,7 +359,7 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof SandboxError && error.denial) throw error
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (error instanceof SeriesError || (error instanceof Error && 'code' in error
         && ['INVALID_ARTIFACT_KIND', 'INVALID_DECODED_ARTIFACT', 'INPUT_CHANGED'].includes(String(error.code)))) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')

@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { z } from 'zod'
 import type { prepareCustomTrial } from '@deepseek-ai/dsh-gis-ext-qgis-processing'
-import { SandboxError, usesOci, withSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, usesOci, withSandbox, type SandboxDiagnostic } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { validateExtensionCandidate, withCandidate, type StaticAuditResult } from './extension-audit.ts'
 import { filterSchemaDiagnostic, type SchemaDiagnostic } from './extension-diagnostics.ts'
 import { signExtensionManifest, type ExtensionCandidate } from './extension-manifest.ts'
@@ -64,6 +64,7 @@ type Failure = Partial<TrialEvidence> & {
     phase: 'contract' | 'audit' | 'staging' | 'sandbox' | 'readback' | 'cleanup'
     code: string
     schemaDiagnostic?: SchemaDiagnostic
+    sandboxDiagnostic?: SandboxDiagnostic
   }
 }
 
@@ -258,7 +259,8 @@ export async function runExtensionTrial(request: ExtensionTrialRequest): Promise
     if (code === 'PROCESS_FAILED') executed = true
     const schemaDiagnostic = phase === 'contract' && code === 'INVALID_MANIFEST' && error instanceof ReleaseError
       ? filterSchemaDiagnostic(error.cause) : undefined
+    const sandboxDiagnostic = error instanceof SandboxError ? error.diagnostic : undefined
     return receipt({ ...evidence, executed, passed: false,
-      error: { phase, code, ...(schemaDiagnostic && { schemaDiagnostic }) } })
+      error: { phase, code, ...(schemaDiagnostic && { schemaDiagnostic }), ...(sandboxDiagnostic && { sandboxDiagnostic }) } })
   }
 }

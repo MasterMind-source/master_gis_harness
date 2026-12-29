@@ -10,6 +10,7 @@ import TurndownService from 'turndown'
 import { gfm } from '@joplin/turndown-plugin-gfm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolResult, WebFetchResultView } from '@deepseek-ai/dsh-tools'
+import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { DATA_SOURCE_GUIDANCE } from './search.ts'
@@ -438,7 +439,7 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
 /**
  * Register the `web_fetch` tool and its scope-aware system-prompt guidance. A model step admits the
  * tool, and so declares, dispatches, and describes it, only while `ctx.web.fetchReady()` answers true
- * for the step's chat route.
+ * for the step's chat route. Size refusals suggest a dataset download only if the caller can execute it.
  *
  * @param ctx - context whose `tools` and `systemPrompt` registries receive the
  *   registrations; both are effect-scoped and unregister on plugin dispose.
@@ -501,10 +502,20 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = parseFetchArgs(args)
-      const result = await ctx.web.fetch(
-        { url: input.url },
-        exec.signal,
-      )
+      let result: WebFetchResult
+      try {
+        result = await ctx.web.fetch({ url: input.url }, exec.signal)
+      } catch (error: unknown) {
+        if (error instanceof WebError && error.code === 'WEB_FETCH_TOO_LARGE'
+          && ctx.tools.executable('gis_public_dataset_download', exec.agent, exec.toolSet)) {
+          throw new WebError(
+            `${error.message}. If this is a public HTTPS dataset, use gis_public_dataset_download to save it under downloads/public/.`,
+            error.code,
+            { cause: error },
+          )
+        }
+        throw error
+      }
       return {
         url: result.url,
         statusCode: result.statusCode,

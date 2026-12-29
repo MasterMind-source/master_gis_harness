@@ -1,4 +1,4 @@
-import { pinnedPath, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { SandboxError, pinnedPath, runStaged } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { Context } from '@deepseek-ai/cordis'
 
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -236,6 +236,7 @@ export class QueryRunner {
       if (Buffer.byteLength(JSON.stringify(response))>this.config.maxResultBytes) fail('QUERY_LIMIT_EXCEEDED')
       return response
     } catch (error) {
+      if (error instanceof SandboxError && (error.code !== 'CANCELLED' || !signal.aborted)) throw error
       if (this.unknownExit) fail('RESULT_STATE_UNKNOWN')
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
       throw error
@@ -259,6 +260,9 @@ export class QueryRunner {
       const parsed = workerResult.safeParse(JSON.parse(stdout.text))
       if (!parsed.success) fail('BACKEND_UNAVAILABLE')
       return parsed.data
+    } catch (error) {
+      if (SandboxError.requiresInspection(error)) this.unknownExit = true
+      throw error
     } finally {
       if (!this.unknownExit) await rm(stage,{ recursive:true,force:true })
     }
