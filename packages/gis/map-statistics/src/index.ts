@@ -20,9 +20,11 @@ import { renderChart } from './chart-runner.ts'
 import { chartSourceBytes, ChartSourceError, sourceChart } from './chart-source.ts'
 import { classifyAreas } from './classification.ts'
 import { readNumericColumn } from './geojson.ts'
+import { prepareCartographyOutput } from './output-parent.ts'
 import { classifyNumericSeries, classificationLimits, classificationMethods, ClassificationError } from './thematic.ts'
 
 export { readNumericColumn } from './geojson.ts'
+export { prepareCartographyOutput } from './output-parent.ts'
 export { classifyNumericSeries, classificationMethods, ClassificationError } from './thematic.ts'
 export type { ClassificationMethod, ThematicClass } from './thematic.ts'
 
@@ -158,19 +160,6 @@ async function openChartSource(path: string) {
   } finally { await parent.close() }
 }
 
-async function createChartRuns(root: string) {
-  const workspace = await openChartDirectory(root)
-  try {
-    if (await pinnedPath(workspace, root) !== root) fail('PATH_DENIED')
-    try {
-      await mkdir(join('/proc/self/fd', String(workspace.fd), 'runs'), { mode: 0o700 })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-    if (await pinnedPath(workspace, root) !== root) fail('PATH_DENIED')
-  } finally { await workspace.close() }
-}
-
 async function readSnapshot(path: string, expectedHash: string | undefined, signal: AbortSignal, maxBytes: number,
   openFile = (path: string) => open(path, readFlags)) {
   signal.throwIfAborted()
@@ -287,11 +276,16 @@ class Runner {
     const parent = join(root, 'runs')
     const target = basename(request.output)
     const isChart = 'chart' in request || 'source' in request
-    let parentIdentity = await stat(parent)
-    if (isChart && !parentIdentity && process.platform === 'linux') {
-      await createChartRuns(root).catch(() => fail('PATH_DENIED'))
-      parentIdentity = await stat(parent)
+    const chartParent = () => {
+      try {
+        return prepareCartographyOutput(root, request.output)
+      } catch (error) {
+        if (error instanceof SandboxError && error.code === 'OUTPUT_EXISTS') return fail('OUTPUT_CONFLICT')
+        return fail('PATH_DENIED')
+      }
     }
+    using chartOutput = isChart && process.platform === 'linux' ? chartParent() : undefined
+    const parentIdentity = await stat(parent)
     if (!parentIdentity?.isDirectory() || await real(parent) !== parent) return fail('PATH_DENIED')
     if (await stat(join(parent, target))) return fail('OUTPUT_CONFLICT')
     const timeout = AbortSignal.timeout(limits.timeoutMs)
@@ -318,6 +312,7 @@ class Runner {
         await this.publish(root, parentIdentity, request.output, { ...products, 'receipt.json': jsonBytes(result) }, signal, async () => {
           authorize()
           if ('recheck' in resolved) await resolved.recheck()
+          chartOutput?.verify()
         })
         if (signal.aborted) throw new MapStatisticsError('OUTPUT_COMMITTED', result.receiptRef)
         return result

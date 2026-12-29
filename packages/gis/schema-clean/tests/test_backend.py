@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import pytest
@@ -85,11 +86,74 @@ def test_missing_crs_and_null_geometry(q):
 def test_empty_and_z_geometry_reported(q):
     ds=ogr.Open(q['input'],1);l=ds.GetLayerByName('features');f=l.GetNextFeature();f.SetGeometry(None);l.SetFeature(f);f=None;l=None;ds=None
     q['schema']={};r=b.validate(q);assert r['validationStatus']=='failed';assert r['schemaReport']['geometryFindings']
-def test_cli_error_is_structured_without_absolute_path(q):
-    q['input']='/private/does-not-exist.gpkg';q['mode']='validate';q['schema']={}
+@pytest.fixture
+def parse_worker(monkeypatch):
+    runner = Path(__file__).resolve().parents[2] / 'sandbox-runner/host/runner.py'
+    monkeypatch.syspath_prepend(str(runner.parent))
+    return runpy.run_path(str(runner))['parse_worker_diagnostic']
+
+
+@pytest.mark.parametrize('case,code,reason,role', [
+    ('unreadable', 'INVALID_LAYER', 'READ_FAILED', 'layer'),
+    ('missing', 'FIELD_MISSING', 'MISSING', 'attribute'),
+    ('reserved', 'FIELD_CONFLICT', 'RESERVED', 'attribute'),
+    ('duplicate', 'FIELD_CONFLICT', 'DUPLICATE', 'attribute'),
+    ('invalid-schema', 'SCHEMA_INVALID', 'INVALID_TYPE', 'geometry'),
+    ('mismatch', 'SCHEMA_MISMATCH', 'TYPE_MISMATCH', 'attribute'),
+    ('unknown-crs', 'UNSUPPORTED_CRS', 'UNSUPPORTED', 'crs'),
+    ('no-crs', 'CRS_MISSING', 'MISSING', 'crs'),
+    ('generic', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'geometry'),
+    ('value', 'SCHEMA_MISMATCH', 'TYPE_MISMATCH', 'attribute'),
+    ('null', 'INVALID_GEOMETRY', 'NULL_GEOMETRY', 'geometry'),
+])
+def test_cli_refusal_has_only_closed_diagnostic(q, parse_worker, case, code, reason, role):
+    secret = 'private_feature_value'
+    if case == 'unreadable':
+        q['input'] = str(Path(q['input']).with_name('private-missing.gpkg'))
+        q.update(mode='validate', schema={})
+    elif case in ('missing', 'reserved', 'duplicate'):
+        q['fieldMap'][0].update({
+            'missing': dict(source=secret),
+            'reserved': dict(target='fid'),
+            'duplicate': dict(target='NUMBER'),
+        }[case])
+    elif case == 'invalid-schema':
+        q.update(mode='validate', schema={'geometryType': secret})
+    elif case == 'mismatch':
+        q.update(mode='validate', schema={'valueRules': [{'field': 'number', 'kind': 'allowed_values', 'allowed': [secret]}]})
+    elif case == 'unknown-crs':
+        q.update(mode='validate', schema={'crs': 'EPSG:999999'})
+    elif case == 'no-crs':
+        with ogr.Open(q['input'], 1) as ds:
+            ds.ExecuteSQL('UPDATE gpkg_geometry_columns SET srs_id=0')
+            ds.ExecuteSQL('UPDATE gpkg_contents SET srs_id=0')
+        q.update(mode='validate', schema={})
+    elif case == 'generic':
+        with ogr.Open(q['input'], 1) as ds:
+            layer = ds.GetLayerByName('features')
+            srs = layer.GetSpatialRef().Clone()
+            ds.CreateLayer('generic', srs, ogr.wkbUnknown)
+        q.update(mode='validate', schema={}, layer='generic')
+    else:
+        with ogr.Open(q['input'], 1) as ds:
+            layer = ds.GetLayerByName('features')
+            feature = layer.GetNextFeature()
+            feature.SetField('label', secret)
+            if case == 'null':
+                feature.SetGeometry(None)
+            layer.SetFeature(feature)
+        if case == 'value':
+            q['fieldMap'][0].update(target=secret, type='integer')
     python = os.environ.get('SCHEMA_CLEAN_BACKEND_PYTHON') or os.environ.get('GIS_BACKEND_PYTHON') or sys.executable
-    p=subprocess.run([python,'-I','-B',str(Path(b.__file__))],input=json.dumps(q),text=True,capture_output=True)
-    assert p.returncode==1;error=json.loads(p.stdout)['error'];assert error['code']=='FORMAT';assert '/private' not in error['message']
+    backend_path = str(Path(b.__file__).resolve())
+    child = subprocess.run([python, '-I', '-B', backend_path], input=json.dumps(q).encode(), capture_output=True)
+    expected = dict(code=code, phase='preflight', reason=reason, fieldRole=role)
+    if case in ('null', 'value'):
+        expected['featureOrdinal'] = 1
+    assert child.returncode == 1
+    assert parse_worker(child.stdout) == expected
+    for marker in (q['input'], q['output'], backend_path, secret, 'Traceback'):
+        assert marker.encode() not in child.stdout + child.stderr
 
 def test_quarantine_counts_attempts_before_later_conversion_failure(q):
     before=Path(q['input']).read_bytes()

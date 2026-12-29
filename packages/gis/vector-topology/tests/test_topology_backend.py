@@ -1,6 +1,8 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
+import subprocess
 import sys
 import pytest
 
@@ -10,7 +12,6 @@ import backend
 @pytest.fixture(scope='module')
 def data(tmp_path_factory):
     root=tmp_path_factory.mktemp('topology')
-    import subprocess
     subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('fixture.py')), str(root)], check=True)
     return root
 
@@ -18,6 +19,57 @@ def request(root, layer='features', rules=('geometry_validity',), name='bowtie.g
     r={'input':str(root/name),'layer':layer,'rules':list(rules),'ruleSetVersion':'topology-v1','maxIssues':100,'maxFeatures':100,'maxPairs':100,'maxVertices':1000,**kw}
     if domain:r['domain']={'input':str(root/'domain.gpkg'),'layer':'coverage'}
     return r
+
+
+@pytest.fixture
+def parse_worker(monkeypatch):
+    runner = Path(__file__).resolve().parents[2] / 'sandbox-runner/host/runner.py'
+    monkeypatch.syspath_prepend(str(runner.parent))
+    return runpy.run_path(str(runner))['parse_worker_diagnostic']
+
+
+@pytest.mark.parametrize('case,code,reason,role', [
+    ('rule', 'TOPOLOGY_INVALID', 'RULE_VIOLATION', None),
+    ('outside', 'TOPOLOGY_INVALID', 'RULE_VIOLATION', 'geometry'),
+    ('gap-domain', 'TOPOLOGY_INVALID', 'EMPTY', 'layer'),
+    ('crs', 'CRS_MISMATCH', 'MISMATCH', 'crs'),
+    ('layer', 'INVALID_LAYER', 'MISSING', 'layer'),
+    ('collection', 'HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', 'geometry'),
+    ('mixed', 'HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES', 'geometry'),
+    ('nonfinite', 'INVALID_GEOMETRY', 'INVALID', 'geometry'),
+])
+def test_cli_refusal_has_only_closed_diagnostic(data, parse_worker, case, code, reason, role):
+    coverage = ('must_not_have_gaps',) if case == 'gap-domain' else ('must_not_overlap',)
+    if case == 'rule':
+        q = request(data, rules=('private_topology_rule',))
+    elif case == 'outside':
+        q = request(data, name='contain.gpkg', rules=coverage, domain=True)
+    elif case == 'gap-domain':
+        q = request(data, name='shared.gpkg', rules=coverage, domain=True)
+        q['domain']['input'] = str(data / 'empty-domain.gpkg')
+    elif case == 'crs':
+        q = request(data, name='shared.gpkg', rules=coverage, domain=True)
+        q['domain']['input'] = str(data / 'mixed-domain.gpkg')
+    elif case == 'layer':
+        q = request(data, layer='private_missing_layer')
+    elif case == 'mixed':
+        q = request(data, name='mixed.gpkg', rules=coverage, domain=True)
+    else:
+        q = request(data, name=case + '.gpkg')
+
+    backend_path = str(Path(backend.__file__).resolve())
+    child = subprocess.run([sys.executable, '-I', '-B', backend_path], input=json.dumps(q).encode(),
+                           capture_output=True, timeout=30)
+    expected = dict(code=code, phase='preflight', reason=reason)
+    if role:
+        expected['fieldRole'] = role
+    if case == 'nonfinite':
+        expected['featureOrdinal'] = 1
+    assert child.returncode == 1
+    assert parse_worker(child.stdout) == expected
+    for marker in (str(data), backend_path, 'private_topology_rule', 'private_missing_layer',
+                   'private_topology_feature', 'Traceback'):
+        assert marker.encode() not in child.stdout + child.stderr
 
 def test_bowtie_point_and_line_rule_distinction(data):
     r=backend.diagnose(request(data,rules=('geometry_validity','self_intersection')))

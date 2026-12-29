@@ -24,7 +24,7 @@ kind: package-bundle
 
 在受信任且可写的工作区启用随包提供的插件条目。配置 `python`、`qgisPrefix`、`qgisVersion`、`trustedRoots`、`maxFileBytes`、`maxOutputBytes`、`memoryBytes` 和 `timeoutMs`。工作进程在 GIS 沙箱中使用 PyQGIS 和 GDAL，并使用独立的 Qt 和 QGIS 目录。
 
-调用 `map.atlas.export`，指定现有 `runs` 下的新 `runs/name`。绑定本地 GeoJSON、GeoPackage 要素表或 GeoTIFF 图层。指定矢量覆盖图层、以毫米为单位的纸张和图框、共用的 EPSG 坐标系，以及能容纳各页主图的索引范围。线和面覆盖要素可按边距缩放，所有几何均可使用固定比例尺。可选的名称图框绘制页名。
+调用 `map.atlas.export`，指定新的 `runs/name`。在 Linux 上，宿主会按需创建 `runs/`。绑定本地 GeoJSON、GeoPackage 要素表或 GeoTIFF 图层。指定矢量覆盖图层、以毫米为单位的纸张和图框、共用的 EPSG 坐标系，以及能容纳各页主图的索引范围。线和面覆盖要素可按边距缩放，所有几何均可使用固定比例尺。可选的名称图框绘制页名。
 
 可按属性与字面值的比较结果筛选要素。指定确切字段排序，或按要素 ID 排序。页名表达式可拼接属性与字面值。文件名使用从 1 开始的页号，清单保留重复或多语种页名。
 

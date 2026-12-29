@@ -45,13 +45,15 @@ def fixtures(root):
     make(root/'null.gpkg',[None])
     make(root/'emptygeom.gpkg',['POLYGON EMPTY'])
     make(root/'point.gpkg',['POINT (0 0)'],geom=ogr.wkbPoint)
+    make(root/'mixed.gpkg',[box(0,0,1,1), 'POINT (0 0)'])
+    make(root/'collection.gpkg',['GEOMETRYCOLLECTION (POINT (0 0))'], geom=ogr.wkbGeometryCollection)
     make(root/'z.gpkg',['POLYGON Z ((0 0 1,4 0 1,4 4 1,0 0 1))'],geom=ogr.wkbPolygon25D)
     make(root/'m.gpkg',['POLYGON M ((0 0 1,4 0 1,4 4 1,0 0 1))'],geom=ogr.wkbPolygonM)
     make(root/'collision.gpkg',[box(0,0,1,1)],fields=[('overlay_name',ogr.OFTString)])
     make(root/'reserved.gpkg',[box(0,0,1,1)],fields=[('source_a_fid',ogr.OFTString)])
     make(root/'quoted-field.gpkg', [box(0,0,1,1)], fields=[('名称";--', ogr.OFTString)])
     make(root/'control-field.gpkg', [box(0,0,1,1)], fields=[('名称\n字段', ogr.OFTString)])
-    make(root/'control-value.gpkg', [box(0,0,1,1)], fields=[('名称', ogr.OFTString)], values=['地块\n甲'])
+    make(root/'control-value.gpkg', [box(0,0,1,1)], fields=[('名称', ogr.OFTString)], values=['private_overlay_feature\n甲'])
     make(root/'long-field.gpkg', [box(0,0,1,1)], fields=[('地' * 19, ogr.OFTString)])
 
 

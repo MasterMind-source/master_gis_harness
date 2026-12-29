@@ -71,13 +71,12 @@ export class LayoutRunner {
     return await withWorkspace({ worker: this.backend, fields: ['zones','statistics','style'],
       target: 'output', stdoutBytes: Math.max(limits.maxOutputBytes, 4096) }, JSON.parse(job) as object, signal, (text) => {
       let value: unknown
-      try { value = JSON.parse(text) } catch (error) {
-        throw new Error('CONTRACT: Worker returned invalid JSON; inspect the destination before retrying', { cause: error })
+      try { value = JSON.parse(text) } catch (_invalidJson) {
+        // JSON parser errors may include stdout.
+        throw failure('CONTRACT', 'Worker returned invalid JSON; inspect the destination before retrying')
       }
-      if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-        if ('code' in value && typeof value.code === 'string' && /^[A-Z_]{1,40}$/.test(value.code)
-          && 'message' in value && typeof value.message === 'string' && value.message.length <= 256) throw failure(value.code, value.message)
-        throw failure('CONTRACT', 'Worker returned an invalid refusal')
+      if (value && typeof value === 'object' && ('error' in value || ('success' in value && value.success === false))) {
+        throw SandboxError.fromDiagnostic('error' in value ? value.error : undefined)
       }
       if (Buffer.byteLength(text) > limits.maxOutputBytes) throw failure('CONTRACT', 'Worker receipt exceeded maxOutputBytes')
       const receipt = parseReceipt(value, request, identity, this.options)

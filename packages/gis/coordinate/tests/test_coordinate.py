@@ -4,6 +4,8 @@ import json
 import math
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import pytest
@@ -20,6 +22,38 @@ def invoke(request, ok=True):
     assert (result.returncode==0)==ok,(result.returncode,result.stdout,result.stderr)
     if not ok: assert 'error' in value and 'points' not in value
     return value
+
+
+@pytest.fixture
+def parse_worker(monkeypatch):
+    runner = PACKAGE.parent / 'sandbox-runner/host/runner.py'
+    monkeypatch.syspath_prepend(str(runner.parent))
+    return runpy.run_path(str(runner))['parse_worker_diagnostic']
+
+
+@pytest.mark.parametrize('filename,layer,code,reason,role', [
+    ('missing.gpkg', 'features', 'INVALID_LAYER', 'READ_FAILED', 'layer'),
+    ('empty.gpkg', 'features', 'INVALID_LAYER', 'EMPTY', 'layer'),
+    ('Point-4326.gpkg', 'private_layer', 'INVALID_LAYER', 'MISSING', 'layer'),
+    ('unknown.gpkg', 'features', 'UNSUPPORTED_CRS', 'UNSUPPORTED', 'crs'),
+    ('no-crs.gpkg', 'features', 'CRS_MISSING', 'MISSING', 'crs'),
+    ('geographic.gpkg', 'features', 'CRS_GEOGRAPHIC_UNSUPPORTED', 'UNSUPPORTED', 'crs'),
+    ('invalid-4326.gpkg', 'features', 'INVALID_GEOMETRY', 'INVALID', 'geometry'),
+])
+def test_vector_preflight_has_only_closed_diagnostic(datasets, parse_worker, filename, layer, code, reason, role):
+    source = datasets / filename
+    output = datasets / 'private-reproject.gpkg'
+    request = dict(mode='vector', input=str(source), layer=layer, database=DATABASE,
+                   targetCrs='EPSG:32654', output=str(output))
+    child = subprocess.run([GIS, '-I', '-B', str(BACKEND)], input=json.dumps(request).encode(),
+                           capture_output=True, timeout=30)
+    expected = dict(code=code, phase='preflight', reason=reason, fieldRole=role)
+    if role == 'geometry':
+        expected['featureOrdinal'] = 1
+    assert child.returncode == 1
+    assert parse_worker(child.stdout) == expected
+    for marker in (str(datasets), str(BACKEND), DATABASE, 'private_layer', '東京 α', '141.005', 'Traceback'):
+        assert marker.encode() not in child.stdout + child.stderr
 
 
 @pytest.fixture(scope='module')
@@ -101,7 +135,7 @@ if mode=='count':l.DeleteFeature(features[0].GetFID())
 if mode=='crs':d.ExecuteSQL("UPDATE gpkg_geometry_columns SET srs_id=4326 WHERE table_name='reproject'")
 features=None;l=None;d=None'''
     subprocess.run([GIS,'-I','-B','-c',code,str(out),mutation],check=True,capture_output=True,timeout=30)
-    value=invoke(dict(args,mode='qc'),ok=False);assert value['error']['code'] in ['QC_FAILED','RANGE','CRS']
+    value=invoke(dict(args,mode='qc'),ok=False);assert value['error']['code'] in ['QC_FAILED','INVALID_GEOMETRY','CRS_MISMATCH']
 
 
 @pytest.mark.parametrize('points',[[],[[141,35,0]],[[141,35],[141,95]],[[35,141]],[[float('inf'),35]],[[True,35]],[[141,35]]*1001])
@@ -111,7 +145,7 @@ def test_point_failures_have_no_partial_points(points):invoke(point_request(poin
 def test_point_limit_and_unavailable_database():
     assert len(invoke(point_request([[141,35]]*1000))['points'])==1000
     run=subprocess.run([GIS,'-I','-B',str(BACKEND)],input=json.dumps(dict(point_request([[141,35]]),database='/missing/proj.db')),text=True,capture_output=True,timeout=30)
-    assert run.returncode!=0 and json.loads(run.stdout)['error']['code']=='OPERATION_UNVERIFIED'
+    assert run.returncode!=0 and json.loads(run.stdout)['error']['code']=='BACKEND_UNAVAILABLE'
 
 
 def test_fixture_identities():
@@ -119,9 +153,79 @@ def test_fixture_identities():
     for name,facts in record['files'].items():assert hashlib.sha256((root/name).read_bytes()).hexdigest()==facts['sha256']
 
 
-def test_c_actual_native_package(tmp_path):
-    repo=PACKAGE.parents[2];output=Path(os.environ.get('GIS_TASK_OUTPUT',str(tmp_path)))/'pytest-native-host'
-    result=subprocess.run([sys.executable,str(PACKAGE/'test-isolated.py'),'--host',str(repo),'--output',str(output)],text=True,capture_output=True,timeout=180)
+@pytest.fixture
+def coordinate_artifact_host(tmp_path):
+    """Match the built sandbox runner to its Python host in a private peer tree."""
+    repo = PACKAGE.parents[2]
+    host = tmp_path / 'artifact-host'
+    host.mkdir()
+    for name in ('.git', 'node_modules', 'vendor'):
+        (host / name).symlink_to(repo / name, target_is_directory=(repo / name).is_dir())
+
+    packages = host / 'packages'
+    gis = packages / 'gis'
+    gis.mkdir(parents=True)
+    for owner in (repo / 'packages').iterdir():
+        if owner.is_dir() and owner.name != 'gis':
+            (packages / owner.name).symlink_to(owner, target_is_directory=True)
+    for peer in (repo / 'packages/gis').iterdir():
+        if peer.is_dir() and peer.name != 'sandbox-runner':
+            (gis / peer.name).symlink_to(peer, target_is_directory=True)
+
+    source = repo / 'packages/gis/sandbox-runner'
+    runner = gis / source.name
+    lib = runner / 'lib'
+    lib.mkdir(parents=True)
+    shutil.copy2(source / 'package.json', runner)
+    shutil.copytree(source / 'host', runner / 'host', ignore=shutil.ignore_patterns('__pycache__'))
+    for name in ('hardware', 'tests'):
+        (runner / name).symlink_to(source / name, target_is_directory=True)
+    (lib / 'types').symlink_to(source / 'lib/types', target_is_directory=True)
+
+    modules = runner / 'node_modules'
+    scope = modules / '@deepseek-ai'
+    scope.mkdir(parents=True)
+    for dependency in ('cordis', 'dsh-tools', 'schemastery'):
+        (scope / dependency).symlink_to(source / 'node_modules/@deepseek-ai' / dependency, target_is_directory=True)
+    (scope / 'dsh-llm').symlink_to(repo / 'packages/llm/llm', target_is_directory=True)
+    (modules / 'zod').symlink_to(source / 'node_modules/zod', target_is_directory=True)
+
+    esbuild = next((repo / 'node_modules/.pnpm').glob('esbuild@0.28.2/node_modules/esbuild/bin/esbuild'))
+    subprocess.run([str(esbuild), str(source / 'src/index.ts'), '--bundle', '--platform=node',
+                    '--format=esm', '--packages=external', '--external:@deepseek-ai/*',
+                    f'--outfile={lib / "index.js"}'],
+                   check=True, capture_output=True, timeout=30)
+    return host
+
+
+def test_c_actual_native_package(tmp_path, coordinate_artifact_host):
+    output = Path(os.environ.get('GIS_TASK_OUTPUT', str(tmp_path))) / 'pytest-native-host'
+    broker_hook = tmp_path / 'native-test-broker.mjs'
+    broker_hook.write_text("""
+import { mkdtemp } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { beforeEach, afterEach } from 'node:test'
+
+if (process.argv[1]?.endsWith('/native.test.mjs')) {
+  const key = 'GIS_RESOURCE_BROKER_DB'
+  const prefix = fileURLToPath(new URL('./broker-', import.meta.url))
+  let previous
+  beforeEach(async () => {
+    previous = process.env[key]
+    process.env[key] = join(await mkdtemp(prefix), 'resources.sqlite')
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+  })
+}
+""")
+    node_options = f"{os.environ.get('NODE_OPTIONS', '')} --import={broker_hook.as_uri()}".strip()
+    env = dict(os.environ, NODE_OPTIONS=node_options)
+    result = subprocess.run([sys.executable, str(PACKAGE / 'test-isolated.py'), '--host',
+                             str(coordinate_artifact_host), '--output', str(output)],
+                            env=env, text=True, capture_output=True, timeout=180)
     assert result.returncode==0,result.stdout+result.stderr
     report=json.loads((output/'coordinate-results.json').read_text());assert report['instanceRemoved']
     assert len(report['runs'])==4 and all(v['returncode']==0 for v in report['runs'])
@@ -134,12 +238,12 @@ def test_inclusive_projected_bounds(point,source,target):
 
 @pytest.mark.parametrize('source,target',[('EPSG:4326','EPSG:4326'),('EPSG:3857','EPSG:32654'),('','EPSG:4326')])
 def test_unsupported_crs_has_no_partial_result(source,target):
-    assert invoke(point_request([[141,35]],source,target),ok=False)['error']['code']=='UNSUPPORTED_CRS'
+    assert invoke(point_request([[141,35]],source,target),ok=False)['error']['code'] == ('UNSUPPORTED_CRS' if source else 'CRS_MISSING')
 
 
 @pytest.mark.parametrize('change',[{'axisOrder':'lat_lon'},{'extra':1}])
 def test_backend_strict_point_fields(change):
-    assert invoke(dict(point_request([[141,35]]),**change),ok=False)['error']['code']=='INVALID_ARGUMENT'
+    assert invoke(dict(point_request([[141,35]]),**change),ok=False)['error']['code']=='INVALID_INPUT'
 
 @pytest.mark.parametrize('key,value', [('maxFeatures', 1), ('maxWkbBytes', 41), ('maxFileBytes', 100), ('maxFeatures', 100001)])
 def test_stream_limits(datasets, key, value):
@@ -147,7 +251,7 @@ def test_stream_limits(datasets, key, value):
     limits[key] = value
     result = invoke(dict(mode='vector', input=str(datasets/'Point-4326.gpkg'), layer='features',
                          targetCrs='EPSG:32654', output=str(datasets/f'{key}-{value}.gpkg'), limits=limits), ok=False)
-    assert result['error']['code'] in ('CONFIG', 'GEOMETRY', 'INPUT_SIZE', 'COUNT')
+    assert result['error']['code'] == ('INVALID_INPUT' if value == 100001 else 'RESOURCE_LIMIT')
 
 
 def test_zone18_streamed_layer_and_extent_rejection(datasets):
@@ -171,5 +275,5 @@ with ogr.GetDriverByName('GPKG').CreateDataSource(sys.argv[1]) as ds:
     assert result['qc']['passed'] and result['qc']['featureCount'] == 2
     assert result['qc']['crs'] == 'EPSG:26918' and not result['operation']['ballpark']
     outside = dict(args, input=str(datasets / 'Point-4326.gpkg'), output=str(datasets / 'outside.gpkg'))
-    assert invoke(outside, ok=False)['error']['code'] == 'RANGE'
+    assert invoke(outside, ok=False)['error']['code'] == 'INVALID_GEOMETRY'
     assert not Path(outside['output']).exists()

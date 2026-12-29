@@ -11,6 +11,7 @@ from osgeo import gdal, ogr, osr
 gdal.UseExceptions()
 ogr.UseExceptions()
 osr.UseExceptions()
+gdal.PushErrorHandler('CPLQuietErrorHandler')
 osr.SetPROJEnableNetwork(False)
 gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
 gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
@@ -23,13 +24,18 @@ TEXT_CONTROLS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
 class Refusal(Exception):
-    def __init__(self, code, message):
-        self.code, self.message = code, message
-        super().__init__(message)
+    """Carry only closed sandbox diagnostic fields."""
+    def __init__(self, code, reason, field_role=None, *, phase='preflight', ordinal=None):
+        super().__init__(code)
+        self.diagnostic = {'code': code, 'phase': phase, 'reason': reason}
+        if field_role is not None:
+            self.diagnostic['fieldRole'] = field_role
+        if ordinal is not None and 0 <= ordinal <= 2_147_483_647:
+            self.diagnostic['featureOrdinal'] = ordinal
 
 
-def fail(code, message):
-    raise Refusal(code, message)
+def fail(code, reason, field_role=None, **details):
+    raise Refusal(code, reason, field_role, **details)
 
 
 def simple(value):
@@ -44,90 +50,113 @@ def versions():
                 helperSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), networkEnabled=False)
 
 
-def check_geometry(g, label):
-    if g is None or g.IsEmpty() or g.GetGeometryType() not in POLYGONS or g.Is3D() or g.IsMeasured():
-        fail('GEOMETRY', label + ': nonempty linear XY polygons required; Z/M/curves are refused')
-    def finite(part):
+def check_geometry(g, ordinal, *, phase='preflight'):
+    def reject(code, reason):
+        fail(code, reason, 'geometry', phase=phase, ordinal=ordinal)
+
+    if g is None:
+        reject('INVALID_GEOMETRY', 'NULL_GEOMETRY')
+    if g.IsEmpty():
+        reject('INVALID_GEOMETRY', 'EMPTY_GEOMETRY')
+    kind = g.GetGeometryType()
+    flat = ogr.GT_Flatten(kind)
+    if flat == ogr.wkbGeometryCollection:
+        reject('HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION')
+    if flat in (ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString):
+        reject('HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES')
+    if kind not in POLYGONS or g.Is3D() or g.IsMeasured():
+        reject('UNSUPPORTED_GEOMETRY', 'INVALID_TYPE')
+
+    def check_finite(part):
         for i in range(part.GetPointCount()):
             if not all(math.isfinite(x) for x in part.GetPoint(i)[:2]):
-                fail('GEOMETRY', label + ': nonfinite coordinates')
+                reject('INVALID_GEOMETRY', 'INVALID')
         for i in range(part.GetGeometryCount()):
-            finite(part.GetGeometryRef(i))
-    finite(g)
+            check_finite(part.GetGeometryRef(i))
+
+    check_finite(g)
     if not g.IsValid():
-        fail('GEOMETRY', label + ': invalid geometry; run an explicit geometry repair separately')
+        reject('INVALID_GEOMETRY', 'INVALID')
 
 
 def validate_crs(srs):
     """Require a canonical two-axis EPSG definition with metre or degree units."""
     code = srs.GetAuthorityCode(None) if srs is not None else None
-    if not code or srs.GetAuthorityName(None) != 'EPSG' or not re.fullmatch('[0-9]+', code):
-        fail('CRS', 'Explicit EPSG CRS required; no reprojection')
+    if not code or srs.GetName() in ('Undefined geographic SRS', 'Undefined Cartesian SRS'):
+        fail('CRS_MISSING', 'MISSING', 'crs')
+    if srs.GetAuthorityName(None) != 'EPSG' or not re.fullmatch('[0-9]+', code):
+        fail('UNSUPPORTED_CRS', 'UNSUPPORTED', 'crs')
     expected = osr.SpatialReference()
     try:
         epsg = int(code)
         status = expected.ImportFromEPSG(epsg)
     except (RuntimeError, ValueError, OverflowError):
-        fail('CRS', 'Declared EPSG code is unknown or invalid')
+        fail('UNSUPPORTED_CRS', 'INVALID', 'crs')
     if status != ogr.OGRERR_NONE:
-        fail('CRS', 'Declared EPSG code is unknown or invalid')
+        fail('UNSUPPORTED_CRS', 'INVALID', 'crs')
     expected.SetAxisMappingStrategy(srs.GetAxisMappingStrategy())
     if not srs.IsSame(expected):
-        fail('CRS', 'CRS definition must match its declared EPSG identity')
+        fail('CRS_MISMATCH', 'MISMATCH', 'crs')
     geographic = srs.IsGeographic() and math.isclose(srs.GetAngularUnits(), math.pi / 180, rel_tol=1e-12)
     metric = srs.IsProjected() and srs.GetLinearUnits() == 1.0
     if srs.IsCompound() or srs.GetAxesCount() != 2 or not (geographic or metric):
-        fail('CRS', 'Use a two-dimensional projected EPSG CRS in metres or geographic EPSG CRS in degrees')
+        code = 'CRS_GEOGRAPHIC_UNSUPPORTED' if srs.IsGeographic() else 'UNSUPPORTED_CRS'
+        fail(code, 'UNSUPPORTED', 'crs')
     return epsg, geographic
 
 
 def load(q, path, layer_name):
     if not simple(layer_name):
-        fail('LAYER', 'Explicit simple layer name required')
+        fail('INVALID_LAYER', 'INVALID', 'layer')
     try:
         ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
     except RuntimeError:
-        fail('FORMAT', 'Readable GeoPackage required')
+        fail('INVALID_LAYER', 'READ_FAILED', 'layer')
     if ds is None:
-        fail('FORMAT', 'Readable GeoPackage required')
+        fail('INVALID_LAYER', 'READ_FAILED', 'layer')
     layer = ds.GetLayerByName(layer_name)
     if layer is None:
-        fail('LAYER', 'Explicit source layer does not exist')
+        fail('INVALID_LAYER', 'MISSING', 'layer')
     srs = layer.GetSpatialRef()
     epsg, geographic = validate_crs(srs)
-    if layer.GetGeomType() not in POLYGONS:
-        fail('GEOMETRY', 'Only linear 2D polygon layers are supported')
+    kind = layer.GetGeomType()
+    if ogr.GT_Flatten(kind) == ogr.wkbGeometryCollection:
+        fail('HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION', 'geometry')
+    if kind not in POLYGONS:
+        fail('UNSUPPORTED_GEOMETRY', 'INVALID_TYPE', 'geometry')
     definition = layer.GetLayerDefn()
     if definition.GetFieldCount() > q['maxFields']:
-        fail('LIMIT', 'Field budget exceeded')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
     fields = []
     for i in range(definition.GetFieldCount()):
         field = definition.GetFieldDefn(i)
         key = field.GetName()
         if not key.isidentifier() or not key[0].isalpha() or len(key.encode('utf-8')) > MAX_FIELD_NAME_BYTES:
-            fail('PARAMETER', 'Use field identifiers beginning with a letter and at most 63 UTF-8 bytes')
+            fail('SCHEMA_INVALID', 'INVALID', 'attribute')
         if field.GetType() not in (ogr.OFTString, ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal):
-            fail('PARAMETER', 'Source fields require scalar string/integer/real types')
+            fail('SCHEMA_INVALID', 'INVALID_TYPE', 'attribute')
         fields.append((key, field.GetType(), field.GetSubType(), field.GetWidth(), field.GetPrecision()))
     if len({f[0].casefold() for f in fields}) != len(fields):
-        fail('PARAMETER', 'Case-insensitive field collision')
+        fail('FIELD_CONFLICT', 'DUPLICATE', 'attribute')
     count = layer.GetFeatureCount()
-    if not 0 <= count <= q['maxFeatures']:
-        fail('LIMIT', 'Input feature budget exceeded')
+    if count < 0:
+        fail('INVALID_LAYER', 'READ_FAILED', 'layer')
+    if count > q['maxFeatures']:
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
     records = []
     for ordinal, feature in enumerate(layer, 1):
         if ordinal > q['maxFeatures']:
-            fail('LIMIT', 'Input feature budget exceeded')
+            fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
         g = feature.GetGeometryRef()
-        check_geometry(g, 'Source feature ' + str(ordinal))
+        check_geometry(g, ordinal)
         values = [feature.GetField(i) for i in range(len(fields))]
         if any(isinstance(v, float) and not math.isfinite(v) or isinstance(v, str) and len(v.encode()) > 65536 for v in values):
-            fail('LIMIT', 'Attribute values must be finite and at most 65536 UTF-8 bytes')
+            fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
         if any(isinstance(v, str) and TEXT_CONTROLS.search(v) for v in values):
-            fail('PARAMETER', 'Attribute text must not contain control characters')
+            fail('SCHEMA_MISMATCH', 'RULE_VIOLATION', 'attribute', ordinal=ordinal)
         records.append(dict(fid=str(feature.GetFID()), row=ordinal, geometry=g.Clone(), values=values))
     if len(records) != count:
-        fail('INPUT_CHANGED', 'Input feature count changed')
+        fail('INVALID_LAYER', 'MISMATCH', 'layer')
     return dict(fields=fields, records=records, srs=srs.Clone(), epsg=epsg, geographic=geographic,
                 fact=dict(crs='EPSG:' + str(epsg), geometryType=ogr.GeometryTypeToName(layer.GetGeomType()), count=count,
                           axisOrder='traditional_xy', coordinateUnit=srs.GetAngularUnitsName() if geographic else srs.GetLinearUnitsName()))
@@ -139,12 +168,14 @@ def field_plan(a, b, operation, limit):
     if both:
         result += [('overlay_' + f[0], *f[1:]) for f in b['fields']] + [('source_b_fid', ogr.OFTString, 0, 0, 0), ('source_b_row', ogr.OFTInteger64, 0, 0, 0)]
     names = [f[0].casefold() for f in result]
-    if len(names) != len(set(names)) or any(n in ('fid', 'geom') for n in names):
-        fail('PARAMETER', 'Attribute prefix or reserved lineage collision; rename fields explicitly before overlay')
+    if any(n in ('fid', 'geom') or n in LINEAGE and names.count(n) > 1 for n in names[:len(a['fields'])]):
+        fail('FIELD_CONFLICT', 'RESERVED', 'attribute')
+    if len(names) != len(set(names)):
+        fail('FIELD_CONFLICT', 'CONFLICT', 'attribute')
     if any(len(f[0].encode('utf-8')) > MAX_FIELD_NAME_BYTES for f in result):
-        fail('PARAMETER', 'Output field names including the overlay_ prefix must fit within 63 UTF-8 bytes')
+        fail('SCHEMA_INVALID', 'LIMIT_EXCEEDED', 'output')
     if len(result) > limit:
-        fail('LIMIT', 'Combined output field budget exceeded')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
     return result
 
 
@@ -153,7 +184,7 @@ def memory_layer(data, side):
     from qgis.PyQt.QtCore import QVariant
     layer = QgsVectorLayer('MultiPolygon?crs=EPSG:' + str(data['epsg']), side, 'memory')
     if not layer.crs().isValid():
-        fail('CRS', 'Declared EPSG CRS is unavailable in QGIS')
+        fail('UNSUPPORTED_CRS', 'UNAVAILABLE', 'crs')
     provider = layer.dataProvider()
     fields = []
     for key, kind, subtype, width, precision in data['fields']:
@@ -161,7 +192,7 @@ def memory_layer(data, side):
                               {ogr.OFTString: QVariant.String, ogr.OFTInteger: QVariant.Int, ogr.OFTInteger64: QVariant.LongLong, ogr.OFTReal: QVariant.Double}[kind], len=width, prec=precision))
     fields += [QgsField('source_' + side + '_fid', QVariant.String), QgsField('source_' + side + '_row', QVariant.LongLong)]
     if not provider.addAttributes(fields):
-        fail('NOT_READY', 'QGIS memory schema creation failed')
+        fail('BACKEND_UNAVAILABLE', 'UNAVAILABLE', phase='execute')
     layer.updateFields()
     for r in data['records']:
         f = QgsFeature(layer.fields())
@@ -171,7 +202,7 @@ def memory_layer(data, side):
         f.setGeometry(geom)
         f.setAttributes(r['values'] + [r['fid'], r['row']])
         if not provider.addFeatures([f])[0]:
-            fail('NOT_READY', 'QGIS source creation failed')
+            fail('BACKEND_UNAVAILABLE', 'UNAVAILABLE', phase='execute')
     layer.updateExtents()
     return layer
 
@@ -186,7 +217,7 @@ def produce(q, a, b, fields):
     algorithm_id = 'native:' + ('difference' if q['operation'] == 'erase' else q['operation'])
     alg = app.processingRegistry().algorithmById(algorithm_id)
     if alg is None:
-        fail('NOT_READY', 'Approved native Processing algorithm unavailable')
+        fail('BACKEND_UNAVAILABLE', 'UNAVAILABLE')
     left, right = memory_layer(a, 'a'), memory_layer(b, 'b')
     context, feedback = QgsProcessingContext(), QgsProcessingFeedback()
     params = dict(INPUT=left, OVERLAY=right, OUTPUT='memory:')
@@ -194,17 +225,17 @@ def produce(q, a, b, fields):
         params['OVERLAY_FIELDS_PREFIX'] = ''
     result, ok = alg.run(params, context, feedback)
     if not ok:
-        fail('GEOMETRY', 'QGIS Processing failed; input was not repaired or reprojected')
+        fail('BACKEND_FAILED', 'FAILED', phase='execute')
     output = QgsProcessingUtils.mapLayerFromString(result['OUTPUT'], context)
     if output is None:
-        fail('NOT_READY', 'Processing result layer unavailable')
+        fail('BACKEND_UNAVAILABLE', 'UNAVAILABLE', phase='execute')
     actual = [f.name() for f in output.fields()]
     if actual != [f[0] for f in fields]:
-        fail('QC_FAILED', 'Processing renamed or omitted source attributes')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     if output.featureCount() > q['maxFeatures']:
-        fail('LIMIT', 'Output feature budget exceeded')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
     if os.path.lexists(q['output']):
-        fail('OUTPUT_EXISTS', 'Private output exists')
+        fail('EXPORT_FAILED', 'CONFLICT', 'output', phase='export')
     dest = ogr.GetDriverByName('GPKG').CreateDataSource(q['output'])
 
 
@@ -215,16 +246,16 @@ def produce(q, a, b, fields):
         field.SetWidth(width)
         field.SetPrecision(precision)
         if layer.CreateField(field) != 0:
-            fail('QC_FAILED', 'Output field creation failed')
+            fail('QC_FAILED', 'MISMATCH', phase='execute')
     dest.StartTransaction()
     count = 0
     try:
         for f in output.getFeatures():
             count += 1
             if count > q['maxFeatures']:
-                fail('LIMIT', 'Output feature budget exceeded')
+                fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
             g = ogr.CreateGeometryFromWkb(bytes(f.geometry().asWkb()))
-            check_geometry(g, 'Output feature ' + str(count))
+            check_geometry(g, count, phase='execute')
             target = ogr.Feature(layer.GetLayerDefn())
             target.SetGeometry(ogr.ForceToMultiPolygon(g))
             for i, v in enumerate(f.attributes()):
@@ -233,16 +264,16 @@ def produce(q, a, b, fields):
                 else:
                     target.SetField(i, v)
             if layer.CreateFeature(target) != 0:
-                fail('QC_FAILED', 'Output feature creation failed')
+                fail('QC_FAILED', 'MISMATCH', phase='execute')
             if count % 32 == 0 and os.stat(q['output']).st_size > q['outputLimit']:
-                fail('LIMIT', 'Output byte budget exceeded')
+                fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
         dest.CommitTransaction()
     except BaseException:
         dest.RollbackTransaction()
         raise
     layer, dest = None, None
     if os.stat(q['output']).st_size > q['outputLimit']:
-        fail('LIMIT', 'Output byte budget exceeded')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
     # Process exit owns QGIS teardown; native provider and memory layers remain alive until then.
     return algorithm_id, count
 
@@ -258,7 +289,7 @@ def polygon_part(g):
             for i in range(part.GetGeometryCount()):
                 append(part.GetGeometryRef(i))
     if g is None:
-        fail('QC_FAILED', 'OGR operation returned no geometry')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     append(g)
     return result
 
@@ -270,7 +301,7 @@ def oracle(q, a, b):
         nonlocal count
         count += 1
         if count > q['maxComparisons']:
-            fail('LIMIT', 'Independent OGR comparison budget exceeded')
+            fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
     def add(key, g):
         part = polygon_part(g)
         if not part.IsEmpty():
@@ -294,7 +325,7 @@ def oracle(q, a, b):
                 remainder = remainder.Difference(ar['geometry'])
             add((None, br['row']), remainder)
     if len(expected) > q['maxFeatures']:
-        fail('LIMIT', 'Expected fragment budget exceeded')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
     return expected, count
 
 
@@ -302,16 +333,16 @@ def qc(q, a, b, fields, expected, comparisons):
     try:
         ds = gdal.OpenEx(q['output'], gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'])
     except RuntimeError:
-        fail('QC_FAILED', 'Output cannot be read independently')
+        fail('QC_FAILED', 'READ_FAILED', phase='execute')
     if ds is None or ds.GetLayerCount() != 1:
-        fail('QC_FAILED', 'Expected one output layer')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     layer = ds.GetLayerByName('overlay')
     if layer is None or layer.GetGeomType() != ogr.wkbMultiPolygon or not layer.GetSpatialRef().IsSame(a['srs']):
-        fail('QC_FAILED', 'Output layer geometry or CRS mismatch')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     d = layer.GetLayerDefn()
     actual_fields = [(d.GetFieldDefn(i).GetName(), d.GetFieldDefn(i).GetType(), d.GetFieldDefn(i).GetSubType()) for i in range(d.GetFieldCount())]
     if actual_fields != [f[:3] for f in fields]:
-        fail('QC_FAILED', 'Output field schema mismatch')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     names = [f[0] for f in fields]
     both = q['operation'] in ('intersection', 'union')
     groups = {}
@@ -319,46 +350,46 @@ def qc(q, a, b, fields, expected, comparisons):
     for f in layer:
         count += 1
         if count > q['maxFeatures']:
-            fail('LIMIT', 'QC output feature budget exceeded')
+            fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED', phase='execute')
         g = f.GetGeometryRef()
-        check_geometry(g, 'Readback feature ' + str(count))
+        check_geometry(g, count, phase='execute')
         values = [f.GetField(i) for i in range(len(fields))]
         row_a = values[names.index('source_a_row')]
         row_b = values[names.index('source_b_row')] if both else None
         key = (row_a, row_b)
         if key not in expected:
-            fail('QC_FAILED', 'Unknown or boundary-only output lineage')
+            fail('QC_FAILED', 'MISMATCH', phase='execute')
         wanted = []
         for side, row, data in (('a', row_a, a), ('b', row_b, b)):
             if side == 'b' and not both:
                 continue
             if row is not None and (type(row) is not int or not 1 <= row <= len(data['records'])):
-                fail('QC_FAILED', 'Invalid source row')
+                fail('QC_FAILED', 'MISMATCH', phase='execute')
             r = data['records'][row - 1] if row is not None else None
             wanted += (r['values'] + [r['fid'], row]) if r else [None] * (len(data['fields']) + 2)
         if values != wanted:
-            fail('QC_FAILED', 'Source attributes, nulls or FID lineage changed')
+            fail('QC_FAILED', 'MISMATCH', phase='execute')
         if key not in groups:
             groups[key] = g.Clone()
         else:
             overlap = polygon_part(groups[key].Intersection(g))
             if not overlap.IsEmpty():
-                fail('QC_FAILED', 'Duplicate area within one source lineage group')
+                fail('QC_FAILED', 'MISMATCH', phase='execute')
             groups[key] = groups[key].Union(g)
     if set(groups) != set(expected):
-        fail('QC_FAILED', 'Missing or excess source fragments')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     max_error = 0.0
     for key, wanted in expected.items():
         difference = groups[key].SymDifference(wanted)
         if difference is None:
-            fail('QC_FAILED', 'Independent OGR difference failed')
+            fail('QC_FAILED', 'MISMATCH', phase='execute')
         error = difference.GetArea()
         tolerance = q['qcAbsoluteAreaTolerance'] + q['qcRelativeAreaTolerance'] * wanted.GetArea()
         max_error = max(max_error, error)
         if error > tolerance:
-            fail('QC_FAILED', 'Geometry differs from independent OGR operation')
+            fail('QC_FAILED', 'MISMATCH', phase='execute')
     if count != layer.GetFeatureCount():
-        fail('QC_FAILED', 'Readback feature count mismatch')
+        fail('QC_FAILED', 'MISMATCH', phase='execute')
     return dict(readbackPassed=True, attributesPreserved=True, geometryValid=True, operationCheck=True,
                 featureCount=count, emptyResult=count == 0, sourceGroups=len(groups), comparisons=comparisons,
                 absoluteAreaTolerance=q['qcAbsoluteAreaTolerance'], relativeAreaTolerance=q['qcRelativeAreaTolerance'],
@@ -366,17 +397,17 @@ def qc(q, a, b, fields, expected, comparisons):
 
 
 def main(q):
-    op = q.get('operation')
+    op = q.get('operation') if isinstance(q, dict) else None
     if op not in ('intersection', 'union', 'difference', 'erase') or q.get('mode') not in ('overlay', 'qc'):
-        fail('PARAMETER', 'Fixed overlay operation required')
+        fail('INVALID_INPUT', 'INVALID', phase='input')
     engine = versions()
     if any(engine[k] != q[k] for k in ('qgisVersion', 'gdalVersion', 'geosVersion')) or not engine['qgisGeosVersion'].startswith(q['geosVersion']):
-        fail('NOT_READY', 'Configured approved QGIS/GDAL/GEOS versions do not match runtime')
+        fail('BACKEND_UNAVAILABLE', 'UNAVAILABLE')
     a, b = load(q, q['input'], q['layer']), load(q, q['overlay'], q['overlayLayer'])
     if a['epsg'] != b['epsg'] or not a['srs'].IsSame(b['srs']):
-        fail('CRS', 'A and B must explicitly declare the same CRS; no reprojection')
+        fail('CRS_MISMATCH', 'MISMATCH', 'crs')
     if len(a['records']) * len(b['records']) * (2 if op == 'union' else 1) > q['maxComparisons']:
-        fail('LIMIT', 'Pairwise QC work exceeds maxComparisons')
+        fail('RESOURCE_LIMIT', 'LIMIT_EXCEEDED')
     fields = field_plan(a, b, op, q['maxFields'])
     expected, comparisons = oracle(q, a, b)
     algorithm = 'native:' + ('difference' if op == 'erase' else op)
@@ -402,10 +433,13 @@ if __name__ == '__main__':
         response = main(request)
         status = 0
     except Refusal as error:
-        response = dict(error=dict(code=error.code, message=error.message))
+        response = {'error': error.diagnostic}
+        status = 2
+    except json.JSONDecodeError:
+        response = {'error': {'code': 'INVALID_INPUT', 'phase': 'input', 'reason': 'INVALID'}}
         status = 2
     except Exception:
-        response = dict(error=dict(code='NOT_READY', message='Approved QGIS/OGR backend could not complete; inspect deployment and input format'))
+        response = {'error': {'code': 'BACKEND_FAILED', 'phase': 'execute', 'reason': 'FAILED'}}
         status = 2
 
     sys.stdout.write(json.dumps(response, allow_nan=False) + '\n')

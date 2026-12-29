@@ -19,21 +19,44 @@ from qgis.core import Qgis, QgsApplication, QgsFeature, QgsGeometry, QgsSpatialI
 
 gdal.UseExceptions()
 ogr.UseExceptions()
+gdal.PushErrorHandler('CPLQuietErrorHandler')
 MAX_FIELD_NAME_BYTES = 63
 MAX_ATTRIBUTE_TEXT_BYTES = 65536
 TEXT_CONTROLS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
 class Refusal(Exception):
-    """Stable worker error; never a successful partial result."""
-    def __init__(self, code, message):
+    """Keep local exception text separate from closed sandbox diagnostics."""
+    def __init__(self, code, message, *, reason=None, field_role=None, ordinal=None):
         self.code = code
         super().__init__(message)
+        wire_code, phase, default_reason = {
+            'INPUT': ('INVALID_LAYER', 'preflight', 'READ_FAILED'),
+            'LAYER': ('INVALID_LAYER', 'preflight', 'MISSING'),
+            'INPUT_CHANGED': ('INVALID_LAYER', 'preflight', 'MISMATCH'),
+            'SCHEMA': ('SCHEMA_INVALID', 'preflight', 'INVALID'),
+            'FIELD': ('FIELD_MISSING', 'preflight', 'MISSING'),
+            'FIELD_TYPE': ('SCHEMA_MISMATCH', 'preflight', 'TYPE_MISMATCH'),
+            'FIELD_CONFLICT': ('FIELD_CONFLICT', 'preflight', 'CONFLICT'),
+            'IDENTITY': ('FIELD_CONFLICT', 'preflight', 'INVALID'),
+            'NUMERIC': ('SCHEMA_MISMATCH', 'preflight', 'INVALID'),
+            'OVERFLOW': ('RESOURCE_LIMIT', 'execute', 'LIMIT_EXCEEDED'),
+            'OUTPUT_EXISTS': ('EXPORT_FAILED', 'export', 'CONFLICT'),
+            'WRITE': ('EXPORT_FAILED', 'export', 'WRITE_FAILED'),
+            'QC': ('QC_FAILED', 'execute', 'MISMATCH'),
+            'RESOURCE_LIMIT': ('RESOURCE_LIMIT', 'preflight', 'LIMIT_EXCEEDED'),
+            'TIMEOUT': ('TIMEOUT', 'execute', 'LIMIT_EXCEEDED'),
+        }.get(code, (code, 'preflight', 'INVALID'))
+        self.diagnostic = {'code': wire_code, 'phase': phase, 'reason': reason or default_reason}
+        if field_role is not None:
+            self.diagnostic['fieldRole'] = field_role
+        if ordinal is not None and 0 <= ordinal <= 2_147_483_647:
+            self.diagnostic['featureOrdinal'] = ordinal
 
 
-def require(condition, code, message):
+def require(condition, code, message, **details):
     if not condition:
-        raise Refusal(code, message)
+        raise Refusal(code, message, **details)
 
 
 def digest(path):
@@ -112,27 +135,35 @@ class Work:
 
     def source(self, side):
         ref = self.r[side]
-        ds = ogr.Open(ref['input'],0)
-        require(ds is not None and ds.GetDriver().GetName()=='GPKG','INPUT','Only single-file GeoPackage inputs are supported')
+        try:
+            ds = ogr.Open(ref['input'],0)
+        except RuntimeError:
+            raise Refusal('INPUT', 'Only readable GeoPackage inputs supported', field_role='layer') from None
+        require(ds is not None and ds.GetDriver().GetName()=='GPKG','INPUT','Only single-file GeoPackage inputs are supported', field_role='layer')
         layer = ds.GetLayerByName(ref['layer'])
-        require(layer is not None, 'LAYER', 'Selected source layer does not exist')
+        require(layer is not None, 'LAYER', 'Selected source layer does not exist', field_role='layer')
         count = layer.GetFeatureCount()
         require(0<=count<=self.budgets['max_input_features'], 'RESOURCE_LIMIT', 'Source feature count exceeds budget')
         srs = layer.GetSpatialRef()
-        require(srs is not None and srs.Validate()==0 and bool(srs.ExportToWkt()), 'CRS', 'Every source must declare a valid CRS')
+        require(srs is not None and bool(srs.ExportToWkt()) and srs.GetName() not in ('Undefined geographic SRS', 'Undefined Cartesian SRS'),
+                'CRS_MISSING', 'Every source must declare a CRS', reason='MISSING', field_role='crs')
+        require(srs.Validate()==0, 'UNSUPPORTED_CRS', 'Every source must declare a valid CRS', field_role='crs')
         typ = layer.GetGeomType()
         allowed = (ogr.wkbPoint,ogr.wkbMultiPoint,ogr.wkbLineString,ogr.wkbMultiLineString,ogr.wkbPolygon,ogr.wkbMultiPolygon)
-        require(typ in allowed,'GEOMETRY','Only simple 2D declared geometry types are supported')
+        require(ogr.GT_Flatten(typ) != ogr.wkbGeometryCollection, 'HETEROGENEOUS_GEOMETRY',
+                'Geometry collections are unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry')
+        require(typ in allowed, 'UNSUPPORTED_GEOMETRY', 'Only simple 2D declared geometry types are supported',
+                reason='INVALID_TYPE', field_role='geometry')
         definition = layer.GetLayerDefn()
         fields = [definition.GetFieldDefn(i) for i in range(definition.GetFieldCount())]
         require(len(fields)<=self.r['maxFields'], 'RESOURCE_LIMIT', 'Too many source fields')
         names = [f.GetName() for f in fields]
         require(all(safe_field_name(n) for n in names), 'FIELD_CONFLICT',
-                'Use source field identifiers beginning with a letter and at most 63 UTF-8 bytes')
+                'Use source field identifiers beginning with a letter and at most 63 UTF-8 bytes', reason='INVALID', field_role='attribute')
         require(len({n.casefold() for n in names}) == len(names), 'FIELD_CONFLICT',
-                'Source field names must be case-insensitively unique')
+                'Source field names must be case-insensitively unique', reason='DUPLICATE', field_role='attribute')
         scalar_types = (ogr.OFTInteger,ogr.OFTInteger64,ogr.OFTReal,ogr.OFTString,ogr.OFTDate,ogr.OFTDateTime)
-        require(all(f.GetType() in scalar_types for f in fields), 'FIELD_TYPE', 'Unsupported source field type')
+        require(all(f.GetType() in scalar_types for f in fields), 'FIELD_TYPE', 'Unsupported source field type', field_role='attribute')
         data = {'ds':ds, 'layer':layer, 'srs':srs.Clone(), 'type':typ, 'fields':fields, 'names':names, 'count':count}
         if side == 'b':
             require(count * len(fields) <= 4000000, 'RESOURCE_LIMIT', 'Indexed attribute cell budget exceeded')
@@ -157,13 +188,18 @@ class Work:
             q = None
             wkb = None
             if geom is not None:
-                require(geom.GetGeometryType() in allowed, 'GEOMETRY', 'Z/M/curved and collection geometries are unsupported')
+                kind = geom.GetGeometryType()
+                require(ogr.GT_Flatten(kind) != ogr.wkbGeometryCollection, 'HETEROGENEOUS_GEOMETRY',
+                        'Geometry collections are unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry', ordinal=count)
+                require(kind in allowed, 'UNSUPPORTED_GEOMETRY', 'Z/M/curved geometries are unsupported',
+                        reason='INVALID_TYPE', field_role='geometry', ordinal=count)
                 wkb = bytes(geom.ExportToWkb())
                 if not geom.IsEmpty():
                     q = QgsGeometry()
                     q.fromWkb(wkb)
-                    require(not q.isNull(), 'GEOMETRY', 'Unreadable source geometry')
-                    require(q.isGeosValid() and q.isSimple() and not q.lastError(), 'GEOMETRY', 'Invalid nonempty geometry; repair explicitly before relating')
+                    require(not q.isNull(), 'INVALID_GEOMETRY', 'Unreadable source geometry', field_role='geometry', ordinal=count)
+                    require(q.isGeosValid() and q.isSimple() and not q.lastError(), 'INVALID_GEOMETRY',
+                            'Invalid nonempty geometry; repair explicitly before relating', field_role='geometry', ordinal=count)
             if q is None:
                 self.empty[side] += 1
             values = [null_value(f,i) for i in range(len(data['fields']))]
@@ -171,9 +207,9 @@ class Work:
             for value in values:
                 if isinstance(value, str):
                     require(len(value.encode('utf-8')) <= MAX_ATTRIBUTE_TEXT_BYTES, 'RESOURCE_LIMIT',
-                            'Attribute text must fit within 65536 UTF-8 bytes')
+                            'Attribute text must fit within 65536 UTF-8 bytes', field_role='attribute', ordinal=count)
                     require(not TEXT_CONTROLS.search(value), 'FIELD_TYPE',
-                            'Attribute text must not contain control characters')
+                            'Attribute text must not contain control characters', reason='RULE_VIOLATION', field_role='attribute', ordinal=count)
             yield {'fid':fid, 'wkb':wkb if side == 'a' else None, 'q':q, 'values':values}
         require(count == data['count'], 'INPUT_CHANGED', 'Snapshot count changed')
 
@@ -186,16 +222,19 @@ class Work:
             require(safe_field_name(name), 'FIELD_CONFLICT',
                     'Output field identifiers including prefixes and suffixes must fit within 63 UTF-8 bytes')
             folded = name.casefold()
-            require(folded not in {'fid','geom','geometry'} and folded not in {n.casefold() for n in names},
-                    'FIELD_CONFLICT', 'Output name collides with source, generated or reserved field')
+            require(folded not in {'fid','geom','geometry'}, 'FIELD_CONFLICT', 'Output name is reserved',
+                    reason='RESERVED', field_role='attribute')
+            require(folded not in {n.casefold() for n in names}, 'FIELD_CONFLICT',
+                    'Output name collides with source or generated field', field_role='attribute')
             names.append(name)
             d=ogr.FieldDefn(name,typ)
             d.SetSubType(subtype)
             definitions.append(d)
         def copy_fields(source, selected, prefix=''):
-            require(isinstance(selected,list) and len(selected)==len(set(selected)),'FIELD_CONFLICT','Explicit unique source field list required')
+            require(isinstance(selected,list) and len(selected)==len(set(selected)),'FIELD_CONFLICT','Explicit unique source field list required',
+                    reason='DUPLICATE', field_role='attribute')
             for n in selected:
-                require(n in source['names'],'FIELD','Source field does not exist')
+                require(n in source['names'],'FIELD','Source field does not exist', field_role='attribute')
                 d=source['fields'][source['names'].index(n)]
                 add(prefix+n,d.GetType(),d.GetSubType())
         copy_fields(a, r['group_by'] if grouped else a['names'])
@@ -207,7 +246,7 @@ class Work:
         else:
             add('match_count',ogr.OFTInteger64)
             for s in r.get('aggregates',[]):
-                require(s['b_field'] in b['names'],'FIELD','Aggregate B field does not exist')
+                require(s['b_field'] in b['names'],'FIELD','Aggregate B field does not exist', field_role='attribute')
                 d=b['fields'][b['names'].index(s['b_field'])]
                 require(d.GetType() in (ogr.OFTInteger,ogr.OFTInteger64,ogr.OFTReal) and d.GetSubType()!=ogr.OFSTBoolean,'FIELD_TYPE','Aggregate requires numeric B field')
                 t=ogr.OFTReal if s['reducer']=='mean' or d.GetType()==ogr.OFTReal else ogr.OFTInteger64
@@ -323,7 +362,8 @@ class Work:
     def execute(self):
         self.validate();a=self.source('a');b=self.source('b')
         require(a['srs'].IsSame(b['srs']) and a['srs'].ExportToWkt()==b['srs'].ExportToWkt(), 'CRS_MISMATCH',
-                'Input CRS definitions differ. Reproject the inputs to a common CRS before spatial joining, then retry.')
+                'Input CRS definitions differ. Reproject the inputs to a common CRS before spatial joining, then retry.',
+                reason='MISMATCH', field_role='crs')
         names,fields=self.schema(a,b)
         if self.r['mode']=='relation_count' or self.r['mode']=='relation_aggregate' and 'group_by' not in self.r or self.r['mode']=='relation_join' and self.r['join_type']=='left':
             require(a['count']<=self.budgets['max_output_rows'],'RESOURCE_LIMIT','Predictable per-A/left minimum exceeds row budget')
@@ -406,13 +446,14 @@ def main():
         print(json.dumps(result,allow_nan=False,separators=(',',':')))
         return 0
     except Refusal as error:
-        if error.code == 'CRS_MISMATCH':
-            print(json.dumps({'error': {'code': 'CRS_MISMATCH', 'phase': 'preflight', 'reason': 'MISMATCH', 'fieldRole': 'crs'}}))
-        else:
-            print(json.dumps({'error': {'code': error.code, 'message': str(error)}}))
+        print(json.dumps({'error': error.diagnostic}))
+        return 1
+    except json.JSONDecodeError:
+        print(json.dumps({'error': {'code': 'INVALID_INPUT', 'phase': 'input', 'reason': 'INVALID'}}))
         return 1
     except Exception:
-        print(json.dumps({'error':{'code':'BACKEND','message':'QGIS/OGR operation failed; inspect approved runtime and input types'}}));return 1
+        print(json.dumps({'error': {'code': 'BACKEND_FAILED', 'phase': 'execute', 'reason': 'FAILED'}}))
+        return 1
     finally:
         if app is not None:app.exitQgis()
 

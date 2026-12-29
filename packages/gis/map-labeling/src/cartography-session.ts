@@ -2,8 +2,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { layoutLayerSchema } from '@deepseek-ai/dsh-gis-map-layout'
-import { CartographyError, cartographyXmlPolicy, validateCartographyRuntime, type CartographyRuntime } from '@deepseek-ai/dsh-gis-map-styling'
-import { SandboxError, withSandbox, type Sandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { CartographyError, cartographyXmlPolicy, runCartographyJob,
+  validateCartographyRuntime, type CartographyRuntime } from '@deepseek-ai/dsh-gis-map-styling'
+import { SandboxError, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { InferValue, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { extname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -156,34 +157,5 @@ export function createCartographySession(ctx: Context, config: CartographyJobCon
   }
 }
 
-/** Publish the job only after checking its sandbox outputs.
- * @param spec - Frozen inputs, worker resources and optional publication destination.
- * @param request - Serializable PyQGIS operation.
- * @param signal - Operation lifetime.
- * @param verify - Reauthorize and validate the worker result against frozen inputs and readback.
- * @returns The verified result after sandbox readback and any requested atomic publication.
- */
-export async function runCartographyWorker<T>(
-  spec: Omit<SandboxSpec, 'stdoutBytes'>,
-  request: object,
-  signal: AbortSignal,
-  verify: (value: unknown, outputs: Awaited<ReturnType<Sandbox['run']>>['outputs'], inputs: Sandbox['inputs']) => T,
-): Promise<T> {
-  return await withSandbox({ ...spec, stdoutBytes: 64 * 1024 }, signal, async (job) => {
-    await job.prepare('request.json', JSON.stringify(request))
-    const { stdout, outputs } = await job.run({})
-    let value: unknown
-    try {
-      value = JSON.parse(stdout)
-    } catch (error) {
-      throw new CartographyError('OUTPUT_QC_FAILED', 'The PyQGIS worker returned invalid JSON.', { cause: error })
-    }
-    if (value && typeof value === 'object' && 'error' in value && 'message' in value
-      && typeof value.error === 'string' && /^[A-Z_]{1,40}$/u.test(value.error)
-      && typeof value.message === 'string' && value.message.length <= 256) {
-      throw new CartographyError(value.error, value.message)
-    }
-    await job.readback()
-    return verify(value, outputs, job.inputs)
-  })
-}
+/** Execute labeling and atlas workers with the shared cartography readback and publication checks. */
+export const runCartographyWorker = runCartographyJob

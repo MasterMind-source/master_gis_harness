@@ -48,7 +48,7 @@ kind: package-bundle
 
 ### 统一制图
 
-设置 `cartography: true` 可加载版式和图集流程并启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。请使用已关闭且无活动事务附属文件的 GeoPackage。规划和导出核对相同的输入字节。
+设置 `cartography: true` 可加载版式和图集流程并启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。在 Linux 上，宿主会按需创建 `runs/`。任务失败后，已创建的父目录可能保留。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。请使用已关闭且无活动事务附属文件的 GeoPackage。规划和导出核对相同的输入字节。
 
 使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。分级样式对提供的观测值执行等距、分位数、Jenks 或标准差分类。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
 
@@ -72,6 +72,8 @@ kind: package-bundle
 后端复制输入快照、解码核对 PNG 尺寸并复核源文件身份。PNG 和序列化回执各自满足 `maxOutputBytes`（上限 16 MiB）后才独占发布。`OUTPUT_SIZE`、`MISSING_GLYPH` 和 `LAYOUT` 均不会改动目标文件。可降低分辨率、安装覆盖所需字符的字体（如 Noto Sans CJK SC）或缩短标签。取消或进程故障后，先检查目标文件，再换名重试。
 
 鉴权失败、取消或候选回读失败会停止发布。通过回读但指标退化的候选会保留基线。遇到 `OUTPUT_EXISTS` 时改用未占用的目标。最终发布开始前，资源代理带 `phase: admission` 的结构化 `RESOURCE_BUSY` 会原样返回，保留 `denial` 和 `retryable: false`。再次提交前先检查容量。提交或重命名失败、确认丢失和清理结果未知仍会锁定会话的发布操作。重新加载插件前先核查目标及清理状态。
+
+工作进程以退出码 0 报告拒绝时，使用 `error` 携带字段和值均受限的诊断对象，外层可选 `success: false`。宿主用经过校验的错误码、阶段、原因和允许的细节生成提示。旧格式或无效诊断统一返回 `PROCESS_FAILED`。宿主丢弃工作进程的原始消息。
 
 <a id="dev-note"></a>
 ## 开发备注

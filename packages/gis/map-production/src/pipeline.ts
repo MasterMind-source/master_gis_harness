@@ -76,7 +76,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
     { cartographyLayerResources, createCartographySession, runCartographyWorker, stageCartographyLayers },
     studio,
     { resolveSymbolPin },
-    { CartographyError, cartographyReceipt, compileStyle },
+    { CartographyError, cartographyReceipt, compileStyle, parseCartographyReply, prepareCartographyOutput },
     { freezeCartographyAssets, freezeSymbols },
     { atlasFiles, manifestSchema, pipelineOutput, pipelineParameters, planSchema, resolveSemanticQaPolicy },
   ] = await Promise.all([
@@ -169,15 +169,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
   }
 
   async function checkedManifest(stdout: string, job: Sandbox, outputs: Record<string, FileIdentity>) {
-    let value: unknown
-    try {
-      value = JSON.parse(stdout)
-    } catch (error) {
-      throw new CartographyError('OUTPUT_QC_FAILED', 'The cartography worker returned invalid JSON.', { cause: error })
-    }
-    if (value && typeof value === 'object' && 'error' in value && 'message' in value
-      && typeof value.error === 'string' && /^[A-Z_]{1,40}$/u.test(value.error)
-      && typeof value.message === 'string' && value.message.length <= 256) throw new CartographyError(value.error, value.message)
+    const value = parseCartographyReply(stdout)
     const output = outputs[manifestName]
     if (!output || output.bytes < 1 || output.bytes > manifestLimit
       || !value || typeof value !== 'object' || !('manifestSha256' in value) || value.manifestSha256 !== output.sha256) return qc()
@@ -256,6 +248,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           const selectionPolicy = preview?.selectionPolicy
           const changes = tweaks(args, selectionPolicy)
           const staged = stageCartographyLayers(args.layers, args.output, runtime.maxFileBytes)
+          using target = prepareCartographyOutput(root, args.output)
           const taskKey = JSON.stringify([call.sessionId, resolve(root, args.output)])
           let task = semanticTasks.get(taskKey)
           task?.throwIfFailed()
@@ -347,9 +340,6 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
             stdoutBytes: 64 * 1024,
           }
           const names = [manifestName, ...files]
-          const runs = join(root, 'runs')
-          const parent = await lstat(runs, { bigint: true })
-          if (!parent.isDirectory() || await realpath(runs) !== runs) throw new SandboxError('PATH_CHANGED')
           const sourcePaths = inputs.flatMap(({ path }) => [
             path, ...(path.toLowerCase().endsWith('.gpkg') ? ['-wal', '-shm', '-journal'].map(suffix => path + suffix) : []),
             ...(/\.tiff?$/iu.test(path) ? ['.msk', '.aux.xml', '.ovr'].map(suffix => path + suffix) : []),
@@ -583,10 +573,11 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
                   candidate = await host.withSandbox(candidateSandbox, signal, job => stagePass(job, candidateFolder, revision))
                 } catch (error) {
                   signal.throwIfAborted()
-                  if (error instanceof CartographyError && ['INVALID_LAYOUT_REVISION', 'LAYOUT_REVISION_TARGET_REFUSED',
-                    'INVALID_LAYOUT'].includes(error.code)) audit.semanticQaSkippedReason = 'invalid-revision'
-                  else if (error instanceof CartographyError && error.code === 'BUDGET_EXCEEDED') audit.semanticQaSkippedReason = 'budget'
-                  else throw error
+                  if (error instanceof SandboxError && error.diagnostic?.code === 'INVALID_LAYOUT') {
+                    audit.semanticQaSkippedReason = 'invalid-revision'
+                  } else if (error instanceof CartographyError && error.code === 'BUDGET_EXCEEDED') {
+                    audit.semanticQaSkippedReason = 'budget'
+                  } else throw error
                 }
                 if (candidate) {
                   if (candidate.dimensions !== baseline.dimensions || candidate.manifest.frameCount !== baseline.manifest.frameCount) {
@@ -625,20 +616,21 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           signal.throwIfAborted()
           session.authorize(exec)
           const verify = async () => {
-            const current = await lstat(runs, { bigint: true })
-            if (current.dev !== parent.dev || current.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
             const versions = await Promise.all(sourcePaths.map(sourceVersion))
             if (versions.some((version, i) => version !== sources[i])) {
               throw new CartographyError('INPUT_CHANGED', 'Frozen layers changed before cartography publication.')
             }
             if (session.authorize(exec).root !== root) throw new SandboxError('PATH_CHANGED')
+            target.verify()
           }
           try {
+            target.verify()
             await host.publishArtifacts(root, args.output, products, signal, verify)
           } catch (error) {
             if (SandboxError.isResourceBusy(error)) throw error
             // The runner may have committed before losing its acknowledgment. Latch the Session until inspection.
-            if (SandboxError.requiresInspection(error) || (error instanceof SandboxError && error.code === 'OUTPUT_EXISTS')) throw error
+            if (SandboxError.requiresInspection(error)
+              || (error instanceof SandboxError && ['OUTPUT_EXISTS', 'PATH_CHANGED'].includes(error.code))) throw error
             throw new SandboxError('PUBLICATION_UNKNOWN', undefined, error)
           }
           return result

@@ -11,20 +11,46 @@ from osgeo import gdal, ogr, osr
 gdal.UseExceptions()
 ogr.UseExceptions()
 osr.UseExceptions()
+gdal.PushErrorHandler('CPLQuietErrorHandler')
 gdal.SetConfigOption('OGR_SQLITE_LOAD_EXTENSIONS', '')
 gdal.SetConfigOption('GDAL_PAM_ENABLED', 'NO')
 osr.SetPROJEnableNetwork(False)
 TYPES={'string':ogr.OFTString,'integer':ogr.OFTInteger64,'real':ogr.OFTReal,'boolean':ogr.OFTInteger,'date':ogr.OFTDate}
 GEOMS=dict(zip(('Point','MultiPoint','LineString','MultiLineString','Polygon','MultiPolygon'),(ogr.wkbPoint,ogr.wkbMultiPoint,ogr.wkbLineString,ogr.wkbMultiLineString,ogr.wkbPolygon,ogr.wkbMultiPolygon)))
 class Refusal(Exception):
-    def __init__(self,code,message):
+    """Keep local report text separate from the sandbox worker diagnostic."""
+    def __init__(self, code, message, *, reason=None, field_role=None, feature_ordinal=None, phase=None):
         self.code,self.message=code,message
         super().__init__(message)
-def fail(code,message): raise Refusal(code,message)
+        wire_code, default_phase, default_reason = {
+            'FORMAT': ('INVALID_LAYER', 'preflight', 'READ_FAILED'),
+            'LAYER': ('INVALID_LAYER', 'preflight', 'MISSING'),
+            'LIMIT': ('RESOURCE_LIMIT', 'preflight', 'LIMIT_EXCEEDED'),
+            'NOT_READY': ('BACKEND_UNAVAILABLE', 'preflight', 'UNAVAILABLE'),
+            'SCHEMA': ('SCHEMA_INVALID', 'preflight', 'INVALID'),
+            'VALUE': ('SCHEMA_MISMATCH', 'preflight', 'TYPE_MISMATCH'),
+            'PUBLISH': ('EXPORT_FAILED', 'export', 'WRITE_FAILED'),
+            'OUTPUT_EXISTS': ('EXPORT_FAILED', 'export', 'CONFLICT'),
+            'QC': ('QC_FAILED', 'execute', 'MISMATCH'),
+        }.get(code, (code, 'preflight', 'INVALID'))
+        self.diagnostic = {'code': wire_code, 'phase': phase or default_phase, 'reason': reason or default_reason}
+        if field_role is not None:
+            self.diagnostic['fieldRole'] = field_role
+        if feature_ordinal is not None and 0 <= feature_ordinal <= 2_147_483_647:
+            self.diagnostic['featureOrdinal'] = feature_ordinal
+
+
+def fail(code, message, **details):
+    raise Refusal(code, message, **details)
 def exact(obj,required,optional=()):
     if not isinstance(obj,dict) or not set(required)<=set(obj) or set(obj)-set(required)-set(optional): fail('SCHEMA','Missing or unused parameters')
-def name(v):
-    if not isinstance(v,str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}',v) or v.lower().startswith(('gpkg_','sqlite_')): fail('SCHEMA','Names require a letter and up to 62 ASCII letters, digits or underscores')
+def name(v, *, field_role='attribute'):
+    if not isinstance(v,str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,62}',v):
+        fail('INVALID_LAYER' if field_role == 'layer' else 'SCHEMA',
+             'Names require a letter and up to 62 ASCII letters, digits or underscores', field_role=field_role)
+    if v.lower().startswith(('gpkg_', 'sqlite_')):
+        fail('FIELD_CONFLICT' if field_role == 'attribute' else 'INVALID_LAYER',
+             'Reserved name', reason='RESERVED', field_role=field_role)
     return v
 def scalar(v): return v is None or type(v) in (str,bool,int,float) and (type(v) not in (int,float) or math.isfinite(v)) and (type(v) is not str or len(v.encode())<=4096)
 def same(a,b): return type(a) is type(b) and a==b or type(a) in (int,float) and type(b) in (int,float) and a==b
@@ -64,46 +90,81 @@ def value(f,i,t):
 def load(q,path,layer):
     if gdal.VersionInfo('RELEASE_NAME')!='3.11.5':fail('NOT_READY','Approved GDAL 3.11.5 required')
     try:ds=gdal.OpenEx(path,gdal.OF_VECTOR|gdal.OF_READONLY,allowed_drivers=['GPKG'])
-    except RuntimeError:fail('FORMAT','Readable GeoPackage required')
-    if ds is None:fail('FORMAT','Readable GeoPackage required')
-    l=ds.GetLayerByName(name(layer))
-    if l is None:fail('LAYER','Explicit layer missing')
+    except RuntimeError:fail('FORMAT','Readable GeoPackage required', field_role='layer')
+    if ds is None:fail('FORMAT','Readable GeoPackage required', field_role='layer')
+    l=ds.GetLayerByName(name(layer, field_role='layer'))
+    if l is None:fail('LAYER','Explicit layer missing', field_role='layer')
     d=l.GetLayerDefn()
     if d.GetFieldCount()>q['maxFields']:fail('LIMIT','Field budget exceeded')
     fs=[{'name':d.GetFieldDefn(i).GetName(),'type':field_type(d.GetFieldDefn(i)),'nullable':bool(d.GetFieldDefn(i).IsNullable())} for i in range(d.GetFieldCount())]
-    if len({f['name'].lower() for f in fs})!=len(fs) or any(f['type']=='unsupported' for f in fs):fail('SCHEMA','Unsupported or conflicting source fields')
+    if len({f['name'].lower() for f in fs}) != len(fs):
+        fail('FIELD_CONFLICT', 'Conflicting source fields', reason='DUPLICATE', field_role='attribute')
+    if any(f['type']=='unsupported' for f in fs):
+        fail('SCHEMA', 'Unsupported source fields', reason='INVALID_TYPE', field_role='attribute')
     count=l.GetFeatureCount()
     if not 0<=count<=q['maxFeatures']:fail('LIMIT','Feature budget exceeded')
     s=l.GetSpatialRef()
-    if s is None or not s.GetAuthorityCode(None) or s.GetName()=='Undefined geographic SRS':fail('SCHEMA','Missing CRS; no inference permitted')
-    if l.GetGeomType() not in GEOMS.values():fail('SCHEMA','Supported 2D geometry layer required')
+    if s is None or not s.GetAuthorityCode(None) or s.GetName()=='Undefined geographic SRS':
+        fail('CRS_MISSING', 'Missing CRS; no inference permitted', reason='MISSING', field_role='crs')
+    if l.GetGeomType() not in GEOMS.values():
+        kind = ogr.GT_Flatten(l.GetGeomType())
+        if kind == ogr.wkbGeometryCollection:
+            fail('HETEROGENEOUS_GEOMETRY', 'Geometry collections unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry')
+        fail('UNSUPPORTED_GEOMETRY', 'Supported 2D geometry layer required', reason='INVALID_TYPE', field_role='geometry')
     return ds,l,fs,count
-def geometry(f,ordinal):
+def geometry(f, ordinal, *, phase='preflight'):
     g=f.GetGeometryRef()
-    if g is None or g.IsEmpty() or g.Is3D() or g.IsMeasured() or g.GetGeometryType() not in GEOMS.values():fail('SCHEMA',f'Feature {ordinal}: nonempty supported 2D geometry required')
-    return bytes(g.ExportToWkb())
+    if g is None:
+        code, reason = 'INVALID_GEOMETRY', 'NULL_GEOMETRY'
+    elif g.IsEmpty():
+        code, reason = 'INVALID_GEOMETRY', 'EMPTY_GEOMETRY'
+    elif ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbGeometryCollection:
+        code, reason = 'HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION'
+    elif g.Is3D() or g.IsMeasured() or g.GetGeometryType() not in GEOMS.values():
+        code, reason = 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'
+    else:
+        return bytes(g.ExportToWkb())
+    fail(code, f'Feature {ordinal}: nonempty supported 2D geometry required', reason=reason,
+         field_role='geometry', feature_ordinal=ordinal, phase=phase)
 def engine():return {'backend':'GDAL/OGR','gdal':gdal.VersionInfo('RELEASE_NAME'),'proj':'.'.join(str(v) for v in (osr.GetPROJVersionMajor(),osr.GetPROJVersionMinor(),osr.GetPROJVersionMicro())),'pythonVersion':sys.version.split()[0],'helperSha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'networkEnabled':False,'qgis':'not used'}
 def validate(q):
     ds,l,fs,count=load(q,q['input'],q['layer']);s=l.GetSpatialRef();schema=q['schema'];exact(schema,(),('geometryType','crs','requiredFields','valueRules'))
     findings=[];geof=[];lookup={f['name']:f for f in fs};required=schema.get('requiredFields',[]);rules=schema.get('valueRules',[])
-    if not isinstance(required,list) or len(required)>q['maxFields'] or not isinstance(rules,list) or len(rules)>q['maxFields']:fail('LIMIT','Schema budget exceeded')
+    if not isinstance(required, list) or not isinstance(rules, list):
+        fail('SCHEMA', 'Required fields and rules must be lists', field_role='attribute')
+    if len(required)>q['maxFields'] or len(rules)>q['maxFields']:fail('LIMIT','Schema budget exceeded')
     seen=set()
     for r in required:
         exact(r,('name','type'),('nullable',));name(r['name'])
-        if r['name'] in seen or r['type'] not in TYPES or 'nullable' in r and type(r['nullable']) is not bool:fail('SCHEMA','Invalid required field')
+        if r['name'] in seen:
+            fail('FIELD_CONFLICT', 'Duplicate required field', reason='DUPLICATE', field_role='attribute')
+        if not isinstance(r['type'], str) or r['type'] not in TYPES or 'nullable' in r and type(r['nullable']) is not bool:
+            fail('SCHEMA', 'Invalid required field', field_role='attribute')
         seen.add(r['name']);f=lookup.get(r['name'])
         if f is None or f['type']!=r['type']:findings.append({'field':r['name'],'kind':'missing_or_type','expected':r['type']})
     if 'geometryType' in schema:
-        if schema['geometryType'] not in GEOMS:fail('SCHEMA','Unsupported geometryType')
+        if not isinstance(schema['geometryType'], str) or schema['geometryType'] not in GEOMS:
+            fail('SCHEMA', 'Unsupported geometryType', reason='INVALID_TYPE', field_role='geometry')
         if l.GetGeomType()!=GEOMS[schema['geometryType']]:geof.append({'kind':'layer_type','expected':schema['geometryType']})
     if 'crs' in schema:
-        if type(schema['crs']) is not str or not re.fullmatch('EPSG:[1-9][0-9]{0,5}',schema['crs']):fail('SCHEMA','Explicit EPSG CRS required')
-        expected=osr.SpatialReference();expected.ImportFromEPSG(int(schema['crs'][5:]));expected.SetAxisMappingStrategy(s.GetAxisMappingStrategy())
+        if type(schema['crs']) is not str or not re.fullmatch('EPSG:[1-9][0-9]{0,5}',schema['crs']):
+            fail('SCHEMA', 'Explicit EPSG CRS required', field_role='crs')
+        expected = osr.SpatialReference()
+        try:
+            expected.ImportFromEPSG(int(schema['crs'][5:]))
+        except RuntimeError:
+            fail('UNSUPPORTED_CRS', 'Unknown EPSG definition', reason='UNSUPPORTED', field_role='crs')
+        expected.SetAxisMappingStrategy(s.GetAxisMappingStrategy())
         if not s.IsSame(expected):findings.append({'kind':'crs_mismatch','expected':schema['crs']})
     seen=set();counts=[]
     for i,r in enumerate(rules):
         exact(r,('field','kind'),('allowed','min','max'));key=r['field'];kind=r['kind']
-        if key not in lookup or key in seen:fail('SCHEMA','Rule field must exist and be unique')
+        if not isinstance(key, str):
+            fail('SCHEMA', 'Invalid rule field', field_role='attribute')
+        if key not in lookup:
+            fail('FIELD_MISSING', 'Rule field must exist', reason='MISSING', field_role='attribute')
+        if key in seen:
+            fail('FIELD_CONFLICT', 'Rule field must be unique', reason='DUPLICATE', field_role='attribute')
         seen.add(key)
         if kind=='not_null':exact(r,('field','kind'))
         elif kind=='range':
@@ -115,8 +176,8 @@ def validate(q):
             for v in r['allowed']:
                 if not scalar(v):fail('SCHEMA','Invalid scalar')
                 try:cv=convert(v,lookup[key]['type'])
-                except Refusal:fail('SCHEMA','Allowed scalar not representable')
-                if not same(v,cv):fail('SCHEMA','Allowed scalar must use field type')
+                except Refusal:fail('SCHEMA_MISMATCH','Allowed scalar not representable', reason='TYPE_MISMATCH', field_role='attribute')
+                if not same(v,cv):fail('SCHEMA_MISMATCH','Allowed scalar must use field type', reason='TYPE_MISMATCH', field_role='attribute')
         else:fail('SCHEMA','Unsupported rule kind; pattern forbidden')
         counts.append({'rule':i,'field':key,'kind':kind,'passed':0,'failed':0,'nulls':0})
     checked=0;nulls={r['name']:0 for r in required if r.get('nullable') is False and r['name'] in lookup}
@@ -141,10 +202,21 @@ def cleaning_plan(q,fs):
     targets=set()
     for m in maps:
         exact(m,('source','target','type','nullable'));name(m['target'])
-        if m['source'] not in lookup or m['target'].lower() in targets or m['target'].lower() in ('fid','geom') or m['type'] not in TYPES or type(m['nullable']) is not bool:fail('SCHEMA','Invalid or conflicting field mapping')
-        targets.add(m['target'].lower())
+        target = m['target'].lower()
+        if not isinstance(m['source'], str) or not isinstance(m['type'], str) or m['type'] not in TYPES or type(m['nullable']) is not bool:
+            fail('SCHEMA', 'Invalid field mapping', field_role='attribute')
+        if m['source'] not in lookup:
+            fail('FIELD_MISSING', 'Mapping source field does not exist', reason='MISSING', field_role='attribute')
+        if target in ('fid', 'geom'):
+            fail('FIELD_CONFLICT', 'Reserved target field', reason='RESERVED', field_role='attribute')
+        if target in targets:
+            fail('FIELD_CONFLICT', 'Duplicate target field', reason='DUPLICATE', field_role='attribute')
+        targets.add(target)
     for r in rules:
-        if not isinstance(r,dict) or r.get('field') not in [m['target'] for m in maps]:fail('SCHEMA','Rule must name mapped target field')
+        if not isinstance(r, dict) or not isinstance(r.get('field'), str):
+            fail('SCHEMA', 'Invalid rule field', field_role='attribute')
+        if r['field'] not in [m['target'] for m in maps]:
+            fail('FIELD_MISSING', 'Rule must name mapped target field', reason='MISSING', field_role='attribute')
         op=r.get('operation')
         if op=='trim':
             exact(r,('field','operation','trim'))
@@ -174,7 +246,7 @@ def mapped(f,maps,rules,fs,ordinal,report=None):
                 if rc is not None:rc['attempted']+=1;rc['applied']+=1;rc['unattempted']-=1
                 try:
                     if op in ('trim','change_case'):
-                        if v is not None and type(v) is not str:fail('VALUE',location+', rule '+str(i)+': string required')
+                        if v is not None and type(v) is not str:fail('VALUE',location+', rule '+str(i)+': string required', field_role='attribute', feature_ordinal=ordinal)
                         if v is not None:v=v.strip() if op=='trim' else v.lower() if r['caseMode']=='lower' else v.upper()
                     elif op=='replace_value' and same(v,r['from']):v=r['to']
                     elif op=='map_null' and type(v) is str and v in r['nullTokens']:v=None
@@ -186,8 +258,8 @@ def mapped(f,maps,rules,fs,ordinal,report=None):
                         rc['passed']+=1;rc['changed']+=not same(old,v);rc['nullified']+=v is None and old is not None
                         report['nullified']+=v is None and old is not None
             try:v=convert(v,m['type'])
-            except Refusal:fail('VALUE',location+': lossless conversion failed')
-            if v is None and not m['nullable']:fail('VALUE',location+': null forbidden')
+            except Refusal:fail('VALUE',location+': lossless conversion failed', field_role='attribute', feature_ordinal=ordinal)
+            if v is None and not m['nullable']:fail('VALUE',location+': null forbidden', reason='RULE_VIOLATION', field_role='attribute', feature_ordinal=ordinal)
         except Refusal:
             if c is not None:c['failed']+=1
             raise
@@ -206,8 +278,9 @@ def write_feature(dest,g,vals):
         else:nf.SetField(i,v)
     if dest.CreateFeature(nf)!=0:fail('PUBLISH','Feature creation failed')
 def clean(q):
-    ds,l,fs,count=load(q,q['input'],q['layer']);maps,rules=cleaning_plan(q,fs);layername=name(q.get('outputLayer','cleaned'))
-    if layername.lower()=='quarantine':fail('SCHEMA','outputLayer conflicts with quarantine')
+    ds,l,fs,count=load(q,q['input'],q['layer']);maps,rules=cleaning_plan(q,fs);layername=name(q.get('outputLayer','cleaned'), field_role='output')
+    if layername.lower()=='quarantine':
+        fail('FIELD_CONFLICT', 'outputLayer conflicts with quarantine', reason='RESERVED', field_role='output')
     report={'counterScope':'Attempted operations across all source records, including quarantined records; QC replay excluded','converted':0,'nullified':0,'rejected':0,'quarantined':0,'fields':{m['target']:{'source':m['source'],'type':m['type'],'attempted':0,'unattempted':count,'passed':0,'failed':0,'nulls':0,'changed':0,'converted':0,'nullified':0} for m in maps},'rules':[dict(r,order=i,attempted=0,unattempted=count,applied=0,passed=0,failed=0,changed=0,nullified=0) for i,r in enumerate(rules)],'issues':[]}
     out=None
     if q['mode']=='clean':
@@ -220,7 +293,7 @@ def clean(q):
         for m in maps:
             fld=ogr.FieldDefn(m['target'],TYPES[m['type']]);fld.SetNullable(m['nullable'])
             if m['type']=='boolean':fld.SetSubType(ogr.OFSTBoolean)
-            if dest.CreateField(fld)!=0:fail('SCHEMA','Target field creation failed')
+            if dest.CreateField(fld)!=0:fail('PUBLISH','Target field creation failed', field_role='output')
         quarantine=None
         if q['onInvalid']=='quarantine':
             quarantine=out.CreateLayer('quarantine',l.GetSpatialRef(),l.GetGeomType())
@@ -250,8 +323,12 @@ def clean(q):
         dest,quarantine,out=None,None,None
     # A fresh process also uses this path for independent full delivery readback.
     read,rl,rfs,rcount=load(q,q['output'],layername)
-    if [dict(name=m['target'],type=m['type'],nullable=m['nullable']) for m in maps]!=rfs:fail('QC','Target field schema mismatch')
-    if not l.GetSpatialRef().IsSame(rl.GetSpatialRef()) or l.GetGeomType()!=rl.GetGeomType():fail('QC','CRS or geometry type changed')
+    if [dict(name=m['target'],type=m['type'],nullable=m['nullable']) for m in maps]!=rfs:
+        fail('SCHEMA_MISMATCH', 'Target field schema mismatch', reason='MISMATCH', field_role='attribute', phase='execute')
+    if not l.GetSpatialRef().IsSame(rl.GetSpatialRef()):
+        fail('CRS_MISMATCH', 'Readback CRS changed', reason='MISMATCH', field_role='crs', phase='execute')
+    if l.GetGeomType()!=rl.GetGeomType():
+        fail('SCHEMA_MISMATCH', 'Readback geometry type changed', reason='TYPE_MISMATCH', field_role='geometry', phase='execute')
     qr=read.GetLayerByName('quarantine');qcount=qr.GetFeatureCount() if qr else 0
     if q['onInvalid']=='quarantine':
         if qr is None:fail('QC','Missing quarantine layer')
@@ -267,19 +344,27 @@ def clean(q):
         except Refusal as error:
             if error.code!='VALUE' or q['onInvalid']!='quarantine':raise
             other=qr.GetNextFeature();invalid+=1
-            if other is None or other.GetFID()!=f.GetFID() or geometry(other,ordinal)!=wkb or any(not same(value(f,i,s['type']),value(other,i,s['type'])) for i,s in enumerate(fs)):fail('QC','Quarantine record differs from complete source record')
+            if other is None or other.GetFID()!=f.GetFID() or geometry(other,ordinal,phase='execute')!=wkb or any(not same(value(f,i,s['type']),value(other,i,s['type'])) for i,s in enumerate(fs)):fail('QC','Quarantine record differs from complete source record')
             continue
         other=rl.GetNextFeature();valid+=1
-        if other is None or geometry(other,ordinal)!=wkb or any(not same(v,value(other,i,m['type'])) for i,(m,v) in enumerate(zip(maps,vals))):fail('QC','Readback geometry or attributes differ')
+        if other is None or geometry(other,ordinal,phase='execute')!=wkb or any(not same(v,value(other,i,m['type'])) for i,(m,v) in enumerate(zip(maps,vals))):fail('QC','Readback geometry or attributes differ')
     if valid!=rcount or invalid!=qcount or valid+invalid!=count or rl.GetNextFeature() is not None or qr and qr.GetNextFeature() is not None:fail('QC','Record counts disagree')
     if q['mode']=='clean' and (report['converted']!=valid or report['quarantined']!=invalid):fail('QC','Report counts disagree')
     return {'success':True,'tool':'dataset.attributes.clean','mapping':maps,'report':report,'output':{'layer':layername,'featureCount':valid,'quarantineLayer':'quarantine' if qr else None,'quarantineCount':invalid},'qc':{'fieldSchemaMatches':True,'featureCountMatches':True,'readbackPassed':True,'geometryPreserved':True,'sourceFeatures':count,'cleanedFeatures':valid,'quarantinedFeatures':invalid,'method':'Fresh OGR reopen; per-record typed attributes and exact WKB; CRS, schema, FIDs and full quarantine records'},'engine':engine()}
 def main():
     q=json.load(sys.stdin)
-    if q.get('mode') not in ('validate','clean','qc'):fail('SCHEMA','Unsupported mode')
+    if not isinstance(q, dict) or q.get('mode') not in ('validate','clean','qc'):
+        fail('INVALID_INPUT', 'Unsupported mode', phase='input')
     result=validate(q) if q['mode']=='validate' else clean(q)
     print(json.dumps(result,allow_nan=False))
 if __name__=='__main__':
     try:main()
-    except Refusal as error:print(json.dumps({'error':{'code':error.code,'message':error.message}}));sys.exit(1)
-    except Exception:print(json.dumps({'error':{'code':'NOT_READY','message':'OGR backend refused the operation; verify approved runtime and data'}}));sys.exit(1)
+    except Refusal as error:
+        print(json.dumps({'error': error.diagnostic}))
+        sys.exit(1)
+    except json.JSONDecodeError:
+        print(json.dumps({'error': {'code': 'INVALID_INPUT', 'phase': 'input', 'reason': 'INVALID'}}))
+        sys.exit(1)
+    except Exception:
+        print(json.dumps({'error': {'code': 'BACKEND_FAILED', 'phase': 'execute', 'reason': 'FAILED'}}))
+        sys.exit(1)

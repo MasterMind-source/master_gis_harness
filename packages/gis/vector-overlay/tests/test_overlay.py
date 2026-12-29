@@ -3,8 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
-import tempfile
 import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -12,11 +12,16 @@ PYTHON = '/usr/bin/python3'
 
 
 @pytest.fixture
-def workspace():
-    with tempfile.TemporaryDirectory(prefix='overlay-d0-', dir=os.environ['TMPDIR']) as folder:
-        root = Path(folder)
-        subprocess.run([PYTHON, '-I', '-B', str(PACKAGE/'tests/fixture.py'), str(root)], check=True)
-        yield root
+def workspace(tmp_path):
+    subprocess.run([PYTHON, '-I', '-B', str(PACKAGE/'tests/fixture.py'), str(tmp_path)], check=True)
+    return tmp_path
+
+
+@pytest.fixture
+def parse_worker(monkeypatch):
+    runner = PACKAGE.parent / 'sandbox-runner/host/runner.py'
+    monkeypatch.syspath_prepend(str(runner.parent))
+    return runpy.run_path(str(runner))['parse_worker_diagnostic']
 
 
 def request(root, operation='intersection', **changes):
@@ -79,27 +84,41 @@ def test_direction_is_asymmetric(workspace):
     assert sum(f['area'] for f in inspect(workspace/'out.gpkg'))==6
 
 
-@pytest.mark.parametrize('source,code', [
-    ('crs', 'CRS'), ('other-crs', 'CRS'),
-    ('invalid', 'GEOMETRY'), ('null', 'GEOMETRY'), ('emptygeom', 'GEOMETRY'), ('point', 'GEOMETRY'),
-    ('z', 'GEOMETRY'), ('m', 'GEOMETRY'), ('collision', 'PARAMETER'), ('reserved', 'PARAMETER'),
-    ('quoted-field', 'PARAMETER'), ('control-field', 'PARAMETER'), ('control-value', 'PARAMETER'),
+@pytest.mark.parametrize('source,code,reason', [
+    ('missing', 'INVALID_LAYER', 'READ_FAILED'),
+    ('crs', 'CRS_MISMATCH', 'MISMATCH'), ('other-crs', 'CRS_MISMATCH', 'MISMATCH'),
+    ('invalid', 'INVALID_GEOMETRY', 'INVALID'), ('null', 'INVALID_GEOMETRY', 'NULL_GEOMETRY'),
+    ('emptygeom', 'INVALID_GEOMETRY', 'EMPTY_GEOMETRY'), ('point', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'),
+    ('mixed', 'HETEROGENEOUS_GEOMETRY', 'MIXED_FAMILIES'),
+    ('collection', 'HETEROGENEOUS_GEOMETRY', 'GEOMETRY_COLLECTION'),
+    ('z', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'), ('m', 'UNSUPPORTED_GEOMETRY', 'INVALID_TYPE'),
+    ('collision', 'FIELD_CONFLICT', 'CONFLICT'), ('reserved', 'FIELD_CONFLICT', 'RESERVED'),
+    ('quoted-field', 'SCHEMA_INVALID', 'INVALID'), ('control-field', 'SCHEMA_INVALID', 'INVALID'),
+    ('control-value', 'SCHEMA_MISMATCH', 'RULE_VIOLATION'),
 ])
-def test_refusal(workspace,source,code):
-    child,r=run(workspace,request(workspace,input=str(workspace/(source+'.gpkg'))))
-    assert child.returncode==2 and r['error']['code']==code,(r,child.stderr)
+def test_refusal(workspace, parse_worker, source, code, reason):
+    q = request(workspace, input=str(workspace / (source + '.gpkg')))
+    child, r = run(workspace, q)
+    assert child.returncode == 2
+    assert parse_worker(child.stdout.encode()) == r['error']
+    assert (r['error']['code'], r['error']['phase'], r['error']['reason']) == (code, 'preflight', reason)
+    for marker in (str(workspace), str(PACKAGE), 'feature-1', '9007199254740993', 'private_overlay_feature', 'Traceback'):
+        assert marker not in child.stdout + child.stderr
     assert not (workspace/'out.gpkg').exists()
 
 
-@pytest.mark.parametrize('source', ['unknown', 'feet', 'geographic-3d'])
-def test_unsupported_crs_with_identical_inputs(workspace, source):
+@pytest.mark.parametrize('source, code', [
+    ('unknown', 'CRS_MISSING'), ('feet', 'UNSUPPORTED_CRS'), ('geographic-3d', 'CRS_GEOGRAPHIC_UNSUPPORTED'),
+])
+def test_unsupported_crs_with_identical_inputs(workspace, parse_worker, source, code):
     path = str(workspace/(source + '.gpkg'))
     child, r = run(workspace, request(workspace, input=path, overlay=path))
-    assert child.returncode == 2 and r['error']['code'] == 'CRS', (r, child.stderr)
+    assert child.returncode == 2 and r['error']['code'] == code, (r, child.stderr)
+    assert parse_worker(child.stdout.encode()) == r['error']
     assert not (workspace/'out.gpkg').exists()
 
 
-@pytest.mark.parametrize('changes,code',[({'maxFeatures':0},'LIMIT'),({'maxFields':3},'LIMIT'),({'maxComparisons':0},'LIMIT'),({'qgisVersion':'wrong'},'NOT_READY'),({'layer':'missing'},'LAYER'),({'layer':'地块'},'LAYER')])
+@pytest.mark.parametrize('changes,code',[({'maxFeatures':0},'RESOURCE_LIMIT'),({'maxFields':3},'RESOURCE_LIMIT'),({'maxComparisons':0},'RESOURCE_LIMIT'),({'qgisVersion':'wrong'},'BACKEND_UNAVAILABLE'),({'layer':'missing'},'INVALID_LAYER'),({'layer':'地块'},'INVALID_LAYER')])
 def test_limits_and_readiness(workspace,changes,code):
     child,r=run(workspace,request(workspace,**changes))
     assert child.returncode==2 and r['error']['code']==code,(r,child.stderr)
@@ -108,16 +127,16 @@ def test_limits_and_readiness(workspace,changes,code):
 def test_overlay_prefix_counts_toward_field_name_byte_limit(workspace):
     q = request(workspace, overlay=str(workspace/'long-field.gpkg'))
     child, r = run(workspace, q)
-    assert child.returncode == 2 and r['error']['code'] == 'PARAMETER', (r, child.stderr)
-    assert 'overlay_ prefix' in r['error']['message']
+    assert child.returncode == 2
+    assert r['error'] == dict(code='SCHEMA_INVALID', phase='preflight', reason='LIMIT_EXCEEDED', fieldRole='output')
     assert not (workspace/'out.gpkg').exists()
 
 
 def test_union_budget_counts_both_directions(workspace):
     q = request(workspace, 'union', input=str(workspace/'same-side.gpkg'), maxComparisons=3)
     child, r = run(workspace, q)
-    assert child.returncode == 2 and r['error']['code'] == 'LIMIT', (r, child.stderr)
-    assert 'maxComparisons' in r['error']['message']
+    assert child.returncode == 2
+    assert r['error'] == dict(code='RESOURCE_LIMIT', phase='preflight', reason='LIMIT_EXCEEDED')
     assert not (workspace/'out.gpkg').exists()
     child, r = run(workspace, dict(q, maxComparisons=4))
     assert child.returncode == 0 and r['qc']['comparisons'] == 4, (r, child.stderr)

@@ -47,7 +47,7 @@ Use a north-up, unrotated raster with at most eight million pixels. NoData is tr
 
 ### Unified cartography
 
-Enable `cartography: true` to load the layout and atlas pipeline and add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities. Use closed GeoPackages with no active transaction sidecars. Planning and export verify the same input bytes.
+Enable `cartography: true` to load the layout and atlas pipeline and add `map.produce_cartography`. Bind ordered local GeoPackage, GeoJSON and GeoTIFF layers. Supply a `layout`, an `atlas`, or both, and a new `runs/name` directory. On Linux, the Host creates `runs/` if needed. Created parent directories can remain after a failed job. A layout produces PNG and a portable multi-frame QPT. A coverage atlas supports PNG, TIFF, GeoTIFF, PDF, SVG and GeoPDF according to the configured GDAL driver's capabilities. Use closed GeoPackages with no active transaction sidecars. Planning and export verify the same input bytes.
 
 Use `styles` for vector and raster renderers and optional QML on individual layer bindings. Graduated styles classify supplied observations using equal intervals, quantiles, Jenks or standard deviation. Declarative styles export reusable QML and a shared SLD. Point SVGs resolve through the asset registry at `registryRoot` or the built-in catalog. Supply `assetSnapshotDigest` to reproduce a registry selection. A workflow's pinned digest also applies to interactive symbol selection within that workflow.
 
@@ -70,6 +70,8 @@ For end-to-end comparisons, the test Host can set `GIS_E2E_MAP_CAPTURE=1` with a
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.
 
 Authentication failure, cancellation or failed candidate readback stops publication. A verified candidate with worse metrics leaves the baseline selected. For `OUTPUT_EXISTS`, choose an unused destination. A structured Broker `RESOURCE_BUSY` with `phase: admission` passes through before final publication starts, preserving `denial` and `retryable: false`. Check capacity before resubmitting. Commit or rename failures, lost acknowledgments and uncertain cleanup retain the Session publication lockout. Inspect the destination and cleanup state before reloading the plugin.
+
+Exit-zero worker refusals carry a closed diagnostic object in `error`, with optional `success: false` on the envelope. The Host formats the validated code, phase, reason and allowed details. Legacy or invalid diagnostics yield `PROCESS_FAILED`. Worker messages are discarded.
 
 ## Dev Note
 

@@ -23,7 +23,7 @@ Export one map page per selected vector feature. Each page includes a fixed inde
 
 Enable the bundled entry in a trusted writable workspace. Configure `python`, `qgisPrefix`, `qgisVersion`, `trustedRoots`, `maxFileBytes`, `maxOutputBytes`, `memoryBytes` and `timeoutMs`. The worker uses the PyQGIS and GDAL runtime in the GIS sandbox with private Qt and QGIS directories.
 
-Call `map.atlas.export` with a new `runs/name` under an existing `runs`. Bind local GeoJSON, GeoPackage feature tables or GeoTIFF layers. Supply a vector coverage layer, a page size and frame rectangles in millimetres, a shared EPSG CRS, and an index extent that contains each primary extent. Use margin scaling for line and polygon coverage or a fixed denominator for any geometry. The optional name frame draws each page name.
+Call `map.atlas.export` with a new `runs/name`. On Linux, the Host creates `runs/` if needed. Bind local GeoJSON, GeoPackage feature tables or GeoTIFF layers. Supply a vector coverage layer, a page size and frame rectangles in millimetres, a shared EPSG CRS, and an index extent that contains each primary extent. Use margin scaling for line and polygon coverage or a fixed denominator for any geometry. The optional name frame draws each page name.
 
 Filter using attribute comparisons with literal values. Supply the exact sort field or use feature ID order. A page name expression can concatenate attributes and literals. The file names use one-based page numbers, so repeated or multilingual names stay in the manifest.
 

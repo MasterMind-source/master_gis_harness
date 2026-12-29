@@ -165,13 +165,35 @@ RULES = ('geometry_validity', 'self_intersection', 'must_not_overlap', 'must_not
 
 
 class Refusal(Exception):
-    def __init__(self, code, message):
+    """Keep exception text local and emit only closed sandbox diagnostics."""
+    def __init__(self, code, message, *, reason=None, field_role=None, phase=None, ordinal=None):
         self.code, self.message = code, message
+        super().__init__(message)
+        wire_code, default_phase, default_reason = {
+            'PARAMETER': ('INVALID_INPUT', 'input', 'INVALID'),
+            'LIMIT': ('RESOURCE_LIMIT', 'preflight', 'LIMIT_EXCEEDED'),
+            'RULESET': ('TOPOLOGY_INVALID', 'preflight', 'RULE_VIOLATION'),
+            'LAYER': ('INVALID_LAYER', 'preflight', 'INVALID'),
+            'DOMAIN_REQUIRED': ('TOPOLOGY_INVALID', 'preflight', 'MISSING'),
+            'DOMAIN': ('TOPOLOGY_INVALID', 'preflight', 'RULE_VIOLATION'),
+            'FORMAT': ('INVALID_LAYER', 'preflight', 'INVALID'),
+            'INPUT_BUSY': ('INVALID_INPUT', 'preflight', 'CONFLICT'),
+            'DIMENSION': ('UNSUPPORTED_GEOMETRY', 'preflight', 'INVALID_TYPE'),
+            'FID': ('FIELD_CONFLICT', 'preflight', 'INVALID'),
+            'KERNEL': ('TOPOLOGY_FAILED', 'execute', 'FAILED'),
+            'QC_FAILED': ('QC_FAILED', 'execute', 'MISMATCH'),
+            'BACKEND_UNAVAILABLE': ('BACKEND_UNAVAILABLE', 'preflight', 'UNAVAILABLE'),
+        }.get(code, (code, 'preflight', 'INVALID'))
+        self.diagnostic = {'code': wire_code, 'phase': phase or default_phase, 'reason': reason or default_reason}
+        if field_role is not None:
+            self.diagnostic['fieldRole'] = field_role
+        if ordinal is not None and 0 <= ordinal <= 2_147_483_647:
+            self.diagnostic['featureOrdinal'] = ordinal
 
 
-def require(condition, code, message):
+def require(condition, code, message, **details):
     if not condition:
-        raise Refusal(code, message)
+        raise Refusal(code, message, **details)
 
 
 def validate_request(r):
@@ -226,6 +248,8 @@ def preflight(path):
                 columns = db.execute('PRAGMA table_xinfo("' + table + '")').fetchall()
                 primary = [c for c in columns if c[5]]
                 require(len(columns) >= 2 and len(primary) == 1 and primary[0][2].upper() == 'INTEGER' and simple(primary[0][1]) and all(c[6] == 0 for c in columns) and geometry in {c[1] for c in columns}, 'FORMAT', 'Ordinary feature columns and integer FID required')
+                require(columns[1][1] != geometry or columns[1][2] != 'GEOMETRYCOLLECTION',
+                        'HETEROGENEOUS_GEOMETRY', 'Geometry collections unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry')
                 require(columns[0] == primary[0] and primary[0][3] == 1 and columns[1][1] == geometry and columns[1][2] in ('POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING', 'POLYGON', 'MULTIPOLYGON', 'GEOMETRY') and columns[1][3:6] == (0, None, 0), 'FORMAT', 'Canonical GDAL feature FID and geometry columns required')
                 attributes = columns[2:]
                 require(all(simple(c[1]) and re.fullmatch(r'(?:TEXT(?:\([1-9][0-9]*\))?|INTEGER|REAL|BOOLEAN|DATE|DATETIME|BLOB)', c[2]) and c[3:6] == (0, None, 0) for c in attributes), 'FORMAT', 'Only plain nullable GDAL attribute columns supported')
@@ -249,7 +273,7 @@ def preflight(path):
             require(all(name in triggers and (table, sql) == triggers[name] for kind, name, table, sql in rows if kind == 'trigger'), 'FORMAT', 'Unrecognized or modified GeoPackage trigger')
             require(db.execute('PRAGMA quick_check').fetchone()[0] == 'ok', 'FORMAT', 'SQLite integrity check failed')
     except sqlite3.Error:
-        raise Refusal('FORMAT', 'Malformed or unsupported SQLite dataset') from None
+        raise Refusal('FORMAT', 'Malformed or unsupported SQLite dataset', reason='READ_FAILED', field_role='layer') from None
 
 
 def diagnose(r):
@@ -270,42 +294,50 @@ def diagnose(r):
         require(remaining >= 0, 'LIMIT', 'Combined byte budget exceeded')
         try:
             ds = gdal.OpenEx(spec['input'], gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=['GPKG'], open_options=['IMMUTABLE=YES', 'LIST_ALL_TABLES=NO'])
-            require(ds is not None, 'FORMAT', 'GeoPackage read failed')
+            require(ds is not None, 'FORMAT', 'GeoPackage read failed', reason='READ_FAILED', field_role='layer')
             layer = ds.GetLayerByName(spec['layer'])
-            require(layer is not None, 'LAYER', 'Requested layer is absent')
+            require(layer is not None, 'LAYER', 'Requested layer is absent', reason='MISSING', field_role='layer')
             srs = layer.GetSpatialRef()
-            require(srs is not None and bool(srs.ExportToWkt()), 'CRS', 'Explicit CRS required')
-            require(not srs.IsCompound() and not srs.IsVertical(), 'CRS', 'Only horizontal CRS supported')
+            require(srs is not None and bool(srs.ExportToWkt()), 'CRS_MISSING', 'Explicit CRS required', reason='MISSING', field_role='crs')
+            require(not srs.IsCompound() and not srs.IsVertical(), 'UNSUPPORTED_CRS', 'Only horizontal CRS supported', reason='UNSUPPORTED', field_role='crs')
+            require(srs.GetName() not in ('Undefined geographic SRS', 'Undefined Cartesian SRS') and not srs.IsLocal(),
+                    'CRS_MISSING', 'Explicit defined horizontal CRS required', reason='MISSING', field_role='crs')
             if cross or domain:
-                require(bool(srs.IsProjected()), 'CRS', 'Coverage requires projected CRS and native planar units')
+                code = 'CRS_GEOGRAPHIC_UNSUPPORTED' if srs.IsGeographic() else 'UNSUPPORTED_CRS'
+                require(bool(srs.IsProjected()), code, 'Coverage requires projected CRS and native planar units', reason='UNSUPPORTED', field_role='crs')
             kind = layer.GetGeomType()
-            require(not ogr.GT_HasZ(kind) and not ogr.GT_HasM(kind), 'DIMENSION', 'Only declared XY layers supported; no dropping Z/M')
-            require(ogr.GT_Flatten(kind) in (ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon), 'GEOMETRY', 'Only declared linear simple feature types supported')
-            require(srs.GetName() not in ('Undefined geographic SRS', 'Undefined Cartesian SRS') and not srs.IsLocal(), 'CRS', 'Explicit defined horizontal CRS required')
+            require(not ogr.GT_HasZ(kind) and not ogr.GT_HasM(kind), 'DIMENSION', 'Only declared XY layers supported; no dropping Z/M', field_role='geometry')
+            simple_types = (ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon)
+            require(ogr.GT_Flatten(kind) != ogr.wkbGeometryCollection, 'HETEROGENEOUS_GEOMETRY', 'Geometry collections unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry')
+            require(ogr.GT_Flatten(kind) in simple_types, 'UNSUPPORTED_GEOMETRY', 'Only declared linear simple feature types supported', reason='INVALID_TYPE', field_role='geometry')
             count = layer.GetFeatureCount(1)
             require(0 <= count <= r['maxFeatures'], 'LIMIT', 'Full layer exceeds feature budget')
             if domain:
-                require(count == 1, 'DOMAIN', 'Initial coverage domain must contain exactly one polygon feature')
+                require(count == 1, 'DOMAIN', 'Initial coverage domain must contain exactly one polygon feature',
+                        reason='EMPTY' if count == 0 else 'RULE_VIOLATION', field_role='layer')
             items, ids = [], set()
-            for feature in layer:
+            for ordinal, feature in enumerate(layer, 1):
                 require(len(items) < r['maxFeatures'], 'LIMIT', 'Feature budget exceeded')
                 fid = str(feature.GetFID())
-                require(feature.GetFID() >= 0 and fid not in ids, 'FID', 'Stable unique nonnegative source FIDs required')
+                require(feature.GetFID() >= 0 and fid not in ids, 'FID', 'Stable unique nonnegative source FIDs required',
+                        reason='DUPLICATE' if fid in ids else 'INVALID', field_role='lineage', ordinal=ordinal)
                 ids.add(fid)
                 raw = feature.GetGeometryRef()
                 reason, geometry, errors = None, None, []
                 if raw is None:
                     reason = 'null geometry'
                 else:
-                    require(not raw.Is3D() and not raw.IsMeasured(), 'DIMENSION', 'Only XY geometries supported; no dropping Z/M')
-                    require(ogr.GT_Flatten(raw.GetGeometryType()) in (ogr.wkbPoint, ogr.wkbMultiPoint, ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbPolygon, ogr.wkbMultiPolygon), 'GEOMETRY', 'Only linear simple feature types supported')
+                    require(not raw.Is3D() and not raw.IsMeasured(), 'DIMENSION', 'Only XY geometries supported; no dropping Z/M', field_role='geometry', ordinal=ordinal)
+                    flat = ogr.GT_Flatten(raw.GetGeometryType())
+                    require(flat != ogr.wkbGeometryCollection, 'HETEROGENEOUS_GEOMETRY', 'Geometry collections unsupported', reason='GEOMETRY_COLLECTION', field_role='geometry', ordinal=ordinal)
+                    require(flat in simple_types, 'UNSUPPORTED_GEOMETRY', 'Only linear simple feature types supported', reason='INVALID_TYPE', field_role='geometry', ordinal=ordinal)
                     geometry = QgsGeometry()
                     geometry.fromWkb(bytes(raw.ExportToWkb()))
-                    require(not geometry.isNull(), 'GEOMETRY', 'Malformed WKB')
+                    require(not geometry.isNull(), 'INVALID_GEOMETRY', 'Malformed WKB', field_role='geometry', ordinal=ordinal)
                     for point in geometry.vertices():
                         vertices += 1
                         require(vertices <= r['maxVertices'], 'LIMIT', 'Total source/domain vertex budget exceeded')
-                        require(math.isfinite(point.x()) and math.isfinite(point.y()), 'GEOMETRY', 'Nonfinite coordinates unsupported')
+                        require(math.isfinite(point.x()) and math.isfinite(point.y()), 'INVALID_GEOMETRY', 'Nonfinite coordinates unsupported', field_role='geometry', ordinal=ordinal)
                     if geometry.isNull() or geometry.isEmpty():
                         reason = 'empty geometry'
                     else:
@@ -316,25 +348,30 @@ def diagnose(r):
                             reason = '; '.join(e.what() for e in errors)
                 items.append({'fid': fid, 'geometry': geometry, 'reason': reason, 'errors': errors})
             require(len(items) == count, 'QC_FAILED', 'Full iteration count differs from declared count')
-            require(layer.GetGeomType() != ogr.wkbUnknown, 'GEOMETRY', 'Unknown layer geometry type unsupported')
             facts = {'layer': spec['layer'], 'featureCount': count, 'crsWkt': srs.ExportToWkt(), 'crs': f'{srs.GetAuthorityName(None)}:{srs.GetAuthorityCode(None)}', 'axisOrder': 'traditional GIS x/y', 'units': srs.GetLinearUnitsName() if srs.IsProjected() else srs.GetAngularUnitsName(), 'dimension': 'XY', 'geometryType': ogr.GeometryTypeToName(layer.GetGeomType())}
             items.sort(key=lambda x: int(x['fid']))
             return items, facts, srs.Clone()
         except RuntimeError:
-            raise Refusal('GEOMETRY', 'GDAL could not decode the complete layer') from None
+            raise Refusal('INVALID_LAYER', 'GDAL could not decode the complete layer', reason='READ_FAILED', field_role='layer') from None
 
-    items, source, srs = load(r)
-    domain_items, domain_facts, domain_geometry = [], None, None
+    with gdal.quiet_errors():
+        items, source, srs = load(r)
+        domain_items, domain_facts, domain_srs = load(r['domain'], True) if 'domain' in r else ([], None, None)
+    domain_geometry = None
     if 'domain' in r:
-        domain_items, domain_facts, domain_srs = load(r['domain'], True)
-        require(bool(srs.IsSame(domain_srs)), 'CRS', 'Source and domain CRS must be equivalent; reprojection is forbidden')
+        require(bool(srs.IsSame(domain_srs)), 'CRS_MISMATCH', 'Source and domain CRS must be equivalent; reprojection is forbidden', reason='MISMATCH', field_role='crs')
         d = domain_items[0]
-        require(d['reason'] is None and d['geometry'] is not None and d['geometry'].type() == Qgis.GeometryType.Polygon, 'DOMAIN', 'Coverage domain must be a valid nonempty XY polygon')
+        require(d['reason'] is None and d['geometry'] is not None and d['geometry'].type() == Qgis.GeometryType.Polygon,
+                'DOMAIN', 'Coverage domain must be a valid nonempty XY polygon', field_role='geometry', ordinal=1)
         domain_geometry = d['geometry']
     def polygon(g):
         return g is not None and not g.isNull() and g.type() == Qgis.GeometryType.Polygon
     if cross:
-        require(all(polygon(x['geometry']) or x['reason'] is not None for x in items), 'GEOMETRY', 'Coverage source must contain polygons')
+        types = {x['geometry'].type() for x in items if x['reason'] is None}
+        require(len(types) <= 1, 'HETEROGENEOUS_GEOMETRY', 'Coverage source must contain polygons',
+                reason='MIXED_FAMILIES', field_role='geometry')
+        require(not types or types == {Qgis.GeometryType.Polygon}, 'UNSUPPORTED_GEOMETRY',
+                'Coverage source must contain polygons', reason='INVALID_TYPE', field_role='geometry')
     issues, totals = [], {rule: 0 for rule in r['rules']}
     invalid = sum(x['reason'] is not None for x in items)
     states = {rule: {'state': 'complete', 'applicableFeatures': 0} for rule in r['rules']}
@@ -385,7 +422,7 @@ def diagnose(r):
         for x in items:
             covered = domain_geometry.contains(x['geometry'])
             require(not domain_geometry.lastError(), 'KERNEL', 'GEOS domain containment failed')
-            require(covered, 'DOMAIN', 'Every source polygon must be covered by the domain, including its boundary')
+            require(covered, 'DOMAIN', 'Every source polygon must be covered by the domain, including its boundary', field_role='geometry')
         if 'must_not_overlap' in states:
             index = QgsSpatialIndex()
             for i, item in enumerate(items):
@@ -441,13 +478,15 @@ def main():
         request = json.loads(text)
         result = diagnose(request)
         payload = json.dumps(result, allow_nan=False, separators=(',', ':'))
-        require(len(payload) + 1 <= request.get('maxOutputBytes', 128 << 20), 'LIMIT', 'Report exceeds output budget')
+        require(len(payload) + 1 <= request.get('maxOutputBytes', 128 << 20), 'LIMIT', 'Report exceeds output budget', phase='export')
         print(payload)
         return 0
     except Refusal as e:
-        print(json.dumps({'success': False, 'error': {'code': e.code, 'message': e.message}}))
+        print(json.dumps({'error': e.diagnostic}))
+    except json.JSONDecodeError:
+        print(json.dumps({'error': {'code': 'INVALID_INPUT', 'phase': 'input', 'reason': 'INVALID'}}))
     except Exception:
-        print(json.dumps({'success': False, 'error': {'code': 'BACKEND_FAILED', 'message': 'Backend could not complete immutable topology diagnostics'}}))
+        print(json.dumps({'error': {'code': 'BACKEND_FAILED', 'phase': 'execute', 'reason': 'FAILED'}}))
     return 1
 
 

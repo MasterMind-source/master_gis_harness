@@ -91,13 +91,12 @@ export class ComplianceRunner {
       let value: unknown
       try {
         value = JSON.parse(text)
-      } catch (error) {
-        throw new Error('CONTRACT: Worker returned invalid compliance JSON', { cause: error })
+      } catch (_invalidJson) {
+        // JSON parser errors may include stdout.
+        throw failure('CONTRACT', 'Worker returned invalid compliance JSON')
       }
-      if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-        if ('code' in value && typeof value.code === 'string' && /^[A-Z_]{1,40}$/.test(value.code)
-          && 'message' in value && typeof value.message === 'string' && value.message.length <= 256) throw failure(value.code, value.message)
-        throw failure('CONTRACT', 'Worker returned an invalid refusal')
+      if (value && typeof value === 'object' && ('error' in value || ('success' in value && value.success === false))) {
+        throw SandboxError.fromDiagnostic('error' in value ? value.error : undefined)
       }
       const receipt = complianceFacts(parseReceipt(value, request, identity, config, pin))
       if (Buffer.byteLength(text) > limits.maxOutputBytes || Buffer.byteLength(JSON.stringify(receipt)) > limits.maxOutputBytes) {

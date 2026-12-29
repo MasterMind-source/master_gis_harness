@@ -3,11 +3,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import pytest
 from osgeo import ogr
-from fixture import make, fixtures
+from .fixture import make, fixtures
 
 BACKEND=Path(__file__).resolve().parents[1]/'src/backend.py'
 BUDGETS={'max_input_features':1000,'max_pairs':10000,'max_candidates':100000,'max_output_rows':10000,'max_bytes':16777216,'deadline_ms':30000}
@@ -82,10 +83,10 @@ def test_zero_inputs_and_zero_matches(tmp_path,mode,empty_a):
 
 
 @pytest.mark.parametrize('change,code',[
-    ({'mode':'bad'},'SCHEMA'),({'mode':'relation_count','b_fields':[]},'SCHEMA'),({'b_prefix':'a_','b_fields':['fid']},'FIELD'),
-    ({'b_prefix':'','b_fields':[]},'SCHEMA'),({'b_fields':['amount','amount']},'FIELD_CONFLICT'),
-    ({'mode':'relation_aggregate','group_by':[],'aggregates':[{'b_field':'amount','reducer':'sum','output_field':'total'}]},'SCHEMA'),
-    ({'mode':'relation_aggregate','aggregates':[{'b_field':'category','reducer':'sum','output_field':'total'}]},'FIELD_TYPE'),
+    ({'mode':'bad'},'SCHEMA_INVALID'),({'mode':'relation_count','b_fields':[]},'SCHEMA_INVALID'),({'b_prefix':'a_','b_fields':['fid']},'FIELD_MISSING'),
+    ({'b_prefix':'','b_fields':[]},'SCHEMA_INVALID'),({'b_fields':['amount','amount']},'FIELD_CONFLICT'),
+    ({'mode':'relation_aggregate','group_by':[],'aggregates':[{'b_field':'amount','reducer':'sum','output_field':'total'}]},'SCHEMA_INVALID'),
+    ({'mode':'relation_aggregate','aggregates':[{'b_field':'category','reducer':'sum','output_field':'total'}]},'SCHEMA_MISMATCH'),
     ({'mode':'relation_aggregate','aggregates':[{'b_field':'amount','reducer':'sum','output_field':'match_count'}]},'FIELD_CONFLICT'),
 ])
 def test_strict_mode_and_fields(tmp_path,change,code):
@@ -107,7 +108,7 @@ def test_false_positive_candidate_cartesian_is_bounded(tmp_path):
 @pytest.mark.parametrize('wkt,typ',[('POINT Z(0 0 1)',ogr.wkbPoint25D),('POINT M(0 0 1)',ogr.wkbPointM),('CIRCULARSTRING(0 0,1 1,2 0)',ogr.wkbCircularString),('POLYGON((0 0,2 2,2 0,0 2,0 0))',ogr.wkbPolygon)])
 def test_invalid_or_unsupported_geometry(tmp_path,wkt,typ):
     make(tmp_path/'a.gpkg',[wkt],geometry=typ);make(tmp_path/'b.gpkg',['POINT(0 0)'])
-    assert run(request(tmp_path),False)['error']['code']=='GEOMETRY'
+    assert run(request(tmp_path),False)['error']['code'] == ('INVALID_GEOMETRY' if typ == ogr.wkbPolygon else 'UNSUPPORTED_GEOMETRY')
 
 
 def test_crs_mismatch(tmp_path):
@@ -115,6 +116,21 @@ def test_crs_mismatch(tmp_path):
     error = run(request(tmp_path), False)['error']
     assert error == {'code': 'CRS_MISMATCH', 'phase': 'preflight', 'reason': 'MISMATCH', 'fieldRole': 'crs'}
     assert not (tmp_path/'result.gpkg').exists()
+
+
+def test_preflight_diagnostic_omits_paths_and_feature_values(tmp_path, monkeypatch):
+    runner = BACKEND.parents[2] / 'sandbox-runner/host/runner.py'
+    monkeypatch.syspath_prepend(str(runner.parent))
+    parse = runpy.run_path(str(runner))['parse_worker_diagnostic']
+    make(tmp_path / 'a.gpkg', ['POINT(0 0)'])
+    make(tmp_path / 'b.gpkg', ['POINT(0 0)'], [('private_join_feature\ntext', 1)])
+    child = subprocess.run([sys.executable, '-I', '-B', str(BACKEND)], input=json.dumps(request(tmp_path)).encode(),
+                           capture_output=True, env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=45)
+    assert child.returncode == 1
+    assert parse(child.stdout) == dict(code='SCHEMA_MISMATCH', phase='preflight', reason='RULE_VIOLATION',
+                                     fieldRole='attribute', featureOrdinal=1)
+    for marker in (str(tmp_path), str(BACKEND), 'private_join_feature', 'Traceback'):
+        assert marker.encode() not in child.stdout + child.stderr
 
 
 def test_chinese_fields_and_values_in_metric_projected_crs(tmp_path):
@@ -163,8 +179,8 @@ def test_attribute_text_rejects_control_characters(tmp_path, side, control):
         label = f'区域{control}名称' if source == side else '区域名称'
         make(tmp_path/f'{source}.gpkg', ['POINT(0 0)'], [(label, 1)], names=('名称', 'amount'))
     error = run(request(tmp_path, b_fields=['名称']), False)['error']
-    assert error['code'] == 'FIELD_TYPE'
-    assert 'control characters' in error['message']
+    assert error['code'] == 'SCHEMA_MISMATCH'
+    assert error['reason'] == 'RULE_VIOLATION'
 
 
 def test_attribute_text_budget_counts_utf8_bytes(tmp_path):
@@ -177,8 +193,8 @@ def test_attribute_text_budget_counts_utf8_bytes(tmp_path):
     make(tmp_path/'long.gpkg', ['POINT(0 0)'], [(text + 'a', 1)])
     changed = {'input': str(tmp_path/'long.gpkg'), 'layer': 'features'}
     error = run(request(tmp_path, b=changed, output=str(tmp_path/'long-result.gpkg')), False)['error']
-    assert error['code'] == 'RESOURCE_LIMIT'
-    assert '65536 UTF-8 bytes' in error['message']
+    assert error == dict(code='RESOURCE_LIMIT', phase='preflight', reason='LIMIT_EXCEEDED',
+                         fieldRole='attribute', featureOrdinal=1)
 
 
 @pytest.mark.parametrize('a_name,b_name', [('RIGHT_区域ß', '区域SS'), ('名称', '区' * 20)])
@@ -193,13 +209,13 @@ def test_pair_weighted_group_and_overflow(tmp_path):
     opts={'mode':'relation_aggregate','group_by':['category'],'aggregates':[{'b_field':'amount','reducer':'sum','output_field':'total'}]}
     run(request(tmp_path,**opts));rows=read(tmp_path/'result.gpkg');assert rows[0]['total']==20 and rows[0]['total_valid_value_count']==2
     make(tmp_path/'overflow.gpkg',['POINT(0 0)','POINT(0 0)'],[('b',2**62),('b',2**62)])
-    assert run(request(tmp_path,**opts,b={'input':str(tmp_path/'overflow.gpkg'),'layer':'features'},output=str(tmp_path/'overflow-out.gpkg')),False)['error']['code']=='OVERFLOW'
+    assert run(request(tmp_path,**opts,b={'input':str(tmp_path/'overflow.gpkg'),'layer':'features'},output=str(tmp_path/'overflow-out.gpkg')),False)['error']['code']=='RESOURCE_LIMIT'
 
 
 def test_final_qc_detects_tampered_rows(tmp_path):
     fixtures(tmp_path);r=request(tmp_path);run(r)
     ds=ogr.Open(r['output'],1);l=ds.GetLayerByName('relations');f=l.GetNextFeature();f.SetField('right_amount',999);l.SetFeature(f);ds=None
-    assert run({**r,'action':'qc'},False)['error']['code']=='QC'
+    assert run({**r,'action':'qc'},False)['error']['code']=='QC_FAILED'
 
 
 def test_case_insensitive_and_driver_reserved_output_conflicts(tmp_path):
@@ -213,10 +229,10 @@ def test_case_insensitive_and_driver_reserved_output_conflicts(tmp_path):
 
 def test_non_simple_line_and_missing_crs_rejected(tmp_path):
     make(tmp_path/'a.gpkg',['LINESTRING(0 0,2 2,2 0,0 2)'],geometry=ogr.wkbLineString);make(tmp_path/'b.gpkg',['POINT(1 1)'])
-    assert run(request(tmp_path),False)['error']['code']=='GEOMETRY'
+    assert run(request(tmp_path),False)['error']['code']=='INVALID_GEOMETRY'
     make(tmp_path/'unknown.gpkg',['POINT(1 1)'])
     ds=ogr.Open(str(tmp_path/'unknown.gpkg'),1);ds.ExecuteSQL("UPDATE gpkg_contents SET srs_id=0");ds.ExecuteSQL("UPDATE gpkg_geometry_columns SET srs_id=0");ds=None
-    assert run(request(tmp_path,a={'input':str(tmp_path/'unknown.gpkg'),'layer':'features'}),False)['error']['code'] in ('CRS','CRS_MISMATCH')
+    assert run(request(tmp_path,a={'input':str(tmp_path/'unknown.gpkg'),'layer':'features'}),False)['error']['code']=='CRS_MISSING'
 
 
 def test_inner_zero_matches_and_multiline_single_feature_pair(tmp_path):

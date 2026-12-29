@@ -1,7 +1,10 @@
 /** Sandboxed cartography jobs and verified artifact receipts shared with print layouts. */
-import { withSandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { prepareCartographyOutput } from '@deepseek-ai/dsh-gis-map-statistics'
+import { SandboxError, withSandbox, type Sandbox, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { fileURLToPath } from 'node:url'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+
+export { prepareCartographyOutput }
 
 export const text = { type: 'string', required: true } as const
 export const number = { type: 'number', required: true } as const
@@ -60,7 +63,6 @@ export function validateCartographyRuntime<T extends CartographyRuntime>(runtime
 }
 
 type Artifact = { path: string; sha256: string; sizeBytes: number; mediaType: string }
-type FileRecord = { bytes: number; sha256: string }
 type Call = { sessionId: string; callId: string; plugin: string; tool: string }
 type Fact = readonly [name: string, value: string | number | boolean, unit: string, definition: string, sha256?: string]
 
@@ -119,29 +121,50 @@ export const cartographyReceiptFields = {
   deliveryCard: text,
 } as const
 
+/**
+ * Decode worker stdout. Failures expose only the closed diagnostic rendered by the Host.
+ * @param stdout - Bounded stdout from a worker that exited successfully.
+ * @returns The decoded non-failure reply for operation-specific validation.
+ */
+export function parseCartographyReply(stdout: string): unknown {
+  let reply: unknown
+  try {
+    reply = JSON.parse(stdout)
+  } catch (_invalidJson) {
+    // JSON parser errors may include stdout.
+    throw new CartographyError('OUTPUT_QC_FAILED', 'The cartography worker returned invalid JSON.')
+  }
+  if (reply && typeof reply === 'object' && ('error' in reply || ('success' in reply && reply.success === false))) {
+    throw SandboxError.fromDiagnostic('error' in reply ? reply.error : undefined)
+  }
+  return reply
+}
+
 /** Run a bounded job with readback before publication.
- * @param spec - Approved worker, pinned input list, and optional new output directory.
+ * @param spec - Approved worker, pinned input list, and optional new output destination.
  * @param request - Validated worker payload.
  * @param signal - Cancellation and deadline.
  * @param verify - Recheck Session authority and interpret the readback before publication.
- * @returns The verified result. Failure discards uncommitted outputs.
+ * @returns The verified result. Refused jobs discard staged outputs. Created parent directories can remain.
  */
-export async function runCartographyJob<T>(spec: Omit<SandboxSpec, 'stdoutBytes'>, request: object, signal: AbortSignal,
-  verify: (value: unknown, outputs: Record<string, FileRecord>, inputs: Record<string, FileRecord>) => T): Promise<T> {
-  return await withSandbox({ ...spec, stdoutBytes: 64 * 1024 }, signal, async (job) => {
+export async function runCartographyJob<T>(
+  spec: Omit<SandboxSpec, 'stdoutBytes'>,
+  request: object,
+  signal: AbortSignal,
+  verify: (value: unknown, outputs: Awaited<ReturnType<Sandbox['run']>>['outputs'], inputs: Sandbox['inputs']) => T,
+): Promise<T> {
+  signal.throwIfAborted()
+  using parent = spec.destination && prepareCartographyOutput(spec.root, spec.destination.path)
+  return await withSandbox({
+    ...spec, stdoutBytes: 64 * 1024,
+    beforePublish() {
+      spec.beforePublish?.()
+      parent?.verify()
+    },
+  }, signal, async (job) => {
     await job.prepare('request.json', JSON.stringify(request))
     const { stdout, outputs } = await job.run({})
-    let reply: unknown
-    try {
-      reply = JSON.parse(stdout)
-    } catch (error) {
-      throw new CartographyError('OUTPUT_QC_FAILED', 'The PyQGIS worker returned invalid JSON.', { cause: error })
-    }
-    if (reply && typeof reply === 'object' && 'error' in reply && 'message' in reply
-      && typeof reply.error === 'string' && /^[A-Z_]{1,40}$/u.test(reply.error)
-      && typeof reply.message === 'string' && reply.message.length <= 256) {
-      throw new CartographyError(reply.error, reply.message)
-    }
+    const reply = parseCartographyReply(stdout)
     await job.readback()
     return verify(reply, outputs, job.inputs)
   })

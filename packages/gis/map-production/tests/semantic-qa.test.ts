@@ -925,7 +925,7 @@ for (const fault of [
   void test(`candidate readback failure (${fault}) stops all publication`, async (t) => {
     const run = await pipelineFixture(t, { fault })
     await assert.rejects(run.run(), { code: fault === 'readback' ? 'OUTPUT_CHANGED'
-      : fault === 'consumer' ? 'PROCESS_FAILED' : fault === 'geometry' ? 'LAYOUT_REVISION_READBACK_FAILED' : 'OUTPUT_QC_FAILED' })
+      : fault === 'consumer' || fault === 'geometry' ? 'PROCESS_FAILED' : 'OUTPUT_QC_FAILED' })
     assert.deepEqual(run.passes, ['baseline', 'candidate'])
     assert.equal(run.published.length, 0)
     assert.ok(run.staging.every(path => !existsSync(path)))
