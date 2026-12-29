@@ -42,13 +42,14 @@ async function fixture(t, { authoring = true, config = {}, storage = x => x } = 
   const dev = initializeDevExtensionStorage(root, ['gis-pack-geoai-dev'], true)
   const profile = join(root, 'cordis.yml')
   const modules = ['core/session', 'core/system-prompt', 'core/tools', 'core/tool-executor-native',
-    'session/session-projection', 'core/agent', 'interaction/user-approval', 'sandbox/sandbox-policy', 'boot/plugin-manager']
+    'session/session-projection', 'core/agent', 'sandbox/sandbox-policy', 'boot/plugin-manager']
   const rows = modules.map(path => ({
     id: path.split('/').at(-1), name: new URL('../../../' + path + '/lib/index.js', import.meta.url).href, required: true,
     ...(path === 'sandbox/sandbox-policy' && { config: { mode: 'workspace-write' } }),
   }))
   const entry = (id, file, config) => ({ id, name: new URL(file, import.meta.url).href, required: true, config })
   await writeFile(profile, JSON.stringify([...rows,
+    entry('user-approval', import.meta.resolve('@deepseek-ai/dsh-user-approval/src/index.ts'), {}),
     entry('policy', '../../../preset/gis-workbench-policy/src/index.ts', { workspaceRoot: cwd, authoring }),
     entry('author', '../src/index.ts', { devExtensions: storage(dev), ...config }),
     entry('gis-plugin-catalog', '../../plugin-catalog/src/index.ts', {}),
@@ -250,6 +251,25 @@ test('one repair per extension and turn, with terminal security findings and san
   assert.deepEqual(await stages(), [])
 })
 
+test('never refuses signing without prompting and includes guidance in the rendered receipt', async t => {
+  const { ctx, agent, approvals, stages, store } = await fixture(t)
+  agent.session.append('approval/policy', { policy: 'never' })
+  const { results } = await ctx.tools.execute({ agent, signal: t.signal, calls: [
+    { id: 'blocked', type: 'tool-call', name: author, arguments: JSON.stringify(sample) },
+  ] })
+  const result = results[0].result
+  const { success, readback } = JSON.parse(result.content[0].text)
+  assert.equal(success, false)
+  assert.equal(readback.code, 'APPROVAL_REJECTED')
+  assert.equal(readback.selfRepair, 'stop')
+  assert.equal(readback.denial.reason, 'policy-never')
+  assert.match(readback.denial.guidance.zh, /停止重试.*workspace-write \/ ask/u)
+  assert.match(readback.denial.guidance.en, /Stop retrying.*workspace-write \/ ask/u)
+  assert.equal(approvals.length, 0)
+  assert.deepEqual((await store.readActive()).extensions, {})
+  assert.deepEqual(await stages(), [])
+})
+
 for (const outcome of ['reject', 'cancel', 'dispose', 'timeout', 'turn drift']) {
   test('withdraws approval and removes the private candidate on ' + outcome, async t => {
     const { answers, approvals, ctx, invoke, stages, store, agent } = await fixture(t, { config: { authoringTimeoutMs: 98989 } })
@@ -282,6 +302,7 @@ for (const outcome of ['reject', 'cancel', 'dispose', 'timeout', 'turn drift']) 
     }
     const refused = await result
     assert.equal(refused.success, false)
+    assert.equal(refused.readback.denial, undefined)
     assert.equal(refused.readback.code, { reject: 'APPROVAL_REJECTED', cancel: 'CANCELLED',
       dispose: 'CANCELLED', timeout: 'TIMEOUT', 'turn drift': 'APPROVAL_REQUIRED' }[outcome])
     if (!['reject', 'turn drift'].includes(outcome)) assert.equal(request.signal.aborted, true)

@@ -138,7 +138,8 @@ function publicLease({ mode, projectId, leaseGeneration, projectRevision, baseSh
 
 /** @param studio - Session-scoped project registry.
  * @param config - Operator-approved workspaces and PyQGIS runtime. Omission disables tool opens.
- * @returns Studio actions bound to the executing Session and its approved workspace.
+ * @returns Studio actions for the executing Session and its approved workspace.
+ * Execution and project state failures retain their original errors.
  */
 export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
   return defineTool({
@@ -195,21 +196,23 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           return await studio.modeA.probe()
         }
         const key = projectId && leaseGeneration !== undefined ? { sessionId, projectId, leaseGeneration } : undefined
-        if ((projectId !== undefined || leaseGeneration !== undefined) && !key) throw new StudioError('STALE_LEASE')
+        if ((projectId !== undefined || leaseGeneration !== undefined) && !key) {
+          throw new ToolArgsError(['Supply projectId and leaseGeneration together.'])
+        }
         if (action === 'list_projects') {
           if (!trustedWorkspace(root, config) || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
           return await studio.listProjects(root)
         }
         if (action === 'switch') {
           if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
-          if (!key) throw new StudioError('STALE_LEASE')
+          if (!key) throw new ToolArgsError(['Supply the current projectId and leaseGeneration to switch projects.'])
           const binding = await approved(root, projectPath, config)
           signal.throwIfAborted()
           const { state, lease, draftRecovery } = await studio.switchProject(key, binding)
           return { ...publicLease(lease), state, draftRecovery }
         }
         if (action === 'open') {
-          if (key) throw new StudioError('STALE_LEASE')
+          if (key) throw new ToolArgsError(['Open a project without projectId or leaseGeneration.'])
           if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
           const binding = await approved(root, projectPath, config)
           signal.throwIfAborted()
@@ -221,7 +224,7 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         }
         const worker = studio.current(sessionId, root, key)
         if (action === 'recover_draft' || action === 'discard_draft' || action === 'save') {
-          if (!key) throw new StudioError('STALE_LEASE')
+          if (!key) throw new ToolArgsError(['Supply the current projectId and leaseGeneration for this draft or save action.'])
           if (action === 'save') {
             const { lease, ...state } = await studio.save(key, projectRevision)
             return { ...publicLease(lease), ...state }
@@ -295,7 +298,9 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         return { mode: result.mode, projectId: key.projectId, leaseGeneration: key.leaseGeneration, projectRevision: result.projectRevision,
           ...('newSha256' in result && typeof result.newSha256 === 'string' ? { newSha256: result.newSha256 } : {}) }
       } catch (error) {
-        if (error instanceof StudioError) throw new ToolArgsError([error.message])
+        if (error instanceof StudioError && (error.code === 'INVALID_INPUT' || error.code === 'INVALID_EXPRESSION')) {
+          throw new ToolArgsError([error.message])
+        }
         throw error
       }
     },

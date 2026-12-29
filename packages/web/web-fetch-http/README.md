@@ -64,7 +64,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 Both modes require URLs of at most 2,048 characters without embedded credentials, follow only same-origin redirects, and enforce byte, character, hop, and time caps. Both reject unsupported content types and send a product `User-Agent`. With `publicOnly: false`, the process-wide dispatcher handles HTTP(S), applies the installed proxy policy, and permits private destinations.
 
-All five GIS presets set `publicOnly: true`. This mode requires HTTPS and validates all IPv4 and IPv6 answers at each hop. It blocks private, loopback, link-local and cloud metadata addresses and all IPv4-mapped IPv6 addresses (`::ffff:0:0/96`). It rejects DNS answers that mix public and blocked addresses. The socket connects directly to a validated IP, keeps the original hostname for TLS SNI and certificate verification, and bypasses process proxies so they cannot re-resolve the target.
+All five GIS presets set `publicOnly: true`. This mode requires HTTPS and validates every IPv4 and IPv6 answer at each hop. It blocks private, loopback, link-local and cloud metadata addresses, including blocked IPv4 addresses embedded in IPv6. One blocked answer rejects the whole set. The connection pins a validated IP, keeps the original hostname for TLS SNI and certificate verification, and bypasses process proxies.
 
 Public-only requests send `Accept-Encoding: identity` and reject any non-identity content encoding. Oversized bodies fail with `WEB_FETCH_TOO_LARGE` if either the byte cap or the decoded character cap is exceeded. The provider returns no partial content.
 
@@ -73,6 +73,8 @@ A malformed comma- or whitespace-joined charset declaration containing a UTF-8 l
 ### Failures and recovery
 
 Failures throw `WebError` with a machine-routable code: `WEB_INVALID_URL`, `WEB_BLOCKED_URL`, `WEB_FETCH_TOO_LARGE`, `WEB_FETCH_TIMEOUT`, `WEB_REDIRECT_BLOCKED`, `WEB_UNSUPPORTED_CONTENT_TYPE`, `WEB_ABORTED`, or `WEB_PROVIDER_ERROR`. `WEB_UNSUPPORTED_CONTENT_TYPE` covers unsupported media types, unsupported charset declarations, and invalid UTF-8 during malformed-declaration recovery. Direct callers can route on the code; the model-facing `web_fetch` tool surfaces the failure text to the model under its own error wrapper.
+
+A DNS answer in `198.18.0.0/15`, including an IPv4-mapped IPv6 answer, adds `subcode: FAKE_IP_PROXY_DETECTED` to `WEB_BLOCKED_URL`. The message identifies a suspected proxy synthetic address without exposing the resolved IP, domain, URL or DNS answer list. Stop retrying until the proxy DNS configuration is corrected.
 
 -----
 

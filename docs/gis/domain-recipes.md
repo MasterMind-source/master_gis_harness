@@ -235,6 +235,19 @@ Check result cards for project, layer name, geometry type, feature count, CRS, u
 | Surveying and GNSS | Verify benchmark, unknown and observation counts, weights, signed residuals, and each closure tolerance. Check station ID, GPS time, scan scope, and solved/unsolved epoch ratios. | If positioning cannot start, provision pinned GeoRinex or RTKLIB and check station ID, RINEX version, and observation/navigation pairing. |
 | QGIS Processing | Verify the approved binary and recipe digest, and reopen each output GeoPackage to check CRS, geometry, and count. | For `EXTENSION_NOT_ACTIVE` or `EXTENSION_REVOKED` on custom runs, check snapshot status. Select an active approved snapshot or stop using the revoked snapshot and approve a replacement. [Extension lifecycle and revocation](creation-mode.md#lifecycle-and-revocation) |
 
+<a id="sandbox-runner-errors"></a>
+
+### Sandbox and adapter errors
+
+SAGA GIS, GRASS GIS, OTB, WhiteboxTools, PDAL, OpenDroneMap, OGC Processes, COLMAP and RTKLIB report runner failures separately from output quality checks. Where an adapter probes its engine in the sandbox at startup, admission and runtime failures can prevent registration and surface at load time. `OUTPUT_QC_FAILED` or `QC_FAILED` indicates a failed adapter output check, such as an invalid worker reply. Use the reported check to decide what to correct.
+
+| Report | What to do |
+| --- | --- |
+| `RESOURCE_BUSY` with `phase: admission` and a capacity report | The sandbox operation did not start. Follow `retryable: false`. Check active leases and available capacity or reduce the request before trying again. [Broker recovery](operations.md#recover-broker-leases) |
+| `CLEANUP_FAILED`, `OUTCOME_UNKNOWN` or `PUBLICATION_UNKNOWN` | Inspect process exit, scratch cleanup and the destination before starting dependent work. Some adapters require recovery before accepting further calls. |
+| OGC Processes `APPROVAL_CONSUMED` or `SUBMISSION_UNKNOWN` | The submission claim consumes the approval even if readback or local publication fails. Reconcile an unknown remote submission before requesting a fresh approval. |
+| PostGIS `REMOTE_STATE_UNKNOWN` or `PUBLICATION_FAILED` | A structured Broker refusal before query admission preserves its capacity report. With unknown remote state, inspect the query and rollback before resuming. `PUBLICATION_FAILED` means the query completed and artifact publication failed with `retryable: false`. Inspect the destination before taking further action. |
+
 <a id="gdal-ogr-error-guidance"></a>
 
 ### GDAL/OGR recipe errors

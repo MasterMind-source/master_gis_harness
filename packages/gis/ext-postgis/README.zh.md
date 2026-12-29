@@ -61,6 +61,8 @@ Worker 在同一个 `REPEATABLE READ READ ONLY` 事务中执行绑定参数的�
 
 同时允许一次请求。服务端语句上限为 3 秒，锁等待上限为 1.8 秒。Host 时限默认 9 秒。客户端地址空间限制为 512 MiB，Worker 只有回环网络接口。取消通过数据库协议发送，确认终态后回滚。状态未知时停止后续调用，等待部署复核。
 
+查询准入前的资源代理结构化拒绝保留容量报告。`REMOTE_STATE_UNKNOWN` 会阻止后续调用，直至核查查询和回滚。查询已结束而成果发布返回 `PUBLICATION_FAILED` 时，先检查目标位置，再决定是否重新提交。
+
 <a id="interaction-details"></a>
 ## 交互说明
 

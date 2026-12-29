@@ -64,7 +64,7 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 两种模式都要求 URL 不含内嵌凭据且不超过 2,048 个字符，只跟随同源重定向，并限制字节数、字符数、跳数和耗时。两种模式都拒绝不支持的内容类型，并发送产品 `User-Agent`。`publicOnly: false` 时，进程级调度器处理 HTTP(S) 请求并应用已安装的代理策略，允许访问私有地址。
 
-五个 GIS 预设均设置 `publicOnly: true`。此模式只允许 HTTPS，每一跳都校验全部 IPv4 和 IPv6 解析结果，并拒绝私有、回环、链路本地及云元数据地址，以及所有 IPv4 映射的 IPv6 地址（`::ffff:0:0/96`）。DNS 返回公网和受阻地址的混合集合时同样拒绝。连接每一跳时直接固定到已验证的 IP，保留原始主机名供 TLS SNI 和证书校验，并绕过进程代理，防止代理重新解析目标。
+五个 GIS 预设均设置 `publicOnly: true`。此模式要求 HTTPS，并在每一跳校验所有 IPv4 和 IPv6 解析结果。它拒绝私有、回环、链路本地及云元数据地址，也拒绝 IPv6 中嵌入的受阻 IPv4 地址。任一答案受阻都会拒绝整个集合。连接固定到已验证的 IP，保留原始主机名供 TLS SNI 和证书校验，并绕过进程代理。
 
 仅公网模式发送 `Accept-Encoding: identity`，拒绝任何非 identity 的内容编码。响应超过字节上限或解码后字符上限时，以 `WEB_FETCH_TOO_LARGE` 失败。提供方不返回部分内容。
 
@@ -73,6 +73,8 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 ### 失败与恢复
 
 失败会抛出 `WebError`，其中包含可供程序路由的错误码：`WEB_INVALID_URL`、`WEB_BLOCKED_URL`、`WEB_FETCH_TOO_LARGE`、`WEB_FETCH_TIMEOUT`、`WEB_REDIRECT_BLOCKED`、`WEB_UNSUPPORTED_CONTENT_TYPE`、`WEB_ABORTED` 或 `WEB_PROVIDER_ERROR`。`WEB_UNSUPPORTED_CONTENT_TYPE` 涵盖不支持的媒体类型、不支持的 charset 声明，以及畸形声明恢复过程中遇到的非法 UTF-8。直接调用方可以按错误码路由；面向模型的 `web_fetch` 工具会在自己的错误包装层内把失败文本呈现给模型。
+
+DNS 答案落在 `198.18.0.0/15` 时，包括 IPv4 映射的 IPv6 答案，`WEB_BLOCKED_URL` 会附带 `subcode: FAKE_IP_PROXY_DETECTED`。消息提示疑似代理合成地址，不泄露解析 IP、域名、URL 或 DNS 答案列表。请停止重试，先修正代理的 DNS 配置。
 
 -----
 

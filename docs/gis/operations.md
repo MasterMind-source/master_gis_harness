@@ -31,6 +31,7 @@ Install the signed GIS release, configure an isolated workspace, inspect source 
 - [Approval basics and deliverable checks](#use-the-workbench-and-review-approvals)
 - [Find and download public data](#find-and-download-public-data)
 - [Troubleshooting and data recovery](#recover-from-common-errors)
+- [Operator recovery playbook](#operator-recovery)
 - [Runtime boundaries and next steps](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
@@ -192,6 +193,8 @@ Handles carry `requiresReadBack=true` and `executionAuthorized=false`. Use `read
 
 See [DAG approvals](workflows.md#use-the-workbench-and-confirm-the-run), [batch approvals](workflows.md#run-a-table-driven-batch), and [extension signing approvals](creation-mode.md#approve-and-activate-extensions).
 
+If the effective policy is `approvalPolicy=never`, the service refuses before showing a card. Stop retrying and wait for the user to switch to `workspace-write / ask`, then request one-time approval. This applies to dataset downloads, workflow approvals and extension workbench changes.
+
 <a id="execute-and-deliver"></a>
 
 ### Deliverable checks
@@ -224,18 +227,20 @@ For developer operations, see [extension signing and activation](creation-mode.m
 
 master_gis shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun the check in **Settings → Diagnostics**. If selection is required, choose a verified release in **Models & Policy**. If the signature, digest or path check fails, restore a trusted installation and select it again.
 
+Launcher Doctor shows advisory hints in **Environment check** details. It can flag a suspected proxy synthetic address or show read-only Broker CPU and RAM capacity and counts of stale or orphaned leases. These hints leave readiness unchanged. For `FAKE_IP_PROXY_DETECTED`, stop retrying public fetches until the proxy DNS configuration is corrected. For stale leases or unavailable capacity inspection, check the ledger before retrying heavy work.
+
 | Symptom or code | Cause | Recovery |
 | --- | --- | --- |
 | GeoTIFF fails to open | Truncated or damaged raster. | Inspect read-only, obtain a verified backup from the data provider, and reopen. |
 | Parcels misaligned with basemap | Declared CRS disagrees with stored coordinates, such as degrees declared for metre coordinates near X 580,000 / Y 4,510,000. | Inspect read-only, confirm the true CRS with the provider, and reproject from the verified original. |
-| Run remains awaiting approval | Previous confirmation was rejected. | Request a fresh card, review the digests, and select **Allow**. |
+| Run remains awaiting approval after an operator rejection | The operator declined the approval card. | Request a fresh card, review the digests, and select **Allow**. |
 | Stale approval digest | The input changed. Even one DEM pixel invalidates approval. | Refresh the run and approve the updated digests. Unchanged steps reuse cached outputs. |
 | Expired map or table selection | The draft refers to a timed-out selection. | Clear the attachment, reselect the feature, and attach it again. [Selection recovery](visualization-studio.md#recover-from-common-errors) |
 | Stale or unknown readiness | Current environment check is missing. | Rerun the check in **Settings → Diagnostics** or run `gis-doctor` and follow the reported remediation. |
 | `EXTENSION_REVOKED` or missing store root | The snapshot was revoked under lock or the extension store could not be resolved (`unknown`). | Confirm revocation or restore the trusted store root. Approve a replacement for a revoked snapshot. [Extension recovery](creation-mode.md#recover-from-common-errors) |
 | Pack runtime mismatch before signing | The archive runtime files differ from the staged `lib/` copies under `runtime/packages`. | Rebuild the affected runtime and pack archives, then stage into fresh directories. [Publisher signing](#sign-a-release) |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` or POSIX private-file errors | The host could not verify private access to developer storage, signing keys, snapshots, or revocation records. | On Windows, use private NTFS storage with verified ownership and ACLs. On POSIX hosts, remove symbolic links and check the expected owner UID, `0700` key directories, and `0600` private keys. |
-| Heavy raster refused admission | Available RAM falls below the threshold or another job holds the exclusive lease. | Check available RAM and wait for the active lease to clear. [Runtime limits](#boundaries-and-advanced-tips) |
+| Heavy raster refused admission | Available RAM falls below the threshold or another job holds the exclusive lease. | Check the capacity report and active leases before resubmitting. [Broker recovery](#recover-broker-leases) [Runtime limits](#boundaries-and-advanced-tips) |
 
 ### New York terrain and parcel recovery
 
@@ -248,6 +253,99 @@ master_gis shows recovery hints in English or Simplified Chinese according to it
 **Expected result.** `backup.tif` reads 241 × 244. `runs/parcels_wgs84.gpkg` contains 799 reprojected parcels with all attributes intact.
 
 ![Terrain and parcel recovery beside the corrected map](../assets/manual/recovery.png)
+
+<a id="operator-recovery"></a>
+
+## Operator recovery playbook
+
+Run the commands from a trusted source checkout with its workspace dependencies available. Replace each quoted placeholder with a value from your maintenance records. Keep lease and billing output private.
+
+<a id="recover-broker-leases"></a>
+
+### Recover a resource Broker lease
+
+1. On the Linux host, stop every instance and worker sharing the Broker database and prevent automatic restarts through both transitions. Identify the configured absolute database path and inspect the outstanding leases.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json
+```
+
+Inspection reports available and total CPU threads and RAM in MiB, plus each lease's state, generation, run, owner, heartbeat and confirmation token. Without `--db`, inspection uses `GIS_RESOURCE_BROKER_DB` or the default `~/.local/state/dsh-gis/resource-broker.sqlite`. On POSIX, the reader checks the ownership and identity of the database and WAL, opens a private copy read-only, and rejects a changed snapshot. Preserve the live database and its sidecars together. Copying the database alone can omit committed WAL entries.
+
+2. Match the lease to the run's records. Record the maintenance fence, independent evidence of worker exit and separate evidence of completed scratch cleanup. A dead PID or stale heartbeat is insufficient, especially for older leases without a recorded boot ID and process start time. Use the isolation and any targets in the inspection output and the launch record.
+
+| Condition | Evidence and flags for both transitions |
+| --- | --- |
+| Worker exit and scratch cleanup | Supply `--maintenance-evidence <MAINTENANCE_REF>`, `--exit-source supervisor\|process-group\|sandbox\|execution-log`, `--exit-evidence <EXIT_REF>`, and `--cleanup-evidence <CLEANUP_REF>`. Choose one exit source and use distinct exit and cleanup references. |
+| Isolation or recovery targets need evidence | Supply `--runtime-evidence <RUNTIME_REF>` when the lease lacks recorded isolation or applicable targets, or has neither a recorded container nor cgroup path. When the CLI has no recorded isolation, include `--runtime host\|L1_BWRAP\|L1_OCI` and `--cgroup-mode used\|none`, choosing the values that match the run. |
+| OCI runtime | Supply `--oci-engine podman\|docker` and `--container <CONTAINER>` with the full ID or exact name. For Docker add `--oci-socket <OCI_SOCKET>` for the run's local Unix socket. The CLI checks that the target container is absent on that engine. |
+| Run used a cgroup | Supply `--cgroup-path <CGROUP_PATH>` for the exact cgroup v2 subtree. The CLI checks that it is empty or absent. The OCI and cgroup checks apply only when the run used each mechanism. |
+| `OUTCOME_UNKNOWN` or `PUBLICATION_UNKNOWN` | Review the destination, publication records and scratch cleanup for the same run. In addition to exit and cleanup evidence, supply `--publication published\|not-published\|not-applicable` and `--publish-evidence <PUBLISH_REF>` for the verified disposition. Keep the lease quarantined if you cannot confirm it. |
+| GPU lease | The Broker samples live telemetry for the recorded GPU UUID. Settlement requires no compute PIDs and VRAM within the allowed tolerance of the recorded baseline. Missing telemetry or failed verification keeps capacity reserved. |
+
+3. Quarantine a `running` lease first. The same step applies to a `reserved` lease. The example uses a supervisor record. Append the applicable runtime and target flags from step 2 before executing it.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker quarantine \
+  --db "<BROKER_DB>" --lease "<LEASE_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --maintenance-evidence "<MAINTENANCE_REF>" --exit-source supervisor \
+  --exit-evidence "<EXIT_REF>" --cleanup-evidence "<CLEANUP_REF>"
+```
+
+4. Inspect again after quarantine and use the fresh token for `settle`. For a lease already in `quarantined`, start with inspection and proceed directly to settlement once all evidence is verified. Use the same targets shown by inspection, including any targets first recorded at quarantine. Append the applicable flags from step 2, including the publication disposition and reference for uncertain outcomes.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker settle \
+  --db "<BROKER_DB>" --lease "<LEASE_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --maintenance-evidence "<MAINTENANCE_REF>" --exit-source supervisor \
+  --exit-evidence "<EXIT_REF>" --cleanup-evidence "<CLEANUP_REF>"
+```
+
+The Broker rechecks the DB and WAL identities, the lease ID, generation, state, run, heartbeat and available owner start identity under a SQLite write lock. Each transition updates a single matching row and audits the prior lease state, including any quarantine details, together with the recovery evidence in the same transaction. Quarantine retains capacity. Settlement releases it. Inspect again after a refusal or uncertain result before taking another action. Resume instances only after verifying the committed state and resolving any separate publication lockout.
+
+<a id="reconcile-search-usage"></a>
+
+### Reconcile search usage
+
+The Launcher reserves the worst-case token and search cost before forwarding a search, and a request with unresolved charges keeps its full reservation. Use the following states to decide whether chat can continue.
+
+| Metering state | New ordinary chat | New `web_search` |
+| --- | --- | --- |
+| Verified cap-bounded charge (`bounded`) | Allowed within the remaining budget. | Blocked until exact settlement. |
+| Unverified charge or ledger failure | Blocked. This includes legacy `unknown`, interrupted requests with no live owner, unauthorized or excessive use, tariff mismatch, unclassifiable errors, and a corrupt ledger. | Blocked. |
+| Legitimate request still in flight | Normal budget and concurrency checks. The active request is tracked in memory and loses that exemption on restart. | Normal budget and concurrency checks. |
+
+1. Quit the Launcher and its instances and prevent restart until recovery is complete. Use the absolute path to the private Launcher data root containing `host/usage.sqlite`. Inspect the pending request by its full ID. The command reads the original quote and returns a confirmation token without starting the Launcher, its proxy, or IPC.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search inspect \
+  --request-id "<REQUEST_ID>" --json
+```
+
+2. The Launcher keeps the full request ID locally and sends no copy to the provider. Use independent billing evidence to match exactly one provider charge to the local request. Check the request time window, model, token counts, original unit price and the account's billing export. Keep the row blocked if you cannot establish a unique match. For either write, `--launcher-stopped` and `--billing-verified` attest to those operator checks. Supply `--billing-evidence <BILLING_REF>` as a record ID of up to 128 ASCII letters, digits, underscores or hyphens, starting with a letter or digit. The command rejects IDs starting with `sk-` and does not accept URLs. Keep credentials out of the reference. The audit stores its digest.
+
+3. Use exact billed prompt and completion token counts, search count, search charge and total charge to settle. Pass decimal integers. Token counts may be zero. Search count, unit price and both charges must be positive. Use nanoUSD for prices and amounts. The ledger checks the original quote, token and search limits, and the charge arithmetic before atomically settling the reservation and recording the audit entry. Legacy `unknown` requires this exact evidence. Do not write off the fee, invent a search count or substitute the reserved maximum for the bill. These actions would post an unverified charge.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search reconcile \
+  --request-id "<REQUEST_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --launcher-stopped --billing-verified --billing-evidence "<BILLING_REF>" \
+  --bill-model "<MODEL>" --bill-unit-price-nano-usd "<UNIT_PRICE>" \
+  --prompt-tokens "<PROMPT_TOKENS>" --completion-tokens "<COMPLETION_TOKENS>" \
+  --search-requests "<SEARCH_COUNT>" --search-cost-nano-usd "<SEARCH_COST>" --total-nano-usd "<TOTAL_COST>"
+```
+
+4. If the exact bill is pending, use `bound` only for an eligible `unknown` row with an audited missing search count. The provider evidence must affirm positive ceilings for search count and total cost within the original quote. The total ceiling must cover the maximum search count at the original unit price. An HTTP success status, missing count or reserved quote alone provides no billing proof. A successful bound retains the full reservation and blocks search while allowing ordinary chat within the remaining budget.
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search bound \
+  --request-id "<REQUEST_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --launcher-stopped --billing-verified --billing-evidence "<BILLING_REF>" \
+  --bill-model "<MODEL>" --bill-unit-price-nano-usd "<UNIT_PRICE>" \
+  --max-search-requests "<MAX_SEARCH_COUNT>" --max-total-nano-usd "<MAX_TOTAL_COST>"
+```
+
+Both writes use an exclusive ledger connection and compare the pending state and original quote inside the transaction. If a command reports a lock, quote mismatch or uncertain result, keep the Launcher stopped and inspect again before retrying. Inspect again for a fresh token when exact evidence becomes available after a successful `bound`.
 
 <a id="boundaries-and-advanced-tips"></a>
 

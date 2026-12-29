@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -166,7 +168,8 @@ describe('Linux broker operator CLI', { skip: process.platform !== 'linux' }, ()
   test('looks up only the OCI target and uses fresh device-scoped GPU telemetry for settlement', () => {
     const container = 'gis-task-0123456789abcdef0123456789abcdef'
     const fixture = copyFixture([{
-      name: 'oci-gpu', reason: 'MONITOR_LOST', runtime: { mode: 'L1_OCI', cgroup: false, ociContainerId: container }, gpu: true,
+      name: 'oci-gpu', reason: 'MONITOR_LOST',
+      runtime: { mode: 'L1_OCI', cgroup: false, ociEngine: 'podman', ociContainerId: container }, gpu: true,
     }])
     const trace = join(fixture.directory, 'probe.log')
     const traceInvocation = `require('node:fs').appendFileSync(${JSON.stringify(trace)}, JSON.stringify(process.argv.slice(2)) + '\\n')`
@@ -195,6 +198,64 @@ describe('Linux broker operator CLI', { skip: process.platform !== 'linux' }, ()
     const expected = ['--remote=false', 'container', 'ls', '--all', '--quiet', '--no-trunc', '--filter', `name=^/?${container}$`]
     assert.deepEqual(calls.filter(args => args[0] === '--remote=false'), [expected, expected, expected])
     assert.equal(calls.filter(args => args.includes(`--id=${uuid}`)).length, 4)
+  })
+
+  test('settlement refuses another container before probing it when quarantine supplied the target', t => {
+    const fixture = copyFixture([{ name: 'unrecorded-container', runtime: { mode: 'L1_OCI', cgroup: false } }])
+    t.after(() => rmSync(fixture.directory, { recursive: true, force: true }))
+    const trace = join(fixture.directory, 'probe.log')
+    fakeProbe(fixture, 'podman', `require('node:fs').appendFileSync(${JSON.stringify(trace)}, process.argv.at(-1) + '\\n')`)
+    const flags = [...evidence, '--oci-engine', 'podman']
+    const lease = target(fixture, 'unrecorded-container')
+    assert.equal(lease.ociContainerId, null)
+    success(transition(fixture, 'quarantine', lease, ...flags, ...runtimeEvidence, '--container', 'gis-target-a'))
+    const quarantined = target(fixture, 'unrecorded-container')
+    assert.equal(quarantined.ociContainerId, 'gis-target-a')
+    refused(transition(fixture, 'settle', quarantined, ...flags, '--container', 'gis-target-b'), 'RUNTIME_CHECK_FAILED')
+    assert.equal(audits(fixture.path).length, 1)
+    success(transition(fixture, 'settle', quarantined, ...flags, '--container', 'gis-target-a'))
+    assert.equal(readFileSync(trace, 'utf8'), 'name=^/?gis-target-a$\nname=^/?gis-target-a$\n')
+  })
+
+  test('settlement rejects a different OCI engine or Docker socket before probing', async t => {
+    const container = 'gis-target'
+    const runtime = { mode: 'L1_OCI', cgroup: false, ociContainerId: container }
+    const fixture = copyFixture([{ name: 'podman-run', runtime }, { name: 'docker-run', runtime }])
+    t.after(() => rmSync(fixture.directory, { recursive: true, force: true }))
+    const trace = join(fixture.directory, 'probe.log')
+    const [socketA, socketB] = ['a.sock', 'b.sock'].map(name => join(fixture.directory, name))
+    for (const socket of [socketA, socketB]) {
+      const server = createServer().listen(socket)
+      await once(server, 'listening')
+      t.after(() => new Promise(resolve => server.close(resolve)))
+    }
+    const alias = join(fixture.directory, 'alias.sock')
+    symlinkSync(socketA, alias)
+    const log = `require('node:fs').appendFileSync(${JSON.stringify(trace)}, process.argv[2] + '\\n')`
+    for (const engine of ['podman', 'docker']) fakeProbe(fixture, engine, log)
+    const flags = [...evidence, '--container', container, '--oci-engine']
+    const podman = [...flags, 'podman']
+    const docker = socket => [...flags, 'docker', '--oci-socket', socket]
+
+    success(transition(fixture, 'quarantine', target(fixture, 'podman-run'), ...podman, ...runtimeEvidence))
+    const podmanLease = target(fixture, 'podman-run')
+    assert.equal(podmanLease.ociEngine, 'podman')
+    refused(transition(fixture, 'settle', podmanLease, ...docker(socketA)), 'RUNTIME_CHECK_FAILED')
+    success(transition(fixture, 'settle', podmanLease, ...podman))
+
+    success(transition(fixture, 'quarantine', target(fixture, 'docker-run'), ...docker(alias), ...runtimeEvidence))
+    const dockerLease = target(fixture, 'docker-run')
+    const endpoint = realpathSync(socketA)
+    assert.equal(dockerLease.ociEngine, 'docker')
+    assert.equal(dockerLease.dockerSocket, endpoint)
+    refused(transition(fixture, 'settle', dockerLease, ...podman), 'RUNTIME_CHECK_FAILED')
+    refused(transition(fixture, 'settle', dockerLease, ...docker(socketB)), 'RUNTIME_CHECK_FAILED')
+    assert.equal(audits(fixture.path).length, 3)
+    success(transition(fixture, 'settle', dockerLease, ...docker(socketA)))
+    assert.deepEqual(readFileSync(trace, 'utf8').trimEnd().split('\n'), [
+      '--remote=false', '--remote=false', `--host=unix://${endpoint}`, `--host=unix://${endpoint}`,
+    ])
+    assert.deepEqual(inspect(fixture).leases, [])
   })
 
   test('checks a recorded cgroup independently of OCI', {

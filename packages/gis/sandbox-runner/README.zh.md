@@ -82,6 +82,8 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 
 资源账本检查使用 SQLite 文件的私有副本。Linux 租约恢复核对所属进程记录的确切 OCI 容器或 cgroup 目标。隔离方式或恢复目标缺少记录时，通过 `--runtime-evidence` 提供启动凭据。
 
+资源代理的结构化拒绝包含 `code: RESOURCE_BUSY`、`phase: admission`、`denial` 中的请求与可用容量，以及 `retryable: false`。`inspectResourceBroker` 从已核验的快照读取容量和未结算租约，无需创建或迁移账本。按照[操作员手册](../../../docs/gis/operations.zh.md#recover-broker-leases)检查、隔离及结算租约，并提供独立的退出和清理证据。结算由操作人员隔离的租约时，会重新核验同一 OCI 容器和 cgroup 目标。
+
 <a id="data-integrity"></a>
 ## 数据完整性
 

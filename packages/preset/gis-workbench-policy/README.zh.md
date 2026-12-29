@@ -31,7 +31,7 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 
 ### 公共数据集下载
 
-`publicDatasetDownload.timeoutMs` 启用 `gis_public_dataset_download`，并设置以毫秒计的传输时限。预设在包含 158 个工具的 GIS 插件目录之外注册这一宿主侧 DSH 工具。它复用 `approval.request()` 和 `ui-approval`，无需新增 `@Remote` 端点。只有 `allowed-once` 才授权请求中的 URL、工作区路径和字节上限。LiveShare 查看者无法调用该工具或授予此项批准。
+`publicDatasetDownload.timeoutMs` 启用宿主侧的 `gis_public_dataset_download`，并设置以毫秒计的传输时限。只有 `allowed-once` 才授权 URL、工作区路径及字节上限。LiveShare 查看者无法调用工具或授予批准。审批提示被禁用时，工具返回 `PERMISSION_DENIED` 和双语指导。请停止重试，等待用户切换到 `workspace-write / ask` 后再申请单次批准。
 
 工具通过[仅公网 HTTPS](../../web/web-fetch-http/README.zh.md#use-this-package)下载，支持 `.csv`、`.tsv`、`.json`、`.geojson` 和 `.txt`，并要求内容类型匹配。硬上限为 8 MiB。工具拒绝穿越符号链接，将文件和记录下载元数据的 JSON 伴随文件写入工作区，且不会覆盖已有目标。
 

@@ -41,6 +41,8 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 向 `save` 传入当前租约可替换已保存文件并清除草稿。Studio 会在替换前核对已保存文件的摘要。调用 `discard_draft` 时传入当前租约和 `projectRevision`，并在 `draft` 中传入草稿的 `projectDigest`、`revision` 和 `lease`。Studio 会等待已接收的编辑完成再核对两个版本。若返回 `STALE` 或 `STALE_LEASE`，内存编辑和草稿均保留。宿主可调用 `listProjects`、`switchProject`、`projectState`、`recoverDraft`、`discardDraft` 和 `save` 使用相同功能。宿主的恢复结果包括 PNG。
 
+输入或表达式无效、缺少必需的工程参数时，工具返回 `INVALID_ARGS`。现有工程租约失效时，工具保留 `STALE_LEASE`，请核对活动工程及其代次。运行故障也保留原错误，请根据提示检查运行环境。
+
 <a id="rendering-and-selection"></a>
 ## 渲染与选择
 

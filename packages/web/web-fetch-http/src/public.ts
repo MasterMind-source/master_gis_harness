@@ -42,10 +42,12 @@ export interface PublicFetchResult {
   resolvedIp: string
 }
 
+const fakeIpSubnet = ['198.18.0.0', 15] as const
+
 const excludedIPv4 = [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['168.63.129.16', 32],
   ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24],
-  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4],
+  ['192.168.0.0', 16], fakeIpSubnet, ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4],
   ['240.0.0.0', 4],
 ] as const
 
@@ -94,7 +96,7 @@ async function resolveAll(host: string, signal: AbortSignal): Promise<LookupAddr
 }
 
 async function requestHop(url: URL, userAgent: string, signal: AbortSignal, blocked: BlockList) {
-  const { isIP } = await import('node:net')
+  const { BlockList, isIP } = await import('node:net')
   const { request } = await import('node:https')
   const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
   const literal = isIP(host)
@@ -107,6 +109,16 @@ async function requestHop(url: URL, userAgent: string, signal: AbortSignal, bloc
     return family === 6 && publicIPv6(address, blocked)
   })
   if (!first || !allPublic) {
+    if (!literal) {
+      const synthetic = new BlockList()
+      synthetic.addSubnet(...fakeIpSubnet)
+      if (addresses.some(({ address, family }) => isIP(address) === family && (
+        family === 4 ? synthetic.check(address) : family === 6 && synthetic.check(address, 'ipv6')
+      ))) {
+        throw Object.assign(new WebError('Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.',
+          'WEB_BLOCKED_URL'), { subcode: 'FAKE_IP_PROXY_DETECTED' as const })
+      }
+    }
     throw new WebError('public HTTPS requires exclusively public IP addresses', 'WEB_BLOCKED_URL')
   }
 
@@ -151,7 +163,8 @@ async function readBytes(response: IncomingMessage, maxBytes: number) {
  * The first validated address is pinned for that hop.
  * @param options - URL, byte and time limits, and optional redirect and cancellation controls.
  * @returns Final response metadata and bytes. No partial body is returned on failure.
- * @throws WebError on policy, transport, size, cancellation or timeout failure. Invalid limits throw RangeError.
+ * @throws WebError on policy, transport, size, cancellation or timeout failure. DNS answers in the proxy
+ * synthetic address range use `WEB_BLOCKED_URL` with subcode `FAKE_IP_PROXY_DETECTED`. Invalid limits throw RangeError.
  */
 export async function fetchPublicBytes(options: PublicFetchOptions): Promise<PublicFetchResult> {
   const { url, maxBytes, timeoutMs, signal, maxRedirects = DEFAULT_MAX_REDIRECTS, userAgent = DEFAULT_USER_AGENT } = options

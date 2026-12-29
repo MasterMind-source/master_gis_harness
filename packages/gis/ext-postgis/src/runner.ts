@@ -74,7 +74,7 @@ export class PostgisRunner {
         this.recoveryRequired = true
         throw error
       }
-      if (isRecipeError(error)) throw error
+      if (SandboxError.isResourceBusy(error) || isRecipeError(error)) throw error
       fail('BACKEND_UNAVAILABLE')
     }
   }
@@ -86,7 +86,9 @@ export class PostgisRunner {
   }
 
   /** @param args - the bounded point query. @param exec - native runtime call context.
-   * @returns Verified point IDs and same-call artifact references. */
+   * @returns Verified point IDs and same-call artifact references.
+   * Broker refusal before query admission retains its capacity report. Unverified remote settlement locks further calls.
+   * A settled publication failure reports PUBLICATION_FAILED with its cause. */
   async execute(args: Args, exec: ToolRunContext) {
     if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
     if (this.pending) fail('BUSY')
@@ -186,9 +188,13 @@ export class PostgisRunner {
         this.recoveryRequired = true
         throw error
       }
-      if (isRecipeError(error)) throw error
-      if (isAborted(signal)) fail(interrupted())
-      fail('OUTPUT_QC_FAILED')
+      if (!(error instanceof SandboxError) && isRecipeError(error)) throw error
+      const capacityRefused = SandboxError.isResourceBusy(error)
+      if (!capacityRefused && isAborted(signal)) fail(interrupted())
+      const detail = capacityRefused ? 'Broker capacity was unavailable for artifact publication. Check active leases.'
+        : 'The artifacts could not be published. Check the output directory and host.'
+      throw Object.assign(new Error('PUBLICATION_FAILED: The query completed. ' + detail,
+        { cause: error }), { code: 'PUBLICATION_FAILED', retryable: false })
     }
     const folder = 'runs/' + args.output
     return { ...summary, output: folder + '/matches.json', outputSha256,
@@ -199,6 +205,7 @@ export class PostgisRunner {
     await this.verifySocket()
     signal.throwIfAborted()
     const pack = recipe?.pack
+    const operation = { admitted: false }
     try {
       return await withSandbox({
         root: this.config.workspaceRoot, worker, inputs: [], outputBytes: 1048576,
@@ -206,6 +213,7 @@ export class PostgisRunner {
         ...(recipe && { resources: [...recipeResources, ...(pack ? [pack.python] : [])] }),
         stdoutBytes: 65536, memoryBytes: 536870912, postgis: { socket: this.config.socketPath, port: this.port },
       }, AbortSignal.timeout(17000), async (task) => {
+        operation.admitted = true
         await task.prepare('request.json', JSON.stringify({
           ...job, port: this.port, relationOid: this.config.relationOid,
           datasetRevision: this.config.datasetRevision, datasetSha256: this.config.datasetSha256,
@@ -230,7 +238,8 @@ export class PostgisRunner {
           if (pending && !await pending) fail('REMOTE_STATE_UNKNOWN')
         }
       })
-    } catch {
+    } catch (error) {
+      if (!operation.admitted && SandboxError.isResourceBusy(error)) throw error
       this.recoveryRequired = true
       return fail('REMOTE_STATE_UNKNOWN')
     }

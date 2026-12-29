@@ -133,11 +133,12 @@ test('approval verifies every digest and every execution entry enforces the appr
     assert.throws(() => runner.approveRun(id, { ...digests, [field]: 'b'.repeat(64), approvedBy: 'operator', expectedRevision: 1 }),
       { code: 'APPROVAL_DIGEST_MISMATCH' })
   }
-  const fence = runner.acquireLease(id, 'owner', initial)
-  for (const action of [() => runner.startRun(id, fence), () => runner.resumeRun(id, fence),
-    () => runner.runSingleNode(id, 'list', fence)]) await assert.rejects(action(), { code: 'APPROVAL_REQUIRED' })
+  assert.throws(() => runner.acquireLease(id, 'owner', initial), { code: 'APPROVAL_REQUIRED' })
+  for (const action of [() => runner.startRun(id, initial), () => runner.resumeRun(id, initial),
+    () => runner.runSingleNode(id, 'list', initial)]) await assert.rejects(action(), { code: 'APPROVAL_REQUIRED' })
   assert.equal(runner.getRunSnapshot(id).run.state, 'awaiting_approval')
   runner.approveRun(id, { ...digests, expectedRevision: 1, approvedBy: 'operator' })
+  const fence = runner.acquireLease(id, 'owner', initial)
   runner.db.prepare("UPDATE workflow_runs SET workflow_json=json_set(workflow_json,'$.budget.maxCpuThreads',2)").run()
   await assert.rejects(runner.startRun(id, fence), { code: 'APPROVAL_DIGEST_MISMATCH' })
   assert.deepEqual(runner.getRunSnapshot(id).run.error, { code: 'APPROVAL_DIGEST_MISMATCH', kind: 'hard_fault' })
@@ -382,8 +383,19 @@ open('/output/result', 'w').write('bounded')
     observe.mock.restore()
     const reservation = broker.reserve(broker.estimate('standard', { cpuThreads: 1, ramMiB: 64 }))
     assert.equal(reservation.ok, true)
-    await ctx.loader.create({ id: 'workflow-host', config: { databasePath: path },
-      name: new URL('../src/workflow-dag-host.ts', import.meta.url).href })
+    const bridge = join(home, 'workflow-profile-fixture.mjs')
+    writeFileSync(bridge, 'export default function apply() {}\n')
+    await ctx.loader.create({ id: 'gis-context-bridge', name: pathToFileURL(bridge).href,
+      config: { packRevision: 'a'.repeat(64), bundleVersion: '15.0.0' } })
+    const entry = process.argv[1]
+    try {
+      process.argv[1] = join(import.meta.dirname, '../../../../apps/cli/src/bin.ts')
+      await ctx.loader.create({ id: 'workflow-host', config: { databasePath: path },
+        name: new URL('../src/workflow-dag-host.ts', import.meta.url).href })
+      await ctx.loader.await()
+    } finally {
+      process.argv[1] = entry
+    }
     await ctx.loader.create({ id: 'workflow-tools',
       name: new URL('../../../gis/agent-planning/src/workflow-dag.ts', import.meta.url).href })
     await ctx.loader.await()
@@ -406,7 +418,7 @@ open('/output/result', 'w').write('bounded')
       assert.equal(result.isError, false, result.error?.message)
       assert.equal(result.value.tool, name)
       assert.equal(result.value.receiptVersion, 'gis.receipt.v2')
-      assert.equal(result.value.success, ok)
+      assert.equal(result.value.success, ok, result.value.readback.diagnostic?.code)
       assert.equal(matchesReceiptV2(result.value), true)
       assert.equal(matchesReceiptV2({ ...result.value, success: !ok }), false)
       assert.equal(result.value.verifiedFacts[0].value, ok)
@@ -423,6 +435,12 @@ open('/output/result', 'w').write('bounded')
     assert.equal(valid.dirtyNodes[0].status, 'dirty')
     const invalid = await invoke('validate', { workflow: { ...workflow, nodes: [{ ...workflow.nodes[0], toolName: 'missing' }] }, runId }, false)
     assert.equal(invalid.diagnostic.code, 'UNDECLARED_WORKFLOW_CONTRACT')
+    const malformed = await invoke('validate', {
+      workflow: { ...workflow, name: false, revision: 'private-revision', 'private-key': 'private-value' }, runId,
+    }, false)
+    assert.equal(malformed.diagnostic.code, 'INVALID_WORKFLOW')
+    assert.deepEqual(malformed.diagnostic.issues.map(issue => issue.field), ['name', 'revision', undefined])
+    assert.doesNotMatch(JSON.stringify(malformed), /private/u)
     assert.equal(host.getRunSnapshot(agent.session.id, runId).run.revision, 1)
     assert.throws(() => host.getRunSnapshot('other-session', runId), remoteRefusal('RUN_NOT_FOUND'))
     assert.deepEqual(host.listRuns(agent.session.id).map(run => run.runId), [runId])

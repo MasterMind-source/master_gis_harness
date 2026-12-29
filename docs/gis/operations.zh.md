@@ -31,6 +31,7 @@ description: "安装 GIS 签名发行版，选择整合包，配置工作台，�
 - [审批基础与成果核验](#use-the-workbench-and-review-approvals)
 - [查找和下载公共数据](#find-and-download-public-data)
 - [故障排查与数据恢复](#recover-from-common-errors)
+- [操作员恢复手册](#operator-recovery)
 - [运行边界与进阶导读](#boundaries-and-advanced-tips)
 
 <a id="choose-and-verify-packs"></a>
@@ -192,6 +193,8 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 
 参见 [DAG 审批](workflows.zh.md#use-the-workbench-and-confirm-the-run)、[批处理审批](workflows.zh.md#run-a-table-driven-batch)和[扩展签名审批](creation-mode.zh.md#approve-and-activate-extensions)。
 
+实际策略为 `approvalPolicy=never` 时，服务会在显示审批卡之前拒绝请求。停止重试，等待用户切换到 `workspace-write / ask` 后再申请单次批准。此规则适用于数据集下载、工作流审批以及扩展工作台中的变更。
+
 <a id="execute-and-deliver"></a>
 
 ### 成果核验
@@ -224,18 +227,20 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 
 master_gis 按界面语言显示英文或简体中文恢复提示。OCI 守护进程不可用时，以 Linux 容器模式启动所选引擎，再到**设置 → 环境诊断**重新检查。提示须选择发行版时，在**模型与策略**中选用已验签的版本。签名、摘要或路径检查失败时，恢复可信安装并再次选择。
 
+启动器 Doctor 在**环境检查**详情中显示提示。它可以标记疑似代理合成地址，或只读展示资源代理的 CPU、内存容量以及陈旧或孤立租约数量。这些提示不改变就绪状态。遇到 `FAKE_IP_PROXY_DETECTED`，应停止重试公开网页抓取，先修正代理的 DNS 配置。遇到陈旧租约或无法读取容量时，先检查账本，再重试资源密集型任务。
+
 | 现象或错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
 | GeoTIFF 无法打开 | 栅格截断或损坏。 | 只读检查，向数据提供方取得已核实备份并重新打开。 |
 | 地块与底图错位 | 声明的 CRS 与存储坐标不符，例如 X 580,000 / Y 4,510,000 附近的米制坐标被标成度。 | 只读检查，与数据提供方确认真实 CRS，基于核实后的原件重投影。 |
-| 运行仍在等待审批 | 上一次确认被拒绝。 | 请求新审批卡，核对摘要并点击**允许**。 |
+| 操作员拒绝后，运行仍等待审批 | 操作员拒绝了审批卡。 | 请求新审批卡，核对摘要并点击**允许**。 |
 | 审批摘要已过期 | 输入发生变化。变更 1 个 DEM 像元也会使审批失效。 | 刷新运行并审批更新后的摘要。未变化的步骤复用缓存成果。 |
 | 地图或属性表选区过期 | 草稿引用了超时选区。 | 移除旧附件，重新选取要素并附加。[选区恢复](visualization-studio.zh.md#recover-from-common-errors) |
 | 环境就绪状态过期或未知 | 缺少当前环境检查。 | 在**设置 → 环境诊断**中重新检查，或运行 `gis-doctor`，按报告提示处理。 |
 | `EXTENSION_REVOKED` 或存储根目录缺失 | 快照已在锁内撤销，或扩展存储无法解析（`unknown`）。 | 确认撤销或恢复可信存储根目录。快照已撤销时审批替代版本。[扩展恢复](creation-mode.zh.md#recover-from-common-errors) |
 | 签名前整合包运行时不一致 | 归档中的运行时文件与 `runtime/packages` 下的 `lib/` 暂存副本不一致。 | 重新构建受影响的运行时和整合包归档，然后暂存到新目录。[发布者签名](#sign-a-release) |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` 或 POSIX 私有文件错误 | 宿主无法确认开发存储、签名密钥、快照或撤销记录的访问权限为私有。 | Windows 使用属主和 ACL 已核验的私有 NTFS 存储。POSIX 宿主须移除符号链接，核对预期属主 UID、`0700` 密钥目录与 `0600` 私钥权限。 |
-| 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 检查可用内存，等待活动租约释放。[运行限制](#boundaries-and-advanced-tips) |
+| 重型栅格任务被拒绝 | 可用内存低于阈值，或独占租约正被其他任务占用。 | 再次提交前检查容量报告和活动租约。[资源代理恢复](#recover-broker-leases)[运行限制](#boundaries-and-advanced-tips) |
 
 ### 纽约地形与地块恢复
 
@@ -248,6 +253,99 @@ master_gis 按界面语言显示英文或简体中文恢复提示。OCI 守护�
 **预期结果。** `backup.tif` 尺寸为 241 × 244。`runs/parcels_wgs84.gpkg` 包含 799 个重投影地块，属性完整。
 
 ![地形与地块恢复及纠偏后的地图](../assets/manual/recovery.png)
+
+<a id="operator-recovery"></a>
+
+## 操作员恢复手册
+
+从依赖已就绪的可信源码工作区运行命令。将引号中的占位符替换为维护记录中的值。请妥善保管租约和账单输出。
+
+<a id="recover-broker-leases"></a>
+
+### 恢复资源代理租约
+
+1. 在 Linux 宿主上停止共享资源代理数据库的所有实例和工作进程，在两次状态变更完成前阻止自动重启。确认实际配置的数据库绝对路径，再检查未结算租约。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json
+```
+
+检查结果列出可用及总 CPU 线程数、以 MiB 计的内存，以及各租约的状态、代次、运行、所有者、心跳和确认令牌。省略 `--db` 时，检查使用 `GIS_RESOURCE_BROKER_DB` 或默认路径 `~/.local/state/dsh-gis/resource-broker.sqlite`。在 POSIX 上，读取器核验数据库及 WAL 的所有权和文件身份，以只读方式打开私有副本，并拒绝已变化的快照。保留原数据库及其附属文件。仅复制主数据库可能遗漏已提交到 WAL 的记录。
+
+2. 将租约与运行记录对应起来。记录停机及阻止重启的凭据、工作进程已退出的独立证据，以及临时工作区已完成清理的另一份证据。PID 消失或心跳过期均不足为证，旧租约尤其可能缺少启动 ID 和进程启动时间。以检查输出和启动记录为准，确认实际隔离方式及核验目标。
+
+| 条件 | 两次状态变更均需提供的证据与参数 |
+| --- | --- |
+| 工作进程退出及临时工作区清理 | 提供 `--maintenance-evidence <MAINTENANCE_REF>`、`--exit-source supervisor\|process-group\|sandbox\|execution-log`、`--exit-evidence <EXIT_REF>` 和 `--cleanup-evidence <CLEANUP_REF>`。选择一种退出证据来源，并分别引用退出和清理记录。 |
+| 隔离方式或核验目标需要证据 | 租约缺少隔离记录、适用的核验目标，或既未记录容器也未记录 cgroup 路径时，提供 `--runtime-evidence <RUNTIME_REF>`。CLI 无法取得已记录的隔离方式时，另加 `--runtime host\|L1_BWRAP\|L1_OCI` 和 `--cgroup-mode used\|none`，按实际运行各选一项。 |
+| 使用 OCI | 通过 `--oci-engine podman\|docker` 指定引擎，用 `--container <CONTAINER>` 提供完整容器 ID 或精确名称。Docker 还需用 `--oci-socket <OCI_SOCKET>` 指定该次运行使用的本地 Unix 套接字。CLI 在该引擎上核验目标容器已不存在。 |
+| 运行使用了 cgroup | 用 `--cgroup-path <CGROUP_PATH>` 指定确切的 cgroup v2 子树。CLI 核验该子树为空或已不存在。OCI 与 cgroup 分别只在该次运行使用了对应机制时检查。 |
+| `OUTCOME_UNKNOWN` 或 `PUBLICATION_UNKNOWN` | 核对同一次运行的目标位置、发布记录和临时工作区清理情况。除退出和清理证据外，用 `--publication published\|not-published\|not-applicable` 和 `--publish-evidence <PUBLISH_REF>` 提供经核实的发布结论及证据。无法核实时保留隔离状态。 |
+| GPU 租约 | 资源代理针对已记录的 GPU UUID 采集实时遥测。结算要求无计算进程，且显存用量在已记录基线的容差范围内。遥测缺失或核验失败时继续保留容量。 |
+
+3. 先隔离 `running` 租约，`reserved` 租约同样处理。示例使用监督进程的退出记录。执行前，按第 2 步附加实际需要的运行时和目标参数。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker quarantine \
+  --db "<BROKER_DB>" --lease "<LEASE_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --maintenance-evidence "<MAINTENANCE_REF>" --exit-source supervisor \
+  --exit-evidence "<EXIT_REF>" --cleanup-evidence "<CLEANUP_REF>"
+```
+
+4. 隔离完成后再次检查，用新的令牌执行 `settle`。对于已处于 `quarantined` 的租约，检查并核实全部证据后即可结算。使用检查结果中显示的同一目标，包括在隔离时首次记录的目标。附加第 2 步中适用的参数，结果未知时还须提供发布结论和证据引用。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker settle \
+  --db "<BROKER_DB>" --lease "<LEASE_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --maintenance-evidence "<MAINTENANCE_REF>" --exit-source supervisor \
+  --exit-evidence "<EXIT_REF>" --cleanup-evidence "<CLEANUP_REF>"
+```
+
+资源代理在 SQLite 写锁内重新核验 DB 和 WAL 的文件身份，以及租约 ID、代次、状态、运行、心跳和已有的所有者进程启动身份。每次状态变更在同一个事务内更新一条匹配记录并记录先前的租约状态及恢复证据，包括先前的隔离详情。隔离期间容量仍被占用，结算后才释放。操作被拒绝或结果不明确时，先重新检查，再决定下一步。确认状态已提交且单独的发布锁定已处理后，才恢复实例运行。
+
+<a id="reconcile-search-usage"></a>
+
+### 对账网页搜索用量
+
+启动器转发搜索前按令牌和搜索的最高可能费用预留预算。费用未结算时保留全额预留。根据以下状态判断能否继续对话。
+
+| 计量状态 | 新的普通对话 | 新的 `web_search` |
+| --- | --- | --- |
+| 费用上限已核实（`bounded`） | 可在剩余预算内继续。 | 精确结算前暂停。 |
+| 费用未经核实或账本故障 | 暂停。包括旧版 `unknown`、没有活动所有者的中断请求、未经授权或超额使用、费率不符、无法分类的错误及账本损坏。 | 暂停。 |
+| 正常请求仍在处理中 | 执行常规预算和并发检查。活动请求只在内存中跟踪，重启后失去此豁免。 | 执行常规预算和并发检查。 |
+
+1. 退出启动器及其实例，在恢复完成前阻止重启。使用包含 `host/usage.sqlite` 的私有启动器数据根目录的绝对路径。按完整请求 ID 检查待结算记录。命令读取原始报价并返回确认令牌，无需启动启动器、代理或 IPC。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search inspect \
+  --request-id "<REQUEST_ID>" --json
+```
+
+2. 启动器仅在本地保留完整请求 ID，不会将其发送给提供方。使用独立账单证据将本地请求唯一对应到一笔提供方费用。核对请求时间窗口、模型、令牌数、原始单价及账户账单导出记录。无法确认唯一对应关系时，必须保持该记录的阻断状态。两种写入操作均要求用 `--launcher-stopped` 和 `--billing-verified` 声明确已完成相应检查。通过 `--billing-evidence <BILLING_REF>` 提供记录 ID，最多 128 个 ASCII 字母、数字、下划线或连字符，首字符必须为字母或数字。命令拒绝以 `sk-` 开头的 ID 和 URL。请勿在引用中填写凭据。审计记录保存该引用的摘要。
+
+3. 使用账单上的精确提示和补全令牌数、搜索次数、搜索费用及总费用进行结算。使用十进制整数。令牌数可以为零。搜索次数、单价及两项费用必须为正值。单价和金额使用 nanoUSD。账本在原子结算预留款项并写入审计记录前，核对原始报价、令牌及搜索上限和费用计算。旧版 `unknown` 需要同样的精确证据。禁止零费用核销、编造次数或用预留上限代替实际账单。此类操作都会计入未经核实的金额。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search reconcile \
+  --request-id "<REQUEST_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --launcher-stopped --billing-verified --billing-evidence "<BILLING_REF>" \
+  --bill-model "<MODEL>" --bill-unit-price-nano-usd "<UNIT_PRICE>" \
+  --prompt-tokens "<PROMPT_TOKENS>" --completion-tokens "<COMPLETION_TOKENS>" \
+  --search-requests "<SEARCH_COUNT>" --search-cost-nano-usd "<SEARCH_COST>" --total-nano-usd "<TOTAL_COST>"
+```
+
+4. 如果精确账单尚未出具，仅对具有搜索计数缺失审计记录的合格 `unknown` 记录使用 `bound`。提供方证据必须确认搜索次数和总费用的正数上限，且均在原始报价范围内。总费用上限必须覆盖按原始单价计算的最大搜索费用。HTTP 成功状态、计数缺失或预留报价本身均不是计费证据。设定上限后继续保留全额预留并暂停搜索，普通对话可在剩余预算内继续。
+
+```sh
+pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" search bound \
+  --request-id "<REQUEST_ID>" --confirm "<CONFIRM_TOKEN>" \
+  --launcher-stopped --billing-verified --billing-evidence "<BILLING_REF>" \
+  --bill-model "<MODEL>" --bill-unit-price-nano-usd "<UNIT_PRICE>" \
+  --max-search-requests "<MAX_SEARCH_COUNT>" --max-total-nano-usd "<MAX_TOTAL_COST>"
+```
+
+两种写入均使用独占的账本连接，在事务中比对待结算状态和原始报价。遇到账本锁定、报价不符或结果不明确时，保持启动器停止，先重新检查，再决定是否重试。成功执行 `bound` 后，待精确账单可用时再次检查并获取新的令牌。
 
 <a id="boundaries-and-advanced-tips"></a>
 

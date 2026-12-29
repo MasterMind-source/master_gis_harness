@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, WorkflowValidationError,
+  compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, parseWorkflowV2, WorkflowValidationError,
   type CompiledWorkflowNode,
   type WorkflowHardFault, type CompiledGisWorkflowV2, type WorkflowApprovalDigests,
   resolveWorkflowContent, type WorkflowContentOptions, type WorkflowExtensionConfig,
@@ -395,15 +395,12 @@ export class GisWorkflowStore {
    * @returns Metadata-only preview without approval evidence for workspace paths.
    */
   compileDraft(input: unknown): CompiledGisWorkflowV2 {
-    const parsed = gisWorkflowV2Schema.safeParse(input)
-    if (!parsed.success) {
-      throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path: parsed.error.issues[0]?.path.join('.') ?? '' })
-    }
-    for (const node of parsed.data.nodes) {
+    const draft = parseWorkflowV2(input)
+    for (const node of draft.nodes) {
       const batch = node.params.batch
       if (node.kind === 'input' && batch && typeof batch === 'object' && !Array.isArray(batch)) delete batch.content
     }
-    return compileGisWorkflowV2(parsed.data, { extensions: this.extensions })
+    return compileGisWorkflowV2(draft, { extensions: this.extensions })
   }
 
   /** Measure path slots before review. Caller-supplied content is discarded, including on revision.
@@ -447,7 +444,7 @@ export class GisWorkflowStore {
    * @returns Fresh run ID at the approval gate, with generation zero.
    */
   createRun(input: unknown, sessionId?: SessionId): WorkflowRunId {
-    const compiled = compileGisWorkflowV2(input, { extensions: this.extensions })
+    const compiled = compileGisWorkflowV2(parseWorkflowV2(input), { extensions: this.extensions })
     this.requirePrepared(input, compiled)
     const { workflow, approvalDigests, nodePlans } = compiled
     const runId = brandString<WorkflowRunId>(randomUUID())
@@ -597,12 +594,8 @@ export class GisWorkflowStore {
     const priorPlan = options.monitor || options.preserveApprovalIfSafe
       ? preflight(() => compileGisWorkflowV2(previous, { extensions: this.extensions, requireFrozenExtensions: true })) : undefined
     const successor = preflight(() => {
-      const draft = gisWorkflowV2Schema.safeParse(nextWorkflowV2)
-      if (!draft.success) {
-        const path = ['workflow', ...(draft.error.issues[0]?.path ?? [])].join('.')
-        throw new WorkflowValidationError({ code: 'INVALID_WORKFLOW', path })
-      }
-      return compileGisWorkflowV2({ ...draft.data, revision: observed.revision + 1 }, { extensions: this.extensions })
+      const draft = parseWorkflowV2(nextWorkflowV2)
+      return compileGisWorkflowV2({ ...draft, revision: observed.revision + 1 }, { extensions: this.extensions })
     })
     const result = this.write(runId, options, (run) => {
       if (observed.revision !== run.revision || !isDeepStrictEqual(observed.workflow, run.workflow)) {

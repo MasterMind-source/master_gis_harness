@@ -112,6 +112,7 @@ Pin approved styles and rule data to an immutable snapshot so later runs resolve
 | `UNSAFE_DEV_EXTENSION_STORAGE`, `KEY_INVALID`, `INVALID_PAYLOAD`, or `REVOCATION_INVALID` | The reported developer store, signing key, snapshot payload, or revocation record failed verification. | Check the expected owner UID and permissions, including the `0700` key directory and `0600` private key. Use real files and directories and verify the key pair when repairing key storage. Restore trusted files from a private backup if needed. |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | The private permission check could not establish private access on Windows. | Check that the private storage is on NTFS and that the Launcher can verify its ownership and ACLs. |
 | Offline trial failed | The candidate, sample, or configured runtime failed audit, execution, or readback. | Read the trial diagnostics and correct the specific failure. Use at most the allowed same-turn repair for a recoverable error. Stop on cleanup, trust, revocation, security, or audit truncation. |
+| `APPROVAL_REJECTED` with `denial.reason: policy-never` | The policy refused to open an approval prompt. | Stop retrying. Wait for the user to switch to `workspace-write / ask`, then request one-time approval. |
 | `PUBLICATION_UNKNOWN` | The result of publication is uncertain. | Stop and reconcile the active selection and revocation checkpoint before requesting another change. |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

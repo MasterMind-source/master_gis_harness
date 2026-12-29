@@ -30,7 +30,7 @@ For workflow calls the guard also checks catalog ownership, read or write permis
 
 ### Public dataset download
 
-`publicDatasetDownload.timeoutMs` opts into `gis_public_dataset_download` and sets the transfer deadline in milliseconds. The preset registers this host-plane DSH tool separately from the 158-tool GIS plugin catalog. It reuses `approval.request()` and `ui-approval` without adding a `@Remote` endpoint. Only `allowed-once` authorizes the requested URL, workspace path, and byte limit. LiveShare viewers cannot invoke the tool or grant that approval.
+`publicDatasetDownload.timeoutMs` opts into the host-side `gis_public_dataset_download` and sets the transfer deadline in milliseconds. Only `allowed-once` authorizes the URL, workspace path and byte limit. LiveShare viewers cannot invoke the tool or grant approval. A disabled approval prompt returns `PERMISSION_DENIED` with bilingual guidance. Stop retrying and wait for the user to switch to `workspace-write / ask` before requesting one-time approval.
 
 The tool uses [public-only HTTPS](../../web/web-fetch-http/README.md#use-this-package) and accepts `.csv`, `.tsv`, `.json`, `.geojson`, and `.txt` with matching content types. The hard limit is 8 MiB. It rejects symlink traversal and publishes the file and its JSON metadata sidecar without overwriting either destination.
 

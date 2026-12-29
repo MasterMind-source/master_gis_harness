@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { crs, digest, executables, moduleId } from '../src/contract.ts'
+import { apply } from '../src/index.ts'
+import { GrassRunner } from '../src/runner.ts'
+
+async function fixture(t) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'grass-gis-runner-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const workspaceRoot = join(root, 'workspace')
+  const runs = join(workspaceRoot, 'runs')
+  await mkdir(runs, { recursive: true })
+  const input = 'input.tif'
+  const source = 'Approved test raster'
+  const sha256 = digest(source)
+  await writeFile(join(workspaceRoot, input), source)
+  const config = {
+    workspaceRoot, datasets: [{ path: input, sha256, source }],
+    backendHashes: Object.fromEntries(Object.keys(executables).map(name => [name, sha256])),
+    maxInputBytes: 1024, maxCells: 1024, timeoutMs: 10_000,
+  }
+  const session = { id: 'session', header: { cwd: workspaceRoot } }
+  const ctx = {
+    sessions: { get: () => session },
+    sandboxPolicy: { resolve: () => ({ workspaceRoot, mode: 'workspace-write' }) },
+    effect: t.mock.fn(),
+  }
+  const exec = { agent: { id: session.id, session }, callId: 'call', signal: new AbortController().signal }
+  const args = {
+    input, outputDir: 'output', moduleId,
+    region: { crs, west: 500000, east: 500360, south: 4499640, north: 4500000, rows: 12, cols: 12 },
+  }
+  t.mock.method(GrassRunner.prototype, 'verifyInstallation', async () => {})
+  const isolate = t.mock.method(GrassRunner.prototype, 'isolate', async () => ({
+    code: 0,
+    stdout: '{"status": "ready", "gdal": "3.11.5"}',
+  }))
+  const runner = new GrassRunner(ctx, config)
+  t.after(() => runner.dispose())
+  return { args, config, ctx, exec, isolate, runner, runs }
+}
+
+const denial = {
+  ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_HEADROOM',
+  activeLeases: { reserved: 0, running: 3, quarantined: 1 },
+  requested: { cpuThreads: 2, ramMiB: 4096 },
+  available: { cpuThreads: 4, ramMiB: 1024 },
+}
+
+test('Broker admission preserves the original denial even if cancellation arrives', async t => {
+  const { args, exec, isolate, runner, runs } = await fixture(t)
+  await runner.preflight()
+  const failure = new SandboxError('RESOURCE_BUSY', denial)
+  const controller = new AbortController()
+  isolate.mock.mockImplementation(async () => {
+    controller.abort()
+    throw failure
+  })
+  await assert.rejects(runner.execute(args, { ...exec, signal: controller.signal }), error => {
+    assert.equal(error, failure)
+    assert.ok(SandboxError.isResourceBusy(error))
+    assert.equal(error.retryable, false)
+    assert.equal(error.phase, 'admission')
+    assert.deepEqual(error.denial, denial)
+    return true
+  })
+  const [scratch] = isolate.mock.calls.at(-1).arguments
+  await assert.rejects(lstat(scratch), { code: 'ENOENT' })
+  assert.deepEqual(await readdir(runs), [])
+})
+
+test('sandbox and runtime failures retain their codes and causes', async t => {
+  const { args, exec, isolate, runner, runs } = await fixture(t)
+  await runner.preflight()
+  const cause = new Error('Runtime could not start')
+  for (const failure of [
+    new SandboxError('CONFIG', undefined, cause),
+    new SandboxError('PROCESS_FAILED', undefined, cause),
+    Object.assign(new Error('Runtime I/O failed', { cause }), { code: 'EIO' }),
+  ]) {
+    isolate.mock.mockImplementation(async () => { throw failure })
+    await assert.rejects(runner.execute(args, exec), error => error === failure)
+  }
+  assert.deepEqual(await readdir(runs), [])
+})
+
+test('failed startup preflight surfaces its cause before tool registration', async t => {
+  const { config, ctx, isolate } = await fixture(t)
+  for (const failure of [
+    new SandboxError('RESOURCE_BUSY', denial),
+    new Error('Startup probe failed'),
+  ]) {
+    isolate.mock.mockImplementation(async () => { throw failure })
+    await assert.rejects(apply(ctx, config), error => error === failure)
+  }
+  isolate.mock.mockImplementation(async () => ({ code: 0, stdout: 'invalid probe reply' }))
+  await assert.rejects(apply(ctx, config), { code: 'BACKEND_UNAVAILABLE' })
+  assert.equal(ctx.effect.mock.callCount(), 0)
+})
+
+test('worker QC refusals and invalid replies report output QC failure', async t => {
+  const { args, exec, isolate, runner, runs } = await fixture(t)
+  await runner.preflight()
+  for (const stdout of ['{"status":"error","code":"OUTPUT_QC_FAILED"}', 'invalid worker reply']) {
+    isolate.mock.mockImplementation(async () => ({ code: 0, stdout }))
+    await assert.rejects(runner.execute(args, exec), { code: 'OUTPUT_QC_FAILED' })
+  }
+  assert.deepEqual(await readdir(runs), [])
+})

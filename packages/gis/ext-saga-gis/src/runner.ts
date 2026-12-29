@@ -7,7 +7,7 @@ import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { algorithmId, digest, backendFiles, fail, hashSyntax, isRecipeError, noData, nodataPolicy, parameters, schemaHash, tool, workerReply, type Args } from './contract.ts'
+import { algorithmId, digest, backendFiles, fail, hashSyntax, noData, nodataPolicy, parameters, schemaHash, tool, workerReply, type Args } from './contract.ts'
 import { hasRecipe, resolveRecipe, validRegistryRoot } from './recipes.ts'
 import type { Config, Dataset } from './index.ts'
 
@@ -57,6 +57,14 @@ async function readPinned(path: string, maxBytes: number, signal: AbortSignal, e
   }
 }
 
+function parseReply(text: string, code: 'BACKEND_UNAVAILABLE' | 'OUTPUT_QC_FAILED'): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    fail(code)
+  }
+}
+
 /** Owns admission, one native foreground operation and its publication. */
 export class SagaRunner {
   private readonly datasets = new Map<string, Dataset>()
@@ -87,28 +95,25 @@ export class SagaRunner {
     }
   }
 
-  /** Confirm the approved installation and module parameter usage before registering the tool. */
+  /** Confirm the approved installation and module parameter usage before registering the tool.
+   * @throws Installation or probe failure prevents registration. Sandbox errors retain their details.
+   */
   async preflight(): Promise<void> {
     const root = this.config.workspaceRoot
     if (await realpath(root).catch(() => undefined) !== root || !(await lstat(root)).isDirectory()) fail('PATH_DENIED')
     const signal = AbortSignal.timeout(8000)
     try {
-
       await this.verifyInstallation(signal)
       const probe = await this.isolate(root, signal, true)
       if (probe.code !== 0) fail('BACKEND_UNAVAILABLE')
-      const raw: unknown = JSON.parse(probe.stdout)
+      const raw = parseReply(probe.stdout, 'BACKEND_UNAVAILABLE')
       if (!raw || typeof raw !== 'object' || !('status' in raw) || raw.status !== 'ready' ||
         !('saga' in raw) || raw.saga !== sagaVersion || !('gdal' in raw) || raw.gdal !== '3.11.5' ||
         !('usageSha256' in raw) || typeof raw.usageSha256 !== 'string' || !hashSyntax.test(raw.usageSha256)) fail('BACKEND_UNAVAILABLE')
       this.usageSha256 = raw.usageSha256
     } catch (error) {
-      if (SandboxError.requiresInspection(error)) {
-        this.recoveryRequired = true
-        throw error
-      }
-      if (isRecipeError(error)) throw error
-      fail('BACKEND_UNAVAILABLE')
+      if (SandboxError.requiresInspection(error)) this.recoveryRequired = true
+      throw error
     }
   }
 
@@ -119,7 +124,9 @@ export class SagaRunner {
   }
 
   /** @param args - fixed recipe, input, radius and new output name. @param exec - native call context.
-   * @returns The verified output and receipt references. */
+   * @returns The verified output and receipt references.
+   * @throws Sandbox admission errors retain their retry guidance. Uncertain settlement requires inspection.
+   */
   async execute(args: Args, exec: ToolRunContext) {
     if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
     if (this.pending) fail('BUSY')
@@ -200,8 +207,7 @@ export class SagaRunner {
       const execution = await this.isolate(scratch, signal, false, result, additionalFiles)
       signal.throwIfAborted()
       if (execution.code !== 0) fail('PROCESS_FAILED')
-      const raw: unknown = JSON.parse(execution.stdout)
-      const parsed = workerReply.safeParse(raw)
+      const parsed = workerReply.safeParse(parseReply(execution.stdout, 'OUTPUT_QC_FAILED'))
       if (!parsed.success) fail('OUTPUT_QC_FAILED')
       const reply = parsed.data
       if (reply.status === 'error') fail(reply.code)
@@ -261,9 +267,9 @@ export class SagaRunner {
         throw error
       }
       if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
+      if (SandboxError.isResourceBusy(error)) throw error
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (isRecipeError(error)) throw error
-      fail('OUTPUT_QC_FAILED')
+      throw error
     } finally {
       if (scratch && !this.recoveryRequired) await rm(scratch, { recursive: true, force: true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private SAGA scratch', error)

@@ -4875,7 +4875,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:160`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:164`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root and opt-in tools for Session workspaces. */
@@ -7704,7 +7704,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:163`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */

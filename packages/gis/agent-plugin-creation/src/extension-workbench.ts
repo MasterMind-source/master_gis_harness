@@ -61,7 +61,10 @@ interface Workbench {
 type Request = ReturnType<typeof parseAuthoring> | z.output<typeof management>
 
 class Refusal extends Error {
-  constructor(readonly reason: 'REPLAY' | 'REPAIR_EXHAUSTED' | 'APPROVAL_REJECTED' | 'CANCELLED' | 'CLEANUP_FAILED') {
+  constructor(
+    readonly reason: 'REPLAY' | 'REPAIR_EXHAUSTED' | 'APPROVAL_REJECTED' | 'CANCELLED' | 'CLEANUP_FAILED',
+    readonly denial?: { reason: 'policy-never'; guidance: { zh: string; en: string } },
+  ) {
     super(reason)
   }
 }
@@ -221,11 +224,14 @@ async function executeCall(workbench: Workbench, tool: ToolDefinition, args: unk
       const displayReason = {
         en: reason, zh: '是否批准 GIS 扩展 ' + id + ' 的' + (action === 'author' ? '签名并启用' : action) + '操作？' + details,
       }
-      const decision = await approval.request({ agent, callId, toolName: tool.name, reason, displayReason, signal })
+      const question = { agent, callId, toolName: tool.name, reason, displayReason, signal }
+      const { outcome, denial } = 'requestDetailed' in approval && typeof approval.requestDetailed === 'function'
+        ? await approval.requestDetailed(question)
+        : { outcome: await approval.request(question), denial: undefined }
       authorize()
-      if (decision === 'cancelled') throw new Refusal('CANCELLED')
-      if (decision === 'rejected') throw new Refusal('APPROVAL_REJECTED')
-      if (decision !== 'allowed-once') throw new ReleaseError('APPROVAL_REQUIRED')
+      if (outcome === 'cancelled') throw new Refusal('CANCELLED')
+      if (outcome === 'rejected') throw new Refusal('APPROVAL_REJECTED', denial)
+      if (outcome !== 'allowed-once') throw new ReleaseError('APPROVAL_REQUIRED')
       approved = true
       return binding
     }
@@ -312,6 +318,7 @@ async function executeCall(workbench: Workbench, tool: ToolDefinition, args: unk
     const { snapshotId, mounted, cleanupFailed } = publication
     const status = code === 'PUBLICATION_UNKNOWN' ? code : mounted ? 'published' : snapshotId ? 'inactive' : undefined
     return receipt(action, { code, selfRepair: 'stop', ...(status && { publication: status }),
+      ...(error instanceof Refusal && error.denial && { denial: error.denial }),
       ...(cleanupFailed && code === 'PUBLICATION_UNKNOWN' && { cleanupFailed }),
       ...(snapshotId && { snapshot_id: snapshotId }) }, false)
   } finally {

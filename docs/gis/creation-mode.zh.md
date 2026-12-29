@@ -112,6 +112,7 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 | `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID` | 报告所指的开发存储、签名密钥、快照载荷或撤销记录未通过核验。 | 核对预期属主 UID 与权限，包括 `0700` 密钥目录和 `0600` 私钥。使用实际文件与目录，修复密钥存储时核对密钥配对。必要时从私有备份恢复可信文件。 |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | Windows 上的权限检查无法确认访问权限为私有。 | 检查私有存储是否位于 NTFS，并确认启动器能核验其属主和 ACL。 |
 | 离线试跑失败 | 候选版本、样本或已配置的运行时未通过审计、执行或回读。 | 按试跑诊断修正具体问题。只有可恢复错误可在同轮内使用获准修复次数。遇清理、信任、撤销、安全或审计截断问题时停止。 |
+| `APPROVAL_REJECTED`，且 `denial.reason: policy-never` | 策略禁止发起审批。 | 停止重试。等待用户切换到 `workspace-write / ask` 后再申请单次批准。 |
 | `PUBLICATION_UNKNOWN` | 发布结果未知。 | 停止变更，核对活动选择及撤销检查点后再发起操作。 |
 
 <a id="honest-boundaries-and-advanced-tips"></a>

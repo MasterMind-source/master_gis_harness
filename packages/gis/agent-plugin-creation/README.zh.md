@@ -43,6 +43,8 @@ kind: package-bundle
 
 `gis_extension_author` 在工作区外暂存一个候选扩展，离线试跑后申请签名并启用。每次审批绑定审核人、会话、当前轮次、调用、操作以及确切的候选扩展或选中快照。只有 `allowed-once` 允许变更。宿主只消费一次原始试跑凭据，在签名、发布和切换前复核授权、回执、描述符、载荷和密钥指纹。取消、卸载、拒绝或超时都会清理暂存目录。扩展创作遇到终止性拒绝时，本轮的修复额度即告耗尽。可选宿主配置 `authoringTimeoutMs` 默认为 180000，取值范围为 1–300000 毫秒。Processing 试跑需要宿主用 `GIS_QGIS_PROCESSING_SHA256` 固定可执行文件摘要。
 
+工具返回 `APPROVAL_REJECTED` 且 `denial.reason: policy-never` 时，停止重试。等待用户切换到 `workspace-write / ask` 后再申请单次批准。工具会提供中英文指导。
+
 用 `gis_extension_manage` 的 `status` 查看选中的签名快照，包括已停用或撤销的快照。执行 `setEnabled`、`rollback`、`revoke` 或 `uninstall` 时，将其 `snapshot_id` 作为 `expectedSnapshotId` 传入。宿主在写锁内核对选中快照，撤销记录也在锁内追加。撤销将永久阻止该快照执行。安装成功返回 `published`，新会话即可发现扩展。`inactive` 表示快照已发布，但未切换选中记录。遇到 `PUBLICATION_UNKNOWN` 须停止变更，先核对选中记录和撤销检查点。清理同时失败时保留该状态，并报告 `cleanupFailed: true`。
 
 候选扩展通过 `runExtensionTrial` 后，由宿主核实审核人的身份。调用 `confirmAndMountExtension`，传入原始回执、候选载荷和包含 `confirmed: true`、非空 `approvedBy` 及可选 `approvalNote` 的决定。宿主重新核对文件并用本地 Ed25519 密钥签名。选中的快照对后续解析立即生效。设置 `enabled: false` 可选中快照并保持停用。

@@ -135,6 +135,27 @@ test('doctor displays copyable fixes for optional failures without blocking laun
   assert.equal(doctorCard({ ...report, capabilities: {}, checks: [] }, 'docker').status, 'ready')
 })
 
+test('Doctor localizes advisory hints in detail while leaving a healthy launch available', () => {
+  const report = { ...baseDoctor, os: 'linux', mode: 'native', ready: true, checks: [], engines: [], capabilities: {}, hints: [
+    { code: 'FAKE_IP_PROXY_DETECTED' },
+    { code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 2, ramMiB: 512 },
+      total: { cpuThreads: 4, ramMiB: 1024 }, staleLeases: 1 },
+  ] }
+  for (const [locale, proxy, capacity, stale] of [
+    ['en', /Suspected proxy synthetic address.*Stop retrying/u, /2\/4 CPU threads and 512\/1,024 MiB/u, /stale leases \(1\)/u],
+    ['zh', /疑似代理合成地址.*停止重试/u, /2\/4 个 CPU 线程、512\/1,024 MiB/u, /陈旧租约数为 1/u],
+  ]) {
+    const card = doctorCard(report, 'docker', locale)
+    assert.match(card.detail, proxy)
+    assert.match(card.detail, capacity)
+    assert.match(card.detail, stale)
+    assert.deepEqual({ ...card, detail: undefined }, {
+      ...doctorCard({ ...report, hints: undefined }, 'docker', locale), detail: undefined,
+    })
+    assert.equal(card.status, 'ready')
+  }
+})
+
 test('required runtime fixes block readiness while optional Xpra loss permits workbench launch', () => {
   const xpra = { name: 'xpra', ok: false, required: false }
   const runtime = { ...baseDoctor, os: 'linux', mode: 'native', ready: true, engines: [], checks: [xpra] }

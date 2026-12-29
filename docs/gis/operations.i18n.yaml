@@ -6,8 +6,8 @@
   en: 7e7b3e44696375ba
   zh: 002a820ed9186f2e
 /gis-quick-start-and-environment-setup:
-  en: 356e3ddd8df87908
-  zh: 0dd31d0722562ce2
+  en: 8b87cb753ccd386a
+  zh: 65084419edfdba8f
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
   en: 9021a005b9adb994
   zh: bc574741fb8431ba
@@ -33,8 +33,8 @@
   en: 029a170dcf3d763c
   zh: 25a3865d29def38d
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/approval-card-review:
-  en: 440acbb087cc8ab6
-  zh: a2e2f1d349e4230f
+  en: 3ec41d185c6d323d
+  zh: 96b47f20b13f14d8
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/deliverable-checks:
   en: 00f3900ef34e56ff
   zh: 748ce51050e16e5c
@@ -42,11 +42,20 @@
   en: a8e30887aeecb5aa
   zh: 7e0769d378c68803
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery:
-  en: baf0d236c1d271c5
-  zh: e490f108621a4375
+  en: 3d08840c68f33a32
+  zh: 77a75ad464e28958
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery/new-york-terrain-and-parcel-recovery:
-  en: 9d8e35d43bc5d21f
-  zh: a11eac47bb8de945
+  en: 98c761daf812f851
+  zh: e91783a18ef1a37d
+/gis-quick-start-and-environment-setup/operator-recovery-playbook:
+  en: ebbd153f6098f482
+  zh: 30ba942be053ce40
+/gis-quick-start-and-environment-setup/operator-recovery-playbook/recover-a-resource-broker-lease:
+  en: 6198413946629c2e
+  zh: 3376652ae49d10bf
+/gis-quick-start-and-environment-setup/operator-recovery-playbook/reconcile-search-usage:
+  en: f8aaf450afd704e3
+  zh: a952bdb1bcdf6232
 /gis-quick-start-and-environment-setup/runtime-boundaries-and-next-steps:
   en: 747c387d515b1913
   zh: 166248da77807d3c

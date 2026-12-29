@@ -36,6 +36,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器原子替换各实例的私有 v2 就绪报告，记录检查时间、配置档就绪结果及所选能力包和部署方式对应的能力状态。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
 
+交互式 `gis-doctor` 可通过 `hints` 报告 `FAKE_IP_PROXY_DETECTED`、只读的容量与陈旧租约提示 `RESOURCE_BROKER_CAPACITY`，或 `RESOURCE_BROKER_INSPECTION_UNAVAILABLE`。桌面端将本地化提示追加到 `detail` 文本。提示不改变 `ready` 和 `degraded`。
+
 在 Linux 上显式使用 `--authorize-memory` 时，两类报告都跳过桌面钥匙串检查。启动和转发仍要求相应模型具备有效的宿主凭据。
 
 只有原生桌面端的私有 `serve` 管道接受 `init-credential` 和 `take-workbench-reload`。在 Windows 上，若宿主先于进程树终止操作退出，启动器无法确认清理结果。若实例的 OCI 体检探针清理结果无法确认，启动器会将原因写入实例日志，并将停止操作的清理核验判为失败。清理结果无法确认时，整合包切换须转入人工恢复。
@@ -63,7 +65,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 搜索请求可在 `concurrency` 和已配置的 `budgetCap` 限制内并发执行。转发前，账本为每个请求以单个事务预留最坏情况下的令牌费用，加上获准搜索次数乘以已确认单价所得的费用。代理严格校验 JSON 和服务器发送事件（SSE）中的 `server_tool_use.web_search_requests`，并在结算后才发出搜索响应。
 
-无法确定搜索用量或费用时，包括上游搜索返回 HTTP 401 或 403 时，搜索以 HTTP 502 `SEARCH_USAGE_UNKNOWN` 失败。代理不再处理的待结算搜索继续占用全额预留款，并以 HTTP 503 `SEARCH_USAGE_PENDING` 拒绝新的 API 请求。重启后该限制仍然生效。手动对账前请停止启动器及其实例。用 `search inspect` 核对原始报价，再用 `search reconcile` 提交供应商账单的确切计数和金额。符合条件的响应缺少搜索计数时，可凭可信费用上限用 `search bound` 在预算内恢复普通聊天，同时保留全额预留款并继续阻止 `web_search`。两种操作均须通过 `--billing-evidence` 提供简短的供应商记录 ID，审计记录保存该 ID 的摘要。
+搜索用量未经核实会返回 HTTP 502 `SEARCH_USAGE_UNKNOWN`。不在活动请求集合中的待结算费用继续全额预留。无法归类的费用和旧版未知费用均以 HTTP 503 `SEARCH_USAGE_PENDING` 阻止新请求，重启后仍然有效。已核实费用上限的记录只阻止新搜索。独占命令及计费证据要求见[离线搜索对账](../../../docs/gis/operations.zh.md#reconcile-search-usage)。
 
 在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 

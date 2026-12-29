@@ -208,8 +208,9 @@ export interface Sandbox {
 
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
 export class SandboxError extends Error {
-  /** Only a broker refusal before execution carries these fields. */
+  /** Only a broker refusal before execution carries this phase. */
   readonly phase?: 'admission'
+  /** A broker admission refusal requires an explicit retry decision. */
   readonly retryable?: false
 
   /** A retained GPU requires operator inspection and explicit broker reconciliation. */
@@ -234,6 +235,7 @@ export class SandboxError extends Error {
   }
 
   /**
+   * Identify a capacity refusal before sandbox execution.
    * @param error - Failure from the sandbox runner.
    * @returns Whether admission failed before execution with a broker capacity report.
    */

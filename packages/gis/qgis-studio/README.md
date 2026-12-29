@@ -39,6 +39,8 @@ Each successful persistent edit replaces the project checkpoint under `.gis-stud
 
 Use `save` with the current lease to replace the saved file and clear the draft. Studio compares the saved digest before replacing the file. For `discard_draft`, pass the current lease and `projectRevision`, plus the checkpoint’s `projectDigest`, `revision` and `lease` in `draft`. Studio checks both versions after pending edits finish. A `STALE` or `STALE_LEASE` rejection keeps the edits and checkpoint intact. Host callers have the same operations through `listProjects`, `switchProject`, `projectState`, `recoverDraft`, `discardDraft` and `save`. The Host recovery result includes the PNG.
 
+Invalid input, an invalid expression or missing required project arguments result in `INVALID_ARGS`. A stale project lease keeps its `STALE_LEASE` error. Check the active project and its generation. Runtime failures also keep their original error. Follow the reported guidance to inspect the runtime.
+
 ## Rendering and selection
 
 Use the `open` action of `gis.qgis.handover` with a Session-relative `projectPath`. Pass the returned `projectRevision` and a `view` to `render`. Pass the resulting revision and `requestSeq` with a `pixel` to `pick`. The result contains a feature identity or null in `selection`. Open the same `.qgz` in [data preview](../data-preview/README.md) to see the current frame and attach a selection. Use `close` to stop the workers and release the lock.

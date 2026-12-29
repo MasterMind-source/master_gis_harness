@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import * as WorkflowTools from '@deepseek-ai/dsh-gis-agent-planning/workflow-dag'
+import { matchesReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { parseWorkflow } from '../src/frozen-workflow.ts'
 import GisWorkflowDagHost from '../src/workflow-dag-host.ts'
 
 const sessionId = 'csv-session'
@@ -150,6 +153,123 @@ test('missing files and invalid workflow schemas give safe remediation on tool a
     assert.deepEqual(result.readback.diagnostic.location, { field: 'nodes.0.kind' })
     assert.match(result.readback.diagnostic.remediation, /workflow schema/u)
     assert.doesNotMatch(JSON.stringify(result), /private-invalid-value/u)
+  })
+})
+
+test('v2 draft validation, creation and Remote refusals preserve all schema issues', async () => {
+  await withHost(async (host, tools, agent) => {
+    const invalid = {
+      ...workflow, budget: { ...workflow.budget, maxRamMiB: 'private-ram' },
+      nodes: [{ ...workflow.nodes[0], kind: 'private-kind' }],
+      edges: [{ ...workflow.edges[0], fromPort: 'private port', 'edgeId.private-key': 'private-edge' }],
+      'nodes.0.kind.private-key': 'private-root',
+    }
+    const verify = (detail, message) => {
+      assert.equal(detail.location.field, 'budget.maxRamMiB')
+      assert.deepEqual(detail.issues.map(issue => issue.field), [
+        'budget.maxRamMiB', 'nodes.0.kind', 'edges.0.fromPort', 'edges.0', undefined,
+      ])
+      assert.match(detail.issues.at(-1).hint, /outside the schema/u)
+      assert.doesNotMatch(JSON.stringify({ detail, message }), /private/u)
+    }
+    for (const action of ['validate', 'create']) {
+      const result = await tools[action]({ workflow: invalid }, { agent })
+      assert.equal(result.ok, false)
+      assert.equal(result.readback.diagnostic.code, 'INVALID_WORKFLOW')
+      verify(result.readback.diagnostic)
+    }
+    await assert.rejects(host.createRun(sessionId, { workflow: invalid }), refusal('INVALID_WORKFLOW', verify))
+    assert.deepEqual(host.listRuns(sessionId), [])
+  })
+})
+
+test('Remote request errors preserve sibling fields and a safe root hint', async () => {
+  await withHost(async host => {
+    assert.throws(() => host.startRun(sessionId, {
+      runId: 'private-id', expectedRevision: 'private-revision', expectedLeaseGeneration: -1, 'private-key': 'private-value',
+    }), refusal('INVALID_WORKFLOW_REQUEST', (detail, message) => {
+      assert.equal(detail.path, 'runId')
+      assert.deepEqual(detail.issues.map(issue => issue.field), ['runId', 'expectedRevision', 'expectedLeaseGeneration', undefined])
+      assert.match(detail.issues.at(-1).hint, /outside the schema/u)
+      assert.doesNotMatch(JSON.stringify({ detail, message }), /private/u)
+    }))
+  })
+})
+
+test('frozen v1 import retains source, binding and step locations and root guidance', async () => {
+  await withHost(async (host, tools, agent) => {
+    const options = { workflowId: workflow.workflowId, name: workflow.name, assetSnapshotDigest: 'none', budget: workflow.budget }
+    const step = { callId: 'inspect', tool: 'raster.inspect', expect: 'success', parameters: { input: '$sample' } }
+    const frozen = {
+      version: 'workflow.v1', source: { sessionId, eventCount: 2, sha256: 'a'.repeat(64), verified: true },
+      binding: { type: 'workspace-file', placeholder: '$sample', original: 'sample.tif' }, steps: [step],
+    }
+    const invalid = {
+      ...frozen, source: { ...frozen.source, sha256: 'private-digest' },
+      binding: { ...frozen.binding, original: '../private-path' },
+      steps: [{ ...step, expect: 'private-expectation', 'parameters.private-key': 'private-value' }],
+    }
+    const fields = ['source.sha256', 'binding.original', 'steps.0.expect', 'steps.0']
+    assert.throws(() => parseWorkflow(invalid), error => {
+      assert.equal(error.code, 'INVALID_WORKFLOW')
+      assert.deepEqual(error.report.issues.map(issue => issue.field), fields)
+      assert.doesNotMatch(JSON.stringify({ message: error.message, error }), /private/u)
+      return true
+    })
+    const rejected = await tools.import_v1({ workflow: invalid, options }, { agent })
+    assert.equal(rejected.ok, false)
+    assert.equal(rejected.readback.diagnostic.code, 'INVALID_WORKFLOW')
+    assert.deepEqual(rejected.readback.diagnostic.issues.map(issue => issue.field), fields)
+    assert.doesNotMatch(JSON.stringify(rejected), /private/u)
+
+    const document = { ...frozen, steps: [{ ...step, parameters: { input: 'private-sample' } }] }
+    const root = await tools.import_v1({ workflow: document, options }, { agent })
+    assert.equal(root.ok, false)
+    assert.deepEqual(root.readback.diagnostic.location, {})
+    assert.equal(root.readback.diagnostic.issues.length, 1)
+    assert.equal(root.readback.diagnostic.issues[0].field, undefined)
+    assert.match(root.readback.diagnostic.issues[0].hint, /unique callId.*\$sample/u)
+    assert.doesNotMatch(JSON.stringify(root), /private/u)
+    assert.deepEqual(host.listRuns(sessionId), [])
+  })
+})
+
+test('workflow approval reports policy guidance only for a never refusal and leaves the run pending', async () => {
+  await withHost(async (host, tools, agent, directory, ctx) => {
+    const guidance = { zh: '停止重试，等待切换到 workspace-write / ask。', en: 'Stop retrying until the user selects workspace-write / ask.' }
+    let decision = { outcome: 'rejected', denial: { reason: 'policy-never', guidance } }
+    ctx.provide('approval', {
+      request: async () => assert.fail('approval requested twice'),
+      requestDetailed: async () => decision,
+    })
+    writeFileSync(join(directory, 'tile.tif'), 'input')
+    const plan = host.draftCsvBatch(workflow, 'files', accepted, scan)
+    const { run, fence } = await host.createRun(sessionId, { workflow: plan.workflow })
+    const { runId, graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest } = run
+    const input = { runId, graphDigest, paramsDigest, assetSnapshotDigest, budgetDigest, ...fence }
+    const options = { agent, name: 'gis.workflow.approve', callId: 'review', signal: new AbortController().signal }
+    const registered = new Map()
+    ctx.provide('tools', { register(tool) {
+      registered.set(tool.name, tool)
+      return () => registered.delete(tool.name)
+    } })
+    await ctx.plugin(WorkflowTools)
+    const tool = registered.get(options.name)
+    const value = await tool.execute(input, options)
+    const refused = JSON.parse(tool.output.render(input, value)[0].text)
+    assert.equal(matchesReceiptV2(refused), true)
+    assert.equal(refused.success, false)
+    assert.equal(refused.readback.diagnostic.code, 'POLICY_DENIED')
+    assert.equal(refused.readback.diagnostic.reason, 'policy-never')
+    assert.equal(refused.readback.diagnostic.remediation, guidance.zh + ' ' + guidance.en)
+    for (const outcome of ['rejected', 'cancelled', 'unavailable']) {
+      decision = { outcome }
+      const result = await tools.approve(input, options)
+      assert.equal(result.ok, false)
+      assert.equal(result.readback.diagnostic.code, 'POLICY_DENIED')
+      assert.doesNotMatch(JSON.stringify(result.readback), /policy-never|workspace-write/u)
+    }
+    assert.equal(host.getRunSnapshot(sessionId, runId).run.state, 'awaiting_approval')
   })
 })
 

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { WorkflowSchemaValidationError } from '@deepseek-ai/dsh-gis-agent-planning'
 import type { SessionInspection, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
@@ -69,7 +70,7 @@ export function freezeWorkflow(inspection: SessionInspection, review: {
     }
   }
   if (pending.size) throw new Error('Incomplete tool sequence')
-  return schema.parse({
+  return parseWorkflow({
     version: 'workflow.v1',
     source: { sessionId: meta.id, eventCount: events.length, verified: true,
       sha256: createHash('sha256').update(JSON.stringify(events)).digest('hex') },
@@ -107,10 +108,12 @@ export async function readWorkflow(storage: SessionPersistence, source: {
 /**
  * Decode an operator-supplied file before checking it against the stored prefix.
  * @param input - Parsed workflow JSON.
- * @returns Schema-checked workflow.
+ * @returns Schema-checked workflow. Throws WorkflowSchemaValidationError with safe field and document hints.
  */
 export function parseWorkflow(input: unknown): FrozenWorkflow {
-  return schema.parse(input)
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) throw new WorkflowSchemaValidationError(parsed.error.issues, 'v1')
+  return parsed.data
 }
 
 /**

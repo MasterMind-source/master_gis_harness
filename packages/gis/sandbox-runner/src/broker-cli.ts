@@ -5,7 +5,7 @@ import { readFileSync, statfsSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
-  inspectResourceBroker, needsRuntimeEvidence, recoverResourceLease,
+  canonicalDockerSocket, inspectResourceBroker, matchesOciRecoveryTarget, needsRuntimeEvidence, recoverResourceLease,
   type ActiveLease, type LeaseRuntime, type RecoveryChecks, type RecoveryEvidence,
 } from './resource-broker.ts'
 
@@ -28,7 +28,8 @@ For leases without recorded isolation or recovery targets:
   --runtime-evidence REF       Identify the run's isolation and any missing targets.
   --runtime host|L1_BWRAP|L1_OCI --cgroup-mode used|none if isolation was unrecorded.
 
-Use the exact recorded targets. Verify unrecorded targets against the launch record:
+Use the exact recorded targets, including those bound at quarantine.
+Verify unrecorded targets against the launch record:
   OCI:    --oci-engine podman|docker --container FULL_ID_OR_EXACT_NAME
           Docker also requires --oci-socket PATH for the run's local Unix socket.
   Cgroup: --cgroup-path PATH for the exact cgroup v2 subtree used by the run.
@@ -106,6 +107,7 @@ function showSnapshot(snapshot: Snapshot, json: boolean) {
     console.log(`  RAM ${lease.ramMiB} MiB, owner PID ${lease.ownerPid}, run ${JSON.stringify(lease.runId)}, heartbeat ${lease.heartbeatAt}`)
     console.log(`  Owner start ${JSON.stringify(lease.ownerStart)}, isolation ${JSON.stringify(lease.runtime)}, GPU ${lease.gpuDeviceUuid ?? 'none'}`)
     if (lease.ociContainerId) console.log(`  Container ${JSON.stringify(lease.ociContainerId)}`)
+    if (lease.ociEngine) console.log(`  OCI engine ${lease.ociEngine}${lease.dockerSocket ? ` at ${JSON.stringify(lease.dockerSocket)}` : ''}`)
     if (lease.cgroupPath) console.log(`  Cgroup ${JSON.stringify(lease.cgroupPath)}`)
     console.log(`  Recovery checks ${lease.checks.join(', ')}`)
     console.log(`  Confirm with --lease ${lease.leaseId} --confirm ${lease.confirmation}`)
@@ -163,6 +165,23 @@ function checkCgroup(path: string) {
   throw new CliError('RUNTIME_CHECK_FAILED', `Could not confirm an empty cgroup at ${directory}.`)
 }
 
+function checkOciTarget(values: Values, lease: Readonly<ActiveLease>) {
+  const ociContainerId = recoveryTarget(values, 'container', lease.ociContainerId)
+  const ociEngine = select(values, 'oci-engine', ['podman', 'docker'])
+  const dockerSocket = ociEngine === 'docker' ? canonicalDockerSocket(requireValue(values, 'oci-socket')) : undefined
+  if (ociEngine === 'docker' && dockerSocket === undefined) {
+    throw new CliError('RUNTIME_CHECK_FAILED', 'Use the local Docker Unix socket from the launch record.')
+  }
+  if (!matchesOciRecoveryTarget(lease, ociEngine, dockerSocket)) {
+    throw new CliError('RUNTIME_CHECK_FAILED', 'Use the recorded OCI engine and Docker socket from broker inspect. Settlement requires a complete quarantine target.')
+  }
+  const probeValues: Values = { 'oci-engine': ociEngine, ...dockerSocket !== undefined && { 'oci-socket': dockerSocket } }
+  return {
+    ociContainerId, ociEngine, dockerSocket,
+    containerAbsent: checkContainer(probeValues, ociContainerId),
+  }
+}
+
 function recoveryChecks(values: Values): RecoveryChecks {
   const maintenance = requireValue(values, 'maintenance-evidence')
   const operatorEvidence: Pick<RecoveryEvidence, 'exit' | 'cleanup' | 'publication'> = {
@@ -187,11 +206,10 @@ function recoveryChecks(values: Values): RecoveryChecks {
         cgroup: select(values, 'cgroup-mode', ['used', 'none']) === 'used',
       }
       const runtimeEvidence = needsRuntimeEvidence(lease, runtime) ? requireValue(values, 'runtime-evidence') : undefined
-      const container = runtime.mode === 'L1_OCI' ? recoveryTarget(values, 'container', lease.ociContainerId) : undefined
       const cgroup = runtime.cgroup ? recoveryTarget(values, 'cgroup-path', lease.cgroupPath) : undefined
       return {
         ...operatorEvidence, leaseId, leaseGeneration, runId, runtime, runtimeEvidence,
-        ...container !== undefined && { ociContainerId: container, containerAbsent: checkContainer(values, container) },
+        ...runtime.mode === 'L1_OCI' && checkOciTarget(values, lease),
         ...cgroup !== undefined && { cgroupPath: cgroup, cgroupEmpty: checkCgroup(cgroup) },
       }
     },

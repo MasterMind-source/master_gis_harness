@@ -235,6 +235,19 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 | 测量与 GNSS | 核对基准点、待求点与观测数、权重、带符号残差与各项闭合容差。核对测站标识、GPS 时间、扫描范围及解算与未解算历元比例。 | 定位无法启动时，配置固定版本 GeoRinex 或 RTKLIB，核对测站标识、RINEX 版本及观测与星历文件配对。 |
 | QGIS Processing | 核对获批可执行文件与配方摘要，逐个重开输出 GeoPackage 检查 CRS、几何与计数。 | 自定义任务返回 `EXTENSION_NOT_ACTIVE` 或 `EXTENSION_REVOKED` 时，检查快照状态。选用已启用并获批的快照，或停用已撤销快照并审核替代版本。[扩展生命周期与撤销](creation-mode.zh.md#lifecycle-and-revocation) |
 
+<a id="sandbox-runner-errors"></a>
+
+### 沙箱和适配器错误
+
+SAGA GIS、GRASS GIS、OTB、WhiteboxTools、PDAL、OpenDroneMap、OGC Processes、COLMAP 和 RTKLIB 分别报告运行故障和输出质量检查失败。若适配器启动时在沙箱中探测引擎，准入或运行故障可能阻止注册并在加载时报告。`OUTPUT_QC_FAILED` 或 `QC_FAILED` 表示适配器的输出检查失败，例如工作进程返回无效结果。根据报告的检查项修正问题。
+
+| 报告 | 处理方法 |
+| --- | --- |
+| `RESOURCE_BUSY`，带有 `phase: admission` 和容量报告 | 沙箱操作尚未开始。遵守 `retryable: false`。检查活动租约和可用容量，或缩减资源请求，再决定是否重试。[资源代理恢复](operations.zh.md#recover-broker-leases) |
+| `CLEANUP_FAILED`、`OUTCOME_UNKNOWN` 或 `PUBLICATION_UNKNOWN` | 开始后续工作前核查进程退出、临时工作区清理和目标位置。部分适配器要求先完成恢复再接受调用。 |
+| OGC Processes 的 `APPROVAL_CONSUMED` 或 `SUBMISSION_UNKNOWN` | 提交标记会消耗审批，即使回读或本地发布失败也保留。远程提交结果未知时，先核实结果，再申请新审批。 |
+| PostGIS 的 `REMOTE_STATE_UNKNOWN` 或 `PUBLICATION_FAILED` | 查询准入前遭资源代理结构化拒绝时保留容量报告。远程状态未知时，先核查查询和回滚，再恢复调用。`PUBLICATION_FAILED` 表示查询已结束而成果发布失败，且带有 `retryable: false`。进一步操作前检查目标位置。 |
+
 <a id="gdal-ogr-error-guidance"></a>
 
 ### GDAL/OGR 配方排障

@@ -271,9 +271,9 @@ export class DatasetRunner {
         throw error
       }
       if (this.unknownExit) fail('OUTCOME_UNKNOWN')
+      if (error instanceof SandboxError && error.code !== 'CANCELLED') throw error
       if (signal.aborted) fail(exec.signal.aborted || this.shutdown.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof DatasetError) throw error
-      fail('QC_FAILED')
+      throw error
     } finally {
       if (!this.unknownExit) await this.remove(stage)
     }
@@ -288,7 +288,7 @@ export class DatasetRunner {
   private async publish(parent: string, approved: BigIntStats, output: string,
     products: Record<string, Buffer>, signal: AbortSignal, verify: () => Promise<void>) {
     const budget = Object.keys(products).length > 2 ? limits.recipeOutputBytes : limits.outputBytes
-    if (Object.values(products).reduce((n, file) => n + file.length, 0) > budget) throw new Error('BUDGET_EXCEEDED')
+    if (Object.values(products).reduce((n, file) => n + file.length, 0) > budget) fail('QC_FAILED')
     await publishArtifacts(parent, output, products, signal, verify, approved)
   }
 
@@ -312,7 +312,10 @@ export class DatasetRunner {
         outputBytes: selected.identity.algorithm === 'dataset' ? limits.outputBytes : limits.recipeOutputBytes,
         request: { recipe: selected.job } }) }, signal)
     signal.throwIfAborted()
-    const reply = results.safeParse(JSON.parse(stdout))
+    let json: unknown
+    try { json = JSON.parse(stdout) }
+    catch (_error) { fail('QC_FAILED') }
+    const reply = results.safeParse(json)
     if (!reply.success) fail('QC_FAILED')
     if (reply.data.status === 'error') fail(reply.data.code)
     return reply.data

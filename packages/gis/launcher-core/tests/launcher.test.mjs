@@ -8,7 +8,9 @@ import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, r
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join, win32 } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { ResourceBroker } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { reap } from '../src/containers.ts'
 import { credentials } from '../src/credentials.ts'
 import { doctor } from '../src/doctor.ts'
@@ -215,6 +217,59 @@ test('doctor includes hardware evidence without changing prerequisite readiness'
   assert.equal(hardwareProfile.backends.cuda.detected, true)
   assert.equal(hardwareProfile.backends.cuda.runnableInSandbox, false)
   assert.match(hardwareProfile.backends.cuda.reason, /bwrap/)
+})
+
+test('doctor reports suspected fake-IP and stale Broker capacity as private, read-only advice', { skip: process.platform !== 'linux' }, t => {
+  const path = join(temp(t), 'broker.sqlite')
+  const previousPath = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = path
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+    else process.env.GIS_RESOURCE_BROKER_DB = previousPath
+  })
+  const host = probes('linux')
+  host.resources = () => ({ cpu: { logicalCores: 4, availableCores: 4 }, ram: { totalMiB: 8192, availableMiB: 4096 } })
+  const options = { packs: ['gis-pack-vector-data'] }
+  const baseline = doctor('native', '/', 10, host, false, options)
+  assert.equal(baseline.hints, undefined)
+  assert.equal(existsSync(path), false)
+  assert.equal(baseline.ready, true)
+  assert.equal(baseline.degraded, false)
+
+  const broker = new ResourceBroker(path, host.resources)
+  try {
+    broker.reserve(broker.estimate('standard', { ramMiB: 512 }))
+  } finally {
+    broker.close()
+  }
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('UPDATE resource_leases SET heartbeat_at=0')
+  } finally {
+    db.close()
+  }
+  const before = readFileSync(path)
+  const files = readdirSync(join(path, '..'))
+  host.interfaces = () => ({ 'private-proxy-interface': [{ address: '::ffff:c612:5', family: 'IPv6' }] })
+  const report = doctor('native', '/', 10, host, false, options)
+  assert.deepEqual(report.hints, [
+    { code: 'FAKE_IP_PROXY_DETECTED' },
+    { code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 3, ramMiB: 3584 },
+      total: { cpuThreads: 4, ramMiB: 4096 }, staleLeases: 1 },
+  ])
+  assert.deepEqual(report.checks, baseline.checks)
+  assert.deepEqual(report.profiles, baseline.profiles)
+  assert.equal(report.ready, true)
+  assert.equal(report.degraded, false)
+  assert.deepEqual(readFileSync(path), before)
+  assert.deepEqual(readdirSync(join(path, '..')), files)
+
+  writeFileSync(path, 'invalid database')
+  const unreadable = doctor('native', '/', 10, host, false, options)
+  assert.deepEqual(unreadable.hints, [{ code: 'FAKE_IP_PROXY_DETECTED' }, { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }])
+  assert.equal(unreadable.ready, true)
+  assert.equal(unreadable.degraded, false)
+  assert.equal(readFileSync(path, 'utf8'), 'invalid database')
 })
 
 test('host extras degrade diagnostics without blocking native or OCI launch', () => {

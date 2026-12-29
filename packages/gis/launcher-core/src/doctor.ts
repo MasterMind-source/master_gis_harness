@@ -1,9 +1,13 @@
 /** Host prerequisites with replaceable command and storage probes. */
 import { spawnSync } from 'node:child_process'
-import { statfsSync } from 'node:fs'
+import { lstatSync, statfsSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { BlockList } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { probeHardwareProfile, probeHostResources, type HardwareProbeHost, type HardwareProfile } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
+import {
+  probeHardwareProfile, probeHostResources, resourceBrokerReadPath, type HardwareProbeHost, type HardwareProfile,
+} from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, Refusal, trustedPython } from './common.ts'
 import { probeContainers } from './containers.ts'
 import type { CredentialStatus } from './credentials.ts'
@@ -65,10 +69,16 @@ function matrix(): MatrixModule {
   return createRequire(import.meta.url)(join(import.meta.dirname, '../../../../scripts/gis-doctor/matrix.mjs')) as MatrixModule
 }
 
-type DoctorHost = HardwareProbeHost & { node: string; free(path: string): number; python?(): string }
+type DoctorHost = HardwareProbeHost & {
+  node: string
+  free(path: string): number
+  python?(): string
+  interfaces?: typeof networkInterfaces
+}
 
 const local: DoctorHost = {
   os: process.platform, arch: process.arch, node: process.versions.node, resources: probeHostResources,
+  interfaces: networkInterfaces,
   free(path: string) {
     const stat = statfsSync(path)
     return stat.bavail * stat.bsize
@@ -80,6 +90,12 @@ const local: DoctorHost = {
   },
 }
 
+type BrokerCapacity = { cpuThreads: number; ramMiB: number }
+type DoctorHint =
+  | { code: 'FAKE_IP_PROXY_DETECTED' }
+  | { code: 'RESOURCE_BROKER_CAPACITY'; available: BrokerCapacity; total: BrokerCapacity; staleLeases: number }
+  | { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }
+
 interface Detail {
   os: NodeJS.Platform
   arch: NodeJS.Architecture
@@ -89,6 +105,7 @@ interface Detail {
   engines: { engine: string; installed: boolean; ready: boolean; remediation: Remediation[] }[]
   wsl2: boolean | null
   checks: { name: string; ok: boolean; required: boolean; action: string; remediation: Remediation[] }[]
+  hints?: DoctorHint[]
   hardwareProfile: Omit<HardwareProfile, 'gpuLeases'>
   qgis: {
     backgroundRender: 'ready' | 'unavailable' | 'not-probed'
@@ -101,6 +118,47 @@ type Diagnosis = Readiness & {
 } & Detail
 
 type Remediation = { platform: NodeJS.Platform; label: string; command: string }
+
+function suspectedFakeIp(interfaces: DoctorHost['interfaces']) {
+  if (!interfaces) return false
+  const synthetic = new BlockList()
+  synthetic.addSubnet('198.18.0.0', 15)
+  let localInterfaces: ReturnType<typeof networkInterfaces>
+  try {
+    localInterfaces = interfaces()
+  } catch (_error) {
+    // Enumeration may be unavailable on the host. Without local addresses there is no proxy evidence.
+    return false
+  }
+  return Object.values(localInterfaces).some(rows => rows?.some(({ address, family }) =>
+    synthetic.check(address, family === 'IPv4' ? 'ipv4' : 'ipv6')))
+}
+
+type BrokerReader = {
+  inspectResourceBroker(this: void, path: string, sample: () => HardwareProfile): {
+    available: BrokerCapacity
+    total: BrokerCapacity
+    leases: { health: string }[]
+  } | undefined
+}
+
+function brokerHint(hardware: HardwareProfile): DoctorHint | undefined {
+  try {
+    const path = resourceBrokerReadPath()
+    if (!lstatSync(path, { throwIfNoEntry: false })) return undefined
+    const require = createRequire(import.meta.url)
+    const hardwareDir = dirname(require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware'))
+    // Only load the Broker module beside the already-resolved hardware package.
+    const { inspectResourceBroker } = require(join(hardwareDir, '../lib/index.js')) as BrokerReader
+    const snapshot = inspectResourceBroker(path, () => hardware)
+    if (!snapshot) return undefined
+    const { available, total, leases } = snapshot
+    return { code: 'RESOURCE_BROKER_CAPACITY', available, total,
+      staleLeases: leases.filter(({ health }) => health === 'stale' || health === 'orphaned').length }
+  } catch {
+    return { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }
+  }
+}
 
 function fixes(platform: NodeJS.Platform, commands: Record<string, string>): Remediation[] {
   return Object.entries(commands).map(([label, command]) => ({ platform, label, command }))
@@ -188,7 +246,8 @@ export function doctorHardware(mode: Facts['mode'], engine: Engine, oci: OciProb
  * @param memory - Explicit Linux opt-in to credentials held in memory.
  * @param options - Engine, pack selection, instance-bound OCI probe inputs and an optional cancellation checkpoint
  * that receives any unconfirmed cleanup reason.
- * @returns Bounded readiness and host diagnostics. A launch check refuses unavailable required OCI before DSH spawns.
+ * @returns Bounded readiness and host diagnostics. Advisory hints do not affect readiness.
+ * A launch check refuses unavailable required OCI before DSH spawns.
  * @throws If a checkpoint interrupts the diagnosis, an observed OCI cleanup failure takes precedence.
  */
 export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, host = local, memory = false,
@@ -335,8 +394,15 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
       cuda: facts(backends.cuda), rocm: facts(backends.rocm), mps: facts(backends.mps),
     } }
   const degraded = readiness.degraded || checks.some(row => !row.required && !row.ok)
+  const hints: DoctorHint[] = []
+  if (!options.forLaunch) {
+    if (suspectedFakeIp(host.interfaces)) hints.push({ code: 'FAKE_IP_PROXY_DETECTED' })
+    const broker = brokerHint(hardware)
+    if (broker) hints.push(broker)
+  }
   return readinessMatrix.boundedProjection({ ...readiness, degraded, observedAt: Date.now(),
     profiles: [{ name: 'gis-core' as const, ready: readiness.ready, degraded }],
     os, arch, node, freeBytes, minBytes, engines, wsl2, checks, hardwareProfile, qgis: { backgroundRender, modeAViewer },
+    ...(hints.length ? { hints } : {}),
   })
 }

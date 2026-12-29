@@ -103,7 +103,8 @@ export class OgcRunner {
   }
 
   /** @param args - exact approved subset request. @param exec - native call with Session and abort signal.
-   * @returns Verified GeoTIFF and receipt references. */
+   * @returns Verified GeoTIFF and receipt references.
+   * The submission claim survives readback and publication failures. */
   async execute(args: Args, exec: ToolRunContext) {
     if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
     if (this.pending) fail('BUSY')
@@ -210,10 +211,9 @@ export class OgcRunner {
         this.recoveryRequired = true
         throw error
       }
-      if (this.recoveryRequired && isRecipeError(error)) throw error
+      if (error instanceof SandboxError && error.code !== 'CANCELLED') throw error
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (isRecipeError(error)) throw error
-      fail('QC_FAILED')
+      throw error
     } finally {
       if (scratch && !this.retainScratch) await rm(scratch,{ recursive:true,force:true }).catch((error: unknown) => {
         this.ctx.logger.warn('Could not remove private OGC readback workspace',error)
@@ -239,7 +239,10 @@ export class OgcRunner {
 
   private async rasterCheck(scratch: string, phase: 'plan' | 'verify',signal: AbortSignal) {
     const stdout = await runStaged({ root: scratch, worker, args: [phase], stdoutBytes: 8192 }, signal)
-    const result = workerReply.safeParse(JSON.parse(stdout))
+    let json: unknown
+    try { json = JSON.parse(stdout) }
+    catch (_error) { fail('QC_FAILED') }
+    const result = workerReply.safeParse(json)
     if (!result.success) fail('QC_FAILED')
     if (result.data.status !== 'PASS') fail(result.data.status)
     return result.data

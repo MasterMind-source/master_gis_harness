@@ -11,7 +11,8 @@ import {
   compileGisWorkflowV2, computeDirtyNodes, gisWorkflowV2Schema, describeWorkflowParameters, describeWorkflowPorts,
   lookupWorkflowToolContract,
   WorkflowExecutionError, WorkflowValidationError, workflowDagRequests, workflowDraftRequest,
-  projectWorkflowCsvDraft, reportWorkflowValidation, WorkflowCsvDraftError, workflowDiagnosticField, workflowDiagnosticReport,
+  parseWorkflowV2, projectWorkflowCsvDraft, reportWorkflowSchemaValidation, reportWorkflowValidation, WorkflowCsvDraftError,
+  workflowDiagnosticReport,
   SessionWorkflowDrafts, type CompiledGisWorkflowV2, type GapPlanningGuidance, type GisWorkflowV2,
   type SessionWorkflowDraftIdentity, type WorkflowCreationBackfill, type WorkflowCreationHandoff, type WorkflowCsvDraft,
   type WorkflowCsvScan, type WorkflowDagInput, type WorkflowDagResult, type WorkflowDagTools, type WorkflowApprovalDigests,
@@ -169,10 +170,7 @@ function diagnostic(error: unknown) {
   if (error instanceof WorkflowCsvDraftError) return error.report
   if (error instanceof WorkflowValidationError) return reportWorkflowValidation(error)
   if (error instanceof WorkflowRunError || error instanceof WorkflowExecutionError) return workflowDiagnosticReport(error.code)
-  if (error instanceof z.ZodError) {
-    const field = workflowDiagnosticField(error.issues[0]?.path.join('.'))
-    return workflowDiagnosticReport('INVALID_WORKFLOW_REQUEST', field ? { field } : {})
-  }
+  if (error instanceof z.ZodError) return reportWorkflowSchemaValidation(error.issues, 'request')
 }
 
 function portViews(workflow: GisWorkflowV2, fieldsByNode?: ReadonlyMap<string, WorkflowParameterField[]>): WorkflowNodePorts[] {
@@ -563,7 +561,7 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
   { workflow: GisWorkflowV2; preview: WorkflowDraftPreview } {
     return this.remote(() => {
       if (this.closed) throw new WorkflowRunError('INVALID_STATE')
-      const draft = gisWorkflowV2Schema.parse(workflow)
+      const draft = parseWorkflowV2(workflow)
       const node = draft.nodes.find(candidate => candidate.nodeId === nodeId)
       if (node?.kind !== 'input') {
         throw new WorkflowCsvDraftError(workflowDiagnosticReport('INVALID_BATCH', { field: 'nodes' }))
@@ -839,25 +837,35 @@ export default class GisWorkflowDagHost extends TypertRemoteService {
         const runId = this.store.importV1Run(input.workflow, declarations ? { ...options, declarations } : options, session)
         return summary(this.store.getRunSnapshot(runId))
       }),
-      approve: (submitted, { agent, callId, name, signal }) => this.tool(agent, async (session) => {
-        const input = { ...submitted }
-        const snapshot = this.reviewedRun(session, input)
-        if (!matchesWorkflowApproval(input, snapshot.run)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
-        const expectedDeploymentDigest = this.store.deploymentApprovalDigest()
-        if (expectedDeploymentDigest === undefined ||
-          (snapshot.run.approvalId !== null && !this.store.hasDeploymentApproval(snapshot.run.approvalId))) {
-          throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
-        }
-        if (snapshot.run.state !== 'awaiting_approval') throw new WorkflowRunError('INVALID_STATE')
-        const approval = this.ctx.get('approval')
-        if (!agent || !approval) throw new WorkflowExecutionError('POLICY_DENIED')
-        const { reason, displayReason } = workflowToolApproval(snapshot.run, workflowFanOutProgress(snapshot))
-        if (await approval.request({ agent, callId, toolName: name, reason, displayReason, signal }) !== 'allowed-once') {
-          throw new WorkflowExecutionError('POLICY_DENIED')
-        }
-        signal.throwIfAborted()
-        return summary(this.approve(session, input, 'session-operator', expectedDeploymentDigest))
-      }),
+      approve: async (submitted, { agent, callId, name, signal }) => {
+        let refusal: { reason: 'policy-never'; remediation: string } | undefined
+        const result = await this.tool(agent, async (session) => {
+          const input = { ...submitted }
+          const snapshot = this.reviewedRun(session, input)
+          if (!matchesWorkflowApproval(input, snapshot.run)) throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+          const expectedDeploymentDigest = this.store.deploymentApprovalDigest()
+          if (expectedDeploymentDigest === undefined ||
+            (snapshot.run.approvalId !== null && !this.store.hasDeploymentApproval(snapshot.run.approvalId))) {
+            throw new WorkflowRunError('APPROVAL_DIGEST_MISMATCH')
+          }
+          if (snapshot.run.state !== 'awaiting_approval') throw new WorkflowRunError('INVALID_STATE')
+          const approval = this.ctx.get('approval')
+          if (!agent || !approval) throw new WorkflowExecutionError('POLICY_DENIED')
+          const { reason, displayReason } = workflowToolApproval(snapshot.run, workflowFanOutProgress(snapshot))
+          const request = { agent, callId, toolName: name, reason, displayReason, signal }
+          const { outcome, denial } = 'requestDetailed' in approval && typeof approval.requestDetailed === 'function'
+            ? await approval.requestDetailed(request)
+            : { outcome: await approval.request(request), denial: undefined }
+          if (outcome !== 'allowed-once') {
+            if (denial) refusal = { reason: denial.reason, remediation: `${denial.guidance.zh} ${denial.guidance.en}` }
+            throw new WorkflowExecutionError('POLICY_DENIED')
+          }
+          signal.throwIfAborted()
+          return summary(this.approve(session, input, 'session-operator', expectedDeploymentDigest))
+        })
+        if (!refusal) return result
+        return { ok: false, readback: { diagnostic: { ...workflowDiagnosticReport('POLICY_DENIED'), ...refusal } } }
+      },
       run: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'run')),
       run_node: (input, { agent }) => this.tool(agent, session => this.queue(session, input, 'single', input.nodeId)),
       control: (input, { agent }) => this.tool(agent, session => this.control(session, input)),

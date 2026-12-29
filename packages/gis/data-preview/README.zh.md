@@ -31,6 +31,8 @@ kind: package-bundle
 
 使用 `selectionPolicy.maxDetailFeatures` 将每页详情限制为 1–32 个要素（默认 8 个），使用 `selectionPolicy.maxDetailAttributes` 将每个要素的详情限制为 1–24 个属性（默认 6 个）。
 
+预览对已识别的错误提供英文或中文提示。`RESOURCE_BUSY` 提示检查活动租约。`RUNTIME_FAILED`、`OCI_ENGINE_MISSING` 或 `PROCESS_FAILED` 等错误提示管理员检查配置或日志。遇到 `CLEANUP_FAILED` 或 `OUTCOME_UNKNOWN`，先核实清理及租约状态，再决定是否重试。
+
 ## Implementation
 
 矢量选区过大时，宿主会附上摘要。在同一预览中点击“从第几个要素起添加详情”，可为后续每页签发新凭据并将其加入草稿。GIS 上下文桥按 `selectionTurnBytes` 同时限制单条附件和整轮选区。选区过期后，从输入框移除已过期的附件，再在预览中点击“清除并重选”。发送时宿主重新核对文件哈希与工作区版本。三维查看器以米为单位回传局部坐标，保留三位小数。

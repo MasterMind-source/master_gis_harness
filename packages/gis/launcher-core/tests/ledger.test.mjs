@@ -10,7 +10,7 @@ import { Ledger } from '../src/ledger.ts'
 const chat = { input: 1, output: 2, context: 100 }
 const search = { model: 'flash', maxUses: 3, unitPriceNanoUsd: 10 }
 const priced = { ...chat, search }
-const id = 'f731c583-fixture'
+const id = 'legacy-search-req-001-fixture'
 const identity = { requestId: id, model: 'flash', unitPriceNanoUsd: 10 }
 const bound = { ...identity, kind: 'bound', maxSearchRequests: 2, maxTotalNanoUsd: 28 }
 const bill = { ...identity, kind: 'settle', prompt: 4, completion: 2, searchRequests: 2, searchCostNanoUsd: 20, totalNanoUsd: 28 }

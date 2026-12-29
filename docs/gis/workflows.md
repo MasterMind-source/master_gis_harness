@@ -108,6 +108,8 @@ The batch normalizes composite `keyFields` by field type before matching. A dupl
 
 ## Troubleshooting
 
+When a v2 draft or frozen v1 import returns `INVALID_WORKFLOW`, read each entry in `diagnostic.issues`. A field such as `nodes.0.kind` or `steps.0.tool` uses zero-based positions. The report uses known schema fields and fixed hints, without echoing arbitrary keys or values. An entry without a field gives document-level guidance, such as supplying a JSON object or, in v1, using unique `callId` values and including `$sample` in at least one step’s parameters.
+
 | Symptom / Code | Cause | Resolution |
 | --- | --- | --- |
 | `DUPLICATE_BATCH_KEY` | Two rows in the same source have the same normalized key. | Review both flagged rows, fix their keys, save a new revision, and request fresh approval. |
@@ -115,6 +117,7 @@ The batch normalizes composite `keyFields` by field type before matching. A dupl
 | `INVALID_BATCH_CSV`, `MISSING_BATCH_FIELD`, `INVALID_BATCH_FIELD`, or `MISSING_WORKSPACE_FILE` | The CSV, a required column or value, or a workspace file reference failed validation. | Check the flagged rows, fix the CSV or field values, and restore missing workspace files. |
 | `gis-workflow/refused` with `INVALID_STEP_RECEIPT` | A current step receipt failed verification. | Inspect the affected node and output files before reusing its results. |
 | `gis-workflow/refused` with `RUN_NOT_FOUND` or `NODE_NOT_READY` | The run is unavailable to this session, or the requested node is unavailable. | Select an accessible run in the current session and check its node list. |
+| `POLICY_DENIED` with `reason: policy-never` | The policy refused to open an approval prompt. | Stop retrying. Wait for the user to switch to `workspace-write / ask`, then request one-time approval. |
 | Invalid approval after an edit or pack switch | The revision, one of the four bound digests, or the deployment identity changed. | After a switch that changes the deployment identity, save a new revision even if the four digests still match. Review the saved revision, reapprove, and start the run in **Workflow**. |
 | Paused batch run | Operator paused the run. | Click **Resume** and verify newly completed vs. reused row receipts. |
 | Partial row completion with run failure | A downstream step (such as an optional chart) failed or was refused. | Inspect completed row receipts and resolve the failing downstream node. |

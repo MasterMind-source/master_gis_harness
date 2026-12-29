@@ -139,14 +139,18 @@ function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSigna
       if (!agent || !cwd || !approval) {
         throw new GisHarnessError('Dataset download requires a Session workspace and an approval channel.', 'PERMISSION_DENIED')
       }
-      const decision = await approval.request({
+      const request = {
         agent, callId, toolName: downloadToolName, signal,
         reason: `Download ${JSON.stringify(url)} to ${JSON.stringify(target)} (up to ${maxBytes} bytes).`
           + (reason ? ` Requested purpose: ${JSON.stringify(reason)}` : ''),
-      })
+      }
+      const { outcome, denial } = 'requestDetailed' in approval && typeof approval.requestDetailed === 'function'
+        ? await approval.requestDetailed(request)
+        : { outcome: await approval.request(request), denial: undefined }
       signal.throwIfAborted()
-      if (decision !== 'allowed-once') {
-        throw new GisHarnessError('Dataset download requires one-time approval.', 'PERMISSION_DENIED')
+      if (outcome !== 'allowed-once') {
+        const message = 'Dataset download requires one-time approval.'
+        throw new GisHarnessError(denial ? `${message} ${denial.guidance.zh} ${denial.guidance.en}` : message, 'PERMISSION_DENIED')
       }
       const metadata = await downloadPublicDataset(
         { workspaceRoot: cwd, relativePath: target, url, maxBytes, timeoutMs, signal }, fetchPublicBytes,

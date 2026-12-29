@@ -35,6 +35,8 @@ const credentialCommands = 'function nativeStore(host: CredentialHost, backend: 
   + "const flags = ['-I', '-B', '-S', '-c', windows ? windowsScript : macScript] const entry = windows ? [target] : [service, account] "
   + "return { read: { file, args: [...flags, 'read', ...entry] }, write: { file, args: [...flags, 'write', ...entry] }, } }"
 const hardwareFile = 'sandbox-runner/hardware/index.mjs'
+// Copy into private storage in a separate process to preserve SQLite's POSIX locks.
+const brokerCopy = "spawnSync('/bin/cp', ['-P', ...files, scratch], { stdio: 'ignore', env: {} })"
 const storageEnv = 'env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, shell: false,'
 const hardwarePrivateCall = "spawnSync(trustedPython, ['-I', '-B', '-S', privateHelper, '--private'], "
   + `{ ${storageEnv} input: Buffer.concat([line, data]), timeout: 15000, killSignal: 'SIGKILL', maxBuffer: limit + 1024, })`
@@ -85,6 +87,22 @@ const supervisorFile = 'launcher-core/src/supervisor.ts'
 const taskkillCall = "promisify(execFile)('taskkill.exe', ['/PID', String(pid), '/T', '/F'], "
   + '{ env: hostEnv(), windowsHide: true, timeout: 10_000 })'
 const brokerFile = 'sandbox-runner/src/resource-broker.ts'
+const brokerCli = 'sandbox-runner/src/broker-cli.ts'
+const brokerOciCall = "execFileSync(engine, [local, 'container', 'ls', '--all', '--quiet', '--no-trunc', '--filter', filter], "
+  + "{ encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 8192, "
+  + "env: { HOME, PATH, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'], })"
+const brokerOciSetup = [
+  "const engine = select(values, 'oci-engine', ['podman', 'docker'])",
+  String.raw`if (!/^[a-zA-Z0-9][\w.-]{0,127}$/u.test(container)) { `
+    + "throw new CliError('USAGE', 'Use the full container ID or exact container name from the launch record.') }",
+  "const socket = engine === 'docker' ? requireValue(values, 'oci-socket') : undefined",
+  'if (socket !== undefined && (!isAbsolute(socket) || !statSync(socket, { throwIfNoEntry: false })?.isSocket())) { '
+    + "throw new CliError('RUNTIME_CHECK_FAILED', 'Use the local Docker Unix socket from the launch record.') }",
+  "const local = socket ? `--host=unix://${socket}` : '--remote=false'",
+  'const filter = /^[a-f0-9]{64}$/u.test(container) ? `id=${container}` : '
+    + "`name=^/?${container.replaceAll('.', '\\\\.')}$`",
+  'let found',
+]
 const qgisProbeArgs = [
   '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
   '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
@@ -161,7 +179,8 @@ const hostCalls = new Map([
   // Processing parses signed bytes from stdin. Only a sandbox worker loads the artifact.
   ['ext-qgis-processing/src/custom.ts', ["execFile('/usr/bin/python3', ['-I', '-B', '-S', audit, kind], "
     + '{ env: {}, signal, timeout: 5000, maxBuffer: 1024 }, (cause, stdout) =>']],
-  [hardwareFile, ['spawnSync(command, args,', ...privateCalls.get(hardwareFile) ?? []]],
+  [hardwareFile, ['spawnSync(command, args,', brokerCopy, ...privateCalls.get(hardwareFile) ?? []]],
+  [brokerCli, [brokerOciCall]],
   ['sandbox-runner/src/gpu-telemetry.ts', ["execFileSync('nvidia-smi', args,"]],
   [containersFile, containerCalls],
   [doctorFile, ['spawnSync(command, args,']],
@@ -199,6 +218,10 @@ function brokerSqliteExec(access: ts.PropertyAccessExpression): boolean {
     return ts.isStringLiteral(sql) && ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(sql.text)
   }
   if (access.getText() !== 'db.exec') return false
+  const recovery = ts.findAncestor(access, ts.isFunctionLike)
+  if (recovery && ts.isFunctionDeclaration(recovery) && recovery.name?.text === 'recoverResourceLease') {
+    return ts.isStringLiteral(sql) && ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK'].includes(sql.text)
+  }
   const statement = call.parent
   if (!ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false
   const block = statement.parent
@@ -214,6 +237,18 @@ function brokerSqliteExec(access: ts.PropertyAccessExpression): boolean {
   const schema = /^PRAGMA synchronous=FULL;\s+PRAGMA foreign_keys=ON;\s+CREATE TABLE IF NOT EXISTS resource_leases \(/u
   return (ts.isStringLiteral(sql) && sql.text === 'PRAGMA busy_timeout=250')
     || (ts.isTemplateExpression(sql) && schema.test(sql.head.text.trimStart()))
+}
+
+function brokerOciProbe(node: ts.CallExpression): boolean {
+  const attempt = ts.findAncestor(node.parent, ts.isTryStatement)
+  if (!attempt || !ts.isBlock(attempt.parent)) return false
+  const { parent: body, tryBlock } = attempt
+  return ts.isFunctionDeclaration(body.parent) && body.parent.name?.text === 'checkContainer'
+    && body.statements.indexOf(attempt) === brokerOciSetup.length
+    && brokerOciSetup.every((text, i) => body.statements[i]?.getText().replace(/\s+/g, ' ') === text)
+    && tryBlock.statements.length === 2
+    && tryBlock.statements[0]?.getText() === 'const { HOME, PATH, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME } = process.env'
+    && ts.findAncestor(node.parent, ts.isExpressionStatement) === tryBlock.statements[1]
 }
 
 function scan(file: string, source: string, violations: Issue[]) {
@@ -323,6 +358,8 @@ function scan(file: string, source: string, violations: Issue[]) {
         === 'local: CredentialHost = { platform: process.platform, python: trustedPython, spawn }')) deny('process')
     if (file === supervisorFile && ts.isIdentifier(node) && node.text === 'execFile' && !ts.isImportSpecifier(node.parent)
       && !(ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && matched.has(node.parent.parent))) deny('process')
+    if (file === brokerCli && ts.isIdentifier(node) && node.text === 'execFileSync'
+      && !ts.isImportSpecifier(node.parent) && !matched.has(node.parent)) deny('process')
     if (ts.isCallExpression(node) && (ts.isIdentifier(node.expression) || file === credentialFile
       || (file === supervisorFile && ts.isCallExpression(node.expression)))) {
       const call = remaining.size ? node.getText().replace(/\s+/g, ' ') : ''
@@ -331,6 +368,11 @@ function scan(file: string, source: string, violations: Issue[]) {
         if (site === browserCall) return call === site && browserBody && node.parent.parent === browserBody
         if (site === desktopCall) return call === site
         if (site === taskkillCall) return call === site && ts.isAwaitExpression(node.parent)
+        if (site === brokerOciCall) return call === site && brokerOciProbe(node)
+        if (site === brokerCopy) {
+          const enclosing = ts.findAncestor(node.parent, ts.isFunctionLike)
+          return call === site && enclosing && ts.isFunctionDeclaration(enclosing) && enclosing.name?.text === 'openResourceDatabase'
+        }
         if (requireExact || privateCalls.get(file)?.includes(site)) return call === site
         return call.startsWith(site)
       })
@@ -475,6 +517,21 @@ const [containerProbe, containerCleanup] = containerCalls
 scan(containersFile, read(containersFile) + '\n' + containerProbe + '\n'
   + containerCleanup.replace('timeout: 15_000', 'shell: true'), containerIssues)
 assert.deepEqual(containerIssues.map(issue => issue.kind), ['process', 'process'])
+for (const [file, original, replacement] of [
+  [hardwareFile, "'/bin/cp', ['-P', ...files, scratch]", "'/bin/cp', args"],
+  [brokerCli, "['podman', 'docker']", 'engines'],
+  [brokerCli, "['ignore', 'pipe', 'ignore']", "'inherit'"],
+  [brokerCli, brokerOciCall, brokerOciCall + '\n' + brokerOciCall],
+  [brokerFile, "\n    db.exec('BEGIN IMMEDIATE')", '\n    db.exec(command)'],
+] as const) {
+  const source = read(file)
+  const normalized = original === brokerOciCall ? source.replace(/\s+/g, ' ') : source
+  const changed = normalized.replace(original, replacement)
+  assert.notEqual(changed, normalized, file)
+  const findings: Issue[] = []
+  scan(file, changed, findings)
+  assert.ok(findings.some(issue => issue.kind === 'process'), file)
+}
 for (const [file, [, helper]] of helperPaths) {
   assert.ok(helper, file)
   const findings: Issue[] = []

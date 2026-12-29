@@ -108,6 +108,8 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 
 ## 故障排查
 
+v2 草稿或冻结的 v1 导入返回 `INVALID_WORKFLOW` 时，请逐条查看 `diagnostic.issues`。`nodes.0.kind` 或 `steps.0.tool` 等字段路径的序号从零开始。报告仅使用已知模式字段和固定提示，不回显任意键名或值。没有字段的条目提供文档级指导，例如提供 JSON 对象，或在 v1 中为每步使用唯一的 `callId`，并在至少一步的参数中包含 `$sample`。
+
 | 现象 / 错误码 | 原因 | 处理方法 |
 | --- | --- | --- |
 | `DUPLICATE_BATCH_KEY` | 同一来源两行的规范化键相同。 | 查看标出的两行，修正键，保存新修订并重新审批。 |
@@ -115,6 +117,7 @@ description: "编排并审批节点工作流，通过 CSV 批处理比较运行�
 | `INVALID_BATCH_CSV`、`MISSING_BATCH_FIELD`、`INVALID_BATCH_FIELD` 或 `MISSING_WORKSPACE_FILE` | CSV、必需列或值、工作区文件引用未通过检查。 | 检查标出的行，修正 CSV 或字段值，补回缺失的工作区文件。 |
 | `gis-workflow/refused`，细码 `INVALID_STEP_RECEIPT` | 当前步骤回执未通过核验。 | 复用成果前检查受影响的节点和输出文件。 |
 | `gis-workflow/refused`，细码 `RUN_NOT_FOUND` 或 `NODE_NOT_READY` | 当前会话无法访问该运行，或请求的节点不可用。 | 在当前会话中选择可访问的运行并核对节点列表。 |
+| `POLICY_DENIED` 且 `reason: policy-never` | 策略禁止发起审批。 | 停止重试。等待用户切换到 `workspace-write / ask` 后再申请单次批准。 |
 | 编辑或切换整合包后审批失效 | 修订号、四项绑定摘要之一或部署身份发生变化。 | 切换导致部署身份变化时，即使四项摘要均相同，也要保存新修订。核对保存的修订，重新审批后在**工作流**启动。 |
 | 批处理已暂停 | 操作员手动暂停运行。 | 点击**继续**，核对新完成与复用行回执。 |
 | 部分行完成但整次运行失败 | 图表等下游步骤失败或被拒。 | 检查已完成行回执并修复失败下游节点。 |

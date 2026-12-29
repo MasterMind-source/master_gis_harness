@@ -57,6 +57,17 @@ describe('public destination policy', () => {
     expect(connect).not.toHaveBeenCalled()
   })
 
+  it.each(['198.18.0.0', '198.19.255.255', '::ffff:198.18.5.6', '0:0:0:0:0:FFFF:C613:FFFF'])(
+    'redacts the fake-IP diagnostic for a mixed DNS answer containing %s', async (address) => {
+      lookup.mockResolvedValue([record(v6), record('::1'), record(v4), record(address)])
+      const error: unknown = await new HttpFetchProvider(limits).fetch({ url: options.url }).catch((error: unknown) => error)
+      expect(error).toMatchObject({ ...blocked, subcode: 'FAKE_IP_PROXY_DETECTED' })
+      expect(error).toHaveProperty('message', 'Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.')
+      expect(error).not.toHaveProperty('cause')
+      expect(connect).not.toHaveBeenCalled()
+    },
+  )
+
   it('rejects empty, malformed, scoped and mismatched answers', async () => {
     for (const records of [[], [record('invalid')], [record(v6 + '%eth0')], [{ address: v4, family: 6 }]]) {
       lookup.mockResolvedValue(records)
@@ -219,6 +230,14 @@ describe('pinned HTTPS transport', () => {
     lookup.mockResolvedValueOnce([record(v4)]).mockResolvedValueOnce([record('::1')])
     serve = (_req, res) => { res.writeHead(308, { location: '/next' }).end() }
     await expect(fetchPublicBytes(options)).rejects.toMatchObject(blocked)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports fake IP on a later hop before opening another socket', async () => {
+    lookup.mockResolvedValueOnce([record(v4)]).mockResolvedValueOnce([record(v6), record('::ffff:c612:102')])
+    serve = (_req, res) => { res.writeHead(308, { location: '/next' }).end() }
+    await expect(fetchPublicBytes(options)).rejects.toMatchObject({ ...blocked, subcode: 'FAKE_IP_PROXY_DETECTED' })
     expect(lookup).toHaveBeenCalledTimes(2)
     expect(connect).toHaveBeenCalledTimes(1)
   })

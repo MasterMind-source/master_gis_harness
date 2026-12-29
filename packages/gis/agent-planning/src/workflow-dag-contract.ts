@@ -1,7 +1,10 @@
 /** Typed operations shared by the workflow tools and the Host scheduler. */
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { gisWorkflowV2Schema } from './workflow-schema.ts'
+import { WorkflowSchemaValidationError } from './workflow-diagnostics.ts'
+import { gisWorkflowV2Schema, type GisWorkflowV2 } from './workflow-schema.ts'
+
+export { reportWorkflowSchemaValidation, WorkflowSchemaValidationError } from './workflow-diagnostics.ts'
 
 const id = z.string().min(1)
 const digest = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -24,6 +27,17 @@ export const workflowDagRequests = {
   control: z.strictObject({ ...fence, action: z.enum(['pause', 'resume', 'cancel']) }),
   propose_revision: z.strictObject({ ...fence, workflow: z.json(), rationale: z.string().trim().min(1).max(2048) }),
   status: z.strictObject(run),
+}
+
+/**
+ * Decode an authored v2 document before compiling it.
+ * @param input - Workflow JSON from a tool, editor or local caller.
+ * @returns The validated workflow. Throws WorkflowSchemaValidationError with safe field and document hints.
+ */
+export function parseWorkflowV2(input: unknown): GisWorkflowV2 {
+  const parsed = gisWorkflowV2Schema.safeParse(input)
+  if (!parsed.success) throw new WorkflowSchemaValidationError(parsed.error.issues, 'v2')
+  return parsed.data
 }
 
 /** Native workflow operation names without the GIS namespace. */

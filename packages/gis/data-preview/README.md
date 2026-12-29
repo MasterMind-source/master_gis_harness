@@ -31,6 +31,8 @@ Add `@deepseek-ai/dsh-gis-data-preview` to a Web profile’s bundle list. Its pa
 
 Set `selectionPolicy.maxDetailFeatures` to 1–32 features per detail page (default 8) and `selectionPolicy.maxDetailAttributes` to 1–24 attributes per feature (default 6).
 
+Preview shows English or Chinese guidance for recognized failures. `RESOURCE_BUSY` directs you to active leases. Errors such as `RUNTIME_FAILED`, `OCI_ENGINE_MISSING` and `PROCESS_FAILED` direct the administrator to check configuration or logs. For `CLEANUP_FAILED` or `OUTCOME_UNKNOWN`, confirm cleanup and lease state before trying again.
+
 ## Implementation
 
 For large vector selections, the Host attaches a summary. Choose **Attach details from feature** in the same preview to add each subsequent page to a draft with a fresh receipt. The GIS context bridge applies its `selectionTurnBytes` limit to both individual attachments and the combined turn. If a selection expires, remove the expired attachment from the draft and choose **Clear and select again** in the preview. The Host rechecks file hashes and workspace revisions on send. The 3D viewer reports local coordinates in metres to three decimal places.

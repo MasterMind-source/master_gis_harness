@@ -1,5 +1,6 @@
 /** Operator-facing workflow diagnostics with coordinates independent of input values. */
-import type { WorkflowValidationError } from './workflow-schema.ts'
+import type { z } from 'zod'
+import { WorkflowValidationError } from './workflow-schema.ts'
 
 /** A source name, one-based CSV coordinates, or a declared workflow identifier. */
 export type WorkflowDiagnosticLocation = {
@@ -20,6 +21,108 @@ export type WorkflowDiagnosticReport = {
   remediation: string
   location: WorkflowDiagnosticLocation
   conflict?: WorkflowDiagnosticLocation
+  issues?: WorkflowSchemaIssue[]
+}
+
+/** A schema field or document-level validation hint. */
+type WorkflowSchemaIssue = { field?: string; hint: string }
+
+type Fields = { readonly [key: string]: true | Fields | [Fields | true] }
+
+const budget = {
+  maxNodes: true, maxFanOutItems: true, maxWallClockSec: true, maxCpuThreads: true, maxRamMiB: true, allowGpu: true,
+} satisfies Fields
+const schemaFields: Record<'v2' | 'v1' | 'request', Fields> = {
+  v2: {
+    schemaVersion: true, workflowId: true, name: true, revision: true, assetSnapshotDigest: true, budget,
+    nodes: [{
+      nodeId: true, kind: true, toolName: true, declaredCrs: true, declaredUnit: true, enabled: true, ui: { x: true, y: true },
+      extensionBinding: { extension_id: true, kind: true, snapshot_id: true, manifest_sha256: true, image_profile: true },
+      params: { strategy: true, strategyVersion: true, valueField: true,
+        skipPolicy: { skipBusinessErrors: [true], allowAllSkipped: true } },
+    }],
+    edges: [{ edgeId: true, fromNodeId: true, fromPort: true, toNodeId: true, toPort: true }],
+  },
+  v1: {
+    version: true, source: { sessionId: true, eventCount: true, sha256: true, verified: true },
+    binding: { type: true, placeholder: true, original: true },
+    steps: [{ callId: true, tool: true, parameters: true, expect: true }],
+  },
+  request: {
+    workflow: true, runId: true, nodeId: true, expectedRevision: true, expectedLeaseGeneration: true,
+    graphDigest: true, paramsDigest: true, assetSnapshotDigest: true, budgetDigest: true, action: true, rationale: true,
+    options: { workflowId: true, name: true, assetSnapshotDigest: true, declarations: true, budget },
+    offset: true, limit: true, scope: true,
+  },
+}
+
+function schemaField(fields: Fields, path: readonly PropertyKey[]): string | undefined {
+  const segments: (string | number)[] = []
+  let cursor: Fields | [Fields | true] | true = fields
+  for (const segment of path) {
+    if (cursor === true) break
+    if (Array.isArray(cursor)) {
+      if (typeof segment !== 'number' || !Number.isSafeInteger(segment) || segment < 0) break
+      cursor = cursor[0]
+    } else {
+      if (typeof segment !== 'string' || !Object.hasOwn(cursor, segment)) break
+      const field: true | Fields | [Fields | true] | undefined = cursor[segment]
+      if (field === undefined) break
+      cursor = field
+    }
+    segments.push(segment)
+  }
+  return segments.length ? segments.join('.') : undefined
+}
+
+function schemaHint(issue: z.core.$ZodIssue, schema: keyof typeof schemaFields): string {
+  switch (issue.code) {
+    case 'unrecognized_keys': return 'Remove fields that are outside the schema at this location.'
+    case 'invalid_type':
+      return issue.path.length === 0 && schema !== 'request'
+        ? `Supply a JSON object for the ${schema === 'v1' ? 'workflow.v1' : 'gis-workflow.v2'} document.`
+        : 'Supply a value of the required type.'
+    case 'custom':
+      if (schema === 'v1' && issue.path.length === 0) {
+        return 'Give every step a unique callId and include the $sample placeholder in at least one step’s parameters.'
+      }
+      return 'Check the constraints for this field or document.'
+    default: return 'Supply a value that satisfies the schema at this location.'
+  }
+}
+
+/**
+ * Project parser failures to allowlisted field coordinates and static recovery hints.
+ * @param issues - Parser issues, which can include authored keys and messages.
+ * @param schema - Document or request format that owns the field coordinates.
+ * @returns A refusal with all projected issues and the first locatable field for existing callers.
+ */
+export function reportWorkflowSchemaValidation(issues: readonly z.core.$ZodIssue[],
+  schema: keyof typeof schemaFields): WorkflowDiagnosticReport {
+  const safeIssues = issues.map((issue) => {
+    const field = schemaField(schemaFields[schema], issue.path)
+    return { ...(field && { field }), hint: schemaHint(issue, schema) }
+  })
+  const field = safeIssues.find(issue => issue.field)?.field
+  const report = workflowDiagnosticReport(schema === 'request' ? 'INVALID_WORKFLOW_REQUEST' : 'INVALID_WORKFLOW',
+    field ? { field } : {})
+  return { ...report, ...(!field && safeIssues[0] && { remediation: safeIssues[0].hint }), issues: safeIssues }
+}
+
+/** A malformed workflow document whose message and report contain only safe coordinates and hints. */
+export class WorkflowSchemaValidationError extends WorkflowValidationError {
+  /**
+   * @param issues - Parser issues.
+   * @param schema - Format of the rejected document.
+   */
+  constructor(issues: readonly z.core.$ZodIssue[], schema: 'v1' | 'v2') {
+    const report = reportWorkflowSchemaValidation(issues, schema)
+    super({ code: 'INVALID_WORKFLOW', ...(report.location.field && { path: report.location.field }) })
+    this.report = report
+  }
+
+  /** Sanitized validation details for the caller. */
+  readonly report: WorkflowDiagnosticReport
 }
 
 const instructions = new Map<string, readonly [string, string]>([
@@ -104,6 +207,7 @@ type CsvLocator = (source: string, row?: number, field?: string) => WorkflowDiag
  * @returns Safe guidance for the compiler failure, including both locations for collisions.
  */
 export function reportWorkflowValidation(error: WorkflowValidationError, locateCsv?: CsvLocator): WorkflowDiagnosticReport {
+  if (error instanceof WorkflowSchemaValidationError) return error.report
   const { code, source, row, path, conflict } = error.diagnostic
   const nodeId = workflowDiagnosticIdentifier(error.diagnostic.nodeId)
   const edgeId = workflowDiagnosticIdentifier(error.diagnostic.edgeId)

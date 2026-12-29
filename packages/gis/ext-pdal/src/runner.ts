@@ -5,10 +5,10 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
-import { digest, fail, isRecipeError, pipeline, recipeId, schemaHash, toolName, type Args } from './contract.ts'
+import { digest, fail, pipeline, recipeId, schemaHash, toolName, type Args } from './contract.ts'
 import type { Config, Dataset } from './index.ts'
 import { inspectLas, verifyStats } from './las.ts'
-import { admittedRequest, RecipeError, resolveRecipe, sameRecipe } from './recipes.ts'
+import { admittedRequest, resolveRecipe, sameRecipe } from './recipes.ts'
 
 const worker = fileURLToPath(new URL('./backend.py', import.meta.url))
 const version = '2.9.3'
@@ -46,25 +46,23 @@ export class PdalRunner {
     }
   }
 
-  /** Checks the approved installation inside the same network-disabled namespace used for calls. */
+  /** Checks the approved installation in the execution sandbox and reports startup failures to the loader. */
   async preflight(): Promise<void> {
-    try {
-      const { workspaceRoot: root, binarySha256, librarySha256 } = this.config
-      await withSandbox({ root, worker, resources: [recipeWorker], inputs: [], inputBytes: 1, outputBytes: maxMetadataBytes,
-        memoryBytes: maxMemoryBytes, stdoutBytes: 65536 }, AbortSignal.timeout(this.config.timeoutMs), async (job) => {
-        const reply = await job.run({ binarySha256, librarySha256, probe: true })
-        const result: unknown = JSON.parse(reply.stdout)
-        if (!result || typeof result !== 'object' || !('version' in result) || !('drivers' in result)
-          || typeof result.version !== 'string' || typeof result.drivers !== 'string'
-          || !result.version.split('\n').some((line: string) => line.trim() === `pdal ${version} (git-version: Release)`)) fail('BACKEND_UNAVAILABLE')
-        const names = new Set(result.drivers.split('\n').map((line: string) => line.trim().split(/\s+/u)[0]))
-        if (!pipeline.pipeline.every(stage => names.has(stage.type))) fail('BACKEND_UNAVAILABLE')
-        this.driverSha256 = digest(result.drivers)
-      })
-    } catch (error) {
-      if (isRecipeError(error)) throw error
-      fail('BACKEND_UNAVAILABLE')
-    }
+    const { workspaceRoot: root, binarySha256, librarySha256 } = this.config
+    this.driverSha256 = await withSandbox({
+      root, worker, resources: [recipeWorker], inputs: [], inputBytes: 1, outputBytes: maxMetadataBytes,
+      memoryBytes: maxMemoryBytes, stdoutBytes: 65536 }, AbortSignal.timeout(this.config.timeoutMs), async (job) => {
+      const reply = await job.run({ binarySha256, librarySha256, probe: true })
+      let result: unknown
+      try { result = JSON.parse(reply.stdout) }
+      catch (_error) { fail('BACKEND_UNAVAILABLE') }
+      if (!result || typeof result !== 'object' || !('version' in result) || !('drivers' in result)
+        || typeof result.version !== 'string' || typeof result.drivers !== 'string'
+        || !result.version.split('\n').some((line: string) => line.trim() === `pdal ${version} (git-version: Release)`)) fail('BACKEND_UNAVAILABLE')
+      const names = new Set(result.drivers.split('\n').map((line: string) => line.trim().split(/\s+/u)[0]))
+      if (!pipeline.pipeline.every(stage => names.has(stage.type))) fail('BACKEND_UNAVAILABLE')
+      return digest(result.drivers)
+    })
   }
 
   /** Abort the active call and await process and scratch settlement. */
@@ -74,7 +72,8 @@ export class PdalRunner {
   }
 
   /** @param args - closed recipe parameters. @param exec - native Session and cancellation.
-   * @returns Verified statistics or a version 2 recipe summary, with the immutable receipt reference. */
+   * @returns Verified statistics or a version 2 recipe summary, with the immutable receipt reference.
+   * Sandbox failures requiring inspection also block later calls. */
   async execute(args: Args, exec: ToolRunContext) {
     if (this.recoveryRequired) fail('RECOVERY_REQUIRED')
     if (this.pending) fail('BUSY')
@@ -122,7 +121,12 @@ export class PdalRunner {
         for (const [name, data] of Object.entries(selected.files)) await job.prepare(name, data)
         const reply = await job.run({ binarySha256, librarySha256, probe: false,
           fileBytes: budget, recipe: selected.job })
-        const result = workerResult.parse(JSON.parse(reply.stdout))
+        let json: unknown
+        try { json = JSON.parse(reply.stdout) }
+        catch (_error) { fail('OUTPUT_QC_FAILED') }
+        const parsed = workerResult.safeParse(json)
+        if (!parsed.success) fail('OUTPUT_QC_FAILED')
+        const result = parsed.data
         if (result.code === 'BACKEND_UNAVAILABLE' || result.code === 'BUDGET_EXCEEDED' || result.code === 'PROCESS_FAILED'
           || result.code === 'ASSET_SNAPSHOT_DRIFT' || result.code === 'INVALID_PARAMETERS'
           || result.code === 'CAPABILITY_NOT_APPROVED' || result.code === 'FORMAT_UNSUPPORTED') fail(result.code)
@@ -184,13 +188,10 @@ export class PdalRunner {
         return { ...summary, receipt: `runs/${args.output}/receipt.json`, receiptSha256: digest(receipt) }
       })
     } catch (error) {
-      if (error instanceof SandboxError && ['PUBLICATION_UNKNOWN', 'CLEANUP_FAILED', 'OUTCOME_UNKNOWN'].includes(error.code)) {
-        this.recoveryRequired = true
-        fail('RECOVERY_REQUIRED')
-      }
+      if (SandboxError.requiresInspection(error)) this.recoveryRequired = true
+      if (error instanceof SandboxError && error.code !== 'CANCELLED') throw error
       if (signal.aborted) fail(exec.signal.aborted || this.lifetime.signal.aborted ? 'CANCELLED' : 'TIMEOUT')
-      if (error instanceof RecipeError || isRecipeError(error)) throw error
-      fail('OUTPUT_QC_FAILED')
+      throw error
     }
   }
 }

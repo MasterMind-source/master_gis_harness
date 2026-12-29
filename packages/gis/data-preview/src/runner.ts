@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url'
 
 /** Execution interface shared by the snapshot reader and the Host provider. */
 export interface PreviewRunner {
-  /** @param args - Renderer, private snapshot and view parameters. @param options - Caller lifetime and bounds. @returns Bounded stdout. */
+  /**
+   * @param args - Renderer, private snapshot and view parameters.
+   * @param options - Caller lifetime and bounds.
+   * @returns Bounded stdout. Coded sandbox and Broker failures retain their details.
+   */
   run(args: string[], options: { signal: AbortSignal; timeoutMs: number; maxBytes?: number }): Promise<string>
 }
 
@@ -26,8 +30,10 @@ export function previewRunner(): PreviewRunner {
           ...(process.platform === 'win32' ? {} : { memoryBytes: 2 ** 30 }) },
         combined, async job => (await job.run({ args: ['/input/' + name, ...params] })).stdout)
       } catch (cause) {
-        const code = signal.aborted ? 'CANCELLED' : combined.aborted ? 'TIMEOUT' : 'RENDER_FAILED'
-        throw Object.assign(new Error('Preview renderer unavailable', { cause }), { code })
+        if (cause instanceof Error && 'code' in cause && typeof cause.code === 'string'
+          && (!combined.aborted || (cause.code !== 'CANCELLED' && cause.code !== 'ABORT_ERR'))) throw cause
+        const code = signal.aborted ? 'CANCELLED' : combined.aborted ? 'TIMEOUT' : 'RUNTIME_FAILED'
+        throw Object.assign(new Error(code, { cause }), { code })
       }
     },
   }

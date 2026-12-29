@@ -416,6 +416,41 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(session.snapshotEvents().filter(e => e.type === 'approval/decided')).toHaveLength(1)
   })
 
+  it('reports a configured policy refusal only after cancellation checks and audits each outcome once', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    const { agent, appended } = fakeAgent(ctx)
+    const answer = vi.fn(async (): Promise<ApprovalOutcome> => 'allowed-once')
+    ctx.on('approval/request', answer)
+    expect(ctx.approval.overrideOf(agent.session)).toBeUndefined()
+    await expect(ctx.approval.requestDetailed(requestOf(agent, { signal: AbortSignal.abort() })))
+      .resolves.toEqual({ outcome: 'cancelled' })
+    const decision = await ctx.approval.requestDetailed(requestOf(agent))
+    expect(decision.outcome).toBe('rejected')
+    expect(decision.denial?.reason).toBe('policy-never')
+    expect(decision.denial?.guidance).toEqual({
+      zh: '当前策略禁止发起审批（approvalPolicy=never）。请停止重试，等待用户切换到 workspace-write / ask 后再申请单次批准。',
+      en: 'Approval prompts are disabled (approvalPolicy=never). Stop retrying. Wait for the user to switch to workspace-write / ask before requesting one-time approval.',
+    })
+    expect(answer).not.toHaveBeenCalled()
+    expect(appended.map(event => event.type)).toEqual(['approval/asked', 'approval/decided', 'approval/asked', 'approval/decided'])
+    expect(appended[1]?.data).toEqual({ id: appended[0]?.data.id, outcome: 'cancelled' })
+    expect(appended[3]?.data).toEqual({ id: appended[2]?.data.id, outcome: 'rejected' })
+  })
+
+  it('keeps an interactive rejection distinct when the policy changes while answering', async () => {
+    const ctx = await mounted()
+    const { agent, session } = sessionAgent(ctx, 'policy-during-answer')
+    ctx.on('approval/request', async () => {
+      setApprovalPolicy(session, 'never')
+      return 'rejected' as const
+    })
+    await expect(ctx.approval.requestDetailed(requestOf(agent))).resolves.toEqual({ outcome: 'rejected' })
+    await expect(ctx.approval.requestDetailed(requestOf(agent))).resolves.toMatchObject({
+      outcome: 'rejected', denial: { reason: 'policy-never' },
+    })
+  })
+
   it('the gate decides FIRST even against an answerer registered before the service (prepend)', async () => {
     const ctx = await context()
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))

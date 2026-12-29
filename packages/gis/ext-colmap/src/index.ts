@@ -163,7 +163,13 @@ class Runner {
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'output'), probe: selected === undefined, stdoutBytes: 8192,
       ...(selected && { request: { recipe: selected.job } }) }, signal)
-    const validated = workerReply.safeParse(JSON.parse(stdout))
+    let reply: unknown
+    try { reply = JSON.parse(stdout) }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return fail('OUTPUT_QC_FAILED')
+    }
+    const validated = workerReply.safeParse(reply)
     if (!validated.success) return fail('OUTPUT_QC_FAILED')
     if (validated.data.status === 'error') return fail(validated.data.code)
     return validated.data
@@ -321,9 +327,9 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof ColmapError) throw error
+      if (error instanceof ColmapError || SandboxError.isResourceBusy(error)) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      return fail('OUTPUT_QC_FAILED')
+      throw error
     } finally {
       if (!this.uncertain) await this.remove(stage)
     }
@@ -338,7 +344,8 @@ class Runner {
 /** Probe the pinned CPU backend and register the recipe tool.
  * @param ctx - Native Session, tool and authorization services.
  * @param config - Operator-approved workspace, runtime and images.
- * @returns Completion of the runtime probe and tool registration. */
+ * @returns Completion of the runtime probe and tool registration. The tool propagates sandbox refusals and runtime failures.
+ */
 export async function apply(ctx: Context, config: Config) {
 
   const verified = configSpec.safeParse(config)

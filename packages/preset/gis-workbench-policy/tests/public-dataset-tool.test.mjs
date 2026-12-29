@@ -18,7 +18,7 @@ const target = { url: 'https://datasets.example.org/observations', relativePath:
 const data = Buffer.from('city,value\n杭州,4\n')
 const linux = { skip: process.platform !== 'linux' }
 
-async function workbench(t, { enabled = true, approval = true, mode = 'workspace-write' } = {}) {
+async function workbench(t, { enabled = true, approval = true, policy = 'ask', mode = 'workspace-write' } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'gis-dataset-tool-')))
   let ctx
   t.after(async () => {
@@ -36,7 +36,9 @@ async function workbench(t, { enabled = true, approval = true, mode = 'workspace
     row('core/session'), row('session/session-projection'), row('core/system-prompt'), row('core/tools'),
     row('core/tool-executor-native'), row('sandbox/sandbox-policy', { mode, workspaceRoot: root }),
   ]
-  if (approval) rows.push(row('interaction/user-approval'))
+  if (approval) rows.push({
+    id: 'user-approval', name: import.meta.resolve('@deepseek-ai/dsh-user-approval/src/index.ts'), required: true, config: { policy },
+  })
   rows.push({
     id: 'gis-workbench-policy', name: new URL('../src/index.ts', import.meta.url).href, required: true,
     config: { workspaceRoot: root, ...(enabled && { publicDatasetDownload: { timeoutMs: 5000 } }) },
@@ -202,10 +204,33 @@ test('one-time approval in the native pipeline publishes the dataset and its met
   assert.deepEqual(decisions.map(event => event.data.outcome), ['allowed-once'])
 })
 
-test('every non-grant from the approval service refuses before DNS or HTTPS', async t => {
-  const { ctx, workspace, call } = await workbench(t)
+test('only a policy refusal tells the caller to stop retrying the download', async t => {
+  const { ctx, workspace, session, call } = await workbench(t, { policy: 'never' })
   const network = transport(t)
-  const ask = t.mock.method(ctx.get('approval'), 'request', async () => undefined)
+  const answer = t.mock.fn(async () => 'rejected')
+  ctx.on('approval/request', answer)
+  const blocked = await call()
+  assert.equal(blocked.isError, true)
+  assert.equal(blocked.error.info.code, 'PERMISSION_DENIED')
+  assert.match(blocked.content[0].text, /停止重试.*workspace-write \/ ask/u)
+  assert.match(blocked.content[0].text, /Stop retrying.*workspace-write \/ ask/u)
+  assert.equal(answer.mock.callCount(), 0)
+  session.append('approval/policy', { policy: 'ask' })
+  const rejected = await call()
+  assert.equal(rejected.error.info.code, 'PERMISSION_DENIED')
+  assert.doesNotMatch(rejected.content[0].text, /workspace-write|never/u)
+  assert.equal(answer.mock.callCount(), 1)
+  assert.deepEqual(session.snapshotEvents().filter(e => e.type === 'approval/decided').map(e => e.data.outcome),
+    ['rejected', 'rejected'])
+  assertNoFetch(network)
+  assert.deepEqual(await readdir(workspace), [])
+})
+
+test('every non-grant from a request-only service refuses before DNS or HTTPS', async t => {
+  const { ctx, workspace, call } = await workbench(t, { approval: false })
+  const network = transport(t)
+  const ask = t.mock.fn()
+  ctx.provide('approval', { request: ask })
   const outcomes = ['denied', 'rejected', 'cancelled', 'unavailable', 'timeout', 'allowed-always', undefined, true]
   for (const outcome of outcomes) {
     ask.mock.mockImplementation(async () => outcome)
@@ -231,7 +256,7 @@ test('a missing approval service fails closed before DNS or HTTPS', async t => {
 test('malformed arguments fail before the approval request', async t => {
   const { ctx, workspace, call } = await workbench(t)
   const network = transport(t)
-  const ask = t.mock.method(ctx.get('approval'), 'request', async () => 'allowed-once')
+  const ask = t.mock.method(ctx.get('approval'), 'requestDetailed', async () => ({ outcome: 'allowed-once' }))
   for (const invalid of [
     { url: 'http://datasets.example.org/a.csv' }, { url: 'not a URL' },
     { url: 'https://user:secret@datasets.example.org/a.csv' },
@@ -251,7 +276,7 @@ test('malformed arguments fail before the approval request', async t => {
 test('a symbolic link in the target path fails before the approval request', linux, async t => {
   const { ctx, root, workspace, call } = await workbench(t)
   const network = transport(t)
-  const ask = t.mock.method(ctx.get('approval'), 'request', async () => 'allowed-once')
+  const ask = t.mock.method(ctx.get('approval'), 'requestDetailed', async () => ({ outcome: 'allowed-once' }))
   const outside = join(root, 'outside')
   await mkdir(outside)
   await symlink(outside, join(workspace, 'inputs'))
@@ -266,7 +291,7 @@ test('a symbolic link in the target path fails before the approval request', lin
 test('read-only Session policy refuses before the approval request', async t => {
   const { ctx, call } = await workbench(t, { mode: 'read-only' })
   const network = transport(t)
-  const ask = t.mock.method(ctx.get('approval'), 'request', async () => 'allowed-once')
+  const ask = t.mock.method(ctx.get('approval'), 'requestDetailed', async () => ({ outcome: 'allowed-once' }))
   const result = await call()
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /writable Session workspace/)

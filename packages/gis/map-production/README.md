@@ -69,7 +69,7 @@ For end-to-end comparisons, the test Host can set `GIS_E2E_MAP_CAPTURE=1` with a
 
 The worker snapshots inputs, checks the decoded PNG dimensions and rechecks source identities. Both PNG and serialized receipt must separately fit `maxOutputBytes` (up to 16 MiB) before exclusive publication. `OUTPUT_SIZE`, `MISSING_GLYPH` and `LAYOUT` leave the destination untouched. Reduce dpi, install a covering font such as Noto Sans CJK SC, or shorten labels. After cancellation or a worker failure inspect the destination before retrying with a new name.
 
-Authentication failure, cancellation or failed candidate readback stops publication. A verified candidate with worse metrics leaves the baseline selected. For `OUTPUT_EXISTS`, choose an unused destination. For `PUBLICATION_UNKNOWN`, inspect the destination before reloading the plugin.
+Authentication failure, cancellation or failed candidate readback stops publication. A verified candidate with worse metrics leaves the baseline selected. For `OUTPUT_EXISTS`, choose an unused destination. A structured Broker `RESOURCE_BUSY` with `phase: admission` passes through before final publication starts, preserving `denial` and `retryable: false`. Check capacity before resubmitting. Commit or rename failures, lost acknowledgments and uncertain cleanup retain the Session publication lockout. Inspect the destination and cleanup state before reloading the plugin.
 
 ## Dev Note
 

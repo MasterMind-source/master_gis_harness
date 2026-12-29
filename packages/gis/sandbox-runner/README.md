@@ -82,6 +82,8 @@ After confirmed exit, `settle` requires zero compute PIDs and at most 16 MiB abo
 
 Broker inspection opens a private copy of the SQLite files. Linux lease recovery checks the exact OCI container or cgroup target recorded by the owner. Supply `--runtime-evidence` from the launch record when isolation or a recovery target was unrecorded.
 
+A structured Broker refusal carries `code: RESOURCE_BUSY`, `phase: admission`, requested and available capacity in `denial`, and `retryable: false`. `inspectResourceBroker` reads capacity and outstanding leases from a checked snapshot without creating or migrating the ledger. Use the [operator playbook](../../../docs/gis/operations.md#recover-broker-leases) to inspect, quarantine and settle leases with independent exit and cleanup evidence. Settlement of an operator quarantine rechecks the same OCI container and cgroup targets.
+
 <a id="data-integrity"></a>
 ## Data integrity
 

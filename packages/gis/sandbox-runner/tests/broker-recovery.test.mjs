@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -20,8 +21,8 @@ const checks = {
     leaseId, leaseGeneration, runId, runtime: runtime ?? native,
     runtimeEvidence: 'recorded launch',
     exit: { source: 'supervisor', evidence: 'worker reaped' }, cleanup: 'scratch directory removed',
-    ...runtime?.mode === 'L1_OCI' && { containerAbsent: 'engine inventory' },
-    ...runtime?.cgroup && { cgroupEmpty: 'cgroup.events populated 0' },
+    ...runtime?.mode === 'L1_OCI' && { ociEngine: 'podman', ociContainerId: 'gis-fixture-container', containerAbsent: 'engine inventory' },
+    ...runtime?.cgroup && { cgroupPath: '/sys/fs/cgroup/gis-fixture', cgroupEmpty: 'cgroup.events populated 0' },
   }),
 }
 const refused = { code: 'RECONCILIATION_REQUIRED' }
@@ -148,9 +149,78 @@ describe('Linux broker recovery', { skip: process.platform !== 'linux' }, () => 
     assert.equal(recoverResourceLease(request(path, 'settle'), checks).state, 'settled')
   })
 
+  test('operator quarantine binds both runtime targets when the legacy owner table is absent', async t => {
+    const path = await fixture(t)
+    edit(path, 'DROP TABLE resource_lease_owners')
+    const targets = { ociContainerId: 'gis-target-a', cgroupPath: '/sys/fs/cgroup/gis-target-a' }
+    const verify = lease => ({
+      ...checks.verify(lease), runtime: oci, ociEngine: 'podman', ...targets,
+      containerAbsent: 'container inventory', cgroupEmpty: 'cgroup absent',
+    })
+    for (const target of Object.keys(targets)) {
+      assert.throws(() => recoverResourceLease(request(path), {
+        ...checks, verify: lease => ({ ...verify(lease), [target]: undefined }),
+      }), refused)
+    }
+    assert.equal(recoverResourceLease(request(path), { ...checks, verify }).state, 'quarantined')
+    const quarantined = request(path, 'settle')
+    assert.deepEqual({ ociContainerId: quarantined.lease.ociContainerId, cgroupPath: quarantined.lease.cgroupPath }, targets)
+    for (const other of [{ ociContainerId: 'gis-target-b' }, { cgroupPath: '/sys/fs/cgroup/gis-target-b' }]) {
+      assert.throws(() => recoverResourceLease(quarantined, {
+        ...checks, verify: lease => ({ ...verify(lease), ...other }),
+      }), refused)
+    }
+    assert.equal(request(path).lease.state, 'quarantined')
+    assert.equal(read(path, 'SELECT * FROM resource_recovery_audit').length, 1)
+    assert.equal(recoverResourceLease(quarantined, { ...checks, verify }).state, 'settled')
+  })
+
+  test('settlement uses the OCI engine and canonical Docker socket bound at quarantine', async t => {
+    const socketDir = join(ledger(t), '..')
+    const [socketA, socketB] = ['a.sock', 'b.sock'].map(name => join(socketDir, name))
+    for (const socket of [socketA, socketB]) {
+      const server = createServer().listen(socket)
+      await once(server, 'listening')
+      t.after(() => new Promise(resolve => server.close(resolve)))
+    }
+    const alias = join(socketDir, 'alias.sock')
+    symlinkSync(socketA, alias)
+    const podman = { ociEngine: 'podman' }
+    const docker = { ociEngine: 'docker', dockerSocket: alias }
+    const otherDocker = { ...docker, dockerSocket: socketB }
+    for (const [original, mismatches] of [[podman, [docker]], [docker, [podman, otherDocker]]]) {
+      const path = await fixture(t, { runtime: { mode: 'L1_OCI', cgroup: false } })
+      const recover = (action, target) => recoverResourceLease(request(path, action), {
+        ...checks, verify: lease => ({ ...checks.verify(lease), ...target }),
+      })
+      assert.equal(recover('quarantine', original).state, 'quarantined')
+      const { lease } = request(path)
+      assert.equal(lease.ociEngine, original.ociEngine)
+      assert.equal(lease.dockerSocket, original.dockerSocket ? realpathSync(socketA) : null)
+      for (const other of mismatches) assert.throws(() => recover('settle', other), refused)
+      assert.equal(inspectResourceBroker(path, sample).available.ramMiB, 3584)
+      assert.equal(read(path, 'SELECT * FROM resource_recovery_audit').length, 1)
+      assert.equal(recover('settle', original.dockerSocket ? { ...original, dockerSocket: socketA } : original).state, 'settled')
+    }
+
+    const path = await fixture(t, {
+      runtime: { mode: 'L1_OCI', cgroup: false, ociContainerId: 'gis-fixture-container', ...docker },
+      reason: 'MONITOR_LOST',
+    })
+    assert.equal(request(path).lease.dockerSocket, realpathSync(socketA))
+    const settle = target => recoverResourceLease(request(path, 'settle'), {
+      ...checks, verify: lease => ({ ...checks.verify(lease), ...target, runtimeEvidence: undefined }),
+    })
+    assert.throws(() => settle(podman), refused)
+    assert.throws(() => settle(otherDocker), refused)
+    assert.equal(settle(docker).state, 'settled')
+  })
+
   test('owners from the prior schema retain their isolation and require a runtime reference', async t => {
     const path = await fixture(t)
-    edit(path, 'ALTER TABLE resource_lease_owners DROP COLUMN oci_container_id; ALTER TABLE resource_lease_owners DROP COLUMN cgroup_path')
+    for (const column of ['oci_container_id', 'cgroup_path', 'oci_engine', 'docker_socket']) {
+      edit(path, `ALTER TABLE resource_lease_owners DROP COLUMN ${column}`)
+    }
     const input = request(path)
     assert.deepEqual(input.lease.runtime, native)
     assert.equal(input.lease.ociContainerId, null)
@@ -161,7 +231,7 @@ describe('Linux broker recovery', { skip: process.platform !== 'linux' }, () => 
     const peer = new ResourceBroker(path, sample)
     try { assert.deepEqual(peer.getBrokerSnapshot().leases[0].runtime, native) } finally { peer.close() }
     const names = read(path, "SELECT name FROM pragma_table_info('resource_lease_owners')").map(row => row.name)
-    assert.ok(names.includes('oci_container_id') && names.includes('cgroup_path'))
+    for (const column of ['oci_container_id', 'cgroup_path', 'oci_engine', 'docker_socket']) assert.ok(names.includes(column))
     assert.equal(recoverResourceLease(request(path), checks).state, 'quarantined')
   })
 
@@ -306,7 +376,7 @@ describe('Linux broker recovery', { skip: process.platform !== 'linux' }, () => 
   test('OCI and cgroup checks follow recorded isolation and live GPU telemetry vetoes release', async t => {
     const ociContainerId = 'gis-actual-container'
     const cgroupPath = '/sys/fs/cgroup/gis-actual'
-    const path = await fixture(t, { runtime: { ...oci, cgroupPath }, gpu: true })
+    const path = await fixture(t, { runtime: { ...oci, ociEngine: 'podman', cgroupPath }, gpu: true })
     const { leaseId, leaseGeneration } = request(path).lease
     const peer = new ResourceBroker(path, sample, telemetry)
     try {

@@ -57,6 +57,8 @@ The worker uses one `REPEATABLE READ READ ONLY` transaction for the bound query 
 
 One request runs at a time. The server applies 3 seconds per statement and 1.8 seconds per lock. The Host gives the request 9 seconds by default. Client address space is limited to 512 MiB and the worker has no network interface beyond loopback. Aborting issues a protocol cancel, verifies settlement and rolls back. An unknown outcome blocks further calls until the deployment is reviewed.
 
+A structured Broker refusal before query admission preserves its capacity report. `REMOTE_STATE_UNKNOWN` stops further calls pending review of the query and rollback. If the query completed but artifact publication failed with `PUBLICATION_FAILED`, inspect the destination before resubmitting.
+
 ## Interaction details
 
 ### Points within a radius

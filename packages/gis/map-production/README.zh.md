@@ -71,7 +71,7 @@ kind: package-bundle
 
 后端复制输入快照、解码核对 PNG 尺寸并复核源文件身份。PNG 和序列化回执各自满足 `maxOutputBytes`（上限 16 MiB）后才独占发布。`OUTPUT_SIZE`、`MISSING_GLYPH` 和 `LAYOUT` 均不会改动目标文件。可降低分辨率、安装覆盖所需字符的字体（如 Noto Sans CJK SC）或缩短标签。取消或进程故障后，先检查目标文件，再换名重试。
 
-鉴权失败、取消或候选回读失败会停止发布。通过回读但指标退化的候选会保留基线。遇到 `OUTPUT_EXISTS` 时改用未占用的目标。遇到 `PUBLICATION_UNKNOWN` 时先核查目标再重新加载插件。
+鉴权失败、取消或候选回读失败会停止发布。通过回读但指标退化的候选会保留基线。遇到 `OUTPUT_EXISTS` 时改用未占用的目标。最终发布开始前，资源代理带 `phase: admission` 的结构化 `RESOURCE_BUSY` 会原样返回，保留 `denial` 和 `retryable: false`。再次提交前先检查容量。提交或重命名失败、确认丢失和清理结果未知仍会锁定会话的发布操作。重新加载插件前先核查目标及清理状态。
 
 <a id="dev-note"></a>
 ## 开发备注

@@ -67,6 +67,17 @@ const OUTCOMES: readonly ApprovalOutcome[] = ['allowed-once', 'rejected', 'cance
  */
 export type ApprovalPolicy = 'ask' | 'never'
 
+/** Only a refusal before dispatch under the effective never policy carries guidance. */
+export type ApprovalDecision =
+  | { readonly outcome: ApprovalOutcome; readonly denial?: never }
+  | {
+    readonly outcome: 'rejected'
+    readonly denial: {
+      readonly reason: 'policy-never'
+      readonly guidance: { readonly zh: string; readonly en: string }
+    }
+  }
+
 /** Every {@link ApprovalPolicy}, for option advertisement and runtime validation of untrusted policy strings. */
 export const APPROVAL_POLICIES: readonly ApprovalPolicy[] = ['ask', 'never']
 
@@ -240,6 +251,16 @@ export class ApprovalService extends Service {
    *   append commit point.
    */
   async request(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    return (await this.requestDetailed(req)).outcome
+  }
+
+  /**
+   * Decide and audit one request under the same conditions as {@link request}.
+   * @param req - The pending decision, including its cancellation signal.
+   * @returns The audited outcome with local guidance only for a policy refusal.
+   * @throws When the turn is closed or either audit append fails to commit.
+   */
+  async requestDetailed(req: ApprovalRequest): Promise<ApprovalDecision> {
     const session = req.agent.session
     if (!this.approvalStateOf(session).turnOpen) {
       throw new Error(
@@ -255,9 +276,9 @@ export class ApprovalService extends Service {
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
     })
-    const outcome = await this.decide(req, session)
-    session.append('approval/decided', { id, outcome })
-    return outcome
+    const decision = await this.decide(req, session)
+    session.append('approval/decided', { id, outcome: decision.outcome })
+    return decision
   }
 
   /**
@@ -288,17 +309,28 @@ export class ApprovalService extends Service {
    * Dispatch the waterfall, contained and raced against the request signal.
    * @param req - the borrowed public request.
    * @param session - the request agent's session used for policy lookup.
-   * @returns the normalized closed outcome.
+   * @returns the normalized outcome and any policy refusal decided here.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalDecision> {
     const signal = req.signal
-    if (signal?.aborted) return 'cancelled'
+    if (signal?.aborted) return { outcome: 'cancelled' }
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
     // documented promise that 'never' rejects deterministically regardless
     // of registration order — only the service's own request path can.
-    if (this.effectivePolicy(session) === 'never') return 'rejected'
+    if (this.effectivePolicy(session) === 'never') {
+      return {
+        outcome: 'rejected',
+        denial: {
+          reason: 'policy-never',
+          guidance: {
+            zh: '当前策略禁止发起审批（approvalPolicy=never）。请停止重试，等待用户切换到 workspace-write / ask 后再申请单次批准。',
+            en: 'Approval prompts are disabled (approvalPolicy=never). Stop retrying. Wait for the user to switch to workspace-write / ask before requesting one-time approval.',
+          },
+        },
+      }
+    }
     // Enter the promise chain BEFORE dispatching: a listener that throws
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape
@@ -316,8 +348,8 @@ export class ApprovalService extends Service {
       // tool call open — the seam contains its callbacks.
       () => 'unavailable',
     )
-    if (signal === undefined) return answer
-    return await new Promise<ApprovalOutcome>((resolve) => {
+    if (signal === undefined) return { outcome: await answer }
+    const settled = await new Promise<ApprovalOutcome>((resolve) => {
       const onAbort = () => {
         signal.removeEventListener('abort', onAbort)
         resolve('cancelled')
@@ -330,6 +362,7 @@ export class ApprovalService extends Service {
         resolve(outcome)
       })
     })
+    return { outcome: settled }
   }
 }
 

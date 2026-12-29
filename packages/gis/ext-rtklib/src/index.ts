@@ -186,7 +186,13 @@ class Runner {
       worker: join(app, 'backend.py'), root: join(stage, 'input'),
       output: join(stage, 'result'), probe: selected === undefined, stdoutBytes: limits.maxReplyBytes,
       ...(selected && { request: { recipe: selected.job } }) }, signal)
-    const parsed = workerReply.safeParse(JSON.parse(stdout))
+    let reply: unknown
+    try { reply = JSON.parse(stdout) }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return fail('OUTPUT_QC_FAILED')
+    }
+    const parsed = workerReply.safeParse(reply)
     if (!parsed.success) return fail('OUTPUT_QC_FAILED')
     if (parsed.data.status === 'error') return fail(parsed.data.code)
     return parsed.data
@@ -342,9 +348,9 @@ class Runner {
         this.uncertain = true
         throw error
       }
-      if (error instanceof RtklibError) throw error
+      if (error instanceof RtklibError || SandboxError.isResourceBusy(error)) throw error
       if (signal.aborted) return fail(timeout.aborted && !exec.signal.aborted && !this.lifetime.signal.aborted ? 'TIMEOUT' : 'CANCELLED')
-      return fail('OUTPUT_QC_FAILED')
+      throw error
     } finally {
       if (!this.uncertain) await this.remove(stage)
     }
@@ -360,7 +366,7 @@ class Runner {
  * Probe the approved RTKLIB build and register synchronous GPS positioning and exports.
  * @param ctx - Native DSH services required by the adapter.
  * @param config Deployment-owned workspace, backend path and RINEX pair approvals.
- * @returns A promise that resolves after registration or rejects an invalid deployment.
+ * @returns Completion of the runtime probe and tool registration. The tool propagates sandbox refusals and runtime failures.
  */
 export async function apply(ctx: Context, config: Config) {
 

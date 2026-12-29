@@ -132,6 +132,14 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
+ * Decide and audit one request under the same conditions as {@link request}.
+ * @param req - The pending decision, including its cancellation signal.
+ * @returns The audited outcome with local guidance only for a policy refusal.
+ * @throws When the turn is closed or either audit append fails to commit.
+ */
+async requestDetailed(req: ApprovalRequest): Promise<ApprovalDecision>
+
+/**
  * Read the session override without applying the configured default.
  * @param session - session whose log supplies the override.
  * @returns the last logged policy, or `undefined` without one.

@@ -1,6 +1,7 @@
 /** Admission and fenced lease transitions shared by callers of one SQLite file, per user by default. */
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -150,7 +151,31 @@ const runtimeSchema = z.strictObject({ mode: z.enum(['host', 'L1_BWRAP', 'L1_OCI
 /** Actual job isolation, independent of the current deployment settings. */
 export type LeaseRuntime = z.infer<typeof runtimeSchema>
 
-type RuntimeTargets = { ociContainerId?: string; cgroupPath?: string }
+const runtimeTarget = z.string().min(1).max(2048).regex(/\S/u)
+const ociEngineSchema = z.enum(['podman', 'docker'])
+const recoveryTargets = z.object({
+  ociContainerId: runtimeTarget.optional(),
+  ociEngine: ociEngineSchema.optional(),
+  dockerSocket: runtimeTarget.optional(),
+  cgroupPath: runtimeTarget.optional(),
+})
+type RuntimeTargets = z.infer<typeof recoveryTargets>
+
+/**
+ * Resolve a Docker Unix socket pathname without preserving symlink aliases.
+ * @param path - Absolute local socket pathname supplied by the launcher or operator.
+ * @returns The canonical pathname, or undefined if it cannot be resolved.
+ */
+export function canonicalDockerSocket(path: string): string | undefined {
+  if (!isAbsolute(path)) return undefined
+  try {
+    const canonical = realpathSync.native(path)
+    return statSync(canonical).isSocket() ? canonical : undefined
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) return undefined
+    throw error
+  }
+}
 
 const startSchema = z.strictObject({ bootId: z.uuid(), startTimeTicks: z.string().regex(/^\d+$/u) })
 
@@ -171,7 +196,13 @@ export interface ActiveLease extends LeaseKey, Capacity {
   /** Null for legacy leases and platforms without Linux procfs. */
   ownerStart: z.infer<typeof startSchema> | null
   runtime: LeaseRuntime | null
+  /** Container recorded at launch or verified during operator quarantine. */
   ociContainerId: string | null
+  /** OCI engine recorded at launch or verified during operator quarantine. */
+  ociEngine: z.infer<typeof ociEngineSchema> | null
+  /** Canonical Docker Unix socket pathname, null until known or when using Podman. */
+  dockerSocket: string | null
+  /** Cgroup recorded at launch or verified during operator quarantine. */
   cgroupPath: string | null
   runId: string | null
   heartbeatAt: number
@@ -360,20 +391,20 @@ export class ResourceBroker {
         CREATE TABLE IF NOT EXISTS resource_lease_owners (
           lease_generation INTEGER PRIMARY KEY REFERENCES resource_leases(lease_generation),
           owner_pid INTEGER NOT NULL, boot_id TEXT, start_time_ticks TEXT, runtime_json TEXT,
-          oci_container_id TEXT, cgroup_path TEXT,
+          oci_container_id TEXT, cgroup_path TEXT, oci_engine TEXT, docker_socket TEXT,
           CHECK ((boot_id IS NULL) = (start_time_ticks IS NULL))
         ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS exclusive_gpu_uuid ON resource_leases(gpu_device_uuid)
           WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled';
         CREATE INDEX IF NOT EXISTS active_leases ON resource_leases(state) WHERE state <> 'settled';
       `)
-      const targetColumns = ['oci_container_id', 'cgroup_path'] as const
+      const targetColumns = ['oci_container_id', 'cgroup_path', 'oci_engine', 'docker_socket'] as const
       const columns = ownerColumns(db)
       if (targetColumns.some(column => !columns.has(column))) {
         this.write(() => {
           const columns = ownerColumns(db)
           for (const column of targetColumns) {
-            if (!columns.has(column)) db.exec(`ALTER TABLE resource_lease_owners ADD COLUMN ${column} TEXT`)
+            if (!columns.has(column)) db.prepare(`ALTER TABLE resource_lease_owners ADD COLUMN ${column} TEXT`).run()
           }
         })
       }
@@ -485,13 +516,19 @@ export class ResourceBroker {
   private recordOwner(generation: number, pid: number, runtime?: LeaseRuntime & RuntimeTargets) {
     const start = processStart(pid)
     const isolation = runtime && { mode: runtime.mode, cgroup: runtime.cgroup }
+    const dockerSocket = runtime?.dockerSocket === undefined ? undefined : canonicalDockerSocket(runtime.dockerSocket)
+    if (runtime?.dockerSocket !== undefined && (runtime.ociEngine !== 'docker' || dockerSocket === undefined)) {
+      throw new LeaseError('RECONCILIATION_REQUIRED')
+    }
     const result = this.db.prepare(`INSERT INTO resource_lease_owners
-      (lease_generation,owner_pid,boot_id,start_time_ticks,runtime_json,oci_container_id,cgroup_path) VALUES (?,?,?,?,?,?,?)
+      (lease_generation,owner_pid,boot_id,start_time_ticks,runtime_json,oci_container_id,cgroup_path,oci_engine,docker_socket)
+      VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(lease_generation) DO UPDATE SET owner_pid=excluded.owner_pid, boot_id=excluded.boot_id,
         start_time_ticks=excluded.start_time_ticks, runtime_json=excluded.runtime_json,
-        oci_container_id=excluded.oci_container_id, cgroup_path=excluded.cgroup_path`)
+        oci_container_id=excluded.oci_container_id, cgroup_path=excluded.cgroup_path,
+        oci_engine=excluded.oci_engine, docker_socket=excluded.docker_socket`)
       .run(generation, pid, start?.bootId ?? null, start?.startTimeTicks ?? null, isolation ? JSON.stringify(isolation) : null,
-        runtime?.ociContainerId ?? null, runtime?.cgroupPath ?? null)
+        runtime?.ociContainerId ?? null, runtime?.cgroupPath ?? null, runtime?.ociEngine ?? null, dockerSocket ?? null)
     if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
   }
 
@@ -509,7 +546,7 @@ export class ResourceBroker {
    * @param generation - Generation returned by reserve.
    * @param runId - Host execution identifier.
    * @param ownerPid - Live supervisor process, defaulting to the caller.
-   * @param runtime - Resolved isolation and any known OCI container or cgroup recovery targets.
+   * @param runtime - Resolved isolation and any known recovery targets, including the OCI engine and Docker socket.
    */
   start(id: string, generation: number, runId: string, ownerPid = process.pid, runtime?: LeaseRuntime & RuntimeTargets): void {
     this.write(() => {
@@ -671,7 +708,9 @@ function activeLeases(db: DatabaseSync, cutoff: number): ActiveLease[] {
     ${owners ? 'boot_id AS bootId, start_time_ticks AS startTimeTicks, runtime_json AS runtimeJson'
       : 'NULL AS bootId, NULL AS startTimeTicks, NULL AS runtimeJson'},
     ${columns.has('oci_container_id') ? 'oci_container_id' : 'NULL'} AS ociContainerId,
-    ${columns.has('cgroup_path') ? 'cgroup_path' : 'NULL'} AS cgroupPath
+    ${columns.has('cgroup_path') ? 'cgroup_path' : 'NULL'} AS cgroupPath,
+    ${columns.has('oci_engine') ? 'oci_engine' : 'NULL'} AS ociEngine,
+    ${columns.has('docker_socket') ? 'docker_socket' : 'NULL'} AS dockerSocket
     FROM resource_leases l ${owners ? `LEFT JOIN resource_lease_owners o
       ON l.lease_generation=o.lease_generation AND l.owner_pid=o.owner_pid` : ''}
     WHERE state <> 'settled' ORDER BY l.lease_generation`).all()
@@ -687,9 +726,15 @@ function activeLeases(db: DatabaseSync, cutoff: number): ActiveLease[] {
     }
     const ownerStart = bootId === null && startTimeTicks === null ? null : startSchema.parse({ bootId, startTimeTicks })
     const runtime = runtimeJson === null ? null : runtimeSchema.parse(JSON.parse(runtimeJson))
+    const quarantineDetails = detailsJson === null ? null : leaseDetails(detailsJson)
+    const targets = row.quarantineReason === 'OWNER_LOST' ? recoveryTargets.parse(quarantineDetails) : undefined
     return { ...row, ownerStart, runtime, health: health(row, cutoff), observed: measurements(observedJson),
       reconcileEvidence: evidenceJson === null ? null : leaseDetails(evidenceJson),
-      quarantineDetails: detailsJson === null ? null : leaseDetails(detailsJson) }
+      quarantineDetails,
+      ociContainerId: row.ociContainerId ?? targets?.ociContainerId ?? null,
+      ociEngine: row.ociEngine ?? targets?.ociEngine ?? null,
+      dockerSocket: row.dockerSocket ?? targets?.dockerSocket ?? null,
+      cgroupPath: row.cgroupPath ?? targets?.cgroupPath ?? null }
   })
 }
 
@@ -705,7 +750,8 @@ function snapshot(host: Host, leases: ActiveLease[]) {
  * @param sample - Live capacity sampler. The default reads host resources without starting workers.
  * @returns The snapshot and POSIX file identities, or undefined when the database is absent.
  */
-export function inspectResourceBroker(path = resourceBrokerReadPath(), sample: () => Host = probeHostResources) {
+export function inspectResourceBroker(path = resourceBrokerReadPath(), sample: () => Host = probeHostResources):
+  (ReturnType<typeof snapshot> & { path: string; identity: ResourceDatabaseIdentity | undefined }) | undefined {
   const connection = openResourceDatabase(path, true)
   if (!connection) return undefined
   try {
@@ -718,7 +764,6 @@ export function inspectResourceBroker(path = resourceBrokerReadPath(), sample: (
 }
 
 const reference = z.string().trim().min(1).max(2048)
-const runtimeTarget = z.string().min(1).max(2048)
 const isolationProof = z.strictObject({
   stopped: z.literal(true), restartBlocked: z.literal(true), evidence: reference,
 })
@@ -728,7 +773,7 @@ const recoveryProof = z.strictObject({
   exit: z.strictObject({ source: z.enum(['supervisor', 'process-group', 'sandbox', 'execution-log']), evidence: reference }),
   cleanup: reference,
   publication: z.strictObject({ disposition: z.enum(['published', 'not-published', 'not-applicable']), evidence: reference }).optional(),
-  ociContainerId: runtimeTarget.optional(), cgroupPath: runtimeTarget.optional(),
+  ...recoveryTargets.shape,
   containerAbsent: reference.optional(), cgroupEmpty: reference.optional(),
 })
 
@@ -787,7 +832,23 @@ function uncertainOutcome(lease: ActiveLease) {
  */
 export function needsRuntimeEvidence(lease: Readonly<ActiveLease>, runtime: LeaseRuntime): boolean {
   return !lease.runtime || (!lease.ociContainerId && !lease.cgroupPath)
-    || (runtime.mode === 'L1_OCI' && !lease.ociContainerId) || (runtime.cgroup && !lease.cgroupPath)
+    || (runtime.mode === 'L1_OCI' && (!lease.ociContainerId || !lease.ociEngine
+      || (lease.ociEngine === 'docker' && !lease.dockerSocket))) || (runtime.cgroup && !lease.cgroupPath)
+}
+
+/**
+ * Match a candidate OCI engine and canonical endpoint against the recorded recovery target.
+ * @param lease - Inspected lease whose operator quarantine must have bound a complete target.
+ * @param engine - OCI engine selected for the run.
+ * @param socket - Canonical local Docker socket, supplied only for Docker.
+ * @returns Whether the candidate agrees with the recorded engine and endpoint.
+ */
+export function matchesOciRecoveryTarget(
+  lease: Readonly<ActiveLease>, engine: NonNullable<ActiveLease['ociEngine']>, socket: string | undefined,
+): boolean {
+  const bound = lease.quarantineReason === 'OWNER_LOST'
+  return (lease.ociEngine === null ? !bound : lease.ociEngine === engine)
+    && (lease.dockerSocket === null ? !bound || engine !== 'docker' : lease.dockerSocket === socket)
 }
 
 function verifyRecovery(lease: ActiveLease, evidence: object | undefined) {
@@ -796,16 +857,23 @@ function verifyRecovery(lease: ActiveLease, evidence: object | undefined) {
   const proof = result.data
   const previous = lease.quarantineReason === 'OWNER_LOST' ? lease.quarantineDetails : null
   const runtime = lease.runtime ?? (previous && 'runtime' in previous ? runtimeSchema.parse(previous.runtime) : proof.runtime)
+  const oci = runtime.mode === 'L1_OCI'
+  const dockerSocket = proof.dockerSocket === undefined ? undefined : canonicalDockerSocket(proof.dockerSocket)
   if (proof.leaseId !== lease.leaseId || proof.leaseGeneration !== lease.leaseGeneration || proof.runId !== lease.runId
     || !isDeepStrictEqual(proof.runtime, runtime) || (needsRuntimeEvidence(lease, runtime) && !proof.runtimeEvidence)
     || (lease.ociContainerId !== null && proof.ociContainerId !== lease.ociContainerId)
     || (lease.cgroupPath !== null && proof.cgroupPath !== lease.cgroupPath)
-    || (runtime.mode === 'L1_OCI') !== Boolean(proof.containerAbsent) || runtime.cgroup !== Boolean(proof.cgroupEmpty)
+    || oci !== Boolean(proof.ociContainerId) || oci !== Boolean(proof.containerAbsent)
+    || oci !== Boolean(proof.ociEngine)
+    || (proof.ociEngine === 'docker' ? dockerSocket === undefined : proof.dockerSocket !== undefined)
+    || (proof.ociEngine && !matchesOciRecoveryTarget(lease, proof.ociEngine, dockerSocket))
+    || runtime.cgroup !== Boolean(proof.cgroupPath) || runtime.cgroup !== Boolean(proof.cgroupEmpty)
+    || (lease.quarantineReason === 'OWNER_LOST' && ((oci && !lease.ociContainerId) || (runtime.cgroup && !lease.cgroupPath)))
     || (uncertainOutcome(lease) && !proof.publication)
     || proof.exit.evidence === proof.cleanup) {
     throw new LeaseError('RECONCILIATION_REQUIRED')
   }
-  return proof
+  return { ...proof, dockerSocket }
 }
 
 function checkFiles(path: string, expected: ResourceDatabaseIdentity) {
@@ -833,12 +901,12 @@ function recordRecovery(db: DatabaseSync, request: LeaseRecovery, lease: ActiveL
     .run(...(settle ? [now, json] : [json]), lease.leaseId, lease.leaseGeneration, lease.state, lease.ownerPid,
       lease.runId, lease.heartbeatAt, lease.reconcileState, lease.quarantineReason)
   if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
-  db.exec(`CREATE TABLE IF NOT EXISTS resource_recovery_audit (
+  db.prepare(`CREATE TABLE IF NOT EXISTS resource_recovery_audit (
     recovery_id INTEGER PRIMARY KEY, recovered_at INTEGER NOT NULL, lease_id TEXT NOT NULL,
     lease_generation INTEGER NOT NULL, prior_state TEXT NOT NULL, next_state TEXT NOT NULL,
     files_json TEXT NOT NULL CHECK(json_valid(files_json)), lease_json TEXT NOT NULL CHECK(json_valid(lease_json)),
     evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json))
-  ) STRICT`)
+  ) STRICT`).run()
   const state = settle ? 'settled' : 'quarantined'
   const audit = db.prepare(`INSERT INTO resource_recovery_audit
     (recovered_at,lease_id,lease_generation,prior_state,next_state,files_json,lease_json,evidence_json)
@@ -851,11 +919,16 @@ function recordRecovery(db: DatabaseSync, request: LeaseRecovery, lease: ActiveL
 /**
  * Recover one Linux lease while all instances sharing the file are stopped. A running or reserved
  * lease stays charged until a separately inspected quarantine passes settlement checks.
+ * Quarantine binds verified targets, including the OCI engine and Docker socket. Settlement
+ * refuses different targets and operator quarantines without a complete OCI binding.
  * @param request - Inspected file and lease identities and the confirmed transition.
  * @param checks - Trusted independent host checks. PID absence and heartbeat age never suffice.
  * @returns Committed state and audit ID. Reinspect after any failure before taking further action.
  */
-export function recoverResourceLease(request: LeaseRecovery, checks: RecoveryChecks) {
+export function recoverResourceLease(
+  request: LeaseRecovery,
+  checks: RecoveryChecks,
+): { state: 'quarantined' | 'settled'; recoveryId: number } {
   const confirmed = structuredClone(request)
   const { path, identity, lease: expected, action } = confirmed
   // JavaScript callers can omit the inspected file identity.

@@ -60,6 +60,12 @@ export type Snapshot = Status & {
 }
 type Remediation = { platform: string; label: string; command: string }
 type Readiness = 'ready' | 'degraded' | 'blocked'
+type BrokerCapacity = { cpuThreads: number; ramMiB: number }
+type DoctorHint =
+  | { code: 'FAKE_IP_PROXY_DETECTED' }
+  | { code: 'RESOURCE_BROKER_CAPACITY'; available: BrokerCapacity; total: BrokerCapacity; staleLeases: number }
+  | { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }
+
 export type Doctor = {
   schemaVersion: 2
   mode: Mode
@@ -71,6 +77,7 @@ export type Doctor = {
   degraded: boolean
   capabilities: Record<string, { status: Readiness; reason: { code: string } }>
   checks: { name: string; ok: boolean; action: string; required?: boolean; remediation?: Remediation[] }[]
+  hints?: DoctorHint[]
   engines: { engine: string; installed: boolean; ready: boolean; remediation?: Remediation[] }[]
 }
 export type Credential = {
@@ -881,6 +888,28 @@ const fixLabels: Readonly<Record<string, string>> = {
   'Credential Manager': '凭据管理器', Keychain: '钥匙串', 'Create Linux VM': '创建 Linux 虚拟机',
 }
 
+function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale) {
+  switch (hint.code) {
+    case 'FAKE_IP_PROXY_DETECTED':
+      return localize(locale, ['Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.',
+        '疑似代理合成地址。请停止重试，先修正代理的 DNS 配置。'])
+    case 'RESOURCE_BROKER_CAPACITY': {
+      const { available, total, staleLeases } = hint
+      const cpu = `${count(available.cpuThreads, locale)}/${count(total.cpuThreads, locale)}`
+      const ram = `${count(available.ramMiB, locale)}/${count(total.ramMiB, locale)} MiB`
+      const capacity = localize(locale, [`The broker has ${cpu} CPU threads and ${ram} RAM available.`,
+        `资源代理可用容量为 ${cpu} 个 CPU 线程、${ram} 内存。`])
+      return staleLeases === 0 ? capacity : capacity + localize(locale, [
+        ` Review stale leases (${count(staleLeases, locale)}) before retrying resource-intensive tasks.`,
+        ` 陈旧租约数为 ${count(staleLeases, locale)}。请先核查租约，再重试资源密集型任务。`,
+      ])
+    }
+    case 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE':
+      return localize(locale, ['Broker capacity could not be inspected. Check the broker ledger before retrying resource-intensive tasks.',
+        '无法读取资源代理容量。请先核查资源账本，再重试资源密集型任务。'])
+  }
+}
+
 /** Include the selected engine even when a different installed engine passes the host check.
  * @param report - Live gis-doctor result.
  * @param engine - Selected OCI runtime.
@@ -929,7 +958,8 @@ export function doctorCard(report: Doctor, engine: Instance['engine'], locale: L
     })),
     detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch,
       mode === 'oci' ? 'OCI' : localize(locale, ['Native', '原生']), 'Node.js ' + node,
-      (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用'])].join(' · '),
+      (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用']),
+      ...(report.hints ?? []).map(hint => doctorHintDetail(hint, locale))].join(' · '),
     actions: [...new Set(issues.map(issue => issue.hint))],
     issues,
   }

@@ -155,11 +155,14 @@ QGIS Studio manages project preview and desktop streaming. The separate `qgis-de
 | GeoPDF georeferencing differs on readback | Page CRS, main or index map extent, or host assembly differs from the reviewed layout. | Check both map items and reopen each single-page GeoPDF independently before rebuilding and verifying the combined file. |
 | `INVALID_ATLAS_QA_POLICY` | The atlas sampling policy has unsupported fields or values. | Check the policy mode and the integer `maxPages` range. |
 | `ATLAS_QA_PAGE_LIMIT` or `ATLAS_QA_BUDGET_EXCEEDED` | All-page QA exceeds the page limit or the combined PNG and manifest byte budget. | Reduce page count or preview size, or choose a sampling mode when partial coverage is sufficient. |
+| Final map publication returns admission-stage `RESOURCE_BUSY` | The Broker refused the final publication before it started. | Check the capacity report and active leases before resubmitting. If publication or cleanup is uncertain, stop publishing and inspect the destination and cleanup state. [Publication and recovery](../../packages/gis/map-production/README.md#publication-and-recovery) |
 | `OUTPUT_QC_FAILED` | Cartography outputs failed independent readback checks. | Inspect the output files and manifest before regenerating the atlas or using any result. |
 | Extent clip fails with `BACKEND_ERROR` | `gdal:cliprasterbyextent` uses `qgis_process` and may need `gdal_translate` on the native worker's `/usr/bin:/bin` PATH. | Run `gis-doctor` or rerun the check in **Settings → Diagnostics**, compare the host and worker PATH results, and install the missing command. |
 | `DIRTY_PROJECT` | The Mode B preview has pending edits. | Save or discard those edits before restarting handover. |
 | `MODE_A_UNAVAILABLE`, `ISOLATION_UNAVAILABLE`, or `MODE_A_FAILED` | A helper is missing, Linux isolation could not start, or the isolated desktop failed. | Check the [Mode A requirements](#stream-the-optional-mode-a-desktop), including Bubblewrap and user namespaces. If handover started, abort it to return to Mode B. |
 | `CAS_CONFLICT` or `WRITE_UNKNOWN` | The original project changed or the result of publication is uncertain. | On conflict, abort the copy and check the original. On unknown outcome, stop editing and verify the saved file before reopening. |
+
+For preview `RESOURCE_BUSY`, check active leases. If the UI reports an unavailable runtime or engine, ask the operator to check the sandbox and service logs. On `CLEANUP_FAILED` or `OUTCOME_UNKNOWN`, wait for the operator to confirm cleanup and lease state. In QGIS Studio, correct invalid arguments before resubmitting. For a stale project lease or runtime failure, check the current project and environment first.
 
 <a id="honest-boundaries-and-advanced-tips"></a>
 

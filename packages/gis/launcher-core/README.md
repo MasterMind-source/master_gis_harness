@@ -35,6 +35,8 @@ Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode check
 
 Startup and `gis-doctor` use the same policy threshold, `minBytes`. A check through the running launcher also rechecks each live instance on its own volume and sandbox, including its selected OCI engine. It atomically replaces the private version 2 readiness report with the observation time, profile result and capability statuses for the selected packs and deployment. Discovery discards expired readiness until another check or launch.
 
+Interactive `gis-doctor` can return `hints` for `FAKE_IP_PROXY_DETECTED`, read-only capacity and stale lease counts under `RESOURCE_BROKER_CAPACITY`, or `RESOURCE_BROKER_INSPECTION_UNAVAILABLE`. The desktop appends localized hints to its `detail` text. Advisory hints leave `ready` and `degraded` unchanged.
+
 On Linux, `--authorize-memory` skips the desktop keyring prerequisite in both reports. Startup and forwarding still require a valid host credential for the model.
 
 Only the native desktop’s private `serve` pipes accept `init-credential` and `take-workbench-reload`. On Windows, a Host that exits before tree termination leaves cleanup unconfirmed. Unconfirmed cleanup of an instance’s OCI Doctor probe is recorded in the instance log and fails stop verification. Pack switching requires manual recovery when cleanup is unconfirmed.
@@ -61,7 +63,7 @@ To enable host `web_search`, save operator-confirmed `policy.webSearch` in `poli
 
 Search requests can run concurrently within `concurrency` and any configured `budgetCap`. Before dispatch, the ledger atomically reserves each request’s worst-case token cost plus its permitted search count multiplied by the confirmed unit price. The proxy strictly validates `server_tool_use.web_search_requests` in JSON and server-sent events (SSE) and releases the search response only after settlement.
 
-If search usage or its fee cannot be determined, including when the upstream search returns HTTP 401 or 403, the search fails with HTTP 502 `SEARCH_USAGE_UNKNOWN`. A pending search that the proxy is no longer processing retains its full reservation and blocks new API requests with HTTP 503 `SEARCH_USAGE_PENDING` across restarts. Stop the launcher and its instances before operator reconciliation. Use `search inspect` to confirm the original quote and `search reconcile` with exact provider counts and amounts. When trusted evidence caps an eligible missing-count response, `search bound` restores ordinary chat under the configured budget while preserving the full reservation and the `web_search` block. Both transitions require `--billing-evidence` with a short provider record ID. The audit retains a digest of the ID.
+Unverified search usage fails with HTTP 502 `SEARCH_USAGE_UNKNOWN`. A pending charge outside the live request set retains its full reservation. Unclassified and legacy charges block new requests with HTTP 503 `SEARCH_USAGE_PENDING` across restarts. Verified cap-bounded charges block only new searches. See [offline search reconciliation](../../../docs/gis/operations.md#reconcile-search-usage) for the exclusive commands and billing evidence requirements.
 
 In `policy.json` or first-run `configure`, `probeTimeoutMs` limits the live probe and its single-use grant to 30000 ms by default. `startupTimeoutMs` limits the wait for DSH readiness to 60000 ms by default. Both accept integers from 1000 through 600000 ms. Invalid values raise `INVALID_TIMEOUT`.
 

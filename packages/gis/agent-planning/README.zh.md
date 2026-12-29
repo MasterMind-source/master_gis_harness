@@ -48,6 +48,8 @@ The integration layer retains the digest returned by `evidenceRevision` separate
 <a id="compile-a-workflow"></a>
 ## 编译工作流
 
+编译前用 `parseWorkflowV2` 检查解码后的 JSON，收集模式校验错误。报告的 `issues` 提供白名单字段路径，以及对应字段或文档根级的固定提示。存在可定位字段时，`location.field` 指向其中第一项。
+
 将解码后的 `gis-workflow.v2.json` 传入 `compileGisWorkflowV2`。编译结果包含拓扑顺序、已解析端口、节点指纹和四项审批摘要。编译失败时抛出 `WorkflowValidationError`，包含诊断代码及可用的节点、端口或连线标识。`gis.asset.activate` 节点须固定 `assetSnapshotDigest`，并将已安装资产包的 64 位小写十六进制 SHA-256 摘要 `packDigest` 填入 `params.selector`。使用版本号会触发 `PACK_DIGEST_REQUIRED`。宿主负责工具的实时准入，并核验实际输入和输出是否符合空间声明。
 
 规划插件的 `extensions.storeRoot` 和 `extensions.publicKeyPath` 应与原生扩展工具使用相同的存储路径和公钥。编译器也接受 `extensions` 选项。缺省字段从 `GIS_EXTENSION_STORE_ROOT` 和 `GIS_EXTENSION_PUBLIC_KEY_PATH` 读取。编译器解析已启用的签名算子或编解码器，并校验其参数模式和解码选择条件。显式指定 `snapshot_id` 时须同时提供 `expected_manifest_sha256`。请保留编译结果中的 `workflow`，供审阅和执行使用。它包含已验证的 `extensionBinding` 和固定的原生工具参数，两者均计入审批摘要。绑定类型与工具要求不符时，编译器在核对清单摘要前报告 `EXTENSION_WRONG_KIND`。执行桥接层在派发前重新校验签名和载荷。

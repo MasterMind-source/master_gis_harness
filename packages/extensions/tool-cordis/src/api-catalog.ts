@@ -452,6 +452,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no turn is open or either audit event fails before the session append commit point.'],
       },
       {
+        signature: 'async requestDetailed(req: ApprovalRequest): Promise<ApprovalDecision>',
+        description: 'Decide and audit one request under the same conditions as request.',
+        parameters: [{ name: 'req', description: 'The pending decision, including its cancellation signal.' }],
+        returns: 'The audited outcome with local guidance only for a policy refusal.',
+        throws: ['When the turn is closed or either audit append fails to commit.'],
+      },
+      {
         signature: 'overrideOf(session: Session): ApprovalPolicy | undefined',
         description: 'Read the session override without applying the configured default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],

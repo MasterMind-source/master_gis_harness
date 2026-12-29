@@ -60,6 +60,7 @@ function usageOf(value: unknown, search?: WebSearch, previous?: number): Usage {
 
 /** Complete JSON response with final token usage but no server tool counters. */
 export class MissingSearchCount extends Refusal {
+  /** Final token counts supplied by the provider. */
   readonly usage: Usage
   constructor(usage: Usage) {
     super('SEARCH_USAGE_UNKNOWN', 502)
