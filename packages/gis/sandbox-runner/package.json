@@ -21,6 +21,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "broker": "node --import tsx/esm src/broker-cli.ts",
     "bundle": "tsc -p tsconfig.json && tsdown --config-loader native",
     "prepack": "pnpm run bundle"
   },

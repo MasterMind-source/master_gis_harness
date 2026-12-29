@@ -43,7 +43,7 @@ function searchCount(usage: Record<string, unknown>, search?: WebSearch, previou
   }
   if (server === undefined) return
   const count = units(record(server).web_search_requests, previous)
-  if (count > search.maxUses) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+  if (count > search.maxUses) throw new Refusal('SEARCH_LIMIT_EXCEEDED', 502)
   return count
 }
 
@@ -55,6 +55,15 @@ function usageOf(value: unknown, search?: WebSearch, previous?: number): Usage {
       + units(usage.cache_creation_input_tokens ?? 0)),
     completion: units(usage.output_tokens),
     ...(searchRequests !== undefined && { searchRequests }),
+  }
+}
+
+/** Complete JSON response with final token usage but no server tool counters. */
+export class MissingSearchCount extends Refusal {
+  readonly usage: Usage
+  constructor(usage: Usage) {
+    super('SEARCH_USAGE_UNKNOWN', 502)
+    this.usage = usage
   }
 }
 
@@ -81,7 +90,7 @@ export async function relay(
   let searches: number | undefined
   function message(value: unknown) {
     const result = record(value)
-    if (search && result.model !== undefined && result.model !== search.model) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+    if (search && result.model !== search.model) throw new Refusal('SEARCH_MODEL_MISMATCH', 502)
     return result
   }
   target.setHeader('Content-Type', stream ? 'text/event-stream' : 'application/json')
@@ -127,6 +136,10 @@ export async function relay(
     const reply = message(JSON.parse(buffer))
     if (reply.type !== 'message') throw new Refusal('INVALID_MESSAGE', 502)
     usage = usageOf(reply.usage, search)
+    // A complete message identifies the missing counter. It supplies no independent fee ceiling.
+    if (search && usage.searchRequests === undefined && reply.stop_reason === 'end_turn' && !('error' in reply)) {
+      throw new MissingSearchCount(usage)
+    }
   } else if (!usage || !stop || buffer.trim()) throw new Refusal('INCOMPLETE', 502)
   if (search && usage.searchRequests === undefined) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
   return { usage, tail: stream ? held + stop : buffer }

@@ -80,6 +80,8 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 
 确认退出后，`settle` 要求租用的 UUID 上没有计算进程，显存占用最多超出基线 16 MiB。检查失败或无法探测时隔离该 UUID，并继续占用 CPU 和内存。心跳超时或所属进程消失均不会释放容量。请检查容器并清理残留进程。如仍有监护器标记，`python3 -IB host/gpu.py --operator-unlock <UUID>` 会复查容器和 NVML，核验通过后才移除标记。只有 `reconcile(leaseId, generation)` 重新探测并通过两项检查后，才会释放隔离的 GPU 租约。纯 CPU 租约解除隔离需要可信的核验回调。
 
+资源账本检查使用 SQLite 文件的私有副本。Linux 租约恢复核对所属进程记录的确切 OCI 容器或 cgroup 目标。隔离方式或恢复目标缺少记录时，通过 `--runtime-evidence` 提供启动凭据。
+
 <a id="data-integrity"></a>
 ## 数据完整性
 

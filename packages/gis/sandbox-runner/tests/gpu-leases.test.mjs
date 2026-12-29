@@ -1,6 +1,7 @@
 /** UUID admission and durable post-exit evidence across independent owners. */
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,7 +58,10 @@ test('UUID exclusion precedes capacity checks and survives stale heartbeats, own
   const a = reserve(first)
   assert.equal(peer.reserve(grant(first)).code, 'GPU_BUSY')
   assert.deepEqual(peer.getBrokerSnapshot().gpuLeases.exclusiveReadyGpuUuids, [second])
-  broker.start(...a, 'first', 2147483647)
+  const owner = childProcess.spawn(process.execPath, ['-e', 'process.stdin.resume()'])
+  const closed = once(owner, 'close')
+  try { broker.start(...a, 'first', owner.pid) } finally { owner.stdin.end() }
+  await closed
   const b = reserve(second)
   db.exec('UPDATE resource_leases SET reserved_at=1, heartbeat_at=1')
   assert.equal(peer.getBrokerSnapshot().available.ramMiB, 0)
@@ -225,6 +229,7 @@ test('the trainer propagates the lease UUID and baseline and retains supervisor 
     rmSync(home, { recursive: true, force: true })
   })
   const spawn = childProcess.spawn
+  const container = 'gis-approved-0123456789abcdef0123456789abcdef'
   const driver = t.mock.method(childProcess, 'execFileSync', (command, args) => {
     assert.equal(command, 'nvidia-smi')
     assert.ok(args.includes('--id=' + second))
@@ -239,11 +244,11 @@ assert "gpuDeviceUuid" not in request
 assert request["cgroupRamBytes"] == 512 << 20 and request["timeoutMs"] == 10000
 assert os.environ["CUDA_VISIBLE_DEVICES"] == sys.argv[1]
 assert os.environ["GIS_GPU_BASELINE_MIB"] == "101"
-print(json.dumps(dict(event="lease")))
+print(json.dumps(dict(event="lease", container=sys.argv[2])))
 assert sys.stdin.readline().strip() == "ack"
 print(json.dumps(dict(error="CONTEXT_REMAINS", evidence=dict(computePids=[22]))))
 sys.exit(1)
-`, second], options)
+`, second, container], options)
   })
   syncBuiltinESMExports()
   t.after(() => {
@@ -259,6 +264,7 @@ sys.exit(1)
   })), { code: 'CONTEXT_REMAINS', quarantine: { deviceUuid: second, reason: 'CONTEXT_REMAINS' } })
   const [held] = broker.getBrokerSnapshot().leases
   assert.equal(held.gpuDeviceUuid, second)
+  assert.equal(held.ociContainerId, container)
   assert.equal(held.state, 'quarantined')
   assert.equal(held.quarantineReason, 'CONTEXT_REMAINS')
   assert.deepEqual(held.quarantineDetails.supervisor.computePids, [22])

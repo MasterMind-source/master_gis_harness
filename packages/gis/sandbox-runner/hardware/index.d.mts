@@ -107,9 +107,29 @@ export function gpuLeaseStatus(leases: readonly { gpuDeviceUuid: string | null; 
  */
 export function resourceBrokerPath(python?: string): string
 
-type ResourceConnection = { db: import('node:sqlite').DatabaseSync; check(mode?: 'wal'): void; close(): void }
+/** @returns The configured broker path without creating its parent directory. */
+export function resourceBrokerReadPath(): string
 
-/** Open a broker database with live Windows ACL checks.
+type ResourceFile = { dev: string; ino: string; size: string; mtimeNs: string; ctimeNs: string }
+
+/** Decimal POSIX identifiers and timestamps preserve nanoseconds across JSON round trips. */
+export type ResourceDatabaseIdentity = { db: ResourceFile; wal: ResourceFile | null }
+
+/** Reject linked database files and sidecars.
+ * @param path - Absolute POSIX database path.
+ * @returns Current files, or undefined when the main file is absent.
+ */
+export function resourceDatabaseIdentity(path: string): ResourceDatabaseIdentity | undefined
+
+type ResourceConnection = {
+  db: import('node:sqlite').DatabaseSync
+  identity: ResourceDatabaseIdentity | undefined
+  check(mode?: 'wal'): void
+  close(): void
+}
+
+/** Open a broker database with live Windows ACL checks. Readers reject pending rollback journals and open a private copy.
+ * Call check() after reading to reject concurrent file changes and close() to release storage.
  * @param path - Absolute database path.
  * @param readOnly - A reader may observe an absent database.
  * @param python - Launcher-authenticated interpreter, defaulting to GIS_HOST_PYTHON.

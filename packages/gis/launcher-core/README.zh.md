@@ -63,7 +63,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 搜索请求可在 `concurrency` 和已配置的 `budgetCap` 限制内并发执行。转发前，账本为每个请求以单个事务预留最坏情况下的令牌费用，加上获准搜索次数乘以已确认单价所得的费用。代理严格校验 JSON 和服务器发送事件（SSE）中的 `server_tool_use.web_search_requests`，并在结算后才发出搜索响应。
 
-无法确定搜索用量或费用时，包括上游搜索返回 HTTP 401 或 403 时，搜索以 HTTP 502 `SEARCH_USAGE_UNKNOWN` 失败。只要存在当前代理未在处理的待结算搜索（包括因崩溃而中断的搜索），账本就会保留该笔全额预留款，代理会以 HTTP 503 `SEARCH_USAGE_PENDING` 拒绝新的 API 请求，直至完成对账。重启代理也不会解除限制。
+无法确定搜索用量或费用时，包括上游搜索返回 HTTP 401 或 403 时，搜索以 HTTP 502 `SEARCH_USAGE_UNKNOWN` 失败。代理不再处理的待结算搜索继续占用全额预留款，并以 HTTP 503 `SEARCH_USAGE_PENDING` 拒绝新的 API 请求。重启后该限制仍然生效。手动对账前请停止启动器及其实例。用 `search inspect` 核对原始报价，再用 `search reconcile` 提交供应商账单的确切计数和金额。符合条件的响应缺少搜索计数时，可凭可信费用上限用 `search bound` 在预算内恢复普通聊天，同时保留全额预留款并继续阻止 `web_search`。两种操作均须通过 `--billing-evidence` 提供简短的供应商记录 ID，审计记录保存该 ID 的摘要。
 
 在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 

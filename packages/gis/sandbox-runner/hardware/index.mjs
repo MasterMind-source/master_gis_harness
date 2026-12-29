@@ -1,10 +1,11 @@
 /** Offline probes of host inventory and the configured GIS sandbox. */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
-import { availableParallelism, cpus, freemem, homedir, totalmem } from 'node:os'
-import { dirname, isAbsolute, join, posix, win32 } from 'node:path'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { availableParallelism, cpus, freemem, homedir, tmpdir, totalmem } from 'node:os'
+import { basename, dirname, isAbsolute, join, posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
 const MiB = 2 ** 20
@@ -526,29 +527,108 @@ export function resourceBrokerPath(python = process.env.GIS_HOST_PYTHON) {
   return join(directory, 'resource-broker.sqlite')
 }
 
+/** @type {typeof import('./index.d.mts').resourceBrokerReadPath} */
+export function resourceBrokerReadPath() {
+  return process.env.GIS_RESOURCE_BROKER_DB ?? join(defaultBrokerDirectory(), 'resource-broker.sqlite')
+}
+
+function resourceFile(path) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (!stat) return null
+  if (!stat.isFile() || stat.nlink !== 1n || (process.platform !== 'win32' && stat.uid !== BigInt(process.getuid()))) {
+    throw Object.assign(new Error('Expected a user-owned broker file without links.'), { code: 'UNSAFE_BROKER_FILE' })
+  }
+  return { dev: String(stat.dev), ino: String(stat.ino), size: String(stat.size),
+    mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs) }
+}
+
+/** @type {typeof import('./index.d.mts').resourceDatabaseIdentity} */
+export function resourceDatabaseIdentity(path) {
+  if (!isAbsolute(path) || process.platform === 'win32') throw new RangeError('Expected an absolute POSIX broker path.')
+  const db = resourceFile(path)
+  if (!db) return undefined
+  resourceFile(path + '-shm')
+  resourceFile(path + '-journal')
+  return { db, wal: resourceFile(path + '-wal') }
+}
+
+function changedDatabase() {
+  return Object.assign(new Error('Broker files changed. Inspect the ledger again.'), { code: 'BROKER_FILES_CHANGED' })
+}
+
 /** @type {typeof import('./index.d.mts').openResourceDatabase} */
 export function openResourceDatabase(path, readOnly, python = process.env.GIS_HOST_PYTHON) {
   if (!isAbsolute(path)) throw new RangeError('Use an absolute GIS resource database path.')
   let pin
+  let identity
+  let scratch
+  const suffixes = ['', '-wal', '-shm']
+  let windowsFiles
   if (process.platform === 'win32') {
+    if (readOnly && !lstatSync(path, { throwIfNoEntry: false })) return undefined
     requireWindowsPython(python)
-    if (readOnly && !lstatSync(dirname(path), { throwIfNoEntry: false })) return undefined
     const { sid, present } = windowsPrivateStorage(python, { op: 'sqlite', path, create: !readOnly })
     if (!present) return undefined
     pin = pinPrivatePath(python, { path, sid, kind: 'sqlite' })
-  } else if (readOnly && !existsSync(path)) return undefined
+  } else if (readOnly) {
+    identity = resourceDatabaseIdentity(path)
+    if (!identity) return undefined
+  }
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   let db
+  function check(mode) {
+    pin?.check(mode)
+    if (identity && (resourceFile(path + '-journal') || !isDeepStrictEqual(identity, resourceDatabaseIdentity(path)))) {
+      throw changedDatabase()
+    }
+    if (windowsFiles && (resourceFile(path + '-journal')
+      || !isDeepStrictEqual(windowsFiles, suffixes.map(suffix => resourceFile(path + suffix))))) {
+      throw changedDatabase()
+    }
+  }
   function close() {
     try {
       db?.close()
       pin?.check()
-    } finally { pin?.release() }
+    } finally {
+      try {
+        pin?.release()
+      } finally {
+        if (scratch) rmSync(scratch, { recursive: true, force: true })
+      }
+    }
   }
   try {
-    db = new DatabaseSync(path, { readOnly })
-    pin?.check()
-    return { db, check: mode => pin?.check(mode), close }
+    let source = path
+    if (identity) {
+      check()
+      // SQLite can create WAL and SHM even on a read-only connection. Rebuild its index in private storage.
+      scratch = mkdtempSync(join(tmpdir(), 'gis-broker-read-'))
+      // Closing any descriptor for the source in this process would release SQLite's POSIX locks.
+      const files = identity.wal ? [path, path + '-wal'] : [path]
+      const copy = spawnSync('/bin/cp', ['-P', ...files, scratch], { stdio: 'ignore', env: {} })
+      if (copy.error) throw copy.error
+      source = join(scratch, basename(path))
+      if (copy.status !== 0 || !resourceFile(source) || (identity.wal && !resourceFile(source + '-wal'))) {
+        throw new Error('Could not copy the broker files for read-only inspection.')
+      }
+      check()
+    } else if (readOnly) {
+      windowsFiles = suffixes.map(suffix => resourceFile(path + suffix))
+      if (!windowsFiles[0]) throw changedDatabase()
+      check()
+      const directory = join(tmpdir(), 'gis-broker-read-' + randomUUID())
+      windowsPrivateStorage(python, { op: 'mkdir', path: directory })
+      scratch = directory
+      source = join(scratch, basename(path))
+      for (const [i, suffix] of suffixes.entries()) {
+        if (windowsFiles[i]) copyFileSync(path + suffix, source + suffix)
+      }
+      check()
+    }
+    db = new DatabaseSync(source, { readOnly })
+    check()
+    return { db, identity, check, close }
   } catch (error) {
     close()
     throw error
@@ -557,8 +637,7 @@ export function openResourceDatabase(path, readOnly, python = process.env.GIS_HO
 
 /** @type {typeof import('./index.d.mts').readGpuLeases} */
 export function readGpuLeases(python) {
-  const path = process.env.GIS_RESOURCE_BROKER_DB ?? join(defaultBrokerDirectory(), 'resource-broker.sqlite')
-  const connection = openResourceDatabase(path, true, python)
+  const connection = openResourceDatabase(resourceBrokerReadPath(), true, python)
   if (!connection) return undefined
   const { db } = connection
   try {

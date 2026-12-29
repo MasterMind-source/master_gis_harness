@@ -594,6 +594,7 @@ type Scenario = {
     | 'baseline' | 'retry' | 'oversize' | 'cancel' | 'auth' | 'atlas-format' | 'atlas-id' | 'lost-file' | 'consumer'
     | 'readback-limit' | 'candidate-auth' | 'candidate-cancel' | 'uncertain' | 'baseline-receipt'
   skip?: 'offline' | 'vision-unavailable' | 'egress-denied' | 'timeout' | 'invalid-revision'
+  publishAdmissionError?: SandboxError
   publishError?: Error
 }
 
@@ -759,6 +760,7 @@ async function pipelineFixture(t: TestContext, scenario: Scenario = {}) {
       assert.equal(workspace, root)
       assert.ok(['runs/map', 'runs/other'].includes(path))
       assert.ok(!Buffer.isBuffer(products))
+      if (scenario.publishAdmissionError) throw scenario.publishAdmissionError
       published.push(products as Record<string, Buffer>)
       signal.throwIfAborted()
       await verify()
@@ -971,10 +973,44 @@ for (const [fault, expected] of [
   })
 }
 
-for (const publishError of [new SandboxError('PUBLICATION_UNKNOWN'), new Error('lost acknowledgment')]) {
-  void test(`a failed candidate publish stops retries and fallback publication (${publishError.message})`, async (t) => {
-    const run = await pipelineFixture(t, { publishError })
-    await assert.rejects(run.run(), { code: 'PUBLICATION_UNKNOWN' })
+const publicationDenial = {
+  ok: false, code: 'RESOURCE_BUSY', activeLeases: { reserved: 0, running: 1, quarantined: 0 },
+  requested: { cpuThreads: 1, ramMiB: 1024 }, available: { cpuThreads: 0, ramMiB: 512 },
+} as const
+
+void test('a final publication admission refusal leaves the same target usable', async (t) => {
+  const denial = new SandboxError('RESOURCE_BUSY', publicationDenial)
+  const scenario: Scenario = { publishAdmissionError: denial }
+  const run = await pipelineFixture(t, scenario)
+  await assert.rejects(run.run(), error => error === denial)
+  assert.deepEqual(run.passes, ['baseline', 'candidate'])
+  assert.equal(run.published.length, 0)
+  assert.ok(run.staging.every(path => !existsSync(path)))
+
+  delete scenario.publishAdmissionError
+  const manifest = await expectBundle(run, 'baseline')
+  assert.equal(manifest.semanticQaSkippedReason, 'budget')
+})
+
+for (const [fault, publishError, code] of [
+  ['missing admission denial', Object.assign(new SandboxError('RESOURCE_BUSY'), { phase: 'admission', retryable: false }),
+    'PUBLICATION_UNKNOWN'],
+  ['resource denial during commit', Object.assign(new SandboxError('RESOURCE_BUSY', publicationDenial), { phase: 'commit' }),
+    'PUBLICATION_UNKNOWN'],
+  ['string-only resource refusal', new Error('RESOURCE_BUSY — Execution did not start.'), 'PUBLICATION_UNKNOWN'],
+  ['untrusted admission fields', Object.assign(new Error('RESOURCE_BUSY'), {
+    code: 'RESOURCE_BUSY', phase: 'admission', retryable: false, denial: publicationDenial,
+  }), 'PUBLICATION_UNKNOWN'],
+  ['commit acknowledgment failure', new SandboxError('PUBLICATION_UNKNOWN'), 'PUBLICATION_UNKNOWN'],
+  ['exclusive rename failure', Object.assign(new Error('exclusive rename failed'), { code: 'EIO' }), 'PUBLICATION_UNKNOWN'],
+  ['lost acknowledgment', new Error('lost acknowledgment'), 'PUBLICATION_UNKNOWN'],
+  ['unknown cleanup', new SandboxError('CLEANUP_FAILED'), 'CLEANUP_FAILED'],
+] as const) {
+  void test(`a failed candidate publish stops retries and fallback publication (${fault})`, async (t) => {
+    const scenario: Scenario = { publishError }
+    const run = await pipelineFixture(t, scenario)
+    await assert.rejects(run.run(), { code })
+    delete scenario.publishError
     await assert.rejects(run.run(), { code: 'OUTCOME_UNKNOWN' })
     assert.equal(run.published.length, 1)
     assert.deepEqual(run.published[0]!['layout.png'], candidatePng)

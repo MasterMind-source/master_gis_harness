@@ -1,8 +1,12 @@
 /** Admission and fenced lease transitions shared by callers of one SQLite file, per user by default. */
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
 import {
-  adviseHardware, gpuLeaseStatus, openResourceDatabase, probeHostResources, type GpuBackend, type HardwareProfile,
+  adviseHardware, gpuLeaseStatus, openResourceDatabase, probeHostResources, resourceBrokerReadPath,
+  resourceDatabaseIdentity, type GpuBackend, type HardwareProfile, type ResourceDatabaseIdentity,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { probeGpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
 
@@ -118,6 +122,7 @@ export interface ResourceEstimate extends Capacity {
 export interface ResourceBusy {
   ok: false
   code: 'RESOURCE_BUSY'
+  activeLeases: Record<ActiveLease['state'], number>
   requested: Capacity
   available: Capacity
   /** Exclusive admission failures. Omitted for ordinary CPU or RAM exhaustion. */
@@ -140,11 +145,34 @@ export type ResourceDenial = ResourceBusy | {
 type LeaseKey = { leaseId: ReturnType<typeof randomUUID>; leaseGeneration: number }
 type Observation = Record<string, number>
 
+const runtimeSchema = z.strictObject({ mode: z.enum(['host', 'L1_BWRAP', 'L1_OCI']), cgroup: z.boolean() })
+
+/** Actual job isolation, independent of the current deployment settings. */
+export type LeaseRuntime = z.infer<typeof runtimeSchema>
+
+type RuntimeTargets = { ociContainerId?: string; cgroupPath?: string }
+
+const startSchema = z.strictObject({ bootId: z.uuid(), startTimeTicks: z.string().regex(/^\d+$/u) })
+
+function processStart(pid: number) {
+  if (process.platform !== 'linux') return null
+  const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+  // The parenthesized comm can itself contain spaces and closing parentheses. Field 3 follows it.
+  const startTimeTicks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  return startSchema.parse({ bootId, startTimeTicks })
+}
+
 /** Live leases include all reservations that still count against host capacity. */
 export interface ActiveLease extends LeaseKey, Capacity {
   state: 'reserved' | 'running' | 'quarantined'
   workload: WorkloadClass
   ownerPid: number
+  /** Null for legacy leases and platforms without Linux procfs. */
+  ownerStart: z.infer<typeof startSchema> | null
+  runtime: LeaseRuntime | null
+  ociContainerId: string | null
+  cgroupPath: string | null
   runId: string | null
   heartbeatAt: number
   observed: Observation
@@ -163,8 +191,10 @@ export interface ActiveLease extends LeaseKey, Capacity {
 /** The operation did not match a live lease or lacked verified release evidence. */
 export class LeaseError extends Error {
   /** @param code - Stable refusal reason. */
-  constructor(readonly code: 'STALE_LEASE' | 'RECONCILIATION_REQUIRED') {
-    super(code + ' — Inspect the current resource lease and verify cleanup before release.')
+  constructor(readonly code: 'STALE_LEASE' | 'RECONCILIATION_REQUIRED' | 'BROKER_IN_USE' | 'BROKER_FILES_CHANGED') {
+    super(code === 'BROKER_IN_USE' ? code + ' — Stop all instances sharing the ledger and prevent restart before recovery.'
+      : code === 'BROKER_FILES_CHANGED' ? code + ' — Inspect the Linux broker database and WAL again before recovery.'
+        : code + ' — Inspect the current resource lease and verify cleanup before release.')
   }
 }
 
@@ -327,10 +357,26 @@ export class ResourceBroker {
           CHECK((state='quarantined') = (reconcile_state IS 'pending')),
           CHECK(gpu_backend IS NOT NULL OR (gpu_device_uuid IS NULL AND gpu_reserved_vram_mib IS NULL))
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS resource_lease_owners (
+          lease_generation INTEGER PRIMARY KEY REFERENCES resource_leases(lease_generation),
+          owner_pid INTEGER NOT NULL, boot_id TEXT, start_time_ticks TEXT, runtime_json TEXT,
+          oci_container_id TEXT, cgroup_path TEXT,
+          CHECK ((boot_id IS NULL) = (start_time_ticks IS NULL))
+        ) STRICT;
         CREATE UNIQUE INDEX IF NOT EXISTS exclusive_gpu_uuid ON resource_leases(gpu_device_uuid)
           WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled';
         CREATE INDEX IF NOT EXISTS active_leases ON resource_leases(state) WHERE state <> 'settled';
       `)
+      const targetColumns = ['oci_container_id', 'cgroup_path'] as const
+      const columns = ownerColumns(db)
+      if (targetColumns.some(column => !columns.has(column))) {
+        this.write(() => {
+          const columns = ownerColumns(db)
+          for (const column of targetColumns) {
+            if (!columns.has(column)) db.exec(`ALTER TABLE resource_lease_owners ADD COLUMN ${column} TEXT`)
+          }
+        })
+      }
       this.connection.check()
     } catch (error) {
       this.connection.close()
@@ -385,29 +431,33 @@ export class ResourceBroker {
       const host = this.sample(exclusive)
       const total = capacity(host)
       const used = this.db.prepare(`SELECT coalesce(sum(cpu_threads),0) AS threads, coalesce(sum(ram_mib),0) AS ram,
-        coalesce(max(ram_mib),0) AS largest
+        coalesce(max(ram_mib),0) AS largest,
+        count(*) FILTER (WHERE state='reserved') AS reserved, count(*) FILTER (WHERE state='running') AS running,
+        count(*) FILTER (WHERE state='quarantined') AS quarantined
         FROM resource_leases WHERE state <> 'settled'`).get()
-      if (!used || typeof used.threads !== 'number' || typeof used.ram !== 'number' || typeof used.largest !== 'number') {
+      if (!used || typeof used.threads !== 'number' || typeof used.ram !== 'number' || typeof used.largest !== 'number'
+        || typeof used.reserved !== 'number' || typeof used.running !== 'number' || typeof used.quarantined !== 'number') {
         throw new Error('Invalid resource totals')
       }
       const available = remaining(total, { cpuThreads: used.threads, ramMiB: used.ram })
-      const requested = { cpuThreads, ramMiB }
+      const activeLeases = { reserved: used.reserved, running: used.running, quarantined: used.quarantined }
+      const busy = { ok: false, code: 'RESOURCE_BUSY', activeLeases, requested: { cpuThreads, ramMiB }, available } as const
       if (used.largest > SHARED_RAM_LIMIT_MIB || (exclusive && used.largest > 0)) {
-        return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_EXCLUSIVE', requested, available }
+        return { ...busy, reason: 'RAM_EXCLUSIVE' }
       }
       if (exclusive) {
         const free = 'executionAvailableMiB' in host ? host.executionAvailableMiB : host.ram.availableMiB
         if (typeof free !== 'number' || !Number.isSafeInteger(free)) {
-          return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_UNVERIFIED', requested, available }
+          return { ...busy, reason: 'RAM_UNVERIFIED' }
         }
         const headroom = Math.min(free, host.ram.availableMiB) - EXCLUSIVE_RAM_RESERVE_MIB
         available.ramMiB = Math.min(available.ramMiB, Math.max(0, headroom))
         if (ramMiB > available.ramMiB) {
-          return { ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_HEADROOM', requested, available }
+          return { ...busy, reason: 'RAM_HEADROOM' }
         }
       }
       if (cpuThreads > available.cpuThreads || ramMiB > available.ramMiB) {
-        return { ok: false, code: 'RESOURCE_BUSY', requested, available }
+        return busy
       }
       let baseline: number | undefined
       if (gpu) {
@@ -425,9 +475,24 @@ export class ResourceBroker {
         VALUES (?,'reserved',?,?,?,?,?,?,?,?,?,?,?)`)
         .run(leaseId, workload, cpuThreads, ramMiB, gdalCacheMiB, gpu?.deviceUuid ?? null, gpu?.backend ?? null,
           baseline ?? null, gpu?.reservedVramMiB ?? null, process.pid, now, now)
-      return { ok: true, leaseId, leaseGeneration: positive(Number(row.lastInsertRowid)),
+      const leaseGeneration = positive(Number(row.lastInsertRowid))
+      this.recordOwner(leaseGeneration, process.pid)
+      return { ok: true, leaseId, leaseGeneration,
         ...baseline !== undefined ? { gpuBaselineVramMiB: baseline } : {} }
     })
+  }
+
+  private recordOwner(generation: number, pid: number, runtime?: LeaseRuntime & RuntimeTargets) {
+    const start = processStart(pid)
+    const isolation = runtime && { mode: runtime.mode, cgroup: runtime.cgroup }
+    const result = this.db.prepare(`INSERT INTO resource_lease_owners
+      (lease_generation,owner_pid,boot_id,start_time_ticks,runtime_json,oci_container_id,cgroup_path) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(lease_generation) DO UPDATE SET owner_pid=excluded.owner_pid, boot_id=excluded.boot_id,
+        start_time_ticks=excluded.start_time_ticks, runtime_json=excluded.runtime_json,
+        oci_container_id=excluded.oci_container_id, cgroup_path=excluded.cgroup_path`)
+      .run(generation, pid, start?.bootId ?? null, start?.startTimeTicks ?? null, isolation ? JSON.stringify(isolation) : null,
+        runtime?.ociContainerId ?? null, runtime?.cgroupPath ?? null)
+    if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
   }
 
   private transition(id: string, generation: number, states: string, updates: string, ...values: SQLInputValue[]) {
@@ -443,12 +508,33 @@ export class ResourceBroker {
    * @param id - Reserved lease ID.
    * @param generation - Generation returned by reserve.
    * @param runId - Host execution identifier.
-   * @param ownerPid - Supervisor process, defaulting to the caller.
+   * @param ownerPid - Live supervisor process, defaulting to the caller.
+   * @param runtime - Resolved isolation and any known OCI container or cgroup recovery targets.
    */
-  start(id: string, generation: number, runId: string, ownerPid = process.pid): void {
-    const now = Date.now()
-    this.transition(id, generation, "state='reserved'",
-      "state='running', owner_pid=?, run_id=?, started_at=?, heartbeat_at=?", positive(ownerPid), runId, now, now)
+  start(id: string, generation: number, runId: string, ownerPid = process.pid, runtime?: LeaseRuntime & RuntimeTargets): void {
+    this.write(() => {
+      const now = Date.now()
+      const result = this.db.prepare(`UPDATE resource_leases SET state='running', owner_pid=?, run_id=?, started_at=?, heartbeat_at=?
+        WHERE state='reserved' AND lease_id=? AND lease_generation=?`).run(positive(ownerPid), runId, now, now, id, generation)
+      if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
+      this.recordOwner(generation, ownerPid, runtime)
+    })
+  }
+
+  /**
+   * Record the OCI target when a running helper identifies it before launch.
+   * @param id - Running lease ID.
+   * @param generation - Generation returned by reserve.
+   * @param ociContainerId - Full container ID or exact launch name. An existing target must match.
+   */
+  bindOciContainer(id: string, generation: number, ociContainerId: string): void {
+    this.write(() => {
+      const result = this.db.prepare(`UPDATE resource_lease_owners SET oci_container_id=?
+        WHERE (oci_container_id IS NULL OR oci_container_id=?)
+          AND lease_generation IN (SELECT lease_generation FROM resource_leases
+            WHERE lease_id=? AND lease_generation=? AND state='running')`).run(ociContainerId, ociContainerId, id, generation)
+      if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
+    })
   }
 
   /**
@@ -476,6 +562,7 @@ export class ResourceBroker {
 
   /**
    * Release a finished lease only after any required GPU cleanup checks.
+   * Linux leases without a start identity require recoverResourceLease.
    * @param id - Unstarted reservation or running lease after confirmed exit.
    * @param generation - Generation returned by reserve.
    * @param outcome - Final host disposition. Elapsed time alone never authorizes settlement.
@@ -484,6 +571,7 @@ export class ResourceBroker {
   settle(id: string, generation: number, outcome: string): 'settled' | 'quarantined' {
     const lease = this.lookup(id, generation)
     if (lease.state === 'quarantined') throw new LeaseError('STALE_LEASE')
+    if (process.platform === 'linux' && !lease.ownerStart) throw new LeaseError('RECONCILIATION_REQUIRED')
     const evidence = hasGpu(lease) ? gpuEvidence(lease, this.probe) : undefined
     if (evidence?.reason) {
       this.retain(lease, evidence.reason, { outcome, ...evidence }, evidence)
@@ -511,27 +599,33 @@ export class ResourceBroker {
   }
 
   /**
-   * Release quarantined resources after verifying cleanup.
+   * Release quarantined resources after verifying cleanup. Linux legacy leases and offline
+   * recovery quarantines must complete through recoverResourceLease.
    * @param id - Quarantined lease ID after operator inspection.
    * @param generation - Generation under inspection.
-   * @param verify - Required for CPU leases. GPU leases always use the broker's live device probe.
+   * @param verify - Required for CPU leases and for uncertain outcomes, which need RecoveryEvidence
+   *   including publication. GPU leases always use the broker's live device probe.
    */
   reconcile(id: string, generation: number,
     verify?: (lease: Readonly<ActiveLease>) => { verified: true; evidence: object } | undefined): void {
     const lease = this.lookup(id, generation)
     if (lease.state !== 'quarantined') throw new LeaseError('STALE_LEASE')
-    let evidence: object
+    if (process.platform === 'linux' && (!lease.ownerStart || lease.quarantineReason === 'OWNER_LOST')) {
+      throw new LeaseError('RECONCILIATION_REQUIRED')
+    }
+    let evidence: object | undefined
+    if (!hasGpu(lease) || uncertainOutcome(lease)) {
+      const proof = verify?.(structuredClone(lease))
+      if (proof?.verified !== true || !Object.keys(proof.evidence).length) throw new LeaseError('RECONCILIATION_REQUIRED')
+      evidence = uncertainOutcome(lease) ? verifyRecovery(lease, proof.evidence) : proof.evidence
+    }
     if (hasGpu(lease)) {
       const result = gpuEvidence(lease, this.probe)
       if (!result.verified) {
         this.transition(id, generation, "state='quarantined'", 'reconcile_evidence_json=?', JSON.stringify(result))
         throw new LeaseError('RECONCILIATION_REQUIRED')
       }
-      evidence = result
-    } else {
-      const proof = verify?.(lease)
-      if (proof?.verified !== true || !Object.keys(proof.evidence).length) throw new LeaseError('RECONCILIATION_REQUIRED')
-      evidence = proof.evidence
+      evidence = { ...evidence, ...result }
     }
     this.transition(id, generation, "state='quarantined' AND reconcile_state='pending'",
       "state='settled', outcome='reconciled', settled_at=?, reconcile_state='verified', reconcile_evidence_json=?",
@@ -540,25 +634,9 @@ export class ResourceBroker {
 
   private active(cutoff: number): ActiveLease[] {
     this.connection.check()
-    const rows = this.db.prepare(`SELECT lease_id AS leaseId, lease_generation AS leaseGeneration, state, workload,
-      cpu_threads AS cpuThreads, ram_mib AS ramMiB, gdal_cache_mib AS gdalCacheMiB,
-      owner_pid AS ownerPid, run_id AS runId, heartbeat_at AS heartbeatAt, observed_json AS observedJson,
-      gpu_backend AS gpuBackend, gpu_device_uuid AS gpuDeviceUuid, gpu_baseline_vram_mib AS gpuBaselineVramMiB,
-      gpu_reserved_vram_mib AS gpuReservedVramMiB, quarantine_reason AS quarantineReason,
-      quarantine_details_json AS detailsJson, reconcile_state AS reconcileState, reconcile_evidence_json AS evidenceJson
-      FROM resource_leases WHERE state <> 'settled' ORDER BY lease_generation`).all()
+    const leases = activeLeases(this.db, cutoff)
     this.connection.check()
-    type Stored = Omit<ActiveLease, 'health' | 'observed' | 'quarantineDetails' | 'reconcileEvidence'>
-    return rows.map((record) => {
-      const { observedJson, detailsJson, evidenceJson, ...row } = { ...record } as Stored & {
-        observedJson: string
-        detailsJson: string | null
-        evidenceJson: string | null
-      }
-      return { ...row, health: health(row, cutoff), observed: measurements(observedJson),
-        reconcileEvidence: evidenceJson === null ? null : leaseDetails(evidenceJson),
-        quarantineDetails: detailsJson === null ? null : leaseDetails(detailsJson) }
-    })
+    return leases
   }
 
   /**
@@ -573,9 +651,256 @@ export class ResourceBroker {
     gpuLeases: ReturnType<typeof gpuLeaseStatus>
   } {
     const host = this.sample()
-    const total = capacity(host)
-    const leases = this.active(Date.now() - staleAfterMs)
-    const gpuLeases = gpuLeaseStatus(leases, 'backends' in host ? host.backends.cuda.runnableDevices : [])
-    return { total, available: leases.reduce<Capacity>(remaining, total), leases, gpuLeases }
+    return snapshot(host, this.active(Date.now() - staleAfterMs))
+  }
+}
+
+function ownerColumns(db: DatabaseSync) {
+  return new Set(db.prepare("SELECT name FROM pragma_table_info('resource_lease_owners')").all().map(row => row.name))
+}
+
+function activeLeases(db: DatabaseSync, cutoff: number): ActiveLease[] {
+  const columns = ownerColumns(db)
+  const owners = columns.size > 0
+  const rows = db.prepare(`SELECT lease_id AS leaseId, l.lease_generation AS leaseGeneration, state, workload,
+    cpu_threads AS cpuThreads, ram_mib AS ramMiB, gdal_cache_mib AS gdalCacheMiB,
+    l.owner_pid AS ownerPid, run_id AS runId, heartbeat_at AS heartbeatAt, observed_json AS observedJson,
+    gpu_backend AS gpuBackend, gpu_device_uuid AS gpuDeviceUuid, gpu_baseline_vram_mib AS gpuBaselineVramMiB,
+    gpu_reserved_vram_mib AS gpuReservedVramMiB, quarantine_reason AS quarantineReason,
+    quarantine_details_json AS detailsJson, reconcile_state AS reconcileState, reconcile_evidence_json AS evidenceJson,
+    ${owners ? 'boot_id AS bootId, start_time_ticks AS startTimeTicks, runtime_json AS runtimeJson'
+      : 'NULL AS bootId, NULL AS startTimeTicks, NULL AS runtimeJson'},
+    ${columns.has('oci_container_id') ? 'oci_container_id' : 'NULL'} AS ociContainerId,
+    ${columns.has('cgroup_path') ? 'cgroup_path' : 'NULL'} AS cgroupPath
+    FROM resource_leases l ${owners ? `LEFT JOIN resource_lease_owners o
+      ON l.lease_generation=o.lease_generation AND l.owner_pid=o.owner_pid` : ''}
+    WHERE state <> 'settled' ORDER BY l.lease_generation`).all()
+  type Stored = Omit<ActiveLease, 'health' | 'observed' | 'quarantineDetails' | 'reconcileEvidence' | 'ownerStart' | 'runtime'>
+  return rows.map((record) => {
+    const { bootId, startTimeTicks, runtimeJson, observedJson, detailsJson, evidenceJson, ...row } = { ...record } as Stored & {
+      bootId: string | null
+      startTimeTicks: string | null
+      runtimeJson: string | null
+      observedJson: string
+      detailsJson: string | null
+      evidenceJson: string | null
+    }
+    const ownerStart = bootId === null && startTimeTicks === null ? null : startSchema.parse({ bootId, startTimeTicks })
+    const runtime = runtimeJson === null ? null : runtimeSchema.parse(JSON.parse(runtimeJson))
+    return { ...row, ownerStart, runtime, health: health(row, cutoff), observed: measurements(observedJson),
+      reconcileEvidence: evidenceJson === null ? null : leaseDetails(evidenceJson),
+      quarantineDetails: detailsJson === null ? null : leaseDetails(detailsJson) }
+  })
+}
+
+function snapshot(host: Host, leases: ActiveLease[]) {
+  const total = capacity(host)
+  const gpuLeases = gpuLeaseStatus(leases, 'backends' in host ? host.backends.cuda.runnableDevices : [])
+  return { total, available: leases.reduce<Capacity>(remaining, total), leases, gpuLeases }
+}
+
+/**
+ * Inspect capacity and outstanding leases without initializing the ledger or changing its journal.
+ * @param path - Absolute ledger path, defaulting to the configured shared ledger.
+ * @param sample - Live capacity sampler. The default reads host resources without starting workers.
+ * @returns The snapshot and POSIX file identities, or undefined when the database is absent.
+ */
+export function inspectResourceBroker(path = resourceBrokerReadPath(), sample: () => Host = probeHostResources) {
+  const connection = openResourceDatabase(path, true)
+  if (!connection) return undefined
+  try {
+    const result = snapshot(sample(), activeLeases(connection.db, Date.now() - 60_000))
+    connection.check()
+    return { path, identity: connection.identity, ...result }
+  } finally {
+    connection.close()
+  }
+}
+
+const reference = z.string().trim().min(1).max(2048)
+const runtimeTarget = z.string().min(1).max(2048)
+const isolationProof = z.strictObject({
+  stopped: z.literal(true), restartBlocked: z.literal(true), evidence: reference,
+})
+const recoveryProof = z.strictObject({
+  leaseId: reference, leaseGeneration: z.int().positive(), runId: z.string().nullable(),
+  runtime: runtimeSchema, runtimeEvidence: reference.optional(),
+  exit: z.strictObject({ source: z.enum(['supervisor', 'process-group', 'sandbox', 'execution-log']), evidence: reference }),
+  cleanup: reference,
+  publication: z.strictObject({ disposition: z.enum(['published', 'not-published', 'not-applicable']), evidence: reference }).optional(),
+  ociContainerId: runtimeTarget.optional(), cgroupPath: runtimeTarget.optional(),
+  containerAbsent: reference.optional(), cgroupEmpty: reference.optional(),
+})
+
+/** Trusted host observations. Each reference identifies independent evidence for this run. */
+export type RecoveryEvidence = z.infer<typeof recoveryProof>
+
+/** Synchronous operator checks run under the ledger lock. Unavailable observations must fail closed. */
+export interface RecoveryChecks {
+  /** Verify all sharing instances are stopped and restart is inhibited through commit.
+   * Return the same maintenance lock reference before opening and before writing.
+   */
+  instances: (path: string) => z.infer<typeof isolationProof> | undefined
+  /** Check actual isolation, worker exit, scratch cleanup and any uncertain publication for this lease. */
+  verify: (lease: Readonly<ActiveLease>) => RecoveryEvidence | undefined
+  /** Defaults to fresh UUID-scoped NVIDIA telemetry. */
+  probeGpu?: GpuDeviceTelemetryProbe
+}
+
+/** One explicitly confirmed transition from a read-only inspection. Inspect again before settling. */
+export interface LeaseRecovery {
+  path: string
+  identity: ResourceDatabaseIdentity
+  lease: ActiveLease
+  action: 'quarantine' | 'settle'
+}
+
+function requireStopped(leases: ActiveLease[]) {
+  for (const { ownerPid, ownerStart } of leases) {
+    try {
+      process.kill(positive(ownerPid), 0)
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') continue
+      throw error
+    }
+    if (!ownerStart || isDeepStrictEqual(ownerStart, processStart(ownerPid))) {
+      throw new LeaseError('BROKER_IN_USE')
+    }
+  }
+}
+
+function checkInstances(checks: RecoveryChecks, path: string) {
+  const proof = isolationProof.safeParse(checks.instances(path))
+  if (!proof.success) throw new LeaseError('BROKER_IN_USE')
+  return proof.data
+}
+
+function uncertainOutcome(lease: ActiveLease) {
+  return lease.quarantineReason === 'OUTCOME_UNKNOWN' || lease.quarantineReason === 'PUBLICATION_UNKNOWN'
+}
+
+/**
+ * Check whether recovery needs an operator reference for unrecorded isolation or targets.
+ * @param lease - Inspected lease and its recorded targets.
+ * @param runtime - Isolation used for this recovery check.
+ * @returns Whether independent runtime evidence is required.
+ */
+export function needsRuntimeEvidence(lease: Readonly<ActiveLease>, runtime: LeaseRuntime): boolean {
+  return !lease.runtime || (!lease.ociContainerId && !lease.cgroupPath)
+    || (runtime.mode === 'L1_OCI' && !lease.ociContainerId) || (runtime.cgroup && !lease.cgroupPath)
+}
+
+function verifyRecovery(lease: ActiveLease, evidence: object | undefined) {
+  const result = recoveryProof.safeParse(evidence)
+  if (!result.success) throw new LeaseError('RECONCILIATION_REQUIRED')
+  const proof = result.data
+  const previous = lease.quarantineReason === 'OWNER_LOST' ? lease.quarantineDetails : null
+  const runtime = lease.runtime ?? (previous && 'runtime' in previous ? runtimeSchema.parse(previous.runtime) : proof.runtime)
+  if (proof.leaseId !== lease.leaseId || proof.leaseGeneration !== lease.leaseGeneration || proof.runId !== lease.runId
+    || !isDeepStrictEqual(proof.runtime, runtime) || (needsRuntimeEvidence(lease, runtime) && !proof.runtimeEvidence)
+    || (lease.ociContainerId !== null && proof.ociContainerId !== lease.ociContainerId)
+    || (lease.cgroupPath !== null && proof.cgroupPath !== lease.cgroupPath)
+    || (runtime.mode === 'L1_OCI') !== Boolean(proof.containerAbsent) || runtime.cgroup !== Boolean(proof.cgroupEmpty)
+    || (uncertainOutcome(lease) && !proof.publication)
+    || proof.exit.evidence === proof.cleanup) {
+    throw new LeaseError('RECONCILIATION_REQUIRED')
+  }
+  return proof
+}
+
+function checkFiles(path: string, expected: ResourceDatabaseIdentity) {
+  const actual = resourceDatabaseIdentity(path)
+  if (!actual || !isDeepStrictEqual(actual, expected)) throw new LeaseError('BROKER_FILES_CHANGED')
+}
+
+function matchingLease(leases: ActiveLease[], expected: ActiveLease) {
+  const lease = leases.find(row => row.leaseId === expected.leaseId)
+  // Health changes with the diagnostic cutoff and never grants authority to recover.
+  if (!lease || !isDeepStrictEqual(lease, { ...expected, health: lease.health })) throw new LeaseError('STALE_LEASE')
+  return lease
+}
+
+function recordRecovery(db: DatabaseSync, request: LeaseRecovery, lease: ActiveLease, evidence: object) {
+  const now = Date.now()
+  const json = JSON.stringify(evidence)
+  const settle = request.action === 'settle'
+  const updates = settle
+    ? "state='settled', outcome='reconciled', settled_at=?, reconcile_state='verified', reconcile_evidence_json=?"
+    : "state='quarantined', quarantine_reason='OWNER_LOST', reconcile_state='pending', quarantine_details_json=?"
+  const result = db.prepare(`UPDATE resource_leases SET ${updates}
+    WHERE lease_id=? AND lease_generation=? AND state=? AND owner_pid=? AND run_id IS ? AND heartbeat_at=?
+      AND reconcile_state IS ? AND quarantine_reason IS ?`)
+    .run(...(settle ? [now, json] : [json]), lease.leaseId, lease.leaseGeneration, lease.state, lease.ownerPid,
+      lease.runId, lease.heartbeatAt, lease.reconcileState, lease.quarantineReason)
+  if (result.changes !== 1) throw new LeaseError('STALE_LEASE')
+  db.exec(`CREATE TABLE IF NOT EXISTS resource_recovery_audit (
+    recovery_id INTEGER PRIMARY KEY, recovered_at INTEGER NOT NULL, lease_id TEXT NOT NULL,
+    lease_generation INTEGER NOT NULL, prior_state TEXT NOT NULL, next_state TEXT NOT NULL,
+    files_json TEXT NOT NULL CHECK(json_valid(files_json)), lease_json TEXT NOT NULL CHECK(json_valid(lease_json)),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json))
+  ) STRICT`)
+  const state = settle ? 'settled' : 'quarantined'
+  const audit = db.prepare(`INSERT INTO resource_recovery_audit
+    (recovered_at,lease_id,lease_generation,prior_state,next_state,files_json,lease_json,evidence_json)
+    VALUES (?,?,?,?,?,?,?,?)`).run(now, lease.leaseId, lease.leaseGeneration, lease.state, state,
+    JSON.stringify(request.identity), JSON.stringify(lease), json)
+  if (audit.changes !== 1) throw new LeaseError('STALE_LEASE')
+  return { state, recoveryId: Number(audit.lastInsertRowid) } as const
+}
+
+/**
+ * Recover one Linux lease while all instances sharing the file are stopped. A running or reserved
+ * lease stays charged until a separately inspected quarantine passes settlement checks.
+ * @param request - Inspected file and lease identities and the confirmed transition.
+ * @param checks - Trusted independent host checks. PID absence and heartbeat age never suffice.
+ * @returns Committed state and audit ID. Reinspect after any failure before taking further action.
+ */
+export function recoverResourceLease(request: LeaseRecovery, checks: RecoveryChecks) {
+  const confirmed = structuredClone(request)
+  const { path, identity, lease: expected, action } = confirmed
+  // JavaScript callers can omit the inspected file identity.
+  if (process.platform !== 'linux' || !(identity as ResourceDatabaseIdentity | undefined)) {
+    throw new LeaseError('BROKER_FILES_CHANGED')
+  }
+  if (action !== (expected.state === 'quarantined' ? 'settle' : 'quarantine')) throw new LeaseError('STALE_LEASE')
+  checkFiles(path, identity)
+  const initial = checkInstances(checks, path)
+  const inspected = inspectResourceBroker(path)
+  if (!inspected || !isDeepStrictEqual(inspected.identity, identity)) throw new LeaseError('BROKER_FILES_CHANGED')
+  matchingLease(inspected.leases, expected)
+  requireStopped(inspected.leases)
+  checkFiles(path, identity)
+  const connection = openResourceDatabase(path, false)
+  const { db } = connection
+  try {
+    // Exclusive locking before the first WAL access excludes idle peers and blocks new admissions through close.
+    if (db.prepare('PRAGMA locking_mode=EXCLUSIVE').get()?.locking_mode !== 'exclusive') throw new LeaseError('BROKER_IN_USE')
+    checkFiles(path, identity)
+    db.exec('BEGIN IMMEDIATE')
+    const locked = resourceDatabaseIdentity(path)
+    // SQLite may have opened a new, empty WAL while acquiring the write lock.
+    const newWal = identity.wal === null && locked?.wal?.size === '0'
+    if (!locked || !isDeepStrictEqual(locked.db, identity.db) || (!newWal && !isDeepStrictEqual(locked.wal, identity.wal))) {
+      throw new LeaseError('BROKER_FILES_CHANGED')
+    }
+    const leases = activeLeases(db, 0)
+    const lease = matchingLease(leases, expected)
+    requireStopped(leases)
+    const proof = verifyRecovery(lease, checks.verify(structuredClone(lease)))
+    const gpu = hasGpu(lease) ? gpuEvidence(lease, checks.probeGpu ?? probeGpuDeviceTelemetry) : undefined
+    if (action === 'settle' && gpu && !gpu.verified) throw new LeaseError('RECONCILIATION_REQUIRED')
+    const instances = checkInstances(checks, path)
+    if (instances.evidence !== initial.evidence) throw new LeaseError('BROKER_IN_USE')
+    checkFiles(path, locked)
+    const result = recordRecovery(db, confirmed, lease, { instances, ...proof, gpu })
+    checkFiles(path, locked)
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5) throw new LeaseError('BROKER_IN_USE')
+    throw error
+  } finally {
+    connection.close()
   }
 }

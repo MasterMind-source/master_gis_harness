@@ -4,11 +4,11 @@ import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { lstat, realpath, statfs, writeFile, type FileHandle } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
   ResourceBroker, SHARED_RAM_LIMIT_MIB, allowsScientificMemory, resolveSandboxBudget,
-  type SandboxBudget, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
+  type SandboxBudget, type ResourceBusy, type ResourceDenial, type ResourceEstimate, type WorkloadClass,
 } from './resource-broker.ts'
 import { resourceBrokerPath } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { extensionPython } from './extension-files.ts'
@@ -208,6 +208,10 @@ export interface Sandbox {
 
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
 export class SandboxError extends Error {
+  /** Only a broker refusal before execution carries these fields. */
+  readonly phase?: 'admission'
+  readonly retryable?: false
+
   /** A retained GPU requires operator inspection and explicit broker reconciliation. */
   quarantine?: { deviceUuid: string; reason: string }
 
@@ -220,9 +224,27 @@ export class SandboxError extends Error {
     super(code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
       : code === 'APPROVAL_DIGEST_MISMATCH'
         ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
-        : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Wait for capacity or reduce the GIS thread and memory request.'
+        : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. Check active leases or reduce the request.'
           : denial ? code + ' — Check the device lease and host telemetry before retrying.'
             : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', { cause })
+    if (code === 'RESOURCE_BUSY' && denial?.code === code) {
+      this.phase = 'admission'
+      this.retryable = false
+    }
+  }
+
+  /**
+   * @param error - Failure from the sandbox runner.
+   * @returns Whether admission failed before execution with a broker capacity report.
+   */
+  static isResourceBusy(error: unknown): error is SandboxError & {
+    code: 'RESOURCE_BUSY'
+    denial: ResourceBusy
+    phase: 'admission'
+    retryable: false
+  } {
+    return error instanceof SandboxError && error.code === 'RESOURCE_BUSY' && error.denial?.code === error.code
+      && error.phase === 'admission' && error.retryable === false
   }
 
   /**
@@ -362,14 +384,13 @@ interface ScientificInspection {
   request: object
 }
 
-async function inspectHeaders(spec: ScientificInspection, signal: AbortSignal, memoryBytes: number): Promise<string> {
+async function inspectHeaders(spec: ScientificInspection, signal: AbortSignal, memoryBytes: number, name: string): Promise<string> {
   if (process.platform !== 'linux' || !process.getuid || !process.getgid || !process.getuid() || !process.getgid()) {
     throw new SandboxError('OCI_NON_ROOT_REQUIRED')
   }
   const mounts = [[spec.dataset, '/dataset'], [spec.codecDirectory, '/codec'],
     [spec.rasterRuntime, '/runtime/runtime.py'], [spec.worker, '/inspect.py']] as const
   if (mounts.some(([source]) => /[,"\r\n]/u.test(source))) throw new SandboxError('PATH')
-  const name = 'gis-header-' + randomUUID()
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }
   const maxOutput = Math.min(spec.stdoutBytes, 2 ** 20)
   const run = (args: string[], active: AbortSignal | undefined, input?: string) => new Promise<string>((resolve, reject) => {
@@ -429,7 +450,9 @@ export function withSandbox<T>(spec: SandboxSpec, signal: AbortSignal, inspect: 
 export async function withSandbox<T>(spec: SandboxSpec | ScientificInspection, signal: AbortSignal,
   inspect?: (job: Sandbox) => Promise<T>): Promise<T | string> {
   if ('kind' in spec) {
-    return governed({ cpuThreads: 1 }, spec, signal, (active, grant) => inspectHeaders(spec, active, grant.memoryBytes))
+    const name = 'gis-header-' + randomUUID()
+    return governed({ cpuThreads: 1 }, spec, signal, (active, grant) => inspectHeaders(spec, active, grant.memoryBytes, name),
+      { mode: 'L1_OCI', ociContainerId: name })
   }
   if (!inspect) throw new SandboxError('CONFIG')
   const { governance, ...worker } = spec
@@ -443,7 +466,7 @@ export async function withSandbox<T>(spec: SandboxSpec | ScientificInspection, s
   try {
     return await governed(governance, worker, signal,
       (active, grant) => transaction(worker, active, inspect, false, grant, workerExecution, timing, started),
-      { workerExecution })
+      { mode: workerExecution.mode, workerExecution })
   } finally {
     if (timing?.settleSince !== undefined) {
       phase(timing, 'output_readback_settle', timing.outputScanMs + performance.now() - timing.settleSince)
@@ -453,12 +476,18 @@ export async function withSandbox<T>(spec: SandboxSpec | ScientificInspection, s
 
 type WorkerGrant = Pick<ResourceEstimate, 'cpuThreads' | 'gdalCacheMiB' | 'gpu'> & ReturnType<typeof resolveSandboxBudget> & {
   heartbeat: (observed?: Record<string, number>) => void
+  bindOciContainer: (name: string) => void
 }
 type Trainer = { uuids: string[]; limitMiB: number; pending: boolean }
 
 async function governed<T>(policy: SandboxGovernance | undefined, request: SandboxBudget, signal: AbortSignal,
   execute: (active: AbortSignal, grant: WorkerGrant) => Promise<T>,
-  { trainer, workerExecution }: { trainer?: Trainer; workerExecution?: ReturnType<typeof resolveWorkerExecution> } = {},
+  { mode, trainer, workerExecution, ociContainerId }: {
+    mode: string
+    trainer?: Trainer
+    workerExecution?: ReturnType<typeof resolveWorkerExecution>
+    ociContainerId?: string
+  },
 ): Promise<T> {
   signal.throwIfAborted()
   const workflow = execution.getStore()
@@ -475,6 +504,7 @@ async function governed<T>(policy: SandboxGovernance | undefined, request: Sandb
   if (workerExecution && limits.memoryBytes > SHARED_RAM_LIMIT_MIB * 2 ** 20 && !allowsScientificMemory(workerExecution)) {
     throw new SandboxError('CONFIG', undefined, new RangeError('Worker grants above 4 GiB require the sci image and L1_OCI.'))
   }
+  if (mode !== 'L1_BWRAP' && mode !== 'L1_OCI' && mode !== 'host') throw new SandboxError('CONFIG')
   const broker = policy?.broker ?? new ResourceBroker(resourceBrokerPath())
   try {
     const ramMiB = Math.ceil(limits.memoryBytes / 2 ** 20)
@@ -497,7 +527,15 @@ async function governed<T>(policy: SandboxGovernance | undefined, request: Sandb
       grant.gpu.baselineVramMiB = reservation.gpuBaselineVramMiB
     }
     const { leaseId, leaseGeneration } = reservation
-    broker.start(leaseId, leaseGeneration, workflow?.runId ?? policy?.runId ?? randomUUID())
+    broker.start(leaseId, leaseGeneration, workflow?.runId ?? policy?.runId ?? randomUUID(),
+      process.pid, { mode, cgroup: mode === 'L1_OCI', ...ociContainerId !== undefined && { ociContainerId } })
+    const bindOciContainer = (name: string) => {
+      try {
+        broker.bindOciContainer(leaseId, leaseGeneration, name)
+      } catch (error) {
+        throw new SandboxError('OUTCOME_UNKNOWN', undefined, error)
+      }
+    }
     const lost = new AbortController()
     const heartbeat = (observed?: Record<string, number>) => {
       try {
@@ -513,7 +551,7 @@ async function governed<T>(policy: SandboxGovernance | undefined, request: Sandb
     let details: object | undefined
     let failure: unknown
     try {
-      const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, ...limits })
+      const value = await execute(AbortSignal.any([signal, lost.signal]), { ...grant, heartbeat, bindOciContainer, ...limits })
       lost.signal.throwIfAborted()
       if (trainer?.pending) throw new SandboxError('OUTCOME_UNKNOWN')
       outcome = 'completed'
@@ -617,14 +655,20 @@ async function transaction<T>(
   }
   try {
     const { beforePublish, ...request } = spec
-    const admitted = await send<{ claim: NonNullable<typeof claim> }>({
+    const admitted = await send<{ claim?: WorkerClaim }>({
       ...request, inputs: inputSpecs, memoryBytes: grant.memoryBytes, stagingBytes: grant.stagingBytes,
       nativeAddressSpaceBytes: grant.nativeAddressSpaceBytes,
       image, mode, engine, python, artifactsOnly,
       cpuThreads: grant.cpuThreads, gdalCacheMiB: grant.gdalCacheMiB,
       profile: !!timing, pycache: process.env.GIS_SANDBOX_PYCACHE,
     })
+    if (!admitted.claim) throw new SandboxError('OUTCOME_UNKNOWN')
     claim = admitted.claim
+    if (!artifactsOnly && mode === 'L1_OCI') {
+      const folder = typeof claim.folder === 'string' ? basename(claim.folder) : ''
+      if (!/^\.gis-task-[0-9a-f]{32}$/u.test(folder)) throw new SandboxError('OUTCOME_UNKNOWN')
+      grant.bindOciContainer(folder.slice(1))
+    }
     const { folder, inputs, groups } = await receive<{ folder: string; groups: Record<string, string>; inputs: Sandbox['inputs'] }>()
     const recordInput = execution.getStore()?.onInputSnapshot
     if (recordInput) {
@@ -781,7 +825,7 @@ export async function publishArtifacts(root: string, path: string, products: Rec
       if (info.dev !== parent.dev || info.ino !== parent.ino) throw new SandboxError('PATH_CHANGED')
     }
     await verify()
-  }, true, grant, resolveWorkerExecution()))
+  }, true, grant, resolveWorkerExecution()), { mode: 'host' })
 }
 
 export { runStaged, withWorkspace } from './adapters.ts'
@@ -840,7 +884,7 @@ export function evaluateStatic(request: { root: string; model: StaticArtifactRef
       active.removeEventListener('abort', cancel)
       await exit
     }
-  })
+  }, { mode: 'L1_OCI' })
 }
 
 /**
@@ -879,7 +923,8 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
   const policy = { workload: 'geoai_train', cpuThreads: 1 } as const
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0) {
     // Retain the host admission record for malformed trainer jobs without granting a device.
-    return governed(policy, { memoryBytes: ram }, signal, () => { throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION') })
+    return governed(policy, { memoryBytes: ram }, signal, () => { throw new SandboxError('BLOCKED_NO_HW_VRAM_ISOLATION') },
+      { mode: 'host' })
   }
   let uuids: string[]
   try {
@@ -898,6 +943,11 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
         const kind = event && typeof event === 'object' && 'event' in event ? event.event : undefined
         if (kind === 'lease') {
           trainer.pending = true
+          if (!event || typeof event !== 'object' || !('container' in event)
+            || typeof event.container !== 'string' || !/^gis-approved-[0-9a-f]{32}$/u.test(event.container)) {
+            throw new SandboxError('OUTCOME_UNKNOWN')
+          }
+          grant.bindOciContainer(event.container)
           grant.heartbeat()
         }
         observe(event)
@@ -908,7 +958,7 @@ export async function superviseGpu(request: object, signal: AbortSignal, observe
           }
         }
       }, grant.gpu.deviceUuid, grant.gpu.baselineVramMiB)
-    }, { trainer })
+    }, { mode: 'L1_OCI', trainer })
 }
 
 function gpuEnv() {

@@ -60,6 +60,7 @@ async function sourceVersion(path: string): Promise<string | undefined> {
 }
 
 /**
+ * A broker RESOURCE_BUSY refusal before final publication starts is returned unchanged and leaves the Session usable.
  * An uncertain publication stops further jobs until the operator inspects the destination and reloads the plugin.
  * @param ctx - Tool registry and Session sandbox policy.
  * @param config - Opted-in PyQGIS runtime, roots and budgets.
@@ -635,6 +636,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           try {
             await host.publishArtifacts(root, args.output, products, signal, verify)
           } catch (error) {
+            if (SandboxError.isResourceBusy(error)) throw error
             // The runner may have committed before losing its acknowledgment. Latch the Session until inspection.
             if (SandboxError.requiresInspection(error) || (error instanceof SandboxError && error.code === 'OUTPUT_EXISTS')) throw error
             throw new SandboxError('PUBLICATION_UNKNOWN', undefined, error)

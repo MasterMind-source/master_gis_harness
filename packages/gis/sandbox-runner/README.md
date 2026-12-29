@@ -80,6 +80,8 @@ GPU reservations measure the live baseline under the write lock. The third `Reso
 
 After confirmed exit, `settle` requires zero compute PIDs and at most 16 MiB above baseline on the leased UUID. A failed check or unavailable probe quarantines the UUID and retains CPU and RAM. Neither heartbeat expiry nor owner loss frees capacity. Inspect the container and clean up any remaining processes. If a supervisor marker remains, `python3 -IB host/gpu.py --operator-unlock <UUID>` rechecks containers and NVML before removing it. Only `reconcile(leaseId, generation)` with a fresh passing probe releases a quarantined GPU lease. CPU-only quarantine requires a trusted verifier callback.
 
+Broker inspection opens a private copy of the SQLite files. Linux lease recovery checks the exact OCI container or cgroup target recorded by the owner. Supply `--runtime-evidence` from the launch record when isolation or a recovery target was unrecorded.
+
 <a id="data-integrity"></a>
 ## Data integrity
 

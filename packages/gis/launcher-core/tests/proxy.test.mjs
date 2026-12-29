@@ -217,6 +217,64 @@ test('an aborted search blocks admission during a live search and across restart
   assert.equal(restarted.hits.length, 0)
 })
 
+test('only independent billing evidence limits a missing-count failure to search across restarts', async t => {
+  const location = directory(t)
+  const first = await rig(t, { location, webSearch, respond: res => res.end(JSON.stringify({
+    ...reply, model: 'flash', stop_reason: 'end_turn', content: [{ type: 'text', text: 'private-answer' }],
+  })) })
+  assert.equal((await first.send('bounded', undefined, { body: search })).status, 502)
+  assert.equal((await first.send('chat')).status, 503)
+  assert.equal((await first.send('more', undefined, { body: search })).status, 503)
+  assert.equal(first.hits.length, 1)
+  await first.close()
+  const quote = Ledger.inspectSearch(location.path, 'bounded')
+  assert.equal(quote.classification, 'global')
+  const writer = new Ledger(location.path)
+  try {
+    writer.reconcileSearch(quote, { kind: 'bound', requestId: 'bounded', model: 'flash', unitPriceNanoUsd: 10,
+      maxSearchRequests: 2, maxTotalNanoUsd: 28 })
+    assert.equal(writer.summary().committed, 230)
+    assert.equal(writer.summary().pending, 1)
+    assert.equal(writer.summary().searchRequests, 0)
+  } finally { writer.close() }
+
+  const disabled = await rig(t, { location, cap: 430 })
+  assert.equal((await disabled.send('bounded')).status, 409)
+  assert.equal((await disabled.send('chat')).status, 200)
+  assert.equal(disabled.db.summary().committed, 238)
+  assert.equal((await disabled.send('depleted')).status, 402)
+  await disabled.close()
+  const enabled = await rig(t, { location, webSearch, cap: 500 })
+  assert.equal((await enabled.send('again', undefined, { body: search })).status, 503)
+  assert.equal((await enabled.send('ordinary')).status, 200)
+  assert.equal(enabled.hits.length, 1)
+  assert.equal(enabled.db.summary().committed, 246)
+  assert.equal(enabled.db.summary().pending, 1)
+})
+
+test('transport exceptions and response details never enter the search audit or ledger', async t => {
+  for (const [stage, status, errorClass] of [
+    ['transport', null, 'unclassified'], ['response', 403, 'unauthorized'], ['response', 200, 'unclassified'],
+  ]) {
+    const privateText = 'private-text-' + key
+    const { send, close, path } = await rig(t, { webSearch,
+      readBody() { if (stage === 'transport') throw new Error(privateText) },
+      respond(res) { res.writeHead(status, { 'x-private': privateText }).end(privateText) },
+    })
+    assert.equal((await send('audit', undefined, { body: search })).status, 502)
+    assert.equal((await send('blocked')).status, 503)
+    await close()
+    const file = join(path, 'usage.sqlite')
+    const read = new DatabaseSync(file, { readOnly: true })
+    try {
+      const row = read.prepare('SELECT stage,httpStatus,errorClass FROM search_audit').get()
+      assert.deepEqual({ ...row }, { stage, httpStatus: status, errorClass })
+    } finally { read.close() }
+    const bytes = readFileSync(file)
+    for (const value of [key, 'private-text-', 'x-private', 'Perform a web search']) assert.equal(bytes.includes(value), false)
+  }
+})
+
 test('only the priced model can use the approved server tool while local web_search schemas remain ordinary tools', async t => {
   const disabled = await rig(t)
   assert.equal((await disabled.send('disabled', undefined, { body: search })).status, 403)
@@ -251,7 +309,8 @@ test('the combined search and token reservation must fit remaining budget even f
 })
 
 test('missing, malformed, over-limit or mismatched search reports retain the full debit and halt uncapped sessions', async t => {
-  for (const payload of [reply, { ...searchReply(1), model: 'other' }, { ...reply, usage: { server_tool_use: {} } },
+  for (const payload of [reply, { ...reply, model: 'flash' }, { ...searchReply(1), model: 'other' },
+    { ...reply, model: 'flash', stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 1 } }, { ...reply, usage: { server_tool_use: {} } },
     ...[undefined, null, -1, 0.5, '1', false, 4].map(searchReply)]) {
     const { send, b, db, hits, close } = await rig(t, { webSearch, respond: res => res.end(JSON.stringify(payload)) })
     const result = await send('bad', undefined, { body: search })
@@ -263,6 +322,7 @@ test('missing, malformed, over-limit or mismatched search reports retain the ful
     const later = await send('chat', b.token)
     assert.equal(later.status, 503)
     assert.equal(JSON.parse(later.text).error, 'SEARCH_USAGE_PENDING')
+    assert.equal((await send('blocked', undefined, { body: search })).status, 503)
     assert.equal(hits.length, 1)
     await close()
   }
@@ -321,16 +381,21 @@ test('a pending search survives a tariff mismatch and restart with search disabl
   const location = directory(t)
   const db = new Ledger(location.path)
   const priced = { ...rate, search: webSearch }
-  db.reserve('pending', 'first', 'flash', priced)
   const usage = { prompt: 4, completion: 2, searchRequests: 2 }
-  for (const changed of [rate, { ...priced, input: 2 }, { ...priced, search: { ...webSearch, unitPriceNanoUsd: 1 } }]) {
-    assert.throws(() => db.finish('pending', changed, usage), /SEARCH_USAGE_UNKNOWN/)
+  const changes = [rate, { ...priced, input: 2 }, { ...priced, search: { ...webSearch, unitPriceNanoUsd: 1 } }]
+  for (const i of changes.keys()) db.reserve('pending-' + i, 'first', 'flash', priced)
+  db.reserve('no-count', 'first', 'flash', priced)
+  for (const [i, changed] of changes.entries()) {
+    assert.throws(() => db.finish('pending-' + i, changed, usage), /SEARCH_USAGE_UNKNOWN/)
   }
-  assert.throws(() => db.finish('pending', priced, { prompt: 4, completion: 2 }), /SEARCH_USAGE_UNKNOWN/)
+  assert.throws(() => db.finish('no-count', priced, { prompt: 4, completion: 2 }), /SEARCH_USAGE_UNKNOWN/)
   db.close()
+  for (const i of changes.keys()) {
+    assert.equal(Ledger.inspectSearch(location.path, 'pending-' + i).classification, 'global')
+  }
   const restarted = await rig(t, { location })
-  assert.equal(restarted.db.summary().committed, 250)
-  assert.equal(restarted.db.summary().pending, 1)
+  assert.equal(restarted.db.summary().committed, 1000)
+  assert.equal(restarted.db.summary().pending, 4)
   assert.equal((await restarted.send('later')).status, 503)
   assert.deepEqual(restarted.hits, [])
 })

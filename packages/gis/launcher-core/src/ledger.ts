@@ -15,6 +15,38 @@ export interface Usage {
   searchRequests?: number
 }
 
+/** Only the proxy translates transport and Messages failures into these audit fields. */
+export type SearchFailure = {
+  stage: 'transport' | 'response'
+  httpStatus: number | undefined
+  errorClass: 'unauthorized' | 'over-limit' | 'mismatch' | 'missing-count' | 'unclassified'
+}
+
+/** Original debit and pending state observed before the operator confirms reconciliation. */
+export type PendingSearch = {
+  requestId: string
+  model: string
+  reserved: number
+  input: number
+  output: number
+  maxUses: number
+  unitPriceNanoUsd: number
+  status: 'unknown' | 'reserved'
+  classification: 'bounded' | 'global' | null
+}
+
+/** Independently verified provider billing evidence. A ceiling cannot settle any counters. */
+export type SearchBill = {
+  requestId: string
+  model: string
+  unitPriceNanoUsd: number
+  /** SHA-256 digest of the operator's provider record ID, when supplied. */
+  evidenceDigest?: string
+} & (
+  | { kind: 'bound'; maxSearchRequests: number; maxTotalNanoUsd: number }
+  | { kind: 'settle'; prompt: number; completion: number; searchRequests: number; searchCostNanoUsd: number; totalNanoUsd: number }
+)
+
 /** Loopback correlation and encoded inline image totals from the admitted Messages request. */
 export type RequestMetadata = Readonly<{
   sessionId: string | null
@@ -122,11 +154,39 @@ function readLedger<T>(directory: string, read: (db?: DatabaseSync, verify?: () 
   finally { connection.close() }
 }
 
+function hasClassification(db: DatabaseSync) {
+  return db.prepare("SELECT 1 FROM pragma_table_info('search_usage') WHERE name='classification'").get()
+}
+
+function contextOf(quote: PendingSearch) {
+  const tokens = quote.reserved - units(quote.maxUses * quote.unitPriceNanoUsd, 1)
+  return units(tokens / Math.max(quote.input, quote.output), 1)
+}
+
+function pendingSearch(db: DatabaseSync, id: string): PendingSearch {
+  const row = db.prepare(`SELECT requestId,model,reserved,status,input,output,maxUses,unitPriceNanoUsd,
+    ${hasClassification(db) ? 'classification' : 'NULL'} AS classification
+    FROM requests JOIN search_usage USING(requestId) WHERE requestId=? AND estimatedCost IS NULL
+    AND promptTokens IS NULL AND completionTokens IS NULL AND totalTokens IS NULL
+    AND searchRequests IS NULL AND searchCostNanoUsd IS NULL`).get(id)
+  if (!row || typeof row.model !== 'string' || !row.model
+    || (row.status !== 'unknown' && row.status !== 'reserved')
+    || (row.classification !== null && row.classification !== 'global' && row.classification !== 'bounded')) {
+    throw new Refusal('SEARCH_NOT_PENDING', 409)
+  }
+  const quote: PendingSearch = { requestId: id, model: row.model, reserved: units(row.reserved, 1),
+    input: units(row.input, 1), output: units(row.output, 1), maxUses: units(row.maxUses, 1),
+    unitPriceNanoUsd: units(row.unitPriceNanoUsd, 1), status: row.status, classification: row.classification }
+  contextOf(quote)
+  return quote
+}
+
 /** The engine releases EXCLUSIVE locking on process death. Outstanding debits survive it. */
 export class Ledger {
   #db: DatabaseSync
   #cap: number | null
   #failed = false
+  readonly #activeSearches = new Set<string>()
   #connection: NonNullable<ReturnType<typeof openLedger>>
 
   constructor(directory: string, budgetCap?: number | null) {
@@ -156,11 +216,40 @@ export class Ledger {
           CHECK((searchRequests IS NULL) = (searchCostNanoUsd IS NULL)),
           CHECK(searchRequests IS NULL OR maxUses IS NOT NULL)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS search_audit (
+          requestId TEXT NOT NULL REFERENCES search_usage(requestId),
+          stage TEXT NOT NULL CHECK(stage IN ('transport','response','billing','reconcile')),
+          httpStatus INTEGER CHECK(httpStatus BETWEEN 100 AND 599),
+          errorClass TEXT NOT NULL CHECK(errorClass IN
+            ('unauthorized','over-limit','mismatch','missing-count','unclassified','bound-confirmed','settled')),
+          createdAt INTEGER NOT NULL DEFAULT(unixepoch()), evidenceDigest TEXT, PRIMARY KEY(requestId,stage)
+        ) STRICT;
         CREATE INDEX IF NOT EXISTS pending_search ON search_usage(requestId) WHERE searchRequests IS NULL;`)
+      if (!hasClassification(this.#db)) {
+        this.#db.exec(`ALTER TABLE search_usage ADD COLUMN classification TEXT
+          CHECK(classification IN ('bounded','global'))`)
+      }
+      if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('search_audit') WHERE name='evidenceDigest'").get()) {
+        this.#db.exec('ALTER TABLE search_audit ADD COLUMN evidenceDigest TEXT')
+      }
       if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name='sessionId'").get()) {
         this.#db.exec(`ALTER TABLE requests ADD COLUMN sessionId TEXT;
           ALTER TABLE requests ADD COLUMN inlineImageCount INTEGER;
           ALTER TABLE requests ADD COLUMN inlineImageBytes INTEGER;`)
+      }
+      if (this.#db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+        || this.#db.prepare('PRAGMA foreign_key_check').get()
+        || this.#db.prepare(`SELECT 1 FROM requests LEFT JOIN search_usage s USING(requestId)
+          WHERE (status IN ('unknown','reserved')) <> (estimatedCost IS NULL)
+          OR (estimatedCost IS NULL) <> (totalTokens IS NULL)
+          OR (estimatedCost IS NULL) <> (promptTokens IS NULL)
+          OR (estimatedCost IS NULL) <> (completionTokens IS NULL)
+          OR totalTokens <> promptTokens + completionTokens OR min(promptTokens,completionTokens,estimatedCost) < 0
+          OR (status='settled' AND estimatedCost > reserved)
+          OR (s.requestId IS NOT NULL AND (estimatedCost IS NULL) <> (searchRequests IS NULL))
+          OR searchCostNanoUsd <> searchRequests * unitPriceNanoUsd
+          OR estimatedCost <> promptTokens * input + completionTokens * output + searchCostNanoUsd LIMIT 1`).get()) {
+        throw unsafeLedger()
       }
       connection.verify()
       this.#db.exec('COMMIT')
@@ -180,12 +269,13 @@ export class Ledger {
     }
   }
 
-  #write(action: () => void) {
+  #write<T>(action: () => T): T {
     if (this.#failed) throw new Refusal('LEDGER_UNAVAILABLE', 503)
     this.#verify()
+    let result: T
     try {
       this.#db.exec('BEGIN IMMEDIATE')
-      action()
+      result = action()
       this.#verify()
       this.#db.exec('COMMIT')
     } catch (error) {
@@ -196,35 +286,43 @@ export class Ledger {
       throw error
     }
     this.#verify()
+    return result
   }
 
-  /** Commit a worst-case debit before transport. Caller-supplied token estimates have no authority.
+  /** Commit the worst-case debit before transport. Only searches admitted here and awaiting finish are live.
    * @param id - Globally unique request ID.
    * @param instance - Authenticated instance.
    * @param model - Allowed model.
    * @param rate - Token rates and any approved search limit and price.
    * @param metadata - Validated loopback correlation and image totals, when available.
-   * @param activeSearches - Search IDs still in flight on this proxy. Any other pending search blocks admission.
-   * Omission treats every pending search as unresolved.
    */
-  reserve(
-    id: string, instance: string, model: string, rate: RequestRate, metadata?: RequestMetadata,
-    activeSearches?: ReadonlySet<string>,
-  ): void {
+  reserve(id: string, instance: string, model: string, rate: RequestRate, metadata?: RequestMetadata): void {
     const amount = reservation(rate)
     const search = rate.search
     if (search && search.model !== model) throw new Refusal('CONFIGURE_SEARCH_TARIFF')
     this.#write(() => {
-      const pending = this.#db.prepare('SELECT requestId FROM search_usage WHERE searchRequests IS NULL')
-      for (const { requestId } of pending.iterate()) {
-        if (typeof requestId !== 'string' || !activeSearches?.has(requestId)) {
-          throw new Refusal('SEARCH_USAGE_PENDING', 503)
+      const pending = this.#db.prepare(`SELECT requestId,status,classification,maxUses,
+        EXISTS(SELECT 1 FROM search_audit a WHERE a.requestId=s.requestId
+          AND stage='billing' AND errorClass='bound-confirmed') AND
+        EXISTS(SELECT 1 FROM search_audit a WHERE a.requestId=s.requestId
+          AND stage='response' AND errorClass='missing-count' AND httpStatus=200) AS confirmed
+        FROM search_usage s LEFT JOIN requests USING(requestId) WHERE searchRequests IS NULL`)
+      for (const row of pending.iterate()) {
+        if (typeof row.requestId === 'string' && row.maxUses !== null) {
+          if (row.status === 'reserved' && row.classification === null && this.#activeSearches.has(row.requestId)) continue
+          if (!search && row.status === 'unknown' && row.classification === 'bounded' && row.confirmed === 1) {
+            pendingSearch(this.#db, row.requestId)
+            continue
+          }
         }
+        throw new Refusal('SEARCH_USAGE_PENDING', 503)
       }
       if (this.#db.prepare('SELECT 1 FROM requests WHERE requestId=?').get(id)) throw new Refusal('DUPLICATE', 409)
+      if (this.#db.prepare("SELECT 1 FROM requests WHERE status='overrun' LIMIT 1").get()) {
+        throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
+      }
       if (this.#cap !== null) {
         const totals = Ledger.#totals(this.#db, this.#cap, this.#failed)
-        if (totals.overruns) throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
         if (amount > this.#cap - totals.committed) throw new Refusal('BUDGET', 402)
       }
       this.#db.prepare(`INSERT INTO requests(requestId,instanceId,model,reserved,status,sessionId,inlineImageCount,inlineImageBytes)
@@ -236,45 +334,135 @@ export class Ledger {
           .run(id, search.maxUses, search.unitPriceNanoUsd, rate.input, rate.output)
       }
     })
+    if (search) this.#activeSearches.add(id)
   }
 
-  /** Unknown outcomes continue to consume the full debit.
-   * @param id - Existing reservation.
-   * @param rate - Original tariff.
-   * @param outcome - Final counters, absent on uncertain outcome. An unrequested server charge also stops admission.
-   */
-  finish(id: string, rate: RequestRate, outcome?: Usage | 'unexpected-search'): void {
-    const usage = outcome === 'unexpected-search' ? undefined : outcome
+  #audit(id: string, stage: SearchFailure['stage'] | 'billing' | 'reconcile',
+    errorClass: SearchFailure['errorClass'] | 'bound-confirmed' | 'settled', status?: number, evidenceDigest?: string) {
+    const http = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? status : null
+    const result = this.#db.prepare('INSERT INTO search_audit(requestId,stage,httpStatus,errorClass,evidenceDigest) VALUES(?,?,?,?,?)')
+      .run(id, stage, http, errorClass, evidenceDigest ?? null)
+    if (result.changes !== 1) throw unsafeLedger()
+  }
+
+  #record(id: string, expected: PendingSearch['status'], rate: RequestRate, usage?: Usage) {
     const total = usage ? units(units(usage.prompt) + units(usage.completion)) : null
     const status = total === null ? 'unknown' : total > rate.context ? 'overrun' : 'settled'
-    this.#write(() => {
-      let searchCost = 0
-      if (outcome === 'unexpected-search') {
-        this.#db.prepare('INSERT INTO search_usage(requestId,input,output) VALUES(?,?,?)').run(id, rate.input, rate.output)
-      } else if (usage) {
-        const quote = this.#db.prepare(`SELECT model,reserved,maxUses,unitPriceNanoUsd,input,output
-          FROM search_usage JOIN requests USING(requestId) WHERE requestId=?`).get(id)
-        const { search } = rate
-        if (quote || search || usage.searchRequests !== undefined) {
+    let searchCost = 0
+    if (usage && rate.search) {
+      const count = units(usage.searchRequests)
+      if (count > rate.search.maxUses) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+      searchCost = units(count * rate.search.unitPriceNanoUsd)
+      const row = this.#db.prepare(`UPDATE search_usage SET searchRequests=?,searchCostNanoUsd=?
+        WHERE requestId=? AND searchRequests IS NULL`).run(count, searchCost, id)
+      if (row.changes !== 1) throw new Refusal('SEARCH_NOT_PENDING', 409)
+    }
+    const cost = usage ? units(usage.prompt * rate.input + usage.completion * rate.output + searchCost) : null
+    const result = this.#db.prepare(`UPDATE requests SET status=?,promptTokens=?,completionTokens=?,totalTokens=?,estimatedCost=?
+      WHERE requestId=? AND status=? AND estimatedCost IS NULL`)
+      .run(status, usage?.prompt ?? null, usage?.completion ?? null, total, cost, id, expected)
+    if (result.changes !== 1) throw new Refusal('RESERVATION_MISSING', 409)
+    return status
+  }
+
+  /** Unknown outcomes consume the full debit. No transport failure alone establishes a fee bound.
+   * @param id - Existing reservation.
+   * @param rate - Original tariff.
+   * @param outcome - Final counters or redacted search failure. Omission retains the debit.
+   */
+  finish(id: string, rate: RequestRate, outcome?: Usage | SearchFailure | 'unexpected-search'): void {
+    // The exemption ends even if the settlement transaction fails.
+    const active = this.#activeSearches.delete(id)
+    const { rejected, overrun } = this.#write(() => {
+      let rejected = false
+      const quote = this.#db.prepare(`SELECT model,reserved,status,maxUses,unitPriceNanoUsd,input,output
+        FROM search_usage JOIN requests USING(requestId) WHERE requestId=?`).get(id)
+      const { search } = rate
+      const report = outcome === 'unexpected-search' ? undefined : outcome
+      let usage = report && 'prompt' in report ? report : undefined
+      const failure = report && 'stage' in report ? report : undefined
+      if (quote || search || failure || outcome === 'unexpected-search' || usage?.searchRequests !== undefined) {
+        if (quote && (!active || quote.status !== 'reserved')) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+        let reason = failure?.errorClass
+        if (!quote) {
+          this.#db.prepare('INSERT INTO search_usage(requestId,input,output) VALUES(?,?,?)').run(id, rate.input, rate.output)
+          reason = 'unauthorized'
+        } else if (!search || quote.model !== search.model || quote.maxUses !== search.maxUses
+          || quote.unitPriceNanoUsd !== search.unitPriceNanoUsd || quote.input !== rate.input
+          || quote.output !== rate.output || quote.reserved !== reservation(rate)) {
+          reason = 'mismatch'
+        } else if (usage) {
           const count = usage.searchRequests
-          if (!quote || !search || quote.model !== search.model || quote.maxUses !== search.maxUses
-            || quote.unitPriceNanoUsd !== search.unitPriceNanoUsd || quote.input !== rate.input
-            || quote.output !== rate.output || quote.reserved !== reservation(rate)
-            || count === undefined || !Number.isSafeInteger(count) || count < 0 || count > search.maxUses) {
-            throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
-          }
-          searchCost = units(count * search.unitPriceNanoUsd)
-          this.#db.prepare('UPDATE search_usage SET searchRequests=?,searchCostNanoUsd=? WHERE requestId=?')
-            .run(count, searchCost, id)
+          if (count === undefined || !Number.isSafeInteger(count) || count < 0) reason = 'unclassified'
+          else if (count > search.maxUses) reason = 'over-limit'
+        }
+        if (reason || !usage) {
+          rejected = !!usage
+          usage = undefined
+          this.#db.prepare("UPDATE search_usage SET classification='global' WHERE requestId=?").run(id)
+          this.#audit(id, failure?.stage ?? 'response', reason ?? 'unclassified', failure?.httpStatus)
         }
       }
-      const cost = usage ? units(usage.prompt * rate.input + usage.completion * rate.output + searchCost) : null
-      const result = this.#db.prepare(`UPDATE requests SET status=?,promptTokens=?,completionTokens=?,totalTokens=?,estimatedCost=?
-        WHERE requestId=? AND status='reserved'`)
-        .run(status, usage?.prompt ?? null, usage?.completion ?? null, total, cost, id)
-      if (result.changes !== 1) throw new Error('Reservation missing')
+      const overrun = this.#record(id, 'reserved', rate, usage) === 'overrun'
+      return { rejected, overrun }
     })
-    if (status === 'overrun') throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
+    if (rejected) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+    if (overrun) throw new Refusal('TARIFF_BOUND_EXCEEDED', 503)
+  }
+
+  /** Read a pending quote without initializing or migrating a legacy database.
+   * @param directory - Private launcher host directory.
+   * @param id - Exact request ID on the provider evidence.
+   * @returns Pending state to compare under the exclusive writer lock.
+   */
+  static inspectSearch(directory: string, id: string): PendingSearch {
+    return readLedger(directory, (db, verify) => {
+      if (!db) throw new Refusal('LEDGER_UNAVAILABLE', 503)
+      const quote = pendingSearch(db, id)
+      verify?.()
+      return quote
+    })
+  }
+
+  /** Offline only. The caller authenticates the independent provider bill before confirmation.
+   * Only an audited missing counter can accept a ceiling. Legacy and interrupted searches require exact charges.
+   * A failed commit or verification requires reinspection before any retry.
+   * @param expected - Previously inspected quote and state, checked again inside the write transaction.
+   * @param bill - A positive upper bound or exact billed counters and amounts. Never inferred from Messages.
+   */
+  reconcileSearch(expected: PendingSearch, bill: SearchBill): void {
+    this.#write(() => {
+      const id = expected.requestId
+      const quote = pendingSearch(this.#db, id)
+      if (this.#activeSearches.has(id) || quote.status !== expected.status || quote.classification !== expected.classification
+        || quote.model !== expected.model || quote.reserved !== expected.reserved || quote.maxUses !== expected.maxUses
+        || quote.input !== expected.input || quote.output !== expected.output || quote.unitPriceNanoUsd !== expected.unitPriceNanoUsd
+        || bill.requestId !== id || bill.model !== quote.model || bill.unitPriceNanoUsd !== quote.unitPriceNanoUsd) {
+        throw new Refusal('SEARCH_QUOTE_MISMATCH', 409)
+      }
+      if (bill.kind === 'bound') {
+        if (quote.status !== 'unknown' || quote.classification !== 'global'
+          || units(bill.maxSearchRequests, 1) > quote.maxUses
+          || units(bill.maxTotalNanoUsd, 1) > quote.reserved
+          || bill.maxTotalNanoUsd < bill.maxSearchRequests * quote.unitPriceNanoUsd) throw new Refusal('INVALID_SEARCH_BILL')
+        const changed = this.#db.prepare(`UPDATE search_usage SET classification='bounded'
+          WHERE requestId=? AND classification='global' AND searchRequests IS NULL
+          AND EXISTS(SELECT 1 FROM search_audit WHERE requestId=? AND stage='response'
+            AND errorClass='missing-count' AND httpStatus=200)`).run(id, id)
+        if (changed.changes !== 1) throw new Refusal('SEARCH_NOT_BOUNDABLE', 409)
+        this.#audit(id, 'billing', 'bound-confirmed', undefined, bill.evidenceDigest)
+        return
+      }
+      const context = contextOf(quote)
+      const kind: string = bill.kind
+      if (kind !== 'settle' || units(bill.prompt) + units(bill.completion) > context
+        || units(bill.searchRequests, 1) > quote.maxUses
+        || units(bill.searchCostNanoUsd, 1) !== bill.searchRequests * quote.unitPriceNanoUsd
+        || units(bill.totalNanoUsd, 1) !== bill.prompt * quote.input + bill.completion * quote.output + bill.searchCostNanoUsd
+        || bill.totalNanoUsd > quote.reserved) throw new Refusal('INVALID_SEARCH_BILL')
+      this.#record(id, quote.status, { ...quote, context, search: quote }, bill)
+      this.#audit(id, 'reconcile', 'settled', undefined, bill.evidenceDigest)
+    })
   }
 
   /** Inspect prior charges without creating a database or starting a writer during onboarding.

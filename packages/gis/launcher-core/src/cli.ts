@@ -1,11 +1,13 @@
 /** JSON commands and private newline-delimited IPC. Use configure with {"policy":{...}} and probe with
  * {"model":"..."} plus --live for a billable check. Credentials come only from the host.
+ * Use <root> search --help for offline inspection and reconciliation of search reservations.
  */
 import { unwatchFile, watchFile } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isPipe, record, Refusal } from './common.ts'
 import { launcher } from './index.ts'
+import { searchReconcile } from './search-reconcile.ts'
 
 function failure(error: unknown) {
   return { error: error instanceof Refusal ? error.code : 'CHECK_POLICY_STORAGE_AND_INSTANCE' }
@@ -14,6 +16,10 @@ function failure(error: unknown) {
 async function main() {
   const [root, action, ...args] = process.argv.slice(2)
   if (!root || !action) throw new Refusal('EXPECTED_ROOT_AND_ACTION')
+  if (action === 'search') {
+    process.exitCode = searchReconcile(root, args)
+    return
+  }
   const pipe = isPipe(1)
   if (action === 'init-credential' || (action === 'serve' && (!isPipe(0) || !pipe))) {
     throw new Refusal('PRIVATE_PIPES_REQUIRED')

@@ -4,8 +4,8 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { record, Refusal, units } from './common.ts'
 import { requireCredential } from './credentials.ts'
-import { Ledger, type Rate, type RequestMetadata } from './ledger.ts'
-import { relay, searchForTools } from './messages.ts'
+import { Ledger, type Rate, type RequestMetadata, type SearchFailure } from './ledger.ts'
+import { MissingSearchCount, relay, searchForTools } from './messages.ts'
 import { resolveVisionModelRate, webSearchPolicy, type RequestRate, type WebSearch } from './pricing.ts'
 import { upstream } from './transport.ts'
 
@@ -92,6 +92,20 @@ async function parse(req: IncomingMessage, rates: Options['rates'], visionRates:
   return { requestId, model, rate, stream: payload.stream === true, body: JSON.stringify(payload), beta, images }
 }
 
+function searchFailure(error: unknown, source: IncomingMessage | undefined, rate: RequestRate): SearchFailure {
+  const httpStatus = source?.statusCode
+  const stage = source ? 'response' : 'transport'
+  const code = error instanceof Refusal ? error.code : undefined
+  let errorClass: SearchFailure['errorClass'] = 'unclassified'
+  if (httpStatus === 401 || httpStatus === 403 || code === 'UNEXPECTED_SEARCH_USAGE') errorClass = 'unauthorized'
+  else if (code === 'SEARCH_LIMIT_EXCEEDED') errorClass = 'over-limit'
+  else if (code === 'SEARCH_MODEL_MISMATCH') errorClass = 'mismatch'
+  else if (error instanceof MissingSearchCount) {
+    errorClass = error.usage.prompt + error.usage.completion <= rate.context ? 'missing-count' : 'over-limit'
+  }
+  return { stage, httpStatus, errorClass }
+}
+
 /** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
  * @param ledger - Exclusive host writer shared by all sessions.
  * @param options - Trusted operator policy. Each approved vision model must have a tariff before the listener starts.
@@ -103,7 +117,6 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
   close: () => Promise<void>
 }> {
   const sessions = new Set<Session>()
-  const activeSearches = new Set<string>()
   const limit = units(options.concurrency, 1)
   const webSearch = options.webSearch === undefined ? undefined : webSearchPolicy(options.webSearch, options.rates)
   const visionRates = new Map((options.visionModels ?? []).map(model =>
@@ -120,8 +133,7 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     const signal = AbortSignal.any([session.lifetime.signal, abort.signal, AbortSignal.timeout(600_000)])
     const secret = await requireCredential(options.credential, model)
     signal.throwIfAborted()
-    ledger.reserve(requestId, session.instance, model, rate, metadata, activeSearches)
-    if (rate.search) activeSearches.add(requestId)
+    ledger.reserve(requestId, session.instance, model, rate, metadata)
     let source: IncomingMessage | undefined
     try {
       let reply
@@ -130,15 +142,17 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
         reply = await relay(source, res, secret, call.stream, signal, rate.search)
       } catch (error) {
         const unexpected = error instanceof Refusal && error.code === 'UNEXPECTED_SEARCH_USAGE'
-        ledger.finish(requestId, rate, unexpected ? 'unexpected-search' : undefined)
-        if (rate.search || unexpected) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+        if (rate.search || unexpected) {
+          ledger.finish(requestId, rate, searchFailure(error, source, rate))
+          throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+        }
+        ledger.finish(requestId, rate)
         if (source?.statusCode === 401 || source?.statusCode === 403) throw new Refusal('AUTH', source.statusCode)
         throw new Refusal('UPSTREAM_UNKNOWN', 502)
       }
       ledger.finish(requestId, rate, reply.usage)
       res.end(reply.tail)
     } finally {
-      if (rate.search) activeSearches.delete(requestId)
       source?.destroy()
     }
   }

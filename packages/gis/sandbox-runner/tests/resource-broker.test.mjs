@@ -77,6 +77,13 @@ test('exclusive grants block both sizes across connections through execution and
   t.after(() => peer.close())
   const small = peer.estimate('standard', { ramMiB: 4096 })
   const heavy = peer.estimate('standard', { ramMiB: 6144 })
+  function verified({ leaseId, leaseGeneration, runId }) {
+    return { verified: true, evidence: {
+      leaseId, leaseGeneration, runId, runtime: { mode: 'host', cgroup: false }, runtimeEvidence: 'local execution',
+      exit: { source: 'supervisor', evidence: 'callback finished' }, cleanup: 'no scratch files',
+      publication: { disposition: 'not-applicable', evidence: 'no destination' },
+    } }
+  }
   function blocked(grant) {
     const denial = peer.reserve(grant)
     assert.equal(denial.code, 'RESOURCE_BUSY')
@@ -93,7 +100,9 @@ test('exclusive grants block both sizes across connections through execution and
     broker.quarantine(...key, 'OUTCOME_UNKNOWN')
     blocked(small)
     blocked(heavy)
-    broker.reconcile(...key, () => ({ verified: true, evidence: { exited: true } }))
+    assert.throws(() => broker.reconcile(...key, () => ({ verified: true, evidence: { exited: true } })),
+      { code: 'RECONCILIATION_REQUIRED' })
+    broker.reconcile(...key, verified)
   }
   const key = reserve(broker, small)
   blocked(heavy)
@@ -105,7 +114,7 @@ test('exclusive grants block both sizes across connections through execution and
   peer.settle(...another, 'done')
   broker.quarantine(...key, 'OUTCOME_UNKNOWN')
   blocked(heavy)
-  broker.reconcile(...key, () => ({ verified: true, evidence: { exited: true } }))
+  broker.reconcile(...key, verified)
   broker.settle(...reserve(peer, heavy), 'done')
 })
 
@@ -180,6 +189,7 @@ test('reserve, start, metrics and settlement reject stale generations and wrong 
   assert.throws(() => peer.heartbeat(...key), denied)
   assert.throws(() => peer.start(...stale, 'wrong'), denied)
   assert.deepEqual(peer.reserve(grant), { ok: false, code: 'RESOURCE_BUSY',
+    activeLeases: { reserved: 1, running: 0, quarantined: 0 },
     requested: { cpuThreads: 3, ramMiB: 2048 }, available: { cpuThreads: 1, ramMiB: 2048 } })
   peer.start(...key, 'run')
   assert.throws(() => broker.start(...key, 'again'), denied)
@@ -360,7 +370,19 @@ test('one-shot sandbox and both adapters pass only granted library limits to rea
     assert.equal(lease.runId, 'raster')
     assert.equal(lease.state, 'running')
     assert.equal(lease.workload, 'raster_heavy')
-    await assert.rejects(withSandbox(spec, signal, assert.fail), { code: 'RESOURCE_BUSY' })
+    const mode = process.env.GIS_SANDBOX_MODE ?? (process.platform === 'linux' ? 'L1_BWRAP' : 'L1_OCI')
+    assert.deepEqual(lease.runtime, { mode, cgroup: mode === 'L1_OCI' })
+    await assert.rejects(withSandbox(spec, signal, assert.fail), error => {
+      assert.ok(SandboxError.isResourceBusy(error))
+      assert.equal(error.retryable, false)
+      assert.equal(error.phase, 'admission')
+      assert.deepEqual(error.denial.activeLeases, { reserved: 0, running: 1, quarantined: 0 })
+      assert.deepEqual(error.denial.requested, { cpuThreads: 3, ramMiB: 2048 })
+      assert.deepEqual(error.denial.available, broker.getBrokerSnapshot().available)
+      assert.equal(SandboxError.isResourceBusy(new SandboxError('RESOURCE_BUSY')), false)
+      assert.equal(SandboxError.isResourceBusy({ ...error }), false)
+      return true
+    })
     check((await job.run({ cpuThreads: 999 })).stdout)
     check((await job.run({})).stdout)
   })
