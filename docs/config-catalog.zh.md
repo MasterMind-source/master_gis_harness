@@ -2895,7 +2895,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/map-statistics/src/index.ts:84`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:86`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
 /** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */
@@ -2960,7 +2960,7 @@ export interface CartographyRuntime {
 ## `@deepseek-ai/dsh-gis-metadata-index`
 
 - `inject`: `tools`
-- `source`: [`packages/gis/metadata-index/src/index.ts:25`](../packages/gis/metadata-index/src/index.ts)
+- `source`: [`packages/gis/metadata-index/src/index.ts:26`](../packages/gis/metadata-index/src/index.ts)
 
 ```ts config-catalog
 /** Trusted deployment adapters; these are not Tool parameters or receipt constructors. */
@@ -5631,7 +5631,7 @@ export interface ReplayModelConfig {
 ## `@deepseek-ai/dsh-llm-retry`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/llm/llm-retry/src/index.ts:25`](../packages/llm/llm-retry/src/index.ts)
+- `source`: [`packages/llm/llm-retry/src/index.ts:26`](../packages/llm/llm-retry/src/index.ts)
 
 ```ts config-catalog
 /** This policy executor has no config; providers own `retryPolicy`. */
@@ -6088,7 +6088,7 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-repeat-tool-reminder`
 
-- `source`: [`packages/guard/repeat-tool-reminder/src/index.ts:35`](../packages/guard/repeat-tool-reminder/src/index.ts)
+- `source`: [`packages/guard/repeat-tool-reminder/src/index.ts:34`](../packages/guard/repeat-tool-reminder/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -6101,11 +6101,11 @@ export type Config = LocalConfig
  * (`exclude: [mcp_*]` must stay legal in a deployment that loads no MCP tools).
  */
 export interface Config {
-  /** Consecutive-repeat counts that trigger a reminder (default `[3, 5, 8]`). */
+  /** Counts that trigger either reminder (default `[3, 5, 8]`). */
   thresholds?: number[]
   /** Tool-name patterns to track; empty means every tool is tracked. */
   include?: string[]
-  /** Tool-name patterns transparent to the chain (neither count nor reset). */
+  /** Tool-name patterns to omit from both counters. Every success still clears failure counts. */
   exclude?: string[]
   /**
    * Maximum characters of canonical arguments quoted in the DETAILED reminder

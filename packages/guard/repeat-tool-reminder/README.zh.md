@@ -168,6 +168,8 @@ The repeated calls are not making progress. Do not call this tool with these exa
 
 匹配的失败达到配置阈值时，会追加下方的提醒。对具有允许忽略的输出路径字段的工具，插件会追加 `Renaming the output path alone is unlikely to help.`
 
+##### 匹配失败提醒
+
 ```markdown
 <toolName> has failed <count> times with matching inputs. Inspect the latest error diagnostic. Change your strategy or inputs before retrying.
 ```

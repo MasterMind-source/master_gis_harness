@@ -2,9 +2,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { layoutLayerSchema } from '@deepseek-ai/dsh-gis-map-layout'
-import { CartographyError, cartographyXmlPolicy, runCartographyJob,
+import { CartographyError, cartographyRequiresInspection, cartographyXmlPolicy, runCartographyJob,
   validateCartographyRuntime, type CartographyRuntime } from '@deepseek-ai/dsh-gis-map-styling'
-import { SandboxError, type SandboxSpec } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { InferValue, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { extname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +44,7 @@ const workspaceFile = /^(?:[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,79}\/){0,6}[\p{L}\p{
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const runDirectory = /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u
 const xmlBytes = 4 * 2 ** 20
+type CartographyInputs = Parameters<typeof runCartographyJob>[0]['inputs']
 
 /** Assign one sandbox alias per distinct dataset or QML path.
  * @param bindings - Ordered local layer bindings.
@@ -53,7 +53,7 @@ const xmlBytes = 4 * 2 ** 20
  * @returns Sandbox inputs and logical layers with filesystem paths replaced by aliases.
  */
 export function stageCartographyLayers<L extends CartographyLayer>(bindings: L[], output: string, maxFileBytes: number): {
-  inputs: SandboxSpec['inputs']
+  inputs: CartographyInputs
   layers: (Omit<L, 'source' | 'style' | 'labelingQml'> & { alias: string; styleAlias?: string; labelingAlias?: string })[]
   inputBytes: number
 } {
@@ -61,7 +61,7 @@ export function stageCartographyLayers<L extends CartographyLayer>(bindings: L[]
     || new Set(bindings.map(row => row.id.toLowerCase())).size !== bindings.length) {
     throw new CartographyError('INVALID_REQUEST', 'Use 1 to 32 distinct layer IDs and a new runs/name directory.')
   }
-  const inputs: SandboxSpec['inputs'] = []
+  const inputs: CartographyInputs = []
   const aliases = new Map<string, string>()
 
   function freeze(path: string, ext: string) {
@@ -144,7 +144,7 @@ export function createCartographySession(ctx: Context, config: CartographyJobCon
       try {
         return await active
       } catch (error) {
-        if (SandboxError.requiresInspection(error)) uncertain = true
+        if (cartographyRequiresInspection(error)) uncertain = true
         throw error
       } finally {
         pending = undefined

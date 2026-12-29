@@ -83,6 +83,8 @@ The tool writes `legend.json`, `assignments.tsv` and a versioned `receipt.json` 
 
 图表采用 Okabe–Ito 和 Viridis 色板。PNG 按 300 DPI 渲染，SVG 保留可编辑文字，PDF 嵌入字体。发布前，工具在独立的离线核验中解码 PNG（最多 1,000 万像素），并检查 SVG 是否为静态内容，拒绝脚本、外部引用和 XML 实体声明。工具还会核验 PDF 签名、输出字节数和 SHA-256，并用输入数据核对读回的摘要。所选的 `chart.<format>` 文件、`chart.json` 和 `receipt.json` 一次性发布到同一目录。回执记录输出哈希和字节数。发布前失败时目标目录不会出现。发布或清理状态不明时，工具会提示检查。
 
+在 Linux 上，发布保护会保持输出父目录的文件描述符打开，直至完成提交检查。事务结算或发布保护初始化失败时，关闭这些描述符。
+
 #### 读取工作区产物中的观测值
 
 在 Linux 上，可用 `source` 代替内联 `chart` 来读取 UTF-8 CSV、JSON 或 GeoJSON。指定图表 `type`、工作区相对 `path`，以及已知的小写 `sha256`。工具接受至多 8 MiB 的普通文件，拒绝路径穿越、任一路径组件的符号链接和硬链接。工具计算原始字节的 SHA-256，并在 `chart.json` 和回执的 `sourceArtifact` 中记录相对路径、摘要和字节数。

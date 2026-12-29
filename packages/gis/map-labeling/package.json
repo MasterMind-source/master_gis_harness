@@ -24,7 +24,6 @@
   "dependencies": {
     "@deepseek-ai/dsh-gis-map-layout": "workspace:*",
     "@deepseek-ai/dsh-gis-map-styling": "workspace:*",
-    "@deepseek-ai/dsh-gis-sandbox-runner": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
   "devDependencies": {

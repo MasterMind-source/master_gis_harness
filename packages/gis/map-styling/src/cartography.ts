@@ -27,6 +27,14 @@ export class CartographyError extends Error {
   }
 }
 
+/** Identify uncertain cartography publication or cleanup.
+ * @param error - Failure escaping a cartography job.
+ * @returns Whether an operator must inspect the previous job before reuse.
+ */
+export function cartographyRequiresInspection(error: unknown): boolean {
+  return SandboxError.requiresInspection(error)
+}
+
 /** QGIS XML policy module passed as an immutable resource to layout workers. */
 export const cartographyXmlPolicy = fileURLToPath(new URL('./safe_xml.py', import.meta.url))
 

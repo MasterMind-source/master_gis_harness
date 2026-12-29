@@ -81,6 +81,8 @@ The chart takes up to 10,000 observations. A PDP counts the grid and ICE predict
 
 The figures use Okabe–Ito colors and Viridis. PNG is rendered at 300 DPI, SVG keeps editable text and PDF embeds fonts. Before publishing, a separate offline verification run decodes PNG with a 10 million pixel limit and checks SVG for static content without scripts, external references or XML entity declarations. The tool also checks PDF signatures, output byte counts and SHA-256 digests, and verifies the read-back summary against the input. It publishes the requested `chart.<format>` files, `chart.json` and `receipt.json` as one directory. The receipt records output hashes and byte counts. Errors before publication leave the target absent. If publication or cleanup is uncertain, the tool reports that inspection is required.
 
+On Linux, the publication guard holds the output parent directories open through the commit check and closes them when the transaction settles or guard setup fails.
+
 #### Read observations from a workspace artifact
 
 Supply `source` in place of inline `chart` to read a UTF-8 CSV, JSON or GeoJSON artifact on Linux. Give the chart `type`, a workspace-relative `path`, and the expected lowercase `sha256` when available. The tool accepts regular files up to 8 MiB and rejects traversal, symlinks in any path component and hard links. It hashes the original bytes and records the relative path, digest and byte count under `sourceArtifact` in `chart.json` and the receipt.

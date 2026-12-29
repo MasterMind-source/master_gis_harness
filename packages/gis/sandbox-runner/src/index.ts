@@ -278,6 +278,7 @@ export function parseSandboxDiagnostic(value: unknown): SandboxDiagnostic | unde
 }
 
 /**
+ * Check whether a decoded value conforms to the closed worker diagnostic schema.
  * @param value - Decoded worker diagnostic.
  * @returns Whether all required fields and every supplied detail are valid.
  */
@@ -299,6 +300,7 @@ function diagnosticMessage(diagnostic: SandboxDiagnostic) {
 }
 
 /**
+ * Render a worker diagnostic with retry guidance supplied by the Host.
  * @param value - Decoded worker diagnostic.
  * @returns Session-safe details and Host guidance, or a generic process failure for invalid data.
  */
@@ -344,6 +346,7 @@ export class SandboxError extends HarnessError {
   }
 
   /**
+   * Convert an untrusted worker diagnostic into a Host refusal.
    * @param value - Untrusted decoded error from a worker, including exit-zero failure replies.
    * @returns A trusted refusal, falling back to PROCESS_FAILED without retaining invalid data.
    */

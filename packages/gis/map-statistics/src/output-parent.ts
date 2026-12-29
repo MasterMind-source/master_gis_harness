@@ -10,7 +10,7 @@ const sameInode = (left: BigIntStats, right: BigIntStats) => left.dev === right.
  * Creates missing parents on Linux through pinned directories. New parents may remain after a failed job.
  * @param root - Authorized canonical workspace root, which must already exist.
  * @param destination - Workspace-relative output file or directory, which must be absent.
- * @returns A guard to recheck immediately before the sandbox commits. Dispose it after the transaction settles.
+ * @returns A guard to recheck immediately before the sandbox commits. Disposing it after settlement releases the pinned directories.
  */
 export function prepareCartographyOutput(root: string, destination: string): Disposable & { verify(): void } {
   const anchor = parse(root).root
@@ -21,11 +21,25 @@ export function prepareCartographyOutput(root: string, destination: string): Dis
   if (!isAbsolute(root) || root === anchor || resolve(root) !== root || root.includes('\0')
     || invalid(name) || parts.some(invalid)) throw new SandboxError('PATH_DENIED')
 
-  const handles = new DisposableStack()
+  const handles: number[] = []
   const identities = new Map<string, BigIntStats>()
   const workspaceParts = root.slice(anchor.length).split(sep)
   let parent = anchor
   let pinned = anchor
+  let transferred = false
+
+  function closeHandles() {
+    const failures: unknown[] = []
+    for (let fd = handles.pop(); fd !== undefined; fd = handles.pop()) {
+      try {
+        closeSync(fd)
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, 'Failed to close cartography output directories.')
+  }
 
   function checkIdentities() {
     for (const [path, identity] of identities) {
@@ -49,7 +63,7 @@ export function prepareCartographyOutput(root: string, destination: string): Dis
     if (process.platform === 'linux') {
       const hold = (path: string) => {
         const fd = openSync(path, directoryFlags)
-        handles.defer(() => closeSync(fd))
+        handles.push(fd)
         identities.set(parent, fstatSync(fd, { bigint: true }))
         pinned = join('/proc/self/fd', String(fd))
       }
@@ -77,10 +91,13 @@ export function prepareCartographyOutput(root: string, destination: string): Dis
       pinned = parent
     }
     verify()
-    return { verify, [Symbol.dispose]: () => handles.dispose() }
+    const guard = { verify, [Symbol.dispose]: closeHandles }
+    transferred = true
+    return guard
   } catch (error) {
-    handles.dispose()
     if (error instanceof SandboxError) throw error
     throw new SandboxError('PATH_DENIED')
+  } finally {
+    if (!transferred) closeHandles()
   }
 }

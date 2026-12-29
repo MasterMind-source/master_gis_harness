@@ -83,6 +83,9 @@
 /deepseek-ai-dsh-repeat-tool-reminder/model-experience/repeat-failure-context-message/what-the-model-sees:
   en: 3521cd0c0a5232a4
   zh: 6144b64262a5561c
+/deepseek-ai-dsh-repeat-tool-reminder/model-experience/repeat-failure-context-message/what-the-model-sees/matching-failure-reminder:
+  en: 0f71cbb10dd71750
+  zh: 4befd281f9940f9f
 /deepseek-ai-dsh-repeat-tool-reminder/model-experience/repeat-failure-context-message/token-effect:
   en: 333ba1d3ace1be35
   zh: 1557f93d7e130ca2

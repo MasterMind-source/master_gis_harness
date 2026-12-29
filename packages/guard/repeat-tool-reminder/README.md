@@ -168,6 +168,8 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 Each matching failure that reaches a configured threshold adds this reminder. For tools with allowlisted output paths, the guard appends `Renaming the output path alone is unlikely to help.`
 
+##### Matching-failure reminder
+
 ```markdown
 <toolName> has failed <count> times with matching inputs. Inspect the latest error diagnostic. Change your strategy or inputs before retrying.
 ```

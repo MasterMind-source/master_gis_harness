@@ -42,6 +42,8 @@ Use `map.styling.inspect` to check renderer structure and read the named layers 
 
 The tool links a complete private file into place and checks the published bytes. Existing files are preserved. After an interruption inspect the output before choosing a new name.
 
+Cartography adapters can use `cartographyRequiresInspection(error)` to detect publication or cleanup failures that require operator inspection before another job.
+
 ## Dev Note
 
 None.

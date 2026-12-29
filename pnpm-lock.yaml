@@ -13445,9 +13445,6 @@ importers:
       '@deepseek-ai/dsh-gis-map-styling':
         specifier: workspace:*
         version: link:../map-styling
-      '@deepseek-ai/dsh-gis-sandbox-runner':
-        specifier: workspace:*
-        version: link:../sandbox-runner
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

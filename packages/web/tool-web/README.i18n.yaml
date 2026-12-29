@@ -138,8 +138,11 @@
   en: 3b38b49152238d9a
   zh: 97dc2f6cef13803b
 /deepseek-ai-dsh-tool-web/model-experience/fetch-result/what-the-model-sees:
-  en: 24d8bb93475df90f
-  zh: 1cd40c45bf524667
+  en: a61af6556f3e0dc4
+  zh: fa5be8de5958e6ab
+/deepseek-ai-dsh-tool-web/model-experience/fetch-result/what-the-model-sees/public-dataset-download-guidance:
+  en: 86ef80dd3f10a55e
+  zh: e74de4c599717dbb
 /deepseek-ai-dsh-tool-web/model-experience/fetch-result/token-effect:
   en: 55b062b0eed6ad7b
   zh: 460f35f5881d11ca

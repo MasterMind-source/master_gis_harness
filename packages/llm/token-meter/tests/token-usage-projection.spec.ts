@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmAttemptId, createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -110,7 +110,10 @@ describe('tokenUsage session projection', () => {
       async function* upstream() {
         yield* messagesDeltas
       }
-      const chunks = await Array.fromAsync(translate(upstream(), 'deepseek-flash', new ToolNames([], [])))
+      const chunks: StreamChunk[] = []
+      for await (const chunk of translate(upstream(), 'deepseek-flash', new ToolNames([], []))) {
+        chunks.push(chunk)
+      }
       expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_REFUSED' } } })
       startStep(session, 1, 1)
       session.append('assistant/attempt', {

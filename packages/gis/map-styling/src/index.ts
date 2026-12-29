@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { registerStyleTools, type StyleRuntime } from './style-tools.ts'
 
-export { CartographyError, cartographyReceipt, cartographyReceiptFields, cartographyXmlPolicy,
+export { CartographyError, cartographyReceipt, cartographyReceiptFields, cartographyRequiresInspection, cartographyXmlPolicy,
   parseCartographyReply, prepareCartographyOutput, runCartographyJob, validateCartographyRuntime } from './cartography.ts'
 export type { CartographyRuntime } from './cartography.ts'
 export { compileStyle, layerStyleSchema } from './style-spec.ts'
