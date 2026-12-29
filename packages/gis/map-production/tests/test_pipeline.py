@@ -23,6 +23,16 @@ from symbol_worker import encode
 
 
 class ProductionPipelineTests(unittest.TestCase):
+    def test_candidate_refusals_keep_integrity_and_export_limits_distinct(self):
+        for code, expected in (
+            ("LAYOUT_REVISION_BINDING_MISMATCH", ("OUTPUT_QC_FAILED", "layout", "MISMATCH")),
+            ("LAYOUT_REVISION_TARGET_REFUSED", ("INVALID_LAYOUT", "layout", "INVALID")),
+            ("BUDGET_EXCEEDED", ("RESOURCE_LIMIT", "export", "LIMIT_EXCEEDED")),
+        ):
+            with self.subTest(code=code):
+                diagnostic = pipeline.refusal_diagnostic(Refusal(code, "private"), "CARTOGRAPHY_FAILED")
+                self.assertEqual(diagnostic, dict(zip(("code", "phase", "reason"), expected)))
+
     def test_repaired_multipart_choropleth_and_closed_diagnostics(self):
         from osgeo import gdal, ogr
         from qgis.core import Qgis

@@ -40,7 +40,7 @@ kind: package-bundle
 <a id="dev-note"></a>
 ## 开发备注
 
-无。
+印刷版式工作进程在冻结绑定不一致时返回 `OUTPUT_QC_FAILED`，在导出预算耗尽时返回导出阶段的 `RESOURCE_LIMIT`。参见[候选版式的发布与恢复](../map-production/README.zh.md#publication-and-recovery)。
 
 <a id="model-experience"></a>
 ## 模型体验

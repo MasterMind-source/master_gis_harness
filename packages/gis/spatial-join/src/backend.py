@@ -296,7 +296,7 @@ class Work:
         for br in by_id.values():
             if br['q'] is not None:
                 feature=QgsFeature(br['fid']);feature.setGeometry(br['q'])
-                require(index.addFeature(feature),'BACKEND','QGIS index insert failed')
+                require(index.addFeature(feature),'BACKEND_FAILED','QGIS index insert failed')
         for ar in self.records(a,'a'):
             matches=[]
             if ar['q'] is not None:
@@ -306,7 +306,7 @@ class Work:
                     self.candidate()
                     ag=ar['q'];bg=by_id[fid]['q']
                     result=ag.isGeosEqual(bg) if self.r['predicate']=='equals' else getattr(ag,self.r['predicate'])(bg)
-                    require(not ag.lastError() and not bg.lastError(),'BACKEND','Exact QGIS predicate failed')
+                    require(not ag.lastError() and not bg.lastError(),'BACKEND_FAILED','Exact QGIS predicate failed')
                     if result:
                         require(self.pairs<self.budgets['max_pairs'],'RESOURCE_LIMIT','Matched pair limit reached before materialization')
                         self.pairs+=1;matches.append(fid)

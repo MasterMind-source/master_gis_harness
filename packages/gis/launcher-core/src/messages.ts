@@ -63,9 +63,16 @@ function usageOf(value: unknown, search?: WebSearch, previous?: number): Usage {
   }
 }
 
+const tokenFields = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']
+
 function usageRecord(value: unknown): Record<string, unknown> {
-  try { return record(value) }
-  catch (error) {
+  try {
+    const usage = record(value)
+    for (const key of tokenFields) {
+      if (usage[key] !== undefined) units(usage[key])
+    }
+    return usage
+  } catch (error) {
     if (!(error instanceof Refusal)) throw error
     throw new Refusal('USAGE_MISSING', 502)
   }
@@ -81,6 +88,16 @@ export class MissingSearchCount extends Refusal {
   }
 }
 
+// Match Messages error discriminants only. Provider prose and the rest of the body stay private.
+function upstreamFailure(value: unknown): Refusal {
+  const fields = (raw: unknown) => raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const envelope = fields(value)
+  const error = fields(envelope.error)
+  const refused = [error.code, error.type, error.stop_reason, envelope.code, envelope.type, envelope.stop_reason, envelope.error]
+    .some(field => typeof field === 'string' && ['refusal', 'content_filter', 'sensitive', 'model_refused'].includes(field.toLowerCase()))
+  return new Refusal(refused ? 'MODEL_REFUSED' : 'UPSTREAM_ERROR', 502)
+}
+
 /** The terminal event stays private until the WAL settlement commits.
  * @param source - First response from the fixed upstream.
  * @param target - Authenticated host connection.
@@ -94,10 +111,10 @@ export async function relay(
   source: IncomingMessage, target: ServerResponse, secret: string, stream: boolean, signal: AbortSignal,
   search?: WebSearch,
 ): Promise<{ usage: Usage; tail: string }> {
-  if (source.statusCode !== 200) throw new Refusal('UPSTREAM_REFUSED', 502)
+  const failed = source.statusCode !== 200
   source.setEncoding('utf8')
   let buffer = ''
-  let start: Record<string, unknown> | undefined
+  let counters: Record<string, unknown> | undefined
   let usage: Usage | undefined
   let stop = ''
   let held = ''
@@ -112,31 +129,40 @@ export async function relay(
     if (typeof chunk !== 'string') throw new Refusal('UPSTREAM_REFUSED', 502)
     buffer += chunk
     if (held.length + buffer.length > 16 * 1024 * 1024) throw new Refusal('UPSTREAM_SIZE', 502)
-    if (!stream) continue
+    if (failed || !stream) continue
     for (;;) {
       const match = /\r?\n\r?\n/u.exec(buffer)
       if (!match) break
       const frame = buffer.slice(0, match.index + match[0].length)
       buffer = buffer.slice(frame.length)
-      if (stop || frame.includes(secret)) throw new Refusal('INVALID_FRAME', 502)
+      if (stop) throw new Refusal('INVALID_FRAME', 502)
       const lines = frame.split(/\r?\n/u)
-      if (lines.some(line => /^event: ?error$/u.test(line))) throw new Refusal('UPSTREAM_ERROR', 502)
+      const errorFrame = lines.some(line => /^event: ?error$/u.test(line))
       const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')
-      if (data) {
-        const event = record(JSON.parse(data))
-        if (event.type === 'error') throw new Refusal('UPSTREAM_ERROR', 502)
+      const event = data ? record(JSON.parse(data)) : undefined
+      if (errorFrame || event?.type === 'error') throw upstreamFailure(event)
+      if (frame.includes(secret)) throw new Refusal('INVALID_FRAME', 502)
+      if (event) {
         if (event.type === 'message_start') {
-          if (start) throw new Refusal('INVALID_START', 502)
-          start = usageRecord(message(event.message).usage)
-          searches = searchCount(start, search)
+          if (counters) throw new Refusal('INVALID_START', 502)
+          counters = usageRecord(message(event.message).usage)
+          searches = searchCount(counters, search)
+          // Only a delta can confirm billed output and final server tool use.
+          delete counters.output_tokens
         }
-        if (event.type === 'message_delta' && search && (!start || !event.usage)) throw new Refusal('INVALID_FRAME', 502)
-        if (event.type === 'message_delta' && start && event.usage !== undefined) {
+        if (event.type === 'message_delta' && search && (!counters || !event.usage)) throw new Refusal('INVALID_FRAME', 502)
+        if (event.type === 'message_delta' && counters && event.usage !== undefined) {
           const delta = usageRecord(event.usage)
-          // Initial counts can be zero before the server runs tools. Only the delta confirms final usage.
-          usage = usageOf({ ...start, ...delta, output_tokens: delta.output_tokens,
-            server_tool_use: delta.server_tool_use }, search, searches)
-          if (usage.searchRequests !== undefined) searches = usage.searchRequests
+          for (const key of tokenFields) {
+            if (delta[key] !== undefined) counters[key] = delta[key]
+          }
+          counters.server_tool_use = delta.server_tool_use
+          if (counters.output_tokens === undefined) {
+            searches = searchCount(delta, search, searches) ?? searches
+          } else {
+            usage = usageOf(counters, search, searches)
+            if (usage.searchRequests !== undefined) searches = usage.searchRequests
+          }
         }
         if (event.type === 'message_stop') {
           stop = frame
@@ -147,14 +173,17 @@ export async function relay(
       else if (!target.write(frame)) await once(target, 'drain', { signal })
     }
   }
+  if (failed) throw upstreamFailure(JSON.parse(buffer))
   if (!source.complete && stream) throw new Refusal('UPSTREAM_SSE_TRUNCATED', 502)
   if (!source.complete || buffer.includes(secret)) throw new Refusal('INCOMPLETE', 502)
   if (!stream) {
-    const reply = message(JSON.parse(buffer))
+    const raw = record(JSON.parse(buffer))
+    if (raw.type === 'error' || 'error' in raw) throw upstreamFailure(raw)
+    const reply = message(raw)
     if (reply.type !== 'message') throw new Refusal('INVALID_MESSAGE', 502)
     usage = usageOf(reply.usage, search)
     // A complete message identifies the missing counter. It supplies no independent fee ceiling.
-    if (search && usage.searchRequests === undefined && reply.stop_reason === 'end_turn' && !('error' in reply)) {
+    if (search && usage.searchRequests === undefined && reply.stop_reason === 'end_turn') {
       throw new MissingSearchCount(usage)
     }
   } else if (!stop || buffer.trim()) throw new Refusal('UPSTREAM_SSE_TRUNCATED', 502)

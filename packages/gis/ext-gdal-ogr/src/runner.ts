@@ -163,14 +163,11 @@ export class GdalOgrRunner {
   private parseReply(text: string, request: Request, identity: CallIdentity): Receipt {
     let value: unknown
     try { value = JSON.parse(text, publicWorkerField) } catch { throw new Failure('CONTRACT', 'GDAL/OGR worker returned invalid JSON') }
-    if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-      const refusal = value as { code?: unknown; message?: unknown }
-      if (typeof refusal.code !== 'string' || typeof refusal.message !== 'string' || !/^[A-Z_]{1,40}$/.test(refusal.code)) {
-        throw new Failure('CONTRACT', 'Invalid GDAL/OGR refusal')
+    if (value && typeof value === 'object') {
+      if ('error' in value) throw SandboxError.fromDiagnostic(value.error)
+      if ('success' in value && value.success === false) {
+        throw workerFailure('code' in value ? value.code : undefined, request)
       }
-      // Worker text can reach the model. Only the fixed examples may contain path separators.
-      const message = safeWorkerMessage(refusal.message) ? refusal.message : 'GDAL/OGR could not complete the operation.'
-      throw new Failure(refusal.code, message)
     }
     try { return parseReceipt(value, request, identity, this.options) } catch {
       throw new Failure('CONTRACT', 'Invalid GDAL/OGR provider receipt')
@@ -221,9 +218,42 @@ function publicWorkerField(key: string, value: unknown): unknown {
   return value.replace(/(?:[A-Za-z]:[/\\]|\\|(?<![A-Za-z0-9_.-])\/(?!\s)|\/(?:tmp|home|var\/tmp|output)\/)[^"]*/gu, '[redacted]')
 }
 
-function safeWorkerMessage(message: string): boolean {
-  return message.split(' ').every(token => /^[A-Za-z0-9_.,:;`'()+<>-]+$/u.test(token)
-    || /^(?:GDAL\/OGR|`(?:data\/(?:input\.(?:tif|gpkg)|mask\.gpkg)|out\/result\.(?:tif|gpkg))`[.,]?)$/u.test(token))
+function workerFailure(code: unknown, request: Request): Error {
+  switch (code) {
+    case 'PATH_DENIED':
+    case 'OUTPUT_EXISTS':
+    case 'INPUT_BUSY':
+    case 'PATH_CHANGED':
+      return sandboxFailure(new SandboxError(code), request)
+    case 'LAYER_REQUIRED':
+      return new Failure(code, 'Layer: set layer to a name present in the GeoPackage.')
+    case 'FORMAT_UNSUPPORTED':
+      if (!legacyAlgorithms.has(request.algorithm_id) || hasRecipe(request)) {
+        return new Failure(code, request.algorithm_id.startsWith('ogr.')
+          ? 'Format: use a readable single-file GeoPackage such as `data/input.gpkg`.'
+          : 'Format: use a readable single-file GeoTIFF such as `data/input.tif`.')
+      }
+      return new Failure(code, 'GDAL/OGR could not complete the operation.')
+    case 'INVALID_PARAMETERS':
+      return new Failure(code, request.params && 'band' in request.params
+        ? 'Parameter band: select a band present in input, starting at 1.'
+        : 'Parameters: use the selected recipe parameter names, types and bounds.')
+    case 'ASSET_SNAPSHOT_DRIFT':
+    case 'BACKEND_ERROR':
+    case 'BUDGET_EXCEEDED':
+    case 'CAPABILITY_NOT_APPROVED':
+    case 'CRS_REQUIRED':
+    case 'INPUT_CHANGED':
+    case 'INVALID_ARGUMENT':
+    case 'NOT_FOUND':
+    case 'OUTPUT_QC_FAILED':
+    case 'PARAMETER_UNSUPPORTED':
+    case 'VERSION_UNSUPPORTED':
+    case 'WORKSPACE_REQUIRED':
+      return new Failure(code, 'GDAL/OGR could not complete the operation. Check the workspace and runtime.')
+    default:
+      return new Failure('CONTRACT', 'Invalid GDAL/OGR refusal')
+  }
 }
 
 function sandboxFailure(error: SandboxError, request: Request): Error {

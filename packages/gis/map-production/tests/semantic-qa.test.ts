@@ -612,6 +612,7 @@ type Scenario = {
     | 'baseline' | 'retry' | 'oversize' | 'cancel' | 'auth' | 'atlas-format' | 'atlas-id' | 'lost-file' | 'consumer'
     | 'readback-limit' | 'candidate-auth' | 'candidate-cancel' | 'uncertain' | 'baseline-receipt'
   skip?: 'offline' | 'vision-unavailable' | 'egress-denied' | 'timeout' | 'invalid-revision'
+  candidateDiagnostic?: SandboxError['diagnostic']
   publishAdmissionError?: SandboxError
   publishError?: Error
 }
@@ -738,6 +739,9 @@ async function pipelineFixture(t: TestContext, scenario: Scenario = {}) {
               baseline: { kind: 'single-page', layoutId: 'layout', baseDigest: proposal.baseDigest, itemIds: [itemId], revision: 2 },
               delta: proposal,
             })
+            if (scenario.candidateDiagnostic) {
+              return { stdout: JSON.stringify({ success: false, error: scenario.candidateDiagnostic }), outputs: {} }
+            }
             if (fault === 'geometry') {
               return { stdout: JSON.stringify({ error: 'LAYOUT_REVISION_READBACK_FAILED', message: 'Geometry drift' }), outputs: {} }
             }
@@ -929,6 +933,32 @@ for (const fault of [
     assert.deepEqual(run.passes, ['baseline', 'candidate'])
     assert.equal(run.published.length, 0)
     assert.ok(run.staging.every(path => !existsSync(path)))
+  })
+}
+
+for (const candidateDiagnostic of [
+  { code: 'OUTPUT_QC_FAILED', phase: 'layout', reason: 'MISMATCH' },
+  { code: 'RESOURCE_LIMIT', phase: 'execute', reason: 'LIMIT_EXCEEDED' },
+] as const) {
+  void test(`candidate ${candidateDiagnostic.reason} during ${candidateDiagnostic.phase} blocks all publication`, async (t) => {
+    const run = await pipelineFixture(t, { candidateDiagnostic })
+    await assert.rejects(run.run(), { code: candidateDiagnostic.code })
+    assert.deepEqual(run.passes, ['baseline', 'candidate'])
+    assert.equal(run.published.length, 0)
+    assert.ok(run.staging.every(path => !existsSync(path)))
+  })
+}
+
+for (const [candidateDiagnostic, reason] of [
+  [{ code: 'INVALID_LAYOUT', phase: 'layout', reason: 'INVALID' }, 'invalid-revision'],
+  [{ code: 'RESOURCE_LIMIT', phase: 'export', reason: 'LIMIT_EXCEEDED' }, 'budget'],
+] as const) {
+  void test(`candidate worker refusal preserves the checked baseline for ${reason}`, async (t) => {
+    const run = await pipelineFixture(t, { candidateDiagnostic })
+    const manifest = await expectBundle(run, 'baseline')
+    assert.deepEqual(run.passes, ['baseline', 'candidate'])
+    assert.equal(manifest.semanticQaSkippedReason, reason)
+    assert.equal(manifest.candidateEvidence, undefined)
   })
 }
 

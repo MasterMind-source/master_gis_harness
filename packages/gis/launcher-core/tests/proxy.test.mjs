@@ -13,6 +13,9 @@ import { Ledger } from '../src/ledger.ts'
 import { policySettings } from '../src/policy-store.ts'
 import { listen } from '../src/proxy.ts'
 import { pin } from '../src/transport.ts'
+import { ToolNames } from '../../../llm/llm-deepseek/src/tool-names.ts'
+import { translate } from '../../../llm/llm-deepseek/src/translate.ts'
+import { providerError } from '../../../llm/llm-deepseek/src/transport.ts'
 import messagesDeltas from '../../../llm/token-meter/tests/fixtures/messages-multi-delta.json' with { type: 'json' }
 
 const key = 'fake-key-never-echo'
@@ -290,6 +293,48 @@ function unknownFailure(code, httpStatus, retryable) {
   return { code, httpStatus, retryable: Number(retryable), status: 'unknown', reserved: 200,
     promptTokens: null, completionTokens: null, totalTokens: null, estimatedCost: null }
 }
+
+test('structured HTTP and SSE refusals suppress retries even on transient statuses', async t => {
+  const detail = { message: key }
+  const cases = [
+    [429, JSON.stringify({ error: { ...detail, type: 'refusal' } })],
+    [500, JSON.stringify({ error: { ...detail, code: 'content_filter' } })],
+    [500, JSON.stringify({ error: 'MODEL_REFUSED' })],
+    [200, `event: error\ndata: ${JSON.stringify({ error: { ...detail, stop_reason: 'refusal' } })}\n\n`],
+    [200, `data: ${JSON.stringify({ type: 'error', error: { ...detail, code: 'MODEL_REFUSED' } })}\n\n`],
+  ]
+  for (const [status, body] of cases) {
+    const { send, hits, db, path, close } = await rig(t, { respond: res => res.writeHead(status).end(body) })
+    const response = await send('refused', undefined, { stream: true })
+    assert.equal(response.status, 502)
+    const failure = JSON.parse(response.text)
+    assert.deepEqual(failure, { error: 'MODEL_REFUSED', retryable: false })
+    assert.equal(providerError(failure, response.status).code, 'MODEL_REFUSED')
+    assert.deepEqual(hits, ['/messages'])
+    assert.equal(db.summary().pending, 1)
+    await close()
+    assert.equal(messageFailureRows(path)[0].retryable, 0)
+  }
+})
+
+test('after progressive delivery the proxy ends with one redacted refusal frame', async t => {
+  const start = 'data: {"type":"message_start","message":{"usage":{"input_tokens":1}}}\n\n'
+  const { send, hits, db } = await rig(t, { respond(res) {
+    res.end(start + `event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'content_filter', message: key } })}\n\n`)
+  } })
+  const response = await send('partial', undefined, { stream: true })
+  assert.equal(response.text, start + 'event: error\ndata: {"type":"error","error":"MODEL_REFUSED","retryable":false}\n\n')
+  assert.deepEqual(hits, ['/messages'])
+  assert.equal(db.summary().pending, 1)
+})
+
+test('search refusal preserves the pending search debit and stops retries', async t => {
+  const { send, hits, db } = await rig(t, { webSearch, respond: res => res.writeHead(500).end('{"code":"refusal"}') })
+  const response = await send('search-refused', undefined, { body: search })
+  assert.deepEqual(JSON.parse(response.text), { error: 'MODEL_REFUSED', retryable: false })
+  assert.equal(db.summary().committed, 230)
+  assert.deepEqual(hits, ['/messages'])
+})
 
 test('ordinary Messages failures expose only the allowlisted code and retry decision', async t => {
   const privateText = 'private-upstream-body ' + key
@@ -822,6 +867,28 @@ test('Messages SSE settles the same multi-delta refusal usage as token-meter', a
   const { promptTokens, completionTokens, totalTokens, committed } = db.summary()
   assert.deepEqual({ promptTokens, completionTokens, totalTokens, committed },
     { promptTokens: 21, completionTokens: 7, totalTokens: 28, committed: 35 })
+})
+
+test('sparse Messages deltas bill exactly the counters emitted to token-meter', async t => {
+  const events = [
+    messagesDeltas[0],
+    { type: 'message_delta', usage: { input_tokens: 8, output_tokens: 3 } },
+    { type: 'message_delta', usage: { cache_read_input_tokens: 13 } },
+    { type: 'message_delta', delta: { stop_reason: 'refusal' }, usage: { output_tokens: 7 } },
+    { type: 'message_stop' },
+  ]
+  const { send, db } = await rig(t, { respond(res) {
+    res.end(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''))
+  } })
+  assert.equal((await send('sparse', undefined, { stream: true })).status, 200)
+  async function* upstream() { yield* events }
+  const chunks = await Array.fromAsync(translate(upstream(), 'flash', new ToolNames([], [])))
+  const usage = chunks.find(chunk => chunk.type === 'usage').usage
+  const { promptTokens, completionTokens, totalTokens, committed } = db.summary()
+  assert.equal(promptTokens, usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens)
+  assert.equal(completionTokens, usage.outputTokens)
+  assert.equal(totalTokens, usage.totalTokens)
+  assert.deepEqual([promptTokens, completionTokens, totalTokens, committed], [24, 7, 31, 38])
 })
 
 test('Messages responses without verifiable usage retain the full debit', async t => {

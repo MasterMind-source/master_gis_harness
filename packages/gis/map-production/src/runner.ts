@@ -75,10 +75,16 @@ export class ProductionRunner {
       try { value = JSON.parse(text) } catch (error) {
         throw new Error('CONTRACT: Worker returned invalid JSON; inspect the destination before retrying', { cause: error })
       }
-      if (value && typeof value === 'object' && 'success' in value && value.success === false) {
-        if ('code' in value && typeof value.code === 'string' && /^[A-Z_]{1,40}$/.test(value.code)
-          && 'message' in value && typeof value.message === 'string' && value.message.length <= 256) throw failure(value.code, value.message)
-        throw failure('CONTRACT', 'Worker returned an invalid refusal')
+      if (value && typeof value === 'object') {
+        if ('error' in value) throw SandboxError.fromDiagnostic(value.error)
+        if ('success' in value && value.success === false) {
+          switch ('code' in value && value.code) {
+            case 'OUTPUT_SIZE': throw failure('OUTPUT_SIZE', 'Reduce the map DPI to fit maxOutputBytes.')
+            case 'MISSING_GLYPH': throw failure('MISSING_GLYPH', 'Install a font covering the map title and legend.')
+            case 'LAYOUT': throw failure('LAYOUT', 'Check the title length, legend and map scale.')
+            default: throw SandboxError.fromDiagnostic(undefined)
+          }
+        }
       }
       if (Buffer.byteLength(text) > limits.maxOutputBytes) throw failure('CONTRACT', 'Worker receipt exceeded maxOutputBytes')
       const receipt = parseReceipt(value, request, identity, this.options)

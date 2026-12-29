@@ -42,7 +42,7 @@ For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryR
 <a id="troubleshoot-a-call"></a>
 ## Troubleshoot a call
 
-Use the error message to identify the field to correct. Path examples are relative to your Session workspace.
+The Host discards worker messages and supplies guidance from recognized error codes. For `PATH_DENIED`, check workspace access and the input and output paths. Path examples are relative to your Session workspace.
 
 - **Path.** Use an existing input file such as `data/input.gpkg`. For a write, select an unused output such as `out/result.tif` in an existing directory.
 - **Format.** Use the dataset type the operation expects. Recipe inputs use single-file GeoTIFF (`.tif` or `.tiff`) or GeoPackage (`.gpkg`). For a write, use the operation's format and a matching recipe output extension.

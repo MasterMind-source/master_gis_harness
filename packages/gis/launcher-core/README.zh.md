@@ -65,7 +65,7 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 搜索请求可在 `concurrency` 和已配置的 `budgetCap` 限制内并发执行。转发前，账本为每个请求以单个事务预留最坏情况下的令牌费用，加上获准搜索次数乘以已确认单价所得的费用。代理严格校验 JSON 和服务器发送事件（SSE）中的 `server_tool_use.web_search_requests`，并在结算后才发出搜索响应。
 
-搜索用量未经核实会返回 HTTP 502 `SEARCH_USAGE_UNKNOWN`。不在活动请求集合中的待结算费用继续全额预留。无法归类的费用和旧版未知费用均以 HTTP 503 `SEARCH_USAGE_PENDING` 阻止新请求，重启后仍然有效。已核实费用上限的记录只阻止新搜索。独占命令及计费证据要求见[离线搜索对账](../../../docs/gis/operations.zh.md#reconcile-search-usage)。
+HTTP 或 SSE 错误中的结构化拒答返回 `MODEL_REFUSED`，即使上游返回 HTTP 429 或 500 也不会自动重试。其他搜索用量未经核实的情况返回 HTTP 502 `SEARCH_USAGE_UNKNOWN`。不在活动请求集合中的待结算费用继续全额预留。无法归类的费用和旧版未知费用均以 HTTP 503 `SEARCH_USAGE_PENDING` 阻止新请求，重启后仍然有效。已核实费用上限的记录只阻止新搜索。独占命令及计费证据要求见[离线搜索对账](../../../docs/gis/operations.zh.md#reconcile-search-usage)。
 
 在 `policy.json` 或首次 `configure` 中，`probeTimeoutMs` 限制在线探测及其单次授权的有效期，默认 30000 毫秒。`startupTimeoutMs` 限制等待 DSH 就绪的时间，默认 60000 毫秒。两者只接受 1000 至 600000 之间的整数，含端点。无效值会触发 `INVALID_TIMEOUT`。
 
@@ -91,7 +91,7 @@ Web 宿主以内联方式发送图片，图片编码累计上限为 20 MiB，代
 
 #### 令牌影响
 
-启动器不增加提示。账本统计提供商返回的输入、缓存读写和输出令牌。
+启动器不增加提示。账本统计提供商返回的输入、缓存读写和输出令牌。每次 SSE 更新只替换本次上报的令牌计数。搜索流的最后一次用量更新必须确认累计搜索次数。
 
 #### KV 缓存影响
 

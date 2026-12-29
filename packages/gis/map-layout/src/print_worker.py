@@ -62,8 +62,12 @@ def refusal_diagnostic(error, fallback):
     if isinstance(error, DiagnosticRefusal):
         return error.diagnostic
     code = error.code if isinstance(error, (Refusal, LayerRefusal)) else None
-    if isinstance(error, (MemoryError, OverflowError)) or code in (
-        "BUDGET_EXCEEDED", "ATLAS_QA_PAGE_LIMIT", "ATLAS_QA_BUDGET_EXCEEDED"
+    if code == "LAYOUT_REVISION_BINDING_MISMATCH":
+        fields = ("OUTPUT_QC_FAILED", "layout", "MISMATCH")
+    elif code == "BUDGET_EXCEEDED":
+        fields = ("RESOURCE_LIMIT", "export", "LIMIT_EXCEEDED")
+    elif isinstance(error, (MemoryError, OverflowError)) or code in (
+        "ATLAS_QA_PAGE_LIMIT", "ATLAS_QA_BUDGET_EXCEEDED"
     ):
         fields = ("RESOURCE_LIMIT", "execute", "LIMIT_EXCEEDED")
     elif isinstance(error, ImportError) or code in ("VERSION", "BACKEND_UNAVAILABLE"):
@@ -72,13 +76,13 @@ def refusal_diagnostic(error, fallback):
         fields = ("INVALID_INPUT", "input", "MISSING")
     elif code in ("INVALID_LAYOUT", "INVALID_QPT"):
         fields = (code, "layout", "INVALID")
-    elif code in ("INVALID_LAYOUT_REVISION", "LAYOUT_REVISION_BINDING_MISMATCH", "INVALID_VISUAL_QA"):
+    elif code in ("INVALID_LAYOUT_REVISION", "LAYOUT_REVISION_TARGET_REFUSED"):
         fields = ("INVALID_LAYOUT", "layout", "INVALID")
     elif code in ("INVALID_LAYER", "INVALID_STYLE", "INVALID_LABELING", "INVALID_ATLAS"):
         fields = (code, "input", "INVALID")
     elif code in ("DRIVER", "ZONE_LAYER"):
         fields = ("INVALID_LAYER", "input", "INVALID")
-    elif code in ("INVALID_SELECTION", "UNSAFE_XML", "INPUT_FORMAT", "UNSAFE_SVG"):
+    elif code in ("INVALID_VISUAL_QA", "INVALID_SELECTION", "UNSAFE_XML", "INPUT_FORMAT", "UNSAFE_SVG"):
         fields = ("INVALID_INPUT", "input", "INVALID")
     elif code in ("SELECTION_DRIFT", "ASSET_SNAPSHOT_DRIFT"):
         fields = ("INVALID_INPUT", "input", "MISMATCH")

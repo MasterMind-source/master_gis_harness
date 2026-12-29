@@ -32,7 +32,7 @@ kind: package-bundle
 
 两个输入声明的坐标系 WKT 必须完全一致。收到 `CRS_MISMATCH` 时，请先将两个输入重投影到同一坐标系，再运行空间连接。字段标识符可含中文，首字符须为字母，每个名称连同前缀或自动生成的后缀不得超过 63 个 UTF-8 字节。图层名和 `b_prefix` 须使用 ASCII。交付时请为 GeoPackage 和 ZIP 选用 ASCII 文件名。
 
-完整回执含元数据限 192 KiB，发布前核对请求和两轮质检。成功返回哈希、版本、字段、计数和 OGR 回读信息。每个输入的 `sha256` 标识工作区文件，`snapshotSha256` 对应输出记录引用的暂存快照摘要。若收到 `PUBLICATION_UNKNOWN`、`OUTCOME_UNKNOWN` 或 `CLEANUP_FAILED`，先停止后续操作，复核保留的路径、所有权和哈希后再重试。发布确认失败时保留已发布文件。清理时拒绝删除被替换的暂存目录。
+QGIS 索引插入或精确空间谓词计算失败时，发布前返回 `BACKEND_FAILED`。完整回执含元数据限 192 KiB，发布前核对请求和两轮质检。成功返回哈希、版本、字段、计数和 OGR 回读信息。每个输入的 `sha256` 标识工作区文件，`snapshotSha256` 对应输出记录引用的暂存快照摘要。若收到 `PUBLICATION_UNKNOWN`、`OUTCOME_UNKNOWN` 或 `CLEANUP_FAILED`，先停止后续操作，复核保留的路径、所有权和哈希后再重试。发布确认失败时保留已发布文件。清理时拒绝删除被替换的暂存目录。
 
 <a id="verification"></a>
 ## 验证

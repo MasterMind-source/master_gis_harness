@@ -142,6 +142,10 @@ function messageFailure(error: unknown, source: IncomingMessage | undefined, sig
 function sendFailure(res: ServerResponse, status: number, body: { error: string; retryable?: boolean }): void {
   if (res.destroyed) return
   if (res.headersSent) {
+    if (body.error === 'MODEL_REFUSED') {
+      res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', ...body })}\n\n`)
+      return
+    }
     res.destroy()
     return
   }
@@ -185,6 +189,13 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
         reply = await relay(source, res, secret, call.stream, signal, rate.search)
         signal.throwIfAborted()
       } catch (error) {
+        if (error instanceof Refusal && error.code === 'MODEL_REFUSED') {
+          // Existing ledgers store the transport category. The caller needs the model's terminal decision.
+          ledger.finish(requestId, rate, rate.search ? searchFailure(error, source, rate)
+            : { code: 'UPSTREAM_HTTP_ERROR', httpStatus: source?.statusCode, retryable: false })
+          sendFailure(res, 502, { error: error.code, retryable: false })
+          return
+        }
         if (rate.search) {
           ledger.finish(requestId, rate, searchFailure(error, source, rate))
           throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)

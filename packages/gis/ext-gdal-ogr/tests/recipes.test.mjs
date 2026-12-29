@@ -4,6 +4,7 @@ import { chmod, copyFile, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'n
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { AssetRegistry } from '../../asset-registry/src/index.ts'
 import { builtinAssetSnapshotDigest, resolveRecipe } from '../src/recipes.ts'
 
@@ -143,6 +144,34 @@ void test('tool diagnostics identify the invalid field and omit host and worker 
     const reply = JSON.stringify({ success: false, code: 'FORMAT_UNSUPPORTED', message: `Cannot read ${path}` })
     assert.throws(() => runner.parseReply(reply, legacyInfo, identity),
       diagnostic('FORMAT_UNSUPPORTED', 'GDAL/OGR could not complete the operation.', path, root))
+  }
+})
+
+void test('GDAL/OGR tool results discard worker prose and retain Host path guidance', async t => {
+  const { GdalOgrRunner } = await import('../src/runner.ts')
+  const runner = new GdalOgrRunner({}, runnerConfig(fixtureRoot.slice(0, -1)), backend)
+  t.after(() => runner.dispose())
+  const message = 'BenignCanary'
+  const request = { algorithm_id: 'gdal.info.raster', input: 'data/input.tif' }
+  for (const [code, guidance] of [
+    ['PATH_DENIED', 'Path: use an accessible workspace-relative input such as `data/input.tif`. For writes, use an existing output directory and a fresh filename.'],
+    ['FORMAT_UNSUPPORTED', 'GDAL/OGR could not complete the operation.'],
+  ]) {
+    const reply = JSON.stringify({ success: false, code, message })
+    const pipeline = new ToolExecutionPipeline({
+      tools: {
+        executable: () => ({ execute: args => runner.parseReply(reply, args, {}) }),
+        checkGuards: () => undefined,
+      },
+      waterfall: (...args) => args.at(-1)(),
+    })
+    const prepared = await pipeline.prepare({
+      signal: new AbortController().signal, name: 'gis_ext_gdal_ogr.run', callId: 'test', arguments: request,
+    })
+    assert.equal(prepared.kind, 'dispatch')
+    const { result } = await pipeline.dispatch(prepared.exec)
+    assert.deepEqual(result.content, [{ type: 'text', text: `Error: ${code}: ${guidance}` }])
+    assert.ok(!JSON.stringify(result.content).includes(message))
   }
 })
 

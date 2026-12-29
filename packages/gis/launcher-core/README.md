@@ -63,7 +63,7 @@ To enable host `web_search`, save operator-confirmed `policy.webSearch` in `poli
 
 Search requests can run concurrently within `concurrency` and any configured `budgetCap`. Before dispatch, the ledger atomically reserves each request’s worst-case token cost plus its permitted search count multiplied by the confirmed unit price. The proxy strictly validates `server_tool_use.web_search_requests` in JSON and server-sent events (SSE) and releases the search response only after settlement.
 
-Unverified search usage fails with HTTP 502 `SEARCH_USAGE_UNKNOWN`. A pending charge outside the live request set retains its full reservation. Unclassified and legacy charges block new requests with HTTP 503 `SEARCH_USAGE_PENDING` across restarts. Verified cap-bounded charges block only new searches. See [offline search reconciliation](../../../docs/gis/operations.md#reconcile-search-usage) for the exclusive commands and billing evidence requirements.
+Structured refusals in HTTP or SSE errors return `MODEL_REFUSED` without automatic retry, even on upstream HTTP 429 or 500. Other unverified search usage fails with HTTP 502 `SEARCH_USAGE_UNKNOWN`. A pending charge outside the live request set retains its full reservation. Unclassified and legacy charges block new requests with HTTP 503 `SEARCH_USAGE_PENDING` across restarts. Verified cap-bounded charges block only new searches. See [offline search reconciliation](../../../docs/gis/operations.md#reconcile-search-usage) for the exclusive commands and billing evidence requirements.
 
 In `policy.json` or first-run `configure`, `probeTimeoutMs` limits the live probe and its single-use grant to 30000 ms by default. `startupTimeoutMs` limits the wait for DSH readiness to 60000 ms by default. Both accept integers from 1000 through 600000 ms. Invalid values raise `INVALID_TIMEOUT`.
 
@@ -87,7 +87,7 @@ The selected GIS overlay determines the tools and context. The proxy accepts DSH
 
 #### Token effect
 
-The launcher adds no prompt. The ledger counts provider input, cache reads and writes, and output.
+The launcher adds no prompt. The ledger counts provider input, cache reads and writes, and output. Each SSE update replaces only the token counters it reports. The final search update must confirm the cumulative search count.
 
 #### KV Cache effect
 

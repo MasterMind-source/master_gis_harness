@@ -573,9 +573,11 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
                   candidate = await host.withSandbox(candidateSandbox, signal, job => stagePass(job, candidateFolder, revision))
                 } catch (error) {
                   signal.throwIfAborted()
-                  if (error instanceof SandboxError && error.diagnostic?.code === 'INVALID_LAYOUT') {
+                  const diagnostic = error instanceof SandboxError ? error.diagnostic : undefined
+                  if (diagnostic?.code === 'INVALID_LAYOUT' && diagnostic.phase === 'layout' && diagnostic.reason === 'INVALID') {
                     audit.semanticQaSkippedReason = 'invalid-revision'
-                  } else if (error instanceof CartographyError && error.code === 'BUDGET_EXCEEDED') {
+                  } else if ((error instanceof CartographyError && error.code === 'BUDGET_EXCEEDED')
+                    || (diagnostic?.code === 'RESOURCE_LIMIT' && diagnostic.phase === 'export' && diagnostic.reason === 'LIMIT_EXCEEDED')) {
                     audit.semanticQaSkippedReason = 'budget'
                   } else throw error
                 }

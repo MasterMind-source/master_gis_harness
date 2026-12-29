@@ -37,7 +37,7 @@ The sandbox runs Qt offscreen with private XDG and QGIS profile directories. It 
 
 ## Dev Note
 
-None.
+The print worker reports frozen binding mismatches as `OUTPUT_QC_FAILED` and export budget exhaustion as `RESOURCE_LIMIT` in the export phase. See [candidate publication and recovery](../map-production/README.md#publication-and-recovery).
 
 ## Model Experience
 

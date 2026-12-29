@@ -16,6 +16,8 @@ import { runCartographyJob } from '@deepseek-ai/dsh-gis-map-styling'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SandboxError, type SandboxDiagnostic } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { apply as applyProduction } from '../src/index.ts'
 import { registerCartographyPipeline } from '../src/pipeline.ts'
 
 const signal = new AbortController().signal
@@ -65,6 +67,8 @@ function toolHost(t: TestContext, root: string) {
   const tools = new Map<string, ToolDefinition>()
   ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: root, mode: 'workspace-write' }) })
   ctx.provide('tools', {
+    executable: (name: string) => tools.get(name),
+    checkGuards: () => undefined,
     register(definition: ToolDefinition) {
       tools.set(definition.name, definition)
       return () => { tools.delete(definition.name) }
@@ -74,6 +78,12 @@ function toolHost(t: TestContext, root: string) {
   const exec = { agent: { session, id: session.id }, callId: 'call', signal } as ToolRunContext
   return {
     ctx,
+    dispatch: async (name: string, args: object) => {
+      const pipeline = new ToolExecutionPipeline(ctx)
+      const prepared = await pipeline.prepare({ ...exec, name, arguments: args })
+      assert.equal(prepared.kind, 'dispatch')
+      return (await pipeline.dispatch(prepared.exec)).result
+    },
     execute: (name: string, args: object) => {
       const tool = tools.get(name)
       assert.ok(tool)
@@ -254,6 +264,27 @@ void test('labeling admits 32 distinct layers and refuses a 33rd', () => {
   const layers = Array.from({ length: 33 }, (_, i) => ({ id: `layer-${i}`, title: 'Layer', source: 'layer.geojson' }))
   assert.equal(stageCartographyLayers(layers.slice(0, 32), 'runs/out', 1024).layers.length, 32)
   assert.throws(() => stageCartographyLayers(layers, 'runs/out', 1024), { code: 'INVALID_REQUEST' })
+})
+
+void test('map.produce discards legacy worker text in tool results', linuxOnly, async (t) => {
+  const { root, config, setReply, requests } = workerFixture(t)
+  const { ctx, dispatch } = toolHost(t, root)
+  await applyProduction(ctx, config)
+  const message = 'BenignCanary'
+  for (const [reply, expected] of [
+    [{ code: 'OUTPUT_SIZE' }, 'OUTPUT_SIZE'],
+    [{ code: 'UNTRUSTED' }, 'PROCESS_FAILED'],
+    [{ error: legend }, 'LEGEND_OVERFLOW'],
+    [{ error: { ...legend, message } }, 'PROCESS_FAILED'],
+  ] as const) {
+    setReply({ success: false, ...reply, message })
+    const result = await dispatch('map.produce', { raster: 'data.tif', style: 'style.json', title: 'Map', output: 'out.png' })
+    assert.ok(result.isError)
+    const content = JSON.stringify(result.content)
+    assert.ok(content.includes(expected), content)
+    assert.ok(!content.includes(message))
+  }
+  assert.ok(!requests().includes('commit'))
 })
 
 void test('layout, compliance and atlas adapters sanitize success-false replies before publication', linuxOnly, async (t) => {
