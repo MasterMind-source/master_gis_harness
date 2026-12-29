@@ -66,6 +66,8 @@ Both modes require URLs of at most 2,048 characters without embedded credentials
 
 All five GIS presets set `publicOnly: true`. This mode requires HTTPS and validates every IPv4 and IPv6 answer at each hop. It blocks private, loopback, link-local and cloud metadata addresses, including blocked IPv4 addresses embedded in IPv6. One blocked answer rejects the whole set. The connection pins a validated IP, keeps the original hostname for TLS SNI and certificate verification, and bypasses process proxies.
 
+When the system resolver returns only proxy synthetic addresses for a public hostname, the provider queries Cloudflare DNS over HTTPS for both address families. A single-stack hostname can resolve through a CNAME chain when the empty family includes an SOA record for the terminal name or one of its ancestor domains. An invalid reply in either family blocks the connection.
+
 Public-only requests send `Accept-Encoding: identity` and reject any non-identity content encoding. Oversized bodies fail with `WEB_FETCH_TOO_LARGE` if either the byte cap or the decoded character cap is exceeded. The provider returns no partial content.
 
 A malformed comma- or whitespace-joined charset declaration containing a UTF-8 label (such as `charset=utf-8,gbk`) is decoded strictly as UTF-8. Recovery rejects invalid UTF-8 without trying another encoding. When the byte cap cuts a character, recovery omits the incomplete suffix and returns `truncated: true`; a complete response using recovery must pass the EOF check. Valid single-label declarations retain ordinary replacement decoding.

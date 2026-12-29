@@ -6,8 +6,9 @@
 import type { LookupAddress } from 'node:dns'
 import type { IncomingMessage } from 'node:http'
 import type { BlockList } from 'node:net'
-import { deadline } from '@deepseek-ai/dsh-timeout'
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { WebError } from '@deepseek-ai/dsh-web'
+import { resolveDoh } from './doh.ts'
 import {
   assertPublicLimits, DEFAULT_MAX_REDIRECTS, DEFAULT_USER_AGENT, isRedirectStatus, redirectTarget,
   translateAbortOrNetwork, validateFetchUrl,
@@ -23,6 +24,8 @@ export interface PublicFetchOptions {
   timeoutMs: number
   /** Optional caller cancellation in addition to the deadline. */
   signal?: AbortSignal | undefined
+  /** Cloudflare DoH IP (1.1.1.1 or 1.0.0.1). Defaults to DSH_DOH_BOOTSTRAP_IP, then 1.1.1.1. */
+  dohBootstrapIp?: string | undefined
   /** Same-origin redirect budget, default 5. Zero disables redirects. */
   maxRedirects?: number
   /** Product identifier sent on each hop. Defaults to the provider's User-Agent. */
@@ -95,47 +98,81 @@ async function resolveAll(host: string, signal: AbortSignal): Promise<LookupAddr
   }
 }
 
-async function requestHop(url: URL, userAgent: string, signal: AbortSignal, blocked: BlockList) {
+class SyntheticAddressError extends WebError {
+  readonly subcode = 'FAKE_IP_PROXY_DETECTED'
+
+  constructor() {
+    super('Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.', 'WEB_BLOCKED_URL')
+  }
+}
+
+async function resolveDestination(host: string, signal: AbortSignal, blocked: BlockList, bootstrapIp: string | undefined) {
   const { BlockList, isIP } = await import('node:net')
-  const { request } = await import('node:https')
-  const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
   const literal = isIP(host)
   const addresses = literal ? [{ address: host, family: literal }] : await resolveAll(host, signal)
   signal.throwIfAborted()
-  const [first] = addresses
-  const allPublic = addresses.every(({ address, family }) => {
+  const isPublic = ({ address, family }: LookupAddress) => {
     if (isIP(address) !== family) return false
     if (family === 4) return !blocked.check(address)
     return family === 6 && publicIPv6(address, blocked)
-  })
-  if (!first || !allPublic) {
-    if (!literal) {
-      const synthetic = new BlockList()
-      synthetic.addSubnet(...fakeIpSubnet)
-      if (addresses.some(({ address, family }) => isIP(address) === family && (
-        family === 4 ? synthetic.check(address) : family === 6 && synthetic.check(address, 'ipv6')
-      ))) {
-        throw Object.assign(new WebError('Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.',
-          'WEB_BLOCKED_URL'), { subcode: 'FAKE_IP_PROXY_DETECTED' as const })
-      }
-    }
+  }
+  if (addresses[0] && addresses.every(isPublic)) return addresses[0].address
+
+  const synthetic = new BlockList()
+  synthetic.addSubnet(...fakeIpSubnet)
+  const isSynthetic = ({ address, family }: LookupAddress) => isIP(address) === family && !address.includes('%') && (
+    family === 4 ? synthetic.check(address) : family === 6 && synthetic.check(address, 'ipv6')
+  )
+  if (literal || !addresses.some(isSynthetic)) {
     throw new WebError('public HTTPS requires exclusively public IP addresses', 'WEB_BLOCKED_URL')
   }
+  if (!addresses.every(isSynthetic)) throw new SyntheticAddressError()
 
-  // A literal socket destination prevents a second lookup. Keep the origin identity for Host and TLS.
-  const resolvedIp = first.address
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+  try {
+    return await resolveDoh(host, bootstrapIp, async (url, ip, maxBytes) => {
+      const response = await requestPinned(url, ip, { accept: 'application/dns-json' }, signal)
+      try {
+        if (response.statusCode !== 200) throw new SyntheticAddressError()
+        checkEncoding(response)
+        return (await readBytes(response, maxBytes)).body
+      } finally {
+        response.destroy()
+      }
+    }, isPublic)
+  } catch (_error: unknown) {
+    // Resolver diagnostics may contain the queried name or addresses.
+    throw new SyntheticAddressError()
+  }
+}
+
+// A literal socket destination prevents a second lookup. Keep the URL identity for Host and TLS.
+async function requestPinned(url: URL, ip: string, headers: Record<string, string>, signal: AbortSignal) {
+  const { request } = await import('node:https')
+  const { isIP } = await import('node:net')
+  signal.throwIfAborted()
+  return new Promise<IncomingMessage>((resolve, reject) => {
     const req = request({
-      hostname: resolvedIp, port: url.port || 443, path: url.pathname + url.search,
-      servername: literal ? '' : host, rejectUnauthorized: true, agent: false, signal,
-      headers: { host: url.host, 'user-agent': userAgent, 'accept-encoding': 'identity' },
+      hostname: ip, port: url.port || 443, path: url.pathname + url.search,
+      servername: url.hostname.startsWith('[') || isIP(url.hostname) ? '' : url.hostname,
+      rejectUnauthorized: true, agent: false, signal,
+      headers: { host: url.host, 'accept-encoding': 'identity', ...headers },
     }, resolve)
     // Retain Node's header byte limit without silently discarding late Content-Encoding fields.
     req.maxHeadersCount = 0
     req.on('error', reject)
     req.end()
   })
-  return { response, resolvedIp }
+}
+
+function checkEncoding(response: IncomingMessage) {
+  const encoding = response.headers['content-encoding']
+  if (encoding !== undefined && encoding.trim().toLowerCase() !== 'identity') {
+    throw new WebError('public fetch requires identity Content-Encoding', 'WEB_UNSUPPORTED_CONTENT_TYPE')
+  }
+  const transfer = response.headers['transfer-encoding']
+  if (transfer !== undefined && transfer.toLowerCase() !== 'chunked') {
+    throw new WebError('unsupported HTTPS transfer encoding', 'WEB_UNSUPPORTED_CONTENT_TYPE')
+  }
 }
 
 async function readBytes(response: IncomingMessage, maxBytes: number) {
@@ -158,13 +195,15 @@ async function readBytes(response: IncomingMessage, maxBytes: number) {
 }
 
 /**
- * Fetch a complete identity-encoded 2xx body over direct HTTPS, bypassing proxies. All DNS answers
- * must be public on every same-origin hop. IPv4-mapped IPv6 addresses are blocked.
- * The first validated address is pinned for that hop.
+ * Fetch a complete identity-encoded 2xx body over direct HTTPS, bypassing proxies. Only an entirely
+ * synthetic system answer permits sending a public hostname to Cloudflare for A and AAAA inspection.
+ * Each same-origin hop requires exclusively public destinations and pins the first validated address.
+ * IPv4-mapped IPv6 addresses are never destinations.
  * @param options - URL, byte and time limits, and optional redirect and cancellation controls.
  * @returns Final response metadata and bytes. No partial body is returned on failure.
- * @throws WebError on policy, transport, size, cancellation or timeout failure. DNS answers in the proxy
- * synthetic address range use `WEB_BLOCKED_URL` with subcode `FAKE_IP_PROXY_DETECTED`. Invalid limits throw RangeError.
+ * @throws WebError on policy, transport, size, cancellation or timeout failure. Mixed synthetic answers and
+ * failed DoH lookups (including timeout) use `WEB_BLOCKED_URL` with subcode `FAKE_IP_PROXY_DETECTED`.
+ * Invalid limits throw RangeError.
  */
 export async function fetchPublicBytes(options: PublicFetchOptions): Promise<PublicFetchResult> {
   const { url, maxBytes, timeoutMs, signal, maxRedirects = DEFAULT_MAX_REDIRECTS, userAgent = DEFAULT_USER_AGENT } = options
@@ -179,17 +218,12 @@ export async function fetchPublicBytes(options: PublicFetchOptions): Promise<Pub
     for (const [ip, bits] of excludedIPv4) blocked.addSubnet(ip, bits)
 
     for (let followed = 0; ; followed++) {
-      const { response, resolvedIp } = await requestHop(current, userAgent, d.signal, blocked)
+      const host = current.hostname.startsWith('[') ? current.hostname.slice(1, -1) : current.hostname
+      const resolvedIp = await resolveDestination(host, d.signal, blocked, options.dohBootstrapIp)
+      const response = await requestPinned(current, resolvedIp, { 'user-agent': userAgent }, d.signal)
       try {
         const status = response.statusCode ?? 0
-        const encoding = response.headers['content-encoding']
-        if (encoding !== undefined && encoding.trim().toLowerCase() !== 'identity') {
-          throw new WebError('public fetch requires identity Content-Encoding', 'WEB_UNSUPPORTED_CONTENT_TYPE')
-        }
-        const transfer = response.headers['transfer-encoding']
-        if (transfer !== undefined && transfer.toLowerCase() !== 'chunked') {
-          throw new WebError('unsupported HTTPS transfer encoding', 'WEB_UNSUPPORTED_CONTENT_TYPE')
-        }
+        checkEncoding(response)
         if (isRedirectStatus(status)) {
           current = redirectTarget(current, status, response.headers.location ?? null, followed, maxRedirects)
           continue
@@ -203,6 +237,7 @@ export async function fetchPublicBytes(options: PublicFetchOptions): Promise<Pub
       }
     }
   } catch (error: unknown) {
+    if (error instanceof SyntheticAddressError && timeoutOf(d.signal, 'WEB_FETCH_TIMEOUT')) throw error
     if (!d.signal.aborted && error instanceof WebError) throw error
     throw translateAbortOrNetwork(error, d.signal)
   }

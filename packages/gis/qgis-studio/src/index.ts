@@ -1,4 +1,6 @@
 /** Session-owned project lifetimes. Only trusted Host code can supply an approved project binding. */
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { z } from 'zod'
 import { StudioError, draftGuard, wire, type DraftRecovery, type FrameKey } from './protocol.ts'
@@ -13,7 +15,7 @@ import { approvedProject, workspaceProjects } from './workspace.ts'
 
 export type * from './computer-use-protocol.ts'
 export type { ComputerUseExecution, ComputerUseExecutor } from './computer-use-host.ts'
-export { probeModeA, type ModeAConfig } from './mode-a.ts'
+export { probeModeA, type ModeAConfig, type ModeAViewerStatus } from './mode-a.ts'
 export type { ModeAStatus } from './mode-a-probe.ts'
 export { modeAViewer, type ModeAHost, type ModeAPeer } from './mode-a-gateway.ts'
 export type { LeaseKey, ProjectLease } from './project.ts'
@@ -68,6 +70,7 @@ export class QgisStudio {
   private readonly revisions = new Map<string, number>()
   private readonly generations = new Map<string, number>()
   private readonly switching = new Map<string, { cancelled: boolean; settled: PromiseWithResolvers<void> }>()
+  private readonly trustedRoots: readonly string[]
   private disposed = false
 
   /** Optional desktop adapter. Handover alone never launches the editor. */
@@ -81,13 +84,29 @@ export class QgisStudio {
 
   private readonly disposeInput: () => void
 
-  constructor(config: ModeAConfig = {}, ctx?: Context) {
+  constructor({ trustedRoots = [], helpers, ticketTtlMs }: ModeAConfig & Pick<Config, 'trustedRoots'> = {}, ctx?: Context) {
+    this.trustedRoots = [...trustedRoots]
     this.desktop = new DesktopCalls(ctx)
-    const desktop = new InputDesktop(this, sessionId => this.project(sessionId).binding, config)
+    const desktop = new InputDesktop(this, sessionId => this.project(sessionId).binding, { helpers, ticketTtlMs })
     this.modeA = desktop
     this.computerUse = new ComputerUseHost(this)
     const unregister = this.computerUse.registerExecutor(execution => desktop.execute(execution))
     this.disposeInput = () => { unregister(); desktop.dispose() }
+  }
+
+  /** Require a canonical workspace inside the deployment's approved roots before listing projects, checking status or opening a project.
+   * @param root - Workspace from the authenticated Session.
+   * @returns Completion after canonical workspace verification. Rejects with UNTRUSTED_WORKSPACE otherwise.
+   */
+  async requireTrustedWorkspace(root: string): Promise<void> {
+    if (!isAbsolute(root) || !this.trustedRoots.some((base) => {
+      const part = relative(base, root)
+      return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part)
+    })) throw new StudioError('UNTRUSTED_WORKSPACE')
+    const canonical = await realpath(root).catch((cause: unknown) => {
+      throw new StudioError('UNTRUSTED_WORKSPACE', { cause })
+    })
+    if (canonical !== root) throw new StudioError('UNTRUSTED_WORKSPACE')
   }
 
   /** Reserve the Session and inspect its approved project.
@@ -334,15 +353,16 @@ export class QgisStudio {
  * @param config - Trusted workspaces, PyQGIS runtime and optional desktop settings.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  const { trustedRoots, python, timeoutMs, registryRoot, ...desktop } = Config.parse(config)
-  const studio = new QgisStudio(desktop, ctx)
+  const settings = Config.parse(config)
+  const { python, timeoutMs, registryRoot } = settings
+  const studio = new QgisStudio(settings, ctx)
   ctx.inject(['webServer', 'connection'], (host) => {
     // The optional services are declared by this injection only on Web profiles.
     const { webServer, connection } = host as Context & ModeAHost
     host.effect(() => studio.modeA.gateway.register({ webServer, connection }), 'QGIS Studio desktop WebSocket')
   })
   ctx.provide('gisQgisStudio', studio)
-  ctx.effect(() => ctx.tools.register(handoverTool(studio, { trustedRoots, python, timeoutMs, registryRoot })))
+  ctx.effect(() => ctx.tools.register(handoverTool(studio, { python, timeoutMs, registryRoot })))
   ctx.on('session/disposed', (session) => {
     void studio.close(session.id).catch(() => {
       ctx.logger.warn('QGIS Studio could not clean up the closed Session. Check the worker and private directory.')

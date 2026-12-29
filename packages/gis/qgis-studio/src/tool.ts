@@ -1,13 +1,12 @@
 /** Session-bound Studio actions. PNG bytes and WebSocket protocols stay outside tool results. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { isAbsolute, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { QgisStudio } from './index.ts'
 import type { ModeAPeer, ModeAGateway } from './mode-a-gateway.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
-import { discardGuard, draftGuard, StudioError, wire } from './protocol.ts'
+import { closedProject, discardGuard, draftGuard, StudioError, wire } from './protocol.ts'
 import { approvedProject } from './workspace.ts'
 
 /** Gateway metadata carried by the Host, separate from the user's RPC arguments. */
@@ -111,17 +110,9 @@ export class DesktopCalls {
 }
 
 interface OpenConfig {
-  trustedRoots: string[]
   python: string
   timeoutMs: number
   registryRoot?: string | undefined
-}
-
-function trustedWorkspace(root: string, config?: OpenConfig): config is OpenConfig {
-  return isAbsolute(root) && (config?.trustedRoots.some((base) => {
-    const part = relative(base, root)
-    return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part)
-  }) ?? false)
 }
 
 async function approved(root: string, projectPath: string, config: OpenConfig) {
@@ -137,9 +128,10 @@ function publicLease({ mode, projectId, leaseGeneration, projectRevision, baseSh
 }
 
 /** @param studio - Session-scoped project registry.
- * @param config - Operator-approved workspaces and PyQGIS runtime. Omission disables tool opens.
+ * @param config - Operator-approved PyQGIS runtime and asset registry. Omission disables tool opens.
  * @returns Studio actions for the executing Session and its approved workspace.
- * Execution and project state failures retain their original errors.
+ * Status rejects untrusted workspaces and reports a closed project without starting a worker.
+ * Desktop unavailability includes Mode B guidance.
  */
 export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
   return defineTool({
@@ -200,12 +192,15 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
           throw new ToolArgsError(['Supply projectId and leaseGeneration together.'])
         }
         if (action === 'list_projects') {
-          if (!trustedWorkspace(root, config) || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          if (agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          await studio.requireTrustedWorkspace(root)
+          signal.throwIfAborted()
           return await studio.listProjects(root)
         }
         if (action === 'switch') {
-          if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          if (!config || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
           if (!key) throw new ToolArgsError(['Supply the current projectId and leaseGeneration to switch projects.'])
+          await studio.requireTrustedWorkspace(root)
           const binding = await approved(root, projectPath, config)
           signal.throwIfAborted()
           const { state, lease, draftRecovery } = await studio.switchProject(key, binding)
@@ -213,7 +208,8 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         }
         if (action === 'open') {
           if (key) throw new ToolArgsError(['Open a project without projectId or leaseGeneration.'])
-          if (!trustedWorkspace(root, config) || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          if (!config || !projectPath || agent.id !== sessionId) throw new StudioError('INVALID_INPUT')
+          await studio.requireTrustedWorkspace(root)
           const binding = await approved(root, projectPath, config)
           signal.throwIfAborted()
           await studio.open(sessionId, binding)
@@ -221,6 +217,10 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
             await studio.close(sessionId)
             signal.throwIfAborted()
           }
+        }
+        if (action === 'status') {
+          await studio.requireTrustedWorkspace(root)
+          signal.throwIfAborted()
         }
         const worker = studio.current(sessionId, root, key)
         if (action === 'recover_draft' || action === 'discard_draft' || action === 'save') {
@@ -298,8 +298,10 @@ export function handoverTool(studio: QgisStudio, config?: OpenConfig) {
         return { mode: result.mode, projectId: key.projectId, leaseGeneration: key.leaseGeneration, projectRevision: result.projectRevision,
           ...('newSha256' in result && typeof result.newSha256 === 'string' ? { newSha256: result.newSha256 } : {}) }
       } catch (error) {
-        if (error instanceof StudioError && (error.code === 'INVALID_INPUT' || error.code === 'INVALID_EXPRESSION')) {
-          throw new ToolArgsError([error.message])
+        if (error instanceof StudioError) {
+          if (action === 'status' && error.code === 'CLOSED') return closedProject
+          if (error.code === 'MODE_A_UNAVAILABLE') throw new StudioError('QGIS_VIEWER_UNAVAILABLE', { cause: error })
+          if (error.code === 'INVALID_INPUT' || error.code === 'INVALID_EXPRESSION') throw new ToolArgsError([error.message])
         }
         throw error
       }

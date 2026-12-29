@@ -246,7 +246,14 @@ export default {
     artifactKind: 'json',
   },
   'map.statistics.area_legend': { id: 'gis-map-statistics', receiptVersion: 0, permissions: [] },
-  'map.statistics.chart': { id: 'gis-map-statistics', receiptVersion: 0, permissions: [] },
+  'map.statistics.chart': {
+    id: 'gis-map-statistics',
+    receiptVersion: 2,
+    permissions: [],
+    profile: 'map-chart',
+    version: '0.1.0',
+    artifactKind: 'png',
+  },
   'map.statistics.classify': {
     id: 'gis-map-statistics',
     receiptVersion: 2,

@@ -1,7 +1,7 @@
 /** Real offscreen QGIS project, including recovery from an OS-level process loss. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -18,9 +18,11 @@ const pixel = { x: 128, y: 128 }
 const python = process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'
 
 async function fixture(withRegistry = false, interactive = false, noLayout = false) {
-  const workspaceRoot = await mkdtemp(join(tmpdir(), 'studio-test-'))
-  const studio = new QgisStudio()
-  const registryRoot = withRegistry ? join(workspaceRoot, 'registry') : undefined
+  const instance = await mkdtemp(join(tmpdir(), 'studio-test-'))
+  const workspaceRoot = join(instance, 'workspace')
+  await mkdir(workspaceRoot)
+  const studio = new QgisStudio({ trustedRoots: [workspaceRoot] })
+  const registryRoot = withRegistry ? join(instance, 'assets') : undefined
   if (registryRoot) await mkdir(registryRoot)
   async function unseal(path: string) {
     await chmod(path, 0o700)
@@ -31,7 +33,7 @@ async function fixture(withRegistry = false, interactive = false, noLayout = fal
   onTestFinished(async () => {
     await studio.dispose()
     if (registryRoot) await unseal(registryRoot)
-    await rm(workspaceRoot, { recursive: true, force: true })
+    await rm(instance, { recursive: true, force: true })
   })
   const fixtureArgs = interactive ? ['--interactive'] : noLayout ? ['--no-layout'] : []
   execFileSync(python, ['-I', '-B', join(import.meta.dirname, 'project.py'), ...fixtureArgs], {
@@ -45,7 +47,8 @@ async function fixture(withRegistry = false, interactive = false, noLayout = fal
 }
 
 it('limits project inspection and desktop probe guidance to tasks that require them', async () => {
-  const studio = new QgisStudio()
+  const workspaceRoot = await realpath(tmpdir())
+  const studio = new QgisStudio({ trustedRoots: [workspaceRoot] })
   onTestFinished(() => studio.dispose())
   const ctx = new Context()
   ctx.provide('gisQgisStudio', studio)
@@ -64,11 +67,14 @@ it('limits project inspection and desktop probe guidance to tasks that require t
   expect(handover.description).toContain('Use mode_a_probe only when the task requests desktop editing')
 
   const execution = {
-    agent: { session: { id: 'owner', header: { cwd: tmpdir() } } }, signal: new AbortController().signal,
+    agent: { session: { id: 'owner', header: { cwd: workspaceRoot } } }, signal: new AbortController().signal,
   } as ToolRunContext
   await expect(inspect.execute({}, execution)).rejects.toSatisfy((error: unknown) =>
     error instanceof StudioError && error.code === 'CLOSED' && error.message.includes('only if the task requires that project'))
-  await expect(handover.execute({ action: 'status' }, execution)).rejects.toThrow('Use file or format-specific tools for standalone data files.')
+  const guidance: unknown = expect.stringContaining('Use file or format-specific tools for standalone data files.')
+  expect(await handover.execute({ action: 'status' }, execution)).toMatchObject({
+    mode: 'closed', code: 'NO_QGIS_PROJECT', guidance,
+  })
 })
 
 it('renders the saved canvas view for a project without a print layout', async () => {
@@ -738,13 +744,13 @@ it('lists confined projects and drains and reaps the old worker before switching
   await writeFile(join(workspaceRoot, 'hard.qgz'), await readFile(original))
   await link(join(workspaceRoot, 'hard.qgz'), join(workspaceRoot, 'hard-copy.qgz'))
   const execute = (args: object, cwd = workspaceRoot, interpreter = python) =>
-    handoverTool(studio, { ...binding, trustedRoots: [workspaceRoot], python: interpreter }).execute(args, {
+    handoverTool(studio, { ...binding, python: interpreter }).execute(args, {
       agent: { id: 'owner', session: { id: 'owner', header: { cwd } } }, signal: new AbortController().signal,
     } as ToolRunContext)
   expect(await execute({ action: 'list_projects' })).toEqual({
     projects: ['map.qgz', 'maps/nested.qgz', 'second.qgs'], truncated: false,
   })
-  await expect(execute({ action: 'list_projects' }, tmpdir())).rejects.toThrow('INVALID_INPUT')
+  await expect(execute({ action: 'list_projects' }, tmpdir())).rejects.toMatchObject({ code: 'UNTRUSTED_WORKSPACE' })
 
   const old = studio.lease('owner')
   const pid = worker.pid!

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
+import { Interface } from 'node:readline'
 import { crc32 } from 'node:zlib'
 import {
   statSync,
@@ -21,6 +22,7 @@ import {
   truncateSync,
   existsSync,
   mkdtempSync,
+  rmSync,
   openSync,
   readSync,
   closeSync,
@@ -33,8 +35,9 @@ import Sessions from '@deepseek-ai/dsh-session'
 import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
-import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import { withWorkflowSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { createToolResultMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import { png as chartPng, svg as chartSvg } from './zip-fixture.mjs'
 
 const pkg = '@deepseek-ai/dsh-gis-delivery-export'
 const name = 'gis.delivery.export'
@@ -46,9 +49,13 @@ const cwd = join(root, 'workspace')
 const path = (p) => join(cwd, p)
 const config = { python: '/usr/bin/python3', workspaceRoot: cwd, maxSourceBytes: 2 * file, timeoutMs: 120000 }
 const report = { confirmed: [], results: [], sources: {}, rejected: {}, package: import.meta.resolve(pkg) }
-const data = Buffer.alloc(100)
-data.write('SQLite format 3\0')
-data.write('GPKG', 68)
+const data = execFileSync(config.python, ['-I', '-B', '-c', `
+import sqlite3, sys
+db = sqlite3.connect(':memory:')
+db.execute('PRAGMA application_id = 0x47504B47')
+db.execute('CREATE TABLE points (id INTEGER PRIMARY KEY)')
+sys.stdout.buffer.write(db.serialize())
+`])
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452000004ec00000348080200000000000000', 'hex')
 png.writeUInt32BE(crc32(png.subarray(12, 29)), 29)
 function fixture(p, bytes, n = bytes.length) {
@@ -64,11 +71,11 @@ function fixture(p, bytes, n = bytes.length) {
   return link
 }
 
-test('packed tool, native Session, streaming, hard limits, lifecycle and rollback', async (t) => {
+async function deliveryHost(t, root, config, entry, canWrite = () => true) {
+  const cwd = config.workspaceRoot
   mkdirSync(cwd)
   const profile = join(root, 'cordis.yml')
-  writeFileSync(profile, JSON.stringify([{ id: 'gis-delivery-export', name: pkg, required: true, config }]))
-  let writable = true
+  writeFileSync(profile, JSON.stringify([{ id: 'gis-delivery-export', name: entry, required: true, config }]))
   const ctx = await boot(
     'delivery-test',
     profile,
@@ -80,11 +87,10 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
       await c.plugin(Sessions)
       await c.plugin(Persistence, { root: join(root, 'sessions'), compression: 'none' })
       await c.plugin(LocalFileSystem, { cwd })
-      await c.plugin(LocalSubprocessRuntime)
       c.provide('sandboxPolicy', {
         workspaceRoot: cwd,
         resolve: ({ session }) => ({
-          mode: writable ? 'workspace-write' : 'read-only',
+          mode: canWrite() ? 'workspace-write' : 'read-only',
           workspaceRoot: cwd,
           sessionId: session.id,
         }),
@@ -96,6 +102,90 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   t.after(async () => {
     await ctx.fiber.dispose()
   })
+  return ctx
+}
+
+async function deliveryClient(t, ctx, cwd) {
+  const session = ctx.sessions.create(undefined, { meta: { cwd } })
+  const agent = { session, id: session.id }
+  const writer = await ctx.sessionPersistence.create(session.header)
+  t.after(async () => {
+    await writer.close()
+  })
+  async function append(type, data) {
+    if (['assistant/message', 'tool/result'].includes(type)) session.append(type, data, { surfaceOp: 'append' })
+    else session.append(type, data)
+    await ctx.sessions.flush(session)
+  }
+  await append('turn/start', { turn: 1 })
+  await append('step/start', { turn: 1, step: 1 })
+  async function record(id, output, fields = {}) {
+    const value = {
+      success: true,
+      tool: 'dataset.attributes.clean',
+      sessionId: session.id,
+      callId: id,
+      schemaVersion: 1,
+      pluginVersion: '0.2.2-rc.1',
+      toolVersion: '0.2.2-rc.1',
+      output,
+      ...fields,
+    }
+    const tool = value.tool
+    const args = JSON.stringify({ output: output?.path })
+    const message = createAssistantMessage({
+      content: [{ type: 'tool-call', id, name: tool, arguments: args }],
+      source: { provider: 'local', model: 'local' },
+    })
+    await append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message,
+      stream: [
+        { type: 'tool-call-chunks', time0: Date.now(), index: 0, id, name: tool, dt: [], args: [args] },
+        { type: 'chunk', time: Date.now(), chunk: { type: 'finish', reason: { kind: 'tool-calls' } } },
+      ],
+    })
+    await append('tool/call', { turn: 1, step: 1, callId: id, name: tool, arguments: args })
+    await append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: id,
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify(value) }],
+      }),
+    })
+    await writer.flush()
+  }
+  let seq = 0
+  const call = async (args, signal = new AbortController().signal) => {
+    const calls = [{ type: 'tool-call', id: 'export-' + ++seq, name, arguments: JSON.stringify(args) }]
+    return (await ctx.tools.execute({ agent, calls, signal })).results[0].result
+  }
+  const success = async (args) => {
+    const r = await call(args)
+    assert.equal(r.isError, false, JSON.stringify(r))
+    assert.equal(r.value.qc.independentQc, 'NOT_VERIFIED')
+    assert.equal(r.value.usage.chunkBytes, 65536)
+    assert.ok(Number.isSafeInteger(r.value.usage.workerRssKiB) && r.value.usage.workerRssKiB >= 0)
+    assert.ok(r.value.usage.workerRssKiB < 192 * 1024)
+    report.results.push(r.value)
+    return r.value
+  }
+  const refuse = async (label, args, pattern, signal) => {
+    const result = await call(args, signal)
+    assert.equal(result.isError, true, label + JSON.stringify(result))
+    if (pattern) assert.match(JSON.stringify(result), pattern)
+    if (args.output === 'reject.zip') assert.equal(existsSync(join(cwd, 'reject.zip')), false)
+    report.rejected[label] = JSON.stringify(result.content).slice(0, 280)
+  }
+  return { record, call, refuse, success, session }
+}
+
+test('packed tool, native Session, streaming, hard limits, lifecycle and rollback', async (t) => {
+  let writable = true
+  const ctx = await deliveryHost(t, root, config, pkg, () => writable)
   const loaded = [...ctx.loader.entries()].filter((e) => e.options.name === pkg)
   assert.equal(loaded.length, 1)
   let fiber = loaded[0].fiber
@@ -118,83 +208,7 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
     await fiber
     check()
   }
-  async function client() {
-    const session = ctx.sessions.create(undefined, { meta: { cwd } })
-    const agent = { session, id: session.id }
-    const writer = await ctx.sessionPersistence.create(session.header)
-    t.after(async () => {
-      await writer.close()
-    })
-    async function append(type, data) {
-      if (['assistant/message', 'tool/result'].includes(type)) session.append(type, data, { surfaceOp: 'append' })
-      else session.append(type, data)
-      await ctx.sessions.flush(session)
-    }
-    await append('turn/start', { turn: 1 })
-    await append('step/start', { turn: 1, step: 1 })
-    async function record(id, output, fields = {}) {
-      const value = {
-        success: true,
-        tool: 'dataset.attributes.clean',
-        sessionId: session.id,
-        callId: id,
-        schemaVersion: 1,
-        pluginVersion: '0.2.2-rc.1',
-        toolVersion: '0.2.2-rc.1',
-        output,
-        ...fields,
-      }
-      const tool = value.tool
-      const args = JSON.stringify({ output: output?.path })
-      const message = createAssistantMessage({
-        content: [{ type: 'tool-call', id, name: tool, arguments: args }],
-        source: { provider: 'local', model: 'local' },
-      })
-      await append('assistant/message', {
-        turn: 1,
-        step: 1,
-        message,
-        stream: [
-          { type: 'tool-call-chunks', time0: Date.now(), index: 0, id, name: tool, dt: [], args: [args] },
-          { type: 'chunk', time: Date.now(), chunk: { type: 'finish', reason: { kind: 'tool-calls' } } },
-        ],
-      })
-      await append('tool/call', { turn: 1, step: 1, callId: id, name: tool, arguments: args })
-      await append('tool/result', {
-        turn: 1,
-        step: 1,
-        message: createToolResultMessage({
-          callId: id,
-          isError: false,
-          content: [{ type: 'text', text: JSON.stringify(value) }],
-        }),
-      })
-      await writer.flush()
-    }
-    let seq = 0
-    const call = async (args, signal = new AbortController().signal) => {
-      const calls = [{ type: 'tool-call', id: 'export-' + ++seq, name, arguments: JSON.stringify(args) }]
-      return (await ctx.tools.execute({ agent, calls, signal })).results[0].result
-    }
-    const success = async (args) => {
-      const r = await call(args)
-      assert.equal(r.isError, false, JSON.stringify(r))
-      assert.equal(r.value.qc.independentQc, 'NOT_VERIFIED')
-      assert.equal(r.value.usage.chunkBytes, 65536)
-      assert.ok(Number.isSafeInteger(r.value.usage.workerRssKiB) && r.value.usage.workerRssKiB >= 0)
-      assert.ok(r.value.usage.workerRssKiB < 192 * 1024)
-      report.results.push(r.value)
-      return r.value
-    }
-    const refuse = async (label, args, pattern, signal) => {
-      const result = await call(args, signal)
-      assert.equal(result.isError, true, label + JSON.stringify(result))
-      if (pattern) assert.match(JSON.stringify(result), pattern)
-      if (args.output === 'reject.zip') assert.equal(existsSync(path('reject.zip')), false)
-      report.rejected[label] = JSON.stringify(result.content).slice(0, 280)
-    }
-    return { record, call, refuse, success, session }
-  }
+  const client = () => deliveryClient(t, ctx, cwd)
   const { record, success, refuse } = await client()
   const item = fixture('source.gpkg', data)
   const base = { path: item.path, callId: 'clean', output: 'reject.zip' }
@@ -247,55 +261,55 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
   writable = false
   await refuse('permission', base, /PERMISSION/)
   writable = true
-  await reload({ maxSourceBytes: 99 })
+  await reload({ maxSourceBytes: item.sizeBytes - 1 })
   await refuse('configured cap', base, /OPERATION_LIMIT/)
   await reload({ timeoutMs: 1 })
   await refuse('deadline', base, /TIMEOUT/)
   await reload({})
   await success({ ...base, output: 'reload.zip' })
   report.confirmed.push('unload', 'reload')
-  const bad = fixture('bad.gpkg', Buffer.alloc(100))
-  await record('bad', bad)
-  await refuse('GPKG header', { ...base, callId: 'bad', path: bad.path }, /GPKG_FORMAT/)
+  const otherDatabase = Buffer.from(data)
+  otherDatabase.writeUInt32BE(0, 68)
+  for (const [id, bytes] of [['invalid-database', Buffer.alloc(100)], ['wrong-application', otherDatabase]]) {
+    const bad = fixture(id + '.gpkg', bytes)
+    await record(id, bad)
+    await refuse(id, { ...base, callId: id, path: bad.path }, /GPKG_FORMAT/)
+  }
   const huge = fixture('too-big.gpkg', data)
   truncateSync(path(huge.path), file + 1)
   await record('huge', { ...huge, sizeBytes: file + 1 })
   await refuse('file+1', { ...base, callId: 'huge', path: huge.path }, /FILE_LIMIT/)
-  const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
   // Corrupt only the memory counter in an otherwise valid worker response.
+  const emit = Interface.prototype.emit
   for (const rssKiB of [undefined, '12', -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
-    ctx.subprocess.spawn = (spec) => {
-      const child = spawn(spec)
-      const output = child.collected.stdout
-      const read = output.readFrom.bind(output)
-      output.readFrom = (offset) => {
-        const result = read(offset)
-        return { ...result, text: JSON.stringify({ ...JSON.parse(result.text), rssKiB }) }
+    const lines = t.mock.method(Interface.prototype, 'emit', function (event, ...args) {
+      if (event === 'line' && args[0].includes('archive.zip') && args[0].includes('rssKiB')) {
+        const reply = JSON.parse(args[0])
+        reply.stdout = JSON.stringify({ ...JSON.parse(reply.stdout), rssKiB })
+        args[0] = JSON.stringify(reply)
       }
-      return child
-    }
+      return emit.call(this, event, ...args)
+    })
     try {
       await refuse('invalid rss ' + rssKiB, base, /ZIP_INVALID/)
     } finally {
-      ctx.subprocess.spawn = spawn
+      lines.mock.restore()
     }
   }
+  const atSnapshot = (signal, onInputSnapshot, invoke) => withWorkflowSandbox({
+    budget: { maxCpuThreads: 1, maxRamMiB: 4096, maxWallClockSec: 120, allowGpu: false },
+    runId: 'delivery', signal, onInputSnapshot,
+  }, invoke)
   const during = async (label, change, restore, pattern) => {
     let triggered = false
     const ac = new AbortController()
-    ctx.subprocess.spawn = (spec) => {
-      const child = spawn(spec)
-      if (!triggered) {
+    try {
+      await atSnapshot(ac.signal, () => {
         triggered = true
         change(ac)
-      }
-      return child
-    }
-    try {
-      await refuse(label, label === 'output race' ? { ...base, output: 'raced.zip' } : base, pattern, ac.signal)
+      }, () => refuse(label, label === 'output race' ? { ...base, output: 'raced.zip' } : base, pattern, ac.signal))
       assert.ok(triggered)
     } finally {
-      ctx.subprocess.spawn = spawn
       restore()
     }
   }
@@ -338,18 +352,18 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
     () => {
       renameSync(path('old'), path(item.path))
     },
-    /SOURCE_CHANGED|ZIP_FAILED/,
+    /SOURCE_CHANGED/,
   )
   await during(
     'output race',
     () => writeFileSync(path('raced.zip'), 'intact'),
     () => {},
-    /ZIP_FAILED/,
+    /OUTPUT_EXISTS/,
   )
   assert.equal(readFileSync(path('raced.zip'), 'utf8'), 'intact')
   assert.ok(!readdirSync(cwd).some((x) => x.startsWith('.')))
   const retry = await success({ ...base, output: 'retry.zip' })
-  assert.equal(retry.usage.sessionBytes, 300)
+  assert.equal(retry.usage.sessionBytes, 3 * item.sizeBytes)
   report.confirmed.push('rollback', 'no partial file')
   const large = await client()
   const implicit = { schemaVersion: undefined, toolVersion: undefined, pluginVersion: '1.0.0' }
@@ -419,7 +433,9 @@ test('packed tool, native Session, streaming, hard limits, lifecycle and rollbac
     revoked = true
     await consumer.refuse('revoked before publication', mixed, /SESSION/)
     revoked = false
-    writeFileSync(path(item.path), Buffer.concat([data.subarray(0,99), Buffer.from([7])]))
+    const changed = Buffer.from(data)
+    changed[changed.length - 1] ^= 1
+    writeFileSync(path(item.path), changed)
     await consumer.refuse('changed after receipt', mixed, /SOURCE_CHANGED/)
     writeFileSync(path(item.path), data)
     const one = await consumer.success({ ...mixed, output: 'mixed.zip' })
@@ -478,15 +494,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   assert.equal(first.usage.sourceBytes, 2 * size)
   if (full) {
     const barrier = Promise.withResolvers()
-    ctx.subprocess.spawn = (spec) => {
-      barrier.resolve()
-      return spawn(spec)
-    }
-    const pending = large.success({ ...multi, output: 'second.zip' })
+    const pending = atSnapshot(new AbortController().signal, barrier.resolve,
+      () => large.success({ ...multi, output: 'second.zip' }))
     await Promise.race([barrier.promise, pending])
     await large.refuse('concurrent reservation', multi, /SESSION_LIMIT/)
     const second = await pending
-    ctx.subprocess.spawn = spawn
     assert.equal(second.usage.sessionBytes, 2 ** 30)
     await reload({})
     await large.refuse('session limit after reload', multi, /SESSION_LIMIT/)
@@ -504,4 +516,74 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   assert.ok(report.hostPeakKiB < 320 * 1024)
   report.status = 'PASS'
   if (process.env.E) writeFileSync(join(process.env.E, full ? 'host.json' : 'unit.json'), JSON.stringify(report, null, 2))
+})
+
+test('session delivery selects a verified chart PNG and keeps spatial checks separate', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'chart-delivery-'))
+  const cwd = join(root, 'workspace')
+  try {
+    const entry = new URL('../src/index.ts', import.meta.url).href
+    const ctx = await deliveryHost(t, root, { ...config, workspaceRoot: cwd }, entry)
+    const { record, success, refuse } = await deliveryClient(t, ctx, cwd)
+    mkdirSync(join(cwd, 'charts'))
+    const picture = { path: 'charts/chart.png', sha256: hash(chartPng), sizeBytes: chartPng.length,
+      format: 'png', mediaType: 'image/png' }
+    writeFileSync(join(cwd, picture.path), chartPng)
+    const alternate = { path: 'charts/chart.svg', sha256: hash(chartSvg), sizeBytes: chartSvg.length,
+      format: 'svg', mediaType: 'image/svg+xml' }
+    const metadata = JSON.stringify({ chartType: 'bar', files: [alternate, picture] })
+    const chart = {
+      tool: 'map.statistics.chart', plugin: 'gis-map-statistics', schema_id: 'gis-harness/statistical-chart-receipt@1.0',
+      success: undefined, schemaVersion: undefined, pluginVersion: undefined, toolVersion: undefined,
+      chartType: 'bar', chartMetadata: { path: 'charts/chart.json', sha256: hash(metadata), sizeBytes: Buffer.byteLength(metadata) },
+      outputs: [alternate, picture], qc: { status: 'PASSED', readbackPassed: true }, summary: { n: 2 },
+    }
+    await record('chart', undefined, chart)
+    const base = { path: picture.path, callId: 'chart', output: 'reject.zip' }
+    await refuse('unrecorded chart path', { ...base, path: 'charts/other.png' }, /SOURCE_NOT_RECORDED/)
+    await refuse('chart with map companions', { ...base, statisticsCallId: 'stats', styleCallId: 'style' }, /COMPANION/)
+    await refuse('spatial bundle with chart primary', { ...base, mode: 'bundle-typed-v2', additionalCallIds: ['other'] }, /COMPANION/)
+    const vector = { path: 'vector.gpkg', sha256: hash(data), sizeBytes: data.length }
+    writeFileSync(join(cwd, vector.path), data)
+    await record('vector', { ...vector, crs: 'EPSG:4326' })
+    await record('no-crs', vector)
+    const typed = { ...base, path: vector.path, callId: 'vector', mode: 'bundle-typed-v2', additionalCallIds: ['chart'] }
+    await refuse('spatial bundle with a chart companion', typed, /RECEIPT_LINK|PRODUCER/)
+    await refuse('spatial bundle missing CRS', { ...typed, callId: 'no-crs' }, /ARTIFACT_METADATA/)
+    await record('map-without-inputs', picture, {
+      tool: 'map.export_layout', schemaVersion: undefined, pluginVersion: undefined, toolVersion: undefined,
+      backend: { name: 'PyQGIS', version: '3.44.12-Solothurn' }, layout: { width: 1260, height: 840 },
+      execution: { state: 'completed' }, qc: { ...chart.qc, sourceMatch: true },
+    })
+    await refuse('spatial map with no recorded inputs', { ...base, callId: 'map-without-inputs' }, /PRODUCER/)
+    for (const [callId, patch, code] of [
+      ['missing-readback', { qc: { status: 'PASSED' } }, /PRODUCER/],
+      ['failed-readback', { qc: { status: 'PASSED', readbackPassed: false } }, /PRODUCER/],
+      ['ambiguous', { outputs: [picture, picture] }, /SOURCE_NOT_RECORDED/],
+      ['stale-digest', { outputs: [{ ...picture, sha256: '0'.repeat(64) }] }, /SOURCE_CHANGED/],
+      ['wrong-format', { outputs: [{ ...picture, format: 'svg' }] }, /ARTIFACT_METADATA/],
+    ]) {
+      await record(callId, undefined, { ...chart, ...patch })
+      await refuse(callId, { ...base, callId }, code)
+    }
+    const result = await success({ ...base, output: 'chart.zip' })
+    assert.equal(result.version, 'single-v1')
+    assert.deepEqual(result.source, { path: picture.path, sha256: picture.sha256 })
+    const [member] = result.members
+    assert.equal(member.role, 'chart-image')
+    assert.equal(member.mediaType, 'image/png')
+    assert.equal(member.source.tool, 'map.statistics.chart')
+    assert.equal(member.source.recordedPath, picture.path)
+    assert.equal(member.source.producerQc.readbackPassed, true)
+    assert.equal(Object.hasOwn(member, 'crs'), false)
+    execFileSync(config.python, ['-I', '-B', '-c', `
+import hashlib, json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.namelist() == ['map/map.png', 'manifest.json']
+    [member] = json.loads(archive.read('manifest.json'))['entries']
+    assert hashlib.sha256(archive.read(member['packagePath'])).hexdigest() == member['sha256'] == sys.argv[2]
+`, join(cwd, 'chart.zip'), picture.sha256])
+  } finally {
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+  }
 })

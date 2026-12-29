@@ -48,13 +48,26 @@ function searchCount(usage: Record<string, unknown>, search?: WebSearch, previou
 }
 
 function usageOf(value: unknown, search?: WebSearch, previous?: number): Usage {
-  const usage = record(value)
+  const usage = usageRecord(value)
   const searchRequests = searchCount(usage, search, previous)
-  return {
-    prompt: units(units(usage.input_tokens) + units(usage.cache_read_input_tokens ?? 0)
-      + units(usage.cache_creation_input_tokens ?? 0)),
-    completion: units(usage.output_tokens),
-    ...(searchRequests !== undefined && { searchRequests }),
+  try {
+    return {
+      prompt: units(units(usage.input_tokens) + units(usage.cache_read_input_tokens ?? 0)
+        + units(usage.cache_creation_input_tokens ?? 0)),
+      completion: units(usage.output_tokens),
+      ...(searchRequests !== undefined && { searchRequests }),
+    }
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    throw new Refusal('USAGE_MISSING', 502)
+  }
+}
+
+function usageRecord(value: unknown): Record<string, unknown> {
+  try { return record(value) }
+  catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    throw new Refusal('USAGE_MISSING', 502)
   }
 }
 
@@ -106,18 +119,20 @@ export async function relay(
       const frame = buffer.slice(0, match.index + match[0].length)
       buffer = buffer.slice(frame.length)
       if (stop || frame.includes(secret)) throw new Refusal('INVALID_FRAME', 502)
-      const data = frame.split(/\r?\n/u).filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')
+      const lines = frame.split(/\r?\n/u)
+      if (lines.some(line => /^event: ?error$/u.test(line))) throw new Refusal('UPSTREAM_ERROR', 502)
+      const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n')
       if (data) {
         const event = record(JSON.parse(data))
         if (event.type === 'error') throw new Refusal('UPSTREAM_ERROR', 502)
         if (event.type === 'message_start') {
           if (start) throw new Refusal('INVALID_START', 502)
-          start = record(message(event.message).usage)
+          start = usageRecord(message(event.message).usage)
           searches = searchCount(start, search)
         }
         if (event.type === 'message_delta' && search && (!start || !event.usage)) throw new Refusal('INVALID_FRAME', 502)
-        if (event.type === 'message_delta' && start && event.usage) {
-          const delta = record(event.usage)
+        if (event.type === 'message_delta' && start && event.usage !== undefined) {
+          const delta = usageRecord(event.usage)
           // Initial counts can be zero before the server runs tools. Only the delta confirms final usage.
           usage = usageOf({ ...start, ...delta, output_tokens: delta.output_tokens,
             server_tool_use: delta.server_tool_use }, search, searches)
@@ -132,6 +147,7 @@ export async function relay(
       else if (!target.write(frame)) await once(target, 'drain', { signal })
     }
   }
+  if (!source.complete && stream) throw new Refusal('UPSTREAM_SSE_TRUNCATED', 502)
   if (!source.complete || buffer.includes(secret)) throw new Refusal('INCOMPLETE', 502)
   if (!stream) {
     const reply = message(JSON.parse(buffer))
@@ -141,7 +157,8 @@ export async function relay(
     if (search && usage.searchRequests === undefined && reply.stop_reason === 'end_turn' && !('error' in reply)) {
       throw new MissingSearchCount(usage)
     }
-  } else if (!usage || !stop || buffer.trim()) throw new Refusal('INCOMPLETE', 502)
+  } else if (!stop || buffer.trim()) throw new Refusal('UPSTREAM_SSE_TRUNCATED', 502)
+  if (!usage) throw new Refusal('USAGE_MISSING', 502)
   if (search && usage.searchRequests === undefined) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
   return { usage, tail: stream ? held + stop : buffer }
 }

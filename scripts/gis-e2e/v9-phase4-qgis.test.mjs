@@ -544,9 +544,16 @@ test('Studio adapts to host Xpra and preserves Mode B editing and crash recovery
     remote('qgisFrame', { path: projectA, pixel: null }),
     project({ action: 'list_projects' }),
   ])
-  assert.deepEqual(reportedProbe, probe)
+  const fallback = { code: 'QGIS_VIEWER_UNAVAILABLE', fallbackMode: 'mode-b' }
+  const expectedProbe = probe.available ? probe : {
+    ...probe,
+    ...fallback,
+    guidance: 'Use Mode B with an approved .qgz or .qgs project and offscreen PyQGIS. '
+      + 'If a Mode A handover is pending, abort it before resuming the preview.',
+  }
+  assert.deepEqual(reportedProbe, expectedProbe)
   assert.deepEqual(listing, { ok: true, kind: 'projects', projects: [projectA, projectB], truncated: false,
-    ...(probe.available ? {} : { fallbackMode: 'mode-b' }) })
+    ...(probe.available ? {} : fallback) })
   if (!probe.available) {
     assert.equal(probe.fallbackMode, 'mode-b')
     assert.equal(probe.xpraVersion, null)
@@ -711,7 +718,7 @@ test('Studio adapts to host Xpra and preserves Mode B editing and crash recovery
     t.diagnostic(JSON.stringify(evidence))
   } else {
     const handover = await studio.beginModeAHandover(sessionId)
-    await assert.rejects(studio.modeA.start(handover), { code: 'MODE_A_UNAVAILABLE', cause: probe })
+    await assert.rejects(studio.modeA.start(handover), { code: 'MODE_A_UNAVAILABLE', cause: expectedProbe })
     assert.equal((await studio.abortModeAHandover(handover)).mode, 'mode_b')
     const resumed = await project({ action: 'status' })
     assert.equal(state(resumed).sha256, stored.sha256)

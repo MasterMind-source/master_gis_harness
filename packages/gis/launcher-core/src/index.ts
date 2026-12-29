@@ -76,8 +76,12 @@ function requireNativePipe() {
  * Before setup, `list.releaseCandidates` contains verified versions. Submit the selected directory and digest
  * together in `configure.policy`. The persisted binding is checked before every verify and start.
  * Set `configure.policy.webSearch` with an exact model in `rates`, `maxUses`, and `unitPriceNanoUsd` to enable metered search.
+ * `policy.publicDatasetDownloadPolicy` defaults to `bounded-auto` for new and older policies.
+ * Set it to `ask` in `configure` or `update-policy` to require approval for public dataset downloads.
+ * Invalid values return `INVALID_PUBLIC_DATASET_DOWNLOAD_POLICY`.
  * `get-policy` returns saved settings with defaults and their SHA-256 revision. Send `update-policy`
- * with `expectedRevision` and a `policy` patch for the two timeouts, concurrency or minimum disk bytes.
+ * with `expectedRevision` and a `policy` patch for the two timeouts, concurrency, minimum disk bytes
+ * or public dataset download authorization.
  * A stale revision returns `POLICY_REVISION_MISMATCH`. Read the current policy before retrying.
  * `status` returns instances and usage. Use `list` to refresh verified release candidates and pack options.
  * `preview-pack-switch` compares saved and requested `packs` without provisioning authoring storage.
@@ -210,7 +214,8 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
     try {
       const launch = {
         credential: process.platform === 'win32' ? await credentialStatus() : undefined,
-        dir, release, authorize, domain, packConfigPath: deploymentFile(dir), memory, config: settings,
+        dir, release, authorize, domain, packConfigPath: deploymentFile(dir), memory,
+        config: { ...settings, publicDatasetDownloadPolicy: config.publicDatasetDownloadPolicy },
         ...(config.semanticQa && { semanticQa: JSON.stringify({
           policy: config.semanticQa, reservationNanoUsd: reservation(resolveVisionModelRate(config.semanticQa.model, config.rates)),
         }) }),
@@ -266,7 +271,7 @@ function serve(root: string, memory: boolean, domain: Domain, provider?: TestPro
         if (source !== undefined) throw new Refusal('POLICY_ALREADY_CONFIGURED')
         const fields = record(msg.policy)
         if (Object.keys(fields).some(key => !['directory', 'digest', 'rates', 'visionModels', 'semanticQa', 'webSearch', 'budgetCap', 'concurrency', 'minBytes',
-          'probeTimeoutMs', 'startupTimeoutMs'].includes(key))) {
+          'probeTimeoutMs', 'startupTimeoutMs', 'publicDatasetDownloadPolicy'].includes(key))) {
           throw new Refusal('INVALID_POLICY')
         }
         let selection = { ...fields }

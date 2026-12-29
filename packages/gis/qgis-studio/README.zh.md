@@ -28,7 +28,7 @@ QGIS Studio 将会话已保存的工程渲染为 PNG，并按显示像素拾取�
 
 插件包默认禁用。主入口挂载 `gis-qgis-studio`，`./layout-bridge` 挂载 `gis-qgis-layout-bridge`。两个入口均依赖原生工具注册表。桥接服务还依赖 Studio。
 
-要允许工具打开工程，请在 Studio 配置中将 `trustedRoots` 设为已审阅工作区的规范绝对路径列表。默认列表为空。会话目录必须位于其中一个根目录内或与其相同。默认 `python` 为 `/usr/bin/python3`，`timeoutMs` 为 15000。仅授权可信工作区，工具可打开其中的工程并提交桌面编辑。
+要允许工具打开工程，请在 Studio 配置中将 `trustedRoots` 设为已审阅工作区的规范绝对路径列表。默认列表为空。会话目录必须位于其中一个根目录内或与其相同。如果目录超出这些根目录或经符号链接访问，`status` 和 `list_projects` 会报告 `UNTRUSTED_WORKSPACE`。默认 `python` 为 `/usr/bin/python3`，`timeoutMs` 为 15000。仅授权可信工作区，工具可打开其中的工程并提交桌面编辑。
 
 宿主调用 `ctx.gisQgisStudio.open(sessionId, binding)`，传入获准的绝对路径 `workspaceRoot`、以 `.qgz` 或 `.qgs` 结尾的相对路径 `projectPath`、PyQGIS 解释器绝对路径 `python`、正整数请求时限 `timeoutMs` 和非负初始版本 `initialRevision`。可选的 `assets` 将已批准的 ID 映射到含 `format` 和 XML 正文 `document` 的可信文档。仅打开已审阅的工程、数据源和文档。进程的私有配置隔离设置和缓存，不提供运行不可信工程的操作系统沙箱。
 

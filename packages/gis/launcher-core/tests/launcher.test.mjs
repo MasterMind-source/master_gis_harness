@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { chmodSync, closeSync, existsSync, openSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, join, win32 } from 'node:path'
+import { basename, dirname, join, win32 } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { ResourceBroker } from '@deepseek-ai/dsh-gis-sandbox-runner'
@@ -17,7 +17,7 @@ import { doctor } from '../src/doctor.ts'
 import { instances, instanceId, settings } from '../src/instances.ts'
 import { launcher, testLauncher } from '../src/index.ts'
 import { supervise } from '../src/supervisor.ts'
-import { installed, switchHost } from './release-fixture.mjs'
+import { fixture, installed, run, signer, switchHost } from './release-fixture.mjs'
 
 function temp(t) {
   const path = mkdtempSync(join(tmpdir(), 'gis launcher 空间-'))
@@ -271,6 +271,49 @@ test('doctor reports suspected fake-IP and stale Broker capacity as private, rea
   assert.equal(unreadable.degraded, false)
   assert.equal(readFileSync(path, 'utf8'), 'invalid database')
 })
+
+test('signed desktop Doctor reads live Broker capacity and keeps readiness when inspection is unavailable',
+  { skip: process.platform !== 'linux' }, t => {
+    const { root } = fixture(t)
+    const trusted = join(root, 'trusted')
+    run(signer, 'release-build', trusted, join(root, 'publisher.key'))
+    const path = join(root, 'broker.sqlite')
+    const resources = { cpu: { logicalCores: 4, availableCores: 4 }, ram: { totalMiB: 8192, availableMiB: 4096 } }
+    function diagnose(dbPath) {
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+        import { doctor } from './packages/gis/launcher-core/src/doctor.ts'
+        const host = (${probes.toString()})('linux')
+        host.resources = () => (${JSON.stringify(resources)})
+        console.log(JSON.stringify(doctor('native', process.cwd(), 10, host, false, { packs: ['gis-pack-vector-data'] })))
+      `], { cwd: trusted, env: { ...process.env, NODE_OPTIONS: '', NODE_PATH: '', GIS_RESOURCE_BROKER_DB: dbPath },
+        encoding: 'utf8', timeout: 10_000 })
+      assert.equal(result.status, 0, result.stderr || String(result.error))
+      const { hints, ready, degraded } = JSON.parse(result.stdout)
+      assert.equal(ready, true)
+      assert.equal(degraded, false)
+      return hints
+    }
+
+    assert.equal(diagnose(path), undefined)
+    assert.equal(existsSync(path), false)
+    const broker = new ResourceBroker(path, () => resources)
+    try {
+      broker.reserve(broker.estimate('standard', { ramMiB: 512 }))
+      assert.deepEqual(diagnose(path), [{ code: 'RESOURCE_BROKER_CAPACITY',
+        available: { cpuThreads: 3, ramMiB: 3584 }, total: { cpuThreads: 4, ramMiB: 4096 }, staleLeases: 0 }])
+    } finally {
+      broker.close()
+    }
+
+    const invalid = join(root, 'invalid.sqlite')
+    writeFileSync(invalid, 'invalid database')
+    const unavailable = [{ code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }]
+    assert.deepEqual(diagnose(invalid), unavailable)
+    const module = join(trusted, 'packages/gis/sandbox-runner/lib/resource-broker.mjs')
+    chmodSync(dirname(module), 0o700)
+    rmSync(module)
+    assert.deepEqual(diagnose(path), unavailable)
+  })
 
 test('host extras degrade diagnostics without blocking native or OCI launch', () => {
   const linux = probes('linux', { xpra: null, '/usr/bin/test': null, gdal_translate: null })

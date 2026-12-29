@@ -4,8 +4,11 @@ import { hash } from 'node:crypto'
 import { LlmError, UNKNOWN_OR_INACTIVE_TOOL } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, RequestMessage } from '@deepseek-ai/dsh-llm'
 
+const directWireName = /^[A-Za-z0-9_-]{1,64}$/u
+const encodedWireName = /^dshx_[A-Za-z0-9_-]{0,26}_[a-f0-9]{32}$/u
+
 function wireName(name: string): string {
-  if (/^[A-Za-z0-9_-]{1,64}$/u.test(name) && !name.startsWith('dshx_')) return name
+  if (directWireName.test(name) && !name.startsWith('dshx_')) return name
   // Reserve 38 of the local 64 characters for the prefix, separator and digest.
   const hint = name.replace(/[^A-Za-z0-9_-]+/gu, '_').slice(0, 26)
   return `dshx_${hint}_${hash('sha256', name, 'hex').slice(0, 32)}`
@@ -59,13 +62,17 @@ export class ToolNames {
   /** Admit a response only if the projected history leaves the tool active.
    * @param wire - name received in a tool_use block.
    * @returns the active canonical name.
-   * @throws UNKNOWN_OR_INACTIVE_TOOL for an unknown or inactive tool.
+   * @throws UNKNOWN_OR_INACTIVE_TOOL with a fixed diagnostic bucket for a rejected name.
    */
   decode(wire: string): string {
     const name = this.reverse.get(wire)
-    if (name === undefined || !this.active.has(name)) {
-      throw new LlmError('DeepSeek Messages returned an unknown or inactive tool', UNKNOWN_OR_INACTIVE_TOOL)
-    }
-    return name
+    if (name !== undefined && this.active.has(name)) return name
+    let bucket: string
+    if (name !== undefined) bucket = 'inactive'
+    else if (this.forward.has(wire)) bucket = 'unencoded-name'
+    else if (encodedWireName.test(wire)) bucket = 'unknown-encoded-name'
+    else if (directWireName.test(wire) && !wire.startsWith('dshx_')) bucket = 'unknown-wire-name'
+    else bucket = 'invalid-wire-name'
+    throw new LlmError(`DeepSeek Messages returned an unknown or inactive tool (${bucket})`, UNKNOWN_OR_INACTIVE_TOOL)
   }
 }

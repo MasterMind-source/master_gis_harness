@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { hostEnv, record } from '../../packages/gis/launcher-core/src/common.ts'
 import { publisher } from '../../packages/gis/launcher-core/src/release-pin.ts'
@@ -564,6 +566,31 @@ function stageCheckout(root, runtime, packs, developerSelected, runner) {
   }
 }
 
+async function bundleBroker(destination) {
+  // The distributed signer has no build dependencies. Only trusted build creation compiles the broker.
+  const { Rolldown } = await import('tsdown')
+  const path = 'packages/gis/sandbox-runner'
+  const bundle = await Rolldown.rolldown({
+    input: fileURLToPath(new URL('../../' + path + '/src/resource-broker.ts', import.meta.url)),
+    platform: 'node',
+    tsconfig: false,
+    external: isBuiltin,
+  })
+  try {
+    const { output } = await bundle.generate({ format: 'esm', codeSplitting: false })
+    const [chunk] = output
+    if (output.length !== 1 || chunk.type !== 'chunk'
+      || [...chunk.imports, ...chunk.dynamicImports].some(id => !isBuiltin(id))) {
+      throw new Error('Expected a standalone launcher resource broker module')
+    }
+    const lib = join(destination, path, 'lib')
+    mkdirSync(lib, { recursive: true })
+    writeFileSync(join(lib, 'resource-broker.mjs'), chunk.code)
+  } finally {
+    await bundle.close()
+  }
+}
+
 // Build the trusted launcher from this tool's own sources. A new publisher key is created offline,
 // never imported from the payload, caller policy or the local extension store.
 function populate(destination, privateFile) {
@@ -607,12 +634,13 @@ function populate(destination, privateFile) {
 }
 
 // Publish the key and all trusted entry files as one frozen generation. Pin the printed digest in the desktop build.
-function build(destination, privateFile) {
+async function build(destination, privateFile) {
   const output = resolve(destination)
   if (existsSync(output)) throw new Error('Trusted build already exists')
   const stage = mkdtempSync(join(dirname(output), '.launcher-'))
   const directories = []
   try {
+    await bundleBroker(stage)
     populate(stage, privateFile)
     const files = {}
     function inventory(dir) {
@@ -657,8 +685,8 @@ if (!directory || extra.length) throw new Error('Expected a release directory an
 if (action === 'stage' && arg && out) stage(directory, arg, resolve(out), options)
 else if ((action === 'python-manifest' || action === 'verify-python') && arg && !out) {
   console.log(pythonRuntime(directory, arg, options, action === 'verify-python'))
-} else if (action === 'test-build' && !arg) build(directory)
-else if (action === 'release-build' && arg && !out) build(directory, arg)
+} else if (action === 'test-build' && !arg) await build(directory)
+else if (action === 'release-build' && arg && !out) await build(directory, arg)
 else if (action === 'sign' && arg && !out) {
   const key = realpathSync(arg)
   if (key.startsWith(realpathSync(directory) + sep)) throw new Error('UNSAFE_RELEASE')

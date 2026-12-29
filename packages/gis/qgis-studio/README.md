@@ -27,7 +27,7 @@ QGIS Studio renders a Session’s saved project as PNG and identifies features a
 
 The bundle starts disabled. Mount the primary entry for `gis-qgis-studio` and `./layout-bridge` for `gis-qgis-layout-bridge`. Both entries require the native tool registry. The bridge also requires Studio.
 
-To allow tool opens, set Studio’s `trustedRoots` to canonical absolute paths of reviewed workspaces. The list defaults to empty. The Session directory must equal or lie under one of these roots. The defaults for `python` and `timeoutMs` are `/usr/bin/python3` and 15000. Grant only trusted workspaces because tools can open their projects and commit desktop edits.
+To allow tool opens, set Studio’s `trustedRoots` to canonical absolute paths of reviewed workspaces. The list defaults to empty. The Session directory must equal or lie under one of these roots. The `status` and `list_projects` actions report `UNTRUSTED_WORKSPACE` for directories outside these roots or reached through a symbolic link. The defaults for `python` and `timeoutMs` are `/usr/bin/python3` and 15000. Grant only trusted workspaces because tools can open their projects and commit desktop edits.
 
 The Host calls `ctx.gisQgisStudio.open(sessionId, binding)` with an approved absolute `workspaceRoot`, relative `projectPath` ending in `.qgz` or `.qgs`, absolute PyQGIS interpreter `python`, positive per-request `timeoutMs` and nonnegative `initialRevision`. Optional `assets` maps approved IDs to trusted documents with a `format` and XML `document`. Only open reviewed projects, data sources and documents. The private process profile isolates settings and caches but provides no OS sandbox for untrusted projects.
 

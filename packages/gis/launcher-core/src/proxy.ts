@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { record, Refusal, units } from './common.ts'
 import { requireCredential } from './credentials.ts'
-import { Ledger, type Rate, type RequestMetadata, type SearchFailure } from './ledger.ts'
+import { Ledger, type MessageFailure, type Rate, type RequestMetadata, type SearchFailure } from './ledger.ts'
 import { MissingSearchCount, relay, searchForTools } from './messages.ts'
 import { resolveVisionModelRate, webSearchPolicy, type RequestRate, type WebSearch } from './pricing.ts'
 import { upstream } from './transport.ts'
@@ -106,6 +106,48 @@ function searchFailure(error: unknown, source: IncomingMessage | undefined, rate
   return { stage, httpStatus, errorClass }
 }
 
+const dnsErrors = new Set(['EAI_AGAIN', 'EAI_FAIL', 'ENODATA', 'ENOTFOUND', 'UNSAFE_ADDRESS'])
+const tlsErrors = new Set([
+  'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'CERT_REVOKED', 'CERT_SIGNATURE_FAILURE', 'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+])
+
+function messageFailure(error: unknown, source: IncomingMessage | undefined, signal: AbortSignal,
+  stream: boolean, headersSent: boolean): MessageFailure {
+  const status = source?.statusCode
+  const httpStatus = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : ''
+  function report(code: MessageFailure['code'], transient = false): MessageFailure {
+    return { code, httpStatus, retryable: transient && !headersSent }
+  }
+  if (signal.aborted) {
+    return signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError'
+      ? report('UPSTREAM_TIMEOUT', true) : report('CLIENT_ABORTED')
+  }
+  if (code === 'ABORT_ERR') return report('CLIENT_ABORTED')
+  if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT' || code === 'ERR_HTTP_REQUEST_TIMEOUT') {
+    return report('UPSTREAM_TIMEOUT', true)
+  }
+  if (dnsErrors.has(code)) return report('UPSTREAM_DNS_ERROR', code === 'EAI_AGAIN')
+  if (tlsErrors.has(code) || /^ERR_(?:TLS|SSL)_/u.test(code)) return report('UPSTREAM_TLS_ERROR')
+  if (error instanceof Refusal && code === 'USAGE_MISSING') return report('USAGE_MISSING')
+  if (stream && (code === 'UPSTREAM_SSE_TRUNCATED' || (source && !source.complete
+    && (code === 'ECONNRESET' || code === 'ERR_STREAM_PREMATURE_CLOSE')))) {
+    return report('UPSTREAM_SSE_TRUNCATED')
+  }
+  return report('UPSTREAM_HTTP_ERROR', httpStatus === 408 || httpStatus === 429 || (httpStatus ?? 0) >= 500)
+}
+
+function sendFailure(res: ServerResponse, status: number, body: { error: string; retryable?: boolean }): void {
+  if (res.destroyed) return
+  if (res.headersSent) {
+    res.destroy()
+    return
+  }
+  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+}
+
 /** Start on an OS-assigned local port. Revoke per-session credentials before disposing the ledger.
  * @param ledger - Exclusive host writer shared by all sessions.
  * @param options - Trusted operator policy. Each approved vision model must have a tariff before the listener starts.
@@ -139,16 +181,23 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
       let reply
       try {
         source = await (options.transport ?? upstream)(call.body, secret, signal, call.beta, metadata)
+        signal.throwIfAborted()
         reply = await relay(source, res, secret, call.stream, signal, rate.search)
+        signal.throwIfAborted()
       } catch (error) {
-        const unexpected = error instanceof Refusal && error.code === 'UNEXPECTED_SEARCH_USAGE'
-        if (rate.search || unexpected) {
+        if (rate.search) {
           ledger.finish(requestId, rate, searchFailure(error, source, rate))
           throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
         }
-        ledger.finish(requestId, rate)
-        if (source?.statusCode === 401 || source?.statusCode === 403) throw new Refusal('AUTH', source.statusCode)
-        throw new Refusal('UPSTREAM_UNKNOWN', 502)
+        if (error instanceof Refusal && error.code === 'UNEXPECTED_SEARCH_USAGE') {
+          ledger.finish(requestId, rate, 'unexpected-search')
+          throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)
+        }
+        const failure = messageFailure(error, source, signal, call.stream, res.headersSent)
+        ledger.finish(requestId, rate, failure)
+        if (failure.httpStatus === 401 || failure.httpStatus === 403) throw new Refusal('AUTH', failure.httpStatus)
+        sendFailure(res, 502, { error: failure.code, retryable: failure.retryable })
+        return
       }
       ledger.finish(requestId, rate, reply.usage)
       res.end(reply.tail)
@@ -162,13 +211,9 @@ export async function listen(ledger: Ledger, options: Options): Promise<{
     res.setHeader('Connection', 'close')
     res.setHeader('Content-Type', 'application/json')
     function refuse(error: unknown) {
-      if (res.headersSent || res.destroyed) {
-        res.destroy()
-        return
-      }
       const failure = error instanceof Refusal ? error : error instanceof SyntaxError
         ? new Refusal('INVALID_JSON') : new Refusal('SERVICE_UNAVAILABLE', 503)
-      res.writeHead(failure.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: failure.code }))
+      sendFailure(res, failure.status, { error: failure.code })
     }
     const auth = digest(req.headers.authorization ?? '')
     const session = [...sessions].find(item => timingSafeEqual(item.digest, auth))

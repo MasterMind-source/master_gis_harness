@@ -66,6 +66,8 @@ const page = await ctx.web.fetch({ url: 'https://example.com' })
 
 五个 GIS 预设均设置 `publicOnly: true`。此模式要求 HTTPS，并在每一跳校验所有 IPv4 和 IPv6 解析结果。它拒绝私有、回环、链路本地及云元数据地址，也拒绝 IPv6 中嵌入的受阻 IPv4 地址。任一答案受阻都会拒绝整个集合。连接固定到已验证的 IP，保留原始主机名供 TLS SNI 和证书校验，并绕过进程代理。
 
+当系统解析器对公网主机名只返回代理合成地址时，提供方通过 HTTPS 向 Cloudflare DNS 查询两个地址族。如果没有地址的地址族返回了归属于 CNAME 链末端域名或其上级域名的 SOA 记录，提供方可通过 CNAME 链解析单栈主机。任一地址族的响应无效都会阻止连接。
+
 仅公网模式发送 `Accept-Encoding: identity`，拒绝任何非 identity 的内容编码。响应超过字节上限或解码后字符上限时，以 `WEB_FETCH_TOO_LARGE` 失败。提供方不返回部分内容。
 
 对于以逗号或空白拼接、且含有 UTF-8 标签的畸形 charset 声明（例如 `charset=utf-8,gbk`），提供方严格按 UTF-8 解码。恢复路径拒绝非法 UTF-8，不会尝试其他编码。字节上限在字符内部截断时，恢复路径省略不完整的末尾序列并返回 `truncated: true`；使用恢复路径的完整响应必须通过 EOF 检查。合法的单标签声明仍在遇到非法字节时使用替换字符。

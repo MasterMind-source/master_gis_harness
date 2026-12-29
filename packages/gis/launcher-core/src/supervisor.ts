@@ -16,6 +16,7 @@ import type { DevExtensionStorage } from './dev-extensions.ts'
 import { credentialStatus, type CredentialStatus } from './credentials.ts'
 import { doctor } from './doctor.ts'
 import { prepare, type Release } from './packs.ts'
+import type { PublicDatasetDownloadPolicy } from './policy-store.ts'
 import type { WebSearch } from './pricing.ts'
 import type { Domain } from './release.ts'
 import { replaceJson, type settings } from './instances.ts'
@@ -28,7 +29,7 @@ type Launch = {
   packConfigPath?: string | undefined
   memory?: boolean
   credential?: CredentialStatus | undefined
-  config: ReturnType<typeof settings>
+  config: ReturnType<typeof settings> & { publicDatasetDownloadPolicy?: PublicDatasetDownloadPolicy }
   semanticQa?: string
   /** Approved search model and per-call cap. Omission disables search in the child. */
   webSearch?: Pick<WebSearch, 'model' | 'maxUses'>
@@ -75,8 +76,10 @@ function instancePaths(dir: string, devExtensions: DevExtensionStorage | undefin
   const workspace = sibling('workspace')
   // The filesystem backend splits DSH_FS_READ_ROOTS on the platform path delimiter.
   if (workspace.includes(delimiter)) throw new Refusal('UNSAFE_DIRECTORY')
+  // Studio reads approved registry documents from the instance's sibling assets directory.
+  const assets = sibling('assets')
   return { workspace, home: sibling('home'), logs: sibling('logs'),
-    assets: sibling('assets'), imports: sibling('asset-imports') }
+    assets, imports: sibling('asset-imports') }
 }
 
 /** Bind the GIS workspace in the v2 JSON unit before the Host opens it. */
@@ -295,9 +298,11 @@ function spawnHost(launch: Launch, prepared: ReturnType<typeof plan>) {
     ...hostEnv(), ...deployment, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1',
     DSH_FS_READ_ROOTS: workspace, GIS_WORKSPACE_ROOT: workspace,
     GIS_ASSET_ROOT: assets, GIS_ASSET_IMPORT_ROOT: imports, GIS_DOCTOR_SNAPSHOT: snapshot,
+    GIS_QGIS_INSTANCE_BINDING: JSON.stringify({ trustedRoots: [workspace], registryRoot: assets }),
     GIS_RESOURCE_BROKER_DB: resourceBrokerPath(python),
     GIS_SANDBOX_MODE: config.mode === 'oci' ? 'L1_OCI' : 'L1_BWRAP', GIS_OCI_ENGINE: config.engine,
     GIS_SESSION_TOKEN: session.token, DEEPSEEK_BASE_URL: launch.url,
+    GIS_PUBLIC_DATASET_DOWNLOAD_POLICY: config.publicDatasetDownloadPolicy ?? 'bounded-auto',
     ...(launch.webSearch && {
       GIS_WEB_SEARCH_BASE_URL: launch.url + '/v1',
       GIS_WEB_SEARCH_MODEL: launch.webSearch.model,
@@ -311,8 +316,8 @@ function spawnHost(launch: Launch, prepared: ReturnType<typeof plan>) {
     '--host', '127.0.0.1', '--port', '0', '--no-open']
   const modelPatch = '\n- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: '
     + JSON.stringify(launch.defaultModel) + '\n'
-  // The Web settings switch can select the separate, direct DeepSeek Search API.
-  const searchPatch = '- id: web-deepseek-api\n  disabled: true\n'
+  // The launcher meters requests through the Messages proxy.
+  const searchPatch = '- id: web-deepseek-api\n  disabled: true\n- id: web-search-exa\n  disabled: true\n'
   bindWorkspace(home, workspace)
   const child = (() => {
     try {

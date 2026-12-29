@@ -1,11 +1,12 @@
 /** Export authorized recorded GIS artifacts with bounded lineage and QC. */
 import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
 import { deliver } from './delivery.ts'
-import { artifacts, bundle, checkLegacySources, typedMember, type Item } from './bundle.ts'
+import { artifacts, bundle, chartArtifact, checkLegacySources, typedMember, type Item } from './bundle.ts'
 
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -120,6 +121,14 @@ function members(record: Receipt, kind: ArtifactKind, stats?: Receipt, style?: R
   ]
 }
 
+function chartMember(record: Receipt, path: string, version: string): Item {
+  const outputs: readonly unknown[] = Array.isArray(record.outputs) ? record.outputs : []
+  const [artifact, duplicate] = outputs.map(object).filter(output => output.path === path)
+  if (!artifact || duplicate) fail('SOURCE_NOT_RECORDED')
+  if (artifact.format !== 'png' || artifact.mediaType !== chartArtifact.mediaType) fail('ARTIFACT_METADATA')
+  return { ...link(artifact), ...chartArtifact, source: { ...source(record), version, schema: record.schema_id } }
+}
+
 function spatialMember(record: Receipt, index: number): Item {
   const output = object(record.output)
   const kind = artifactKind(link(output).path)
@@ -135,7 +144,10 @@ function spatialMember(record: Receipt, index: number): Item {
   return { ...entry, ...metadata }
 }
 
-/** Register only the Native export Tool. @param ctx - Host providers. @param config - bounded local runtime settings. */
+/** Register the native export tool. Sandbox refusals use the same delivery codes as local input and destination checks.
+ * @param ctx - Host providers.
+ * @param config - Bounded local runtime settings.
+ */
 export function apply(ctx: Context, config: Config): void {
   const operation = deliveryOperation(ctx, config)
   const lifetime = new AbortController(),
@@ -149,13 +161,14 @@ export function apply(ctx: Context, config: Config): void {
       defineTool({
         name: 'gis.delivery.export',
         description:
-          'Export recorded GeoPackages and map PNGs. Use bundle-typed-v2 for multiple CRS-declared artifacts. ' +
+          'Export recorded GeoPackages, map PNGs and single chart PNGs from the invoking Session. ' +
+          'Use bundle-typed-v2 for multiple CRS-declared spatial artifacts. ' +
           'Byte integrity only, independent QC unverified.',
         parameters: {
           path: {
             type: 'string',
             required: true,
-            description: 'Exact recorded Session-relative .gpkg or .png output path.',
+            description: 'Exact recorded Session-relative .gpkg or .png path, including a chart PNG from outputs.',
           },
           callId: { type: 'string', required: true, description: 'Exact completed producer call ID in the primary source Session.' },
           output: {
@@ -255,8 +268,16 @@ export function apply(ctx: Context, config: Config): void {
                 return value
               }
               const record = await read(primary, args.callId)
-              if (link(record.output).path !== args.path) fail('SOURCE_NOT_RECORDED')
-              const items = typed ? [spatialMember(record, 0)] : members(
+              const producer = auditedProducer(record.tool)
+              let chart: Item | undefined
+              if (producer?.profile === 'map-chart') {
+                if (typed || mixed || args.statisticsCallId !== undefined) fail('COMPANION')
+                if (producer.artifactKind !== kind || !producer.version) fail('PRODUCER')
+                chart = chartMember(record, args.path, producer.version)
+              }
+              const recordedOutput = chart ?? link(record.output)
+              if (recordedOutput.path !== args.path) fail('SOURCE_NOT_RECORDED')
+              const items = chart ? [chart] : typed ? [spatialMember(record, 0)] : members(
                 record,
                 kind,
                 args.statisticsCallId === undefined ? undefined : await read(primary, args.statisticsCallId),
@@ -297,7 +318,7 @@ export function apply(ctx: Context, config: Config): void {
                 callId: exec.callId,
                 tool: 'gis.delivery.export',
                 ...result,
-                source: { path: args.path, sha256: link(record.output).sha256 },
+                source: { path: args.path, sha256: recordedOutput.sha256 },
                 qc: {
                   status: 'PASSED', readbackPassed: true, packaging: 'PASS',
                   byteIntegrity: 'PASS',
@@ -314,6 +335,11 @@ export function apply(ctx: Context, config: Config): void {
           } catch (error) {
             if (error instanceof ExportError) throw error
             tick()
+            if (error instanceof SandboxError) {
+              if (error.code === 'APPROVAL_DIGEST_MISMATCH' || error.code === 'INPUT_CHANGED') fail('SOURCE_CHANGED')
+              if (error.code === 'INVALID_DATABASE') fail('GPKG_FORMAT')
+              if (error.code === 'OUTPUT_EXISTS') fail('OUTPUT_EXISTS')
+            }
             return fail('UNAVAILABLE')
           } finally {
             active.delete(pending)

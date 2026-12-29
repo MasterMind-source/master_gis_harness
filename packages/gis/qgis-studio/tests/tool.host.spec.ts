@@ -26,6 +26,7 @@ it('preserves the Studio error, Broker details and causes for execution failures
   const tool = handoverTool(studio)
   const broker = Object.assign(new Error('Resource Broker could not verify the lease'), { code: 'STALE_LEASE' })
   const worker = Object.assign(new Error('Preview process unavailable'), { code: 'PROCESS_FAILED' })
+  vi.spyOn(studio, 'requireTrustedWorkspace').mockResolvedValue(undefined)
   const current = vi.spyOn(studio, 'current')
   for (const error of [new StudioError('CRASH', { cause: worker }), new StudioError('MODE_A_FAILED', { cause: broker }), broker]) {
     current.mockImplementationOnce(() => { throw error })

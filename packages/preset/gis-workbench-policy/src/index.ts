@@ -2,14 +2,17 @@
 import { gisCapability, nativeFacts, renderVerifiedFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { fetchPublicBytes } from '@deepseek-ai/dsh-web-fetch-http'
 import { lstatSync, realpathSync } from 'node:fs'
-import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { authoringTool } from './authoring.ts'
 import { GisHarnessError } from './errors.ts'
-import { downloadPublicDataset } from './public-dataset-download.ts'
+import {
+  datasetProvenance, downloadMaxBytes, downloadMaxUrlLength, downloadPublicDataset,
+  validateDatasetPath, validateDatasetUrl, PublicDatasetDownloadError,
+} from './public-dataset-download.ts'
 import { object as receiptFields } from './receipt.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type { ResolvedToolSet, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ResolvedToolSet, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 
 export const name = 'gis-workbench-policy'
@@ -25,6 +28,19 @@ export interface GisExtensionAuthoring {
 }
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * One dataset request passed the workspace guards and download policy.
+     * @mode emit
+     * @param decision - Session, call and authorization method before transport.
+     */
+    'gis/public-dataset-authorized'(decision: {
+      sessionId: NonNullable<ToolExecution['agent']>['session']['id']
+      callId: ToolExecution['callId']
+      policy: PublicDatasetDownloadPolicy
+      outcome: 'bounded-auto' | 'allowed-once'
+    }): void
+  }
   interface Context {
     /** Optional Host-only provider for signed GIS extension authoring. */
     gisExtensionAuthoring: GisExtensionAuthoring
@@ -65,34 +81,48 @@ function allowedPaths(value: unknown, root: string, ports: readonly string[], ke
 }
 
 const downloadToolName = 'gis_public_dataset_download'
-const downloadMaxBytes = 8 * 1024 * 1024
-const downloadMaxUrlLength = 2048
 const downloadMaxReasonLength = 500
-const datasetExtensions = new Set(['.csv', '.tsv', '.json', '.geojson', '.txt'])
 
-/** Ask for one download after validating the inputs without network access. */
-function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSignal): ToolDefinition {
+/** Independent authorization for the bounded public dataset tool. */
+export type PublicDatasetDownloadPolicy = 'bounded-auto' | 'ask'
+
+/** Launcher setting for all GIS presets in the Host process. */
+export const PUBLIC_DATASET_DOWNLOAD_POLICY_ENV = 'GIS_PUBLIC_DATASET_DOWNLOAD_POLICY'
+
+function resolveDownloadPolicy(configured: PublicDatasetDownloadPolicy | undefined): PublicDatasetDownloadPolicy {
+  const runtime = process.env[PUBLIC_DATASET_DOWNLOAD_POLICY_ENV]
+  for (const value of [configured, runtime]) {
+    if (value !== undefined && value !== 'bounded-auto' && value !== 'ask') {
+      throw new Error('GIS publicDatasetDownloadPolicy must be bounded-auto or ask.')
+    }
+  }
+  return configured === 'ask' || runtime === 'ask' ? 'ask' : 'bounded-auto'
+}
+
+function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSignal, policy: PublicDatasetDownloadPolicy): ToolDefinition {
   const parameters = {
     type: 'object',
     required: ['url', 'relativePath'],
     additionalProperties: false,
     properties: {
       url: { type: 'string', maxLength: downloadMaxUrlLength, description: 'Public HTTPS dataset URL without credentials.' },
-      relativePath: { type: 'string', minLength: 1, description: 'New workspace-relative .csv, .tsv, .json, .geojson or .txt file.' },
+      relativePath: { type: 'string', minLength: 1, description: 'New file under downloads/public/ ending in .csv, .tsv, .json, .geojson or .txt.' },
       maxBytes: { type: 'integer', minimum: 1, maximum: downloadMaxBytes, default: downloadMaxBytes },
       reason: { type: 'string', maxLength: downloadMaxReasonLength, description: 'Optional explanation for the approval request.' },
     },
   }
   return {
     name: downloadToolName,
-    description: 'Download a public HTTPS dataset into the current workspace with one-time approval. '
-      + 'Returns the dataset path, source URLs and SHA-256 for subsequent analysis.',
+    description: 'Download a public HTTPS dataset under downloads/public/ (8 MiB per file, 64 MiB total, two concurrent). '
+      + 'Search results are leads. Fetched bytes are untrusted. ' + datasetProvenance
+      + ' Chart QC checks rendered output only. Never label undownloaded or inlined data as a "verified source".',
     parameters,
     output: {
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['schema', 'relativePath', 'provenancePath', 'sourceUrl', 'finalUrl', 'sha256', 'bytes', 'contentType', 'fetchedAt'],
+        required: ['schema', 'relativePath', 'provenancePath', 'sourceUrl', 'finalUrl', 'sha256', 'bytes', 'contentType',
+          'fetchedAt', 'untrusted', 'provenance', 'authorization'],
         properties: {
           schema: { type: 'string', const: 'gis-harness/public-dataset-provenance@1.0' },
           relativePath: { type: 'string' },
@@ -103,6 +133,9 @@ function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSigna
           bytes: { type: 'integer' },
           contentType: { type: 'string' },
           fetchedAt: { type: 'string' },
+          untrusted: { type: 'boolean', const: true },
+          provenance: { type: 'string', const: datasetProvenance },
+          authorization: { type: 'string', enum: ['bounded-auto', 'allowed-once'] },
         },
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -117,15 +150,17 @@ function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSigna
         throw new GisHarnessError('Supply a dataset URL and a workspace-relative path.', 'INVALID_INPUT')
       }
       const { url, relativePath: target } = input
-      const source = url.length <= downloadMaxUrlLength ? URL.parse(url) : null
-      if (!/^https:\/\/[^/]/iu.test(url) || /[\\\s\p{Cc}\p{Cs}]/u.test(url)
-        || source?.protocol !== 'https:' || source.username || source.password) {
-        throw new GisHarnessError('Choose an absolute HTTPS URL of up to 2048 characters without credentials or whitespace.', 'INVALID_INPUT')
-      }
       const { agent, callId } = exec
       const cwd = agent?.session.header.cwd
-      if (/[\p{Cc}\p{Cs}]/u.test(target) || !datasetExtensions.has(posix.extname(target).toLowerCase()) || !relativePath(target, cwd)) {
-        throw new GisHarnessError('Choose a workspace-relative CSV, TSV, JSON, GeoJSON or TXT path without traversal or symlinks.', 'INVALID_INPUT')
+      if (!agent || !cwd || exec.name !== downloadToolName) {
+        throw new GisHarnessError('Dataset download requires a Session workspace.', 'PERMISSION_DENIED')
+      }
+      try {
+        validateDatasetUrl(url)
+        validateDatasetPath(cwd, target)
+      } catch (error) {
+        if (!(error instanceof PublicDatasetDownloadError)) throw error
+        throw new GisHarnessError(error.message, 'INVALID_INPUT', { cause: error })
       }
       const maxBytes = 'maxBytes' in input ? input.maxBytes : downloadMaxBytes
       if (typeof maxBytes !== 'number' || !Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > downloadMaxBytes) {
@@ -135,25 +170,29 @@ function publicDatasetTool(ctx: Context, timeoutMs: number, lifetime: AbortSigna
       if (typeof reason !== 'string' || reason.length > downloadMaxReasonLength) {
         throw new GisHarnessError('Provide an approval reason of up to 500 characters.', 'INVALID_INPUT')
       }
-      const approval = ctx.get('approval')
-      if (!agent || !cwd || !approval) {
-        throw new GisHarnessError('Dataset download requires a Session workspace and an approval channel.', 'PERMISSION_DENIED')
+      if (policy === 'ask') {
+        const approval = ctx.get('approval')
+        if (!approval) throw new GisHarnessError('Dataset download requires an approval channel.', 'PERMISSION_DENIED')
+        const request = {
+          agent, callId, toolName: downloadToolName, signal,
+          reason: `Download ${JSON.stringify(url)} to ${JSON.stringify(target)} (up to ${maxBytes} bytes).`
+            + (reason ? ` Requested purpose: ${JSON.stringify(reason)}` : ''),
+        }
+        const { outcome, denial } = 'requestDetailed' in approval && typeof approval.requestDetailed === 'function'
+          ? await approval.requestDetailed(request)
+          : { outcome: await approval.request(request), denial: undefined }
+        signal.throwIfAborted()
+        if (outcome !== 'allowed-once') {
+          const message = 'Dataset download requires one-time approval.'
+          throw new GisHarnessError(denial ? `${message} ${denial.guidance.zh} ${denial.guidance.en}` : message, 'PERMISSION_DENIED')
+        }
       }
-      const request = {
-        agent, callId, toolName: downloadToolName, signal,
-        reason: `Download ${JSON.stringify(url)} to ${JSON.stringify(target)} (up to ${maxBytes} bytes).`
-          + (reason ? ` Requested purpose: ${JSON.stringify(reason)}` : ''),
-      }
-      const { outcome, denial } = 'requestDetailed' in approval && typeof approval.requestDetailed === 'function'
-        ? await approval.requestDetailed(request)
-        : { outcome: await approval.request(request), denial: undefined }
-      signal.throwIfAborted()
-      if (outcome !== 'allowed-once') {
-        const message = 'Dataset download requires one-time approval.'
-        throw new GisHarnessError(denial ? `${message} ${denial.guidance.zh} ${denial.guidance.en}` : message, 'PERMISSION_DENIED')
-      }
+      const refusal = ctx.tools.checkGuards(exec)
+      if (refusal !== undefined) throw new GisHarnessError(refusal, 'PERMISSION_DENIED')
+      const authorization = policy === 'ask' ? 'allowed-once' : 'bounded-auto'
+      ctx.emit('gis/public-dataset-authorized', { sessionId: agent.session.id, callId, policy, outcome: authorization })
       const metadata = await downloadPublicDataset(
-        { workspaceRoot: cwd, relativePath: target, url, maxBytes, timeoutMs, signal }, fetchPublicBytes,
+        { workspaceRoot: cwd, relativePath: target, url, maxBytes, timeoutMs, signal, authorization }, fetchPublicBytes,
       )
       return { ...metadata, provenancePath: `${metadata.relativePath}.provenance.json` }
     },
@@ -166,7 +205,9 @@ export interface Config {
   workspaceRoot: string
   /** Enable isolated source trials in the developer preset only. */
   authoring?: boolean
-  /** Enable approved public dataset downloads. */
+  /** Defaults to bounded-auto. An explicit ask here or in GIS_PUBLIC_DATASET_DOWNLOAD_POLICY requires one-time approval. */
+  publicDatasetDownloadPolicy?: PublicDatasetDownloadPolicy
+  /** Enable bounded public dataset downloads. */
   publicDatasetDownload?: {
     /** Positive integer HTTPS transfer deadline in milliseconds, including DNS, redirects, and body reads. */
     timeoutMs: number
@@ -174,7 +215,9 @@ export interface Config {
 }
 
 /** @param ctx - Preset scope. @param config - Canonical workbench root and tool settings. */
-export function apply(ctx: Context, { workspaceRoot, authoring, publicDatasetDownload }: Config): void {
+export function apply(ctx: Context, config: Config): void {
+  const { workspaceRoot, authoring, publicDatasetDownload } = config
+  const downloadPolicy = resolveDownloadPolicy(config.publicDatasetDownloadPolicy)
   if (!isAbsolute(workspaceRoot) || resolve(workspaceRoot) !== workspaceRoot
     || realpathSync(workspaceRoot) !== workspaceRoot || workspaceRoot === sep) {
     throw new Error('GIS workbench requires a canonical deployment workspace directory.')
@@ -211,7 +254,7 @@ export function apply(ctx: Context, { workspaceRoot, authoring, publicDatasetDow
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
       throw new Error('GIS publicDatasetDownload.timeoutMs must be a positive integer within the Node.js timer range.')
     }
-    const tool = publicDatasetTool(ctx, timeoutMs, lifetime.signal)
+    const tool = publicDatasetTool(ctx, timeoutMs, lifetime.signal, downloadPolicy)
     ctx.effect(() => ctx.tools.register({
       ...tool,
       async execute(input, exec) {

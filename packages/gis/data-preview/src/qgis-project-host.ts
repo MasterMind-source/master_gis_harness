@@ -55,12 +55,17 @@ interface StudioWorker {
 
 /** Local view of the Studio service. Its provider remains optional for static previews. */
 export interface Studio {
+  requireTrustedWorkspace(root: string): Promise<void>
   current(sessionId: string, root: string, key?: LeaseKey): StudioWorker
   projectState(sessionId: string, root: string): Promise<StudioState>
   save(key: LeaseKey, revision: number): Promise<StudioState>
   recoverDraft(key: LeaseKey, draft: QgisDraftIdentity, view?: StudioView): Promise<StudioState>
   discardDraft(key: LeaseKey, draft: QgisDraftIdentity, projectRevision: number): Promise<StudioState>
-  modeA?: { probe(): Promise<{ available: boolean; fallbackMode?: 'mode-b' }> }
+  modeA?: { probe(): Promise<{ available: true } | {
+    available: false
+    code: 'QGIS_VIEWER_UNAVAILABLE'
+    fallbackMode: 'mode-b'
+  }> }
   desktop: {
     origin(sessionId: WorkspaceFileScope['sessionId'], root: string, invocation: RemoteInvocation,
       method: string, signal: AbortSignal): object | undefined
@@ -134,7 +139,6 @@ async function enterWorkspace(ctx: Context, scope: WorkspaceFileScope, args: Ent
   if (!tools || !agent || agent.id !== sessionId || agent.session !== ctx.get('sessions')?.get(sessionId)
     || agent.session.header.cwd !== workspaceRoot) return undefined
   signal.throwIfAborted()
-  // The registered tool owns deployment-approved workspaces and the worker binding configuration.
   const reply = await tools.execute({ agent, signal, calls: [
     { type: 'tool-call', name: 'gis.qgis.handover', id: randomUUID(), arguments: JSON.stringify(args) },
   ] })
@@ -155,7 +159,14 @@ export function projectError(error: unknown): QgisProjectError {
     case 'DRAFT_STALE':
     case 'BUSY':
     case 'WRITE_UNKNOWN':
+    case 'UNTRUSTED_WORKSPACE':
+    case 'NO_QGIS_PROJECT':
+    case 'QGIS_VIEWER_UNAVAILABLE':
       return code
+    case 'CLOSED':
+      return 'NO_QGIS_PROJECT'
+    case 'MODE_A_UNAVAILABLE':
+      return 'QGIS_VIEWER_UNAVAILABLE'
     case 'STALE':
     case 'STALE_LEASE':
     case 'DATA_CHANGED':
@@ -212,8 +223,14 @@ export async function runStudioProject(ctx: Context, studio: Studio, scope: Work
   const workspace = relative(deployment, workspaceRoot)
   const live = () => !signal.aborted && ctx.get('gisQgisStudio') === studio && ctx.get('sessions')?.get(sessionId) === session
     && session?.header.cwd === workspaceRoot
-  if (!live() || workspace === '..' || workspace.startsWith('..' + sep) || isAbsolute(workspace)) {
-    return { ok: false, code: 'UNAVAILABLE' }
+  if (!live()) return { ok: false, code: 'UNAVAILABLE' }
+  if (workspace === '..' || workspace.startsWith('..' + sep) || isAbsolute(workspace)) {
+    return { ok: false, code: 'UNTRUSTED_WORKSPACE' }
+  }
+  if (request.action === 'list_projects' || request.action === 'open' || request.action === 'switch') {
+    // Keep trust refusals structured across tool dispatch. The tool also checks direct calls.
+    await studio.requireTrustedWorkspace(workspaceRoot)
+    if (!live()) return { ok: false, code: 'STALE' }
   }
   const admitted = (path: string) => withPreviewFile(deployment, workspaceRoot, path, studioProjectMaxBytes, () => {
     signal.throwIfAborted()
@@ -241,14 +258,14 @@ export async function runStudioProject(ctx: Context, studio: Studio, scope: Work
     return snapshot.state.project.path === path ? publish(snapshot) : { ok: false as const, code: 'STALE' as const }
   }
   if (request.action === 'list_projects') {
-    const [reply, mode] = await Promise.all([
-      enterWorkspace(ctx, scope, { action: request.action }, signal),
-      studio.modeA?.probe().catch(() => undefined),
-    ])
+    const reply = await enterWorkspace(ctx, scope, { action: request.action }, signal)
     const parsed = projectList.safeParse(reply?.value)
     if (!live() || !parsed.success) return { ok: false, code: 'REFUSED' }
-    return { ok: true, kind: 'projects', ...parsed.data,
-      ...(mode?.available === false && mode.fallbackMode === 'mode-b' ? { fallbackMode: 'mode-b' } : {}) }
+    const mode = await studio.modeA?.probe().catch(() => undefined)
+    if (!live()) return { ok: false, code: 'STALE' }
+    return mode?.available === false
+      ? { ok: true, kind: 'projects', ...parsed.data, code: mode.code, fallbackMode: mode.fallbackMode }
+      : { ok: true, kind: 'projects', ...parsed.data }
   }
   if (request.action === 'open') {
     await admitted(request.projectPath)
@@ -258,8 +275,8 @@ export async function runStudioProject(ctx: Context, studio: Studio, scope: Work
   if (request.action === 'status') {
     let snapshot: StudioState
     try { snapshot = await studio.projectState(sessionId, workspaceRoot) } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'CLOSED' && live()) {
-        return { ok: true, kind: 'project', project: null, frame: null }
+      if (projectError(error) === 'NO_QGIS_PROJECT' && live()) {
+        return { ok: true, kind: 'project', project: null, frame: null, code: 'NO_QGIS_PROJECT' }
       }
       throw error
     }

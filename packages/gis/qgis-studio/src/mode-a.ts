@@ -10,7 +10,7 @@ import { ModeAGateway } from './mode-a-gateway.ts'
 import { modeAHelpers, resolveModeA, type ModeAHelpers, type ModeAStatus } from './mode-a-probe.ts'
 import type { LeaseKey, ProjectLease } from './project.ts'
 import { isRegistryRoot } from './assets.ts'
-import { StudioError } from './protocol.ts'
+import { StudioError, viewerUnavailable } from './protocol.ts'
 import type { ProjectBinding } from './worker.ts'
 
 /** The Host grants tool access only beneath explicitly configured roots. */
@@ -33,12 +33,20 @@ export interface ModeAConfig {
   ticketTtlMs?: number | undefined
 }
 
+/** Host prerequisites for the optional viewer and the suggested offscreen workflow when unavailable. */
+export type ModeAViewerStatus = Extract<ModeAStatus, { available: true }>
+  | (Extract<ModeAStatus, { available: false }> & typeof viewerUnavailable)
+
+function viewerStatus(status: ModeAStatus): ModeAViewerStatus {
+  return status.available ? status : { ...status, ...viewerUnavailable }
+}
+
 /** Check the prerequisites for a managed Xpra desktop without starting a display.
  * @param config - Trusted executable overrides.
  * @returns Xpra availability after a bounded version check and HTML5 asset discovery, with path-free Mode B fallback guidance.
  */
-export async function probeModeA(config: ModeAConfig = {}): Promise<ModeAStatus> {
-  return (await resolveModeA(modeAConfig.parse(config).helpers)).status
+export async function probeModeA(config: ModeAConfig = {}): Promise<ModeAViewerStatus> {
+  return viewerStatus((await resolveModeA(modeAConfig.parse(config).helpers)).status)
 }
 
 const launcher = join(import.meta.dirname, '../../sandbox-runner/host/desktop_isolation.py')
@@ -47,7 +55,8 @@ class IsolationUnavailable extends Error {
   readonly code = 'ISOLATION_UNAVAILABLE'
 
   constructor(cause?: unknown) {
-    super('ISOLATION_UNAVAILABLE. Check Linux bubblewrap and user namespaces before starting Mode A.', { cause })
+    super('ISOLATION_UNAVAILABLE. Check Linux bubblewrap and user namespaces before starting Mode A. '
+      + viewerUnavailable.guidance, { cause })
   }
 }
 
@@ -164,7 +173,7 @@ export class ModeAAdapter {
   }
 
   /** @returns Current Xpra availability and fallback guidance, independent of Mode B. */
-  async probe(): Promise<ModeAStatus> { return (await resolveModeA(this.config.helpers)).status }
+  async probe(): Promise<ModeAViewerStatus> { return viewerStatus((await resolveModeA(this.config.helpers)).status) }
 
   /** @param key - Current desktop generation from beginModeAHandover.
    * @throws An error with code ISOLATION_UNAVAILABLE if L1_BWRAP cannot start.
@@ -181,7 +190,7 @@ export class ModeAAdapter {
     try {
       const tools = await resolveModeA(this.config.helpers)
       if (launch.stopped) throw new StudioError('MODE_A_FAILED')
-      if (!('args' in tools)) throw new StudioError('MODE_A_UNAVAILABLE', { cause: tools.status })
+      if (!('args' in tools)) throw new StudioError('MODE_A_UNAVAILABLE', { cause: viewerStatus(tools.status) })
       let directory: string | undefined
       let desktop: Desktop
       try {

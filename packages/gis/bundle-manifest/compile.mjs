@@ -307,9 +307,16 @@ export function launcherPatch(selection, configs = {}, platform = process.platfo
     if (extensionHosts.includes(id)) patch.push({ id, config: literalConfig(config), disabled: false })
   }
   if (qgisHosts.every(id => selected.includes(id))) {
-    patch.push({ id: qgisHostGroup, config: qgisHosts.map(id => ({
-      id, name: moduleURL(id), ...(Object.hasOwn(configs, id) && { config: literalConfig(configs[id]) }),
-    })) })
+    patch.push({ id: qgisHostGroup, config: qgisHosts.map(id => {
+      const row = source.qgisHosts[id]
+      if (!Object.hasOwn(configs, id)) return { ...row, name: moduleURL(id) }
+      const provided = literalConfig(configs[id])
+      // The active instance owns the workspace and registry even with a deployment config.
+      const config = row.config
+        ? expression(`({ ...${provided.expression}, ...${row.config.expression} })`)
+        : provided
+      return { ...row, name: moduleURL(id), config }
+    }) })
   }
   for (const row of preset.plugins) {
     let trusted

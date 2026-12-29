@@ -20,6 +20,8 @@ import { fetchPublicBytes } from './public.ts'
 export interface HttpFetchLimits {
   /** Opt into pinned public HTTPS. Omission retains the process dispatcher and ordinary HTTP(S) behavior. */
   publicOnly?: boolean
+  /** Public mode only. Pin Cloudflare DoH to 1.1.1.1 or 1.0.0.1, overriding DSH_DOH_BOOTSTRAP_IP. */
+  dohBootstrapIp?: string
   /** Maximum response body size in bytes (read is aborted past this). */
   maxResponseBytes: number
   /** Maximum decoded body length in characters (public-only rejects overflow, ordinary fetch truncates). */
@@ -53,7 +55,7 @@ export class HttpFetchProvider implements WebFetchProvider {
     if (this.limits.publicOnly) {
       const result = await fetchPublicBytes({
         url: request.url, signal, timeoutMs: this.limits.timeoutMs, maxBytes: this.limits.maxResponseBytes,
-        maxRedirects: this.limits.maxRedirects, userAgent: this.limits.userAgent,
+        maxRedirects: this.limits.maxRedirects, userAgent: this.limits.userAgent, dohBootstrapIp: this.limits.dohBootstrapIp,
       })
       return this.decode(result.finalUrl, result.status, textFormat(result.contentType), result.body, false)
     }

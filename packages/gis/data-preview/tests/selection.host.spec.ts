@@ -532,9 +532,12 @@ it('switches approved projects and refines, recovers, saves or discards real pri
   }
   expect(await preview.qgisProject(scope, { action: 'list_projects' }, signal)).toEqual({ ok: false, code: 'UNAVAILABLE' })
   expect(await tool({ action: 'list_projects' })).toEqual({
-    ok: true, kind: 'projects', projects: [alternate, primary], truncated: false, fallbackMode: 'mode-b',
+    ok: true, kind: 'projects', projects: [alternate, primary], truncated: false,
+    code: 'QGIS_VIEWER_UNAVAILABLE', fallbackMode: 'mode-b',
   })
-  expect(await tool({ action: 'status' })).toEqual({ ok: true, kind: 'project', project: null, frame: null })
+  expect(await tool({ action: 'status' })).toEqual({
+    ok: true, kind: 'project', project: null, frame: null, code: 'NO_QGIS_PROJECT',
+  })
   const encodedPng: unknown = expect.stringMatching(/^iVBORw0KGgo/u)
   const initialReply = await tool({ action: 'open', projectPath: primary })
   expect(initialReply).toMatchObject({ ok: true, frame: { png: encodedPng } })

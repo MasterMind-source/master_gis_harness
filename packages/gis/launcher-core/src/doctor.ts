@@ -148,8 +148,10 @@ function brokerHint(hardware: HardwareProfile): DoctorHint | undefined {
     if (!lstatSync(path, { throwIfNoEntry: false })) return undefined
     const require = createRequire(import.meta.url)
     const hardwareDir = dirname(require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware'))
-    // Only load the Broker module beside the already-resolved hardware package.
-    const { inspectResourceBroker } = require(join(hardwareDir, '../lib/index.js')) as BrokerReader
+    // Trusted desktop builds ship a standalone reader beside the hardware directory.
+    const standalone = join(hardwareDir, '../lib/resource-broker.mjs')
+    const { inspectResourceBroker } = require(lstatSync(standalone, { throwIfNoEntry: false })
+      ? standalone : join(hardwareDir, '../lib/index.js')) as BrokerReader
     const snapshot = inspectResourceBroker(path, () => hardware)
     if (!snapshot) return undefined
     const { available, total, leases } = snapshot

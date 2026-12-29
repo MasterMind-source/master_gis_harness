@@ -2,6 +2,17 @@
 
 import { isContextWindowExceededError, isQuotaExceededError, LlmError, ProviderRequestId } from '@deepseek-ai/dsh-llm'
 
+// Loopback Messages proxy codes and their eligible LLM retry policy codes.
+const proxyFailures = {
+  UPSTREAM_DNS_ERROR: 'TRANSPORT',
+  UPSTREAM_TLS_ERROR: null,
+  UPSTREAM_TIMEOUT: 'TIMEOUT',
+  CLIENT_ABORTED: null,
+  UPSTREAM_HTTP_ERROR: 'SERVER',
+  UPSTREAM_SSE_TRUNCATED: null,
+  USAGE_MISSING: null,
+} as const
+
 /** Read only provider error fields used by bounded Files recovery.
  * @param raw - decoded HTTP error response.
  * @returns code, type, and message text, without unrelated response fields.
@@ -21,6 +32,13 @@ export function providerErrorDetail(raw: unknown): string {
  */
 export function providerError(raw: unknown, status: number | undefined, headers?: Headers): LlmError {
   const envelope = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+  const id = headers?.get('request-id') ?? headers?.get('x-request-id') ?? headers?.get('x-deepseek-request-id')
+  const identity = id ? { requestId: ProviderRequestId(id) } : {}
+  if (status === 502 && typeof envelope.error === 'string' && Object.hasOwn(proxyFailures, envelope.error)) {
+    const proxyCode = envelope.error as keyof typeof proxyFailures
+    const retryCode = envelope.retryable === true ? proxyFailures[proxyCode] : null
+    return new LlmError(`DeepSeek Messages proxy failed (${proxyCode})`, retryCode ?? proxyCode, { status, ...identity })
+  }
   const error = typeof envelope.error === 'object' && envelope.error !== null ? envelope.error as Record<string, unknown> : {}
   const message = typeof error.message === 'string' ? error.message : `DeepSeek Messages request failed (${status ?? 'stream error'})`
   const type = typeof error.type === 'string' ? error.type : ''
@@ -35,10 +53,9 @@ export function providerError(raw: unknown, status: number | undefined, headers?
   else code = status === undefined ? 'SERVER' : `HTTP_${status}`
   const retry = headers?.get('retry-after')
   const delay = retry == null ? NaN : /^\d+(?:\.\d+)?$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
-  const id = headers?.get('request-id') ?? headers?.get('x-request-id') ?? headers?.get('x-deepseek-request-id')
   return new LlmError(message, code, {
     ...status === undefined ? {} : { status },
-    ...id ? { requestId: ProviderRequestId(id) } : {},
+    ...identity,
     ...Number.isFinite(delay) && delay > 0 ? { providerRetryAfterMs: delay } : {},
   })
 }

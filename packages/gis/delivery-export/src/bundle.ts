@@ -30,6 +30,9 @@ export const artifacts = {
   png: { packagePath: 'map/map.png', mediaType: 'image/png' },
 } as const
 
+/** A non-spatial chart in the single-file PNG slot of the ZIP worker. */
+export const chartArtifact = { ...artifacts.png, role: 'chart-image' } as const
+
 /** A producer link before the workspace size check. */
 export type Item = {
   path: string
@@ -37,7 +40,7 @@ export type Item = {
   sha256: string
   packagePath: string
   mediaType: string
-  role: 'recorded-artifact' | 'recorded-input' | 'spatial-data' | 'map-image'
+  role: 'recorded-artifact' | 'recorded-input' | 'spatial-data' | 'map-image' | 'chart-image'
   source: object
   crs?: string
 }

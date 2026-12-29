@@ -81,7 +81,7 @@ test('developer staging requires a regular prebuilt runner and signs only the im
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 
-test('trusted desktop descriptor pins the doctor and the resolved hardware and host helpers', async t => {
+test('trusted desktop descriptor pins the compiled broker, hardware and host helpers', async t => {
   const { root } = fixture(t)
   for (const action of ['release-build', 'test-build']) {
     const trusted = join(root, action)
@@ -102,6 +102,8 @@ test('trusted desktop descriptor pins the doctor and the resolved hardware and h
     const require = createRequire(join(trusted, 'packages/gis/launcher-core/src/common.ts'))
     const hardware = require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware')
     assert.equal(hardware, join(trusted, 'packages/gis/sandbox-runner/hardware/index.mjs'))
+    const broker = 'packages/gis/sandbox-runner/lib/resource-broker.mjs'
+    assert.equal(sha(readFileSync(join(trusted, broker))), files[broker])
     assert.equal(typeof (await import(pathToFileURL(hardware))).windowsPrivateStorage, 'function')
     for (const helper of ['files', 'runner']) {
       const file = join(dirname(hardware), '../host', helper + '.py')

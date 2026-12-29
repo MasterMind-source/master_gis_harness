@@ -15,6 +15,7 @@ type ProjectList = Extract<QgisProjectResult, { ok: true; kind: 'projects' }>
 interface ProjectControlsProps {
   project: QgisProject | null | undefined
   projects: ProjectList | null | undefined
+  listNotice: GisKey | null
   preferredPath: string
   disabled: boolean
   change: ChangeQgisProject
@@ -32,7 +33,7 @@ export function projectGuard({ projectId, leaseGeneration, projectRevision }: Qg
 /** @param props - Studio project, selectable workspace projects and action callback.
  * @returns A compact project selector and any saved draft prompt.
  */
-export function QgisProjectControls({ project, projects, preferredPath, disabled, change, reload, t }: ProjectControlsProps) {
+export function QgisProjectControls({ project, projects, listNotice, preferredPath, disabled, change, reload, t }: ProjectControlsProps) {
   const draft = project?.draftRecovery
   const guard = project ? projectGuard(project) : undefined
   const stale = draft?.available && (draft.stale || draft.projectDigest !== project?.sha256)
@@ -63,11 +64,13 @@ export function QgisProjectControls({ project, projects, preferredPath, disabled
           onClick={() => { void change({ action: 'open', projectPath: preferredPath }) }}>{t('qgisOpenFileProject')}</button>}
       </div>}
       {projects?.truncated && <span className={css.muted}>{t('qgisProjectListLimited')}</span>}
-      {projects && !project && !options.length && <span className={css.muted}>{t('qgisNoProjects')}</span>}
-      {projects?.fallbackMode === 'mode-b' && <span className={css.muted} role="status">{t('qgisModeAFallback')}</span>}
+      {project === null && !listNotice && <span className={css.muted} role="status">
+        {t(projects && !options.length ? 'qgisNoProjects' : 'qgisNoActiveProject')}
+      </span>}
+      {projects?.code === 'QGIS_VIEWER_UNAVAILABLE' && <span className={css.muted} role="status">{t('qgisModeAFallback')}</span>}
     </div>}
     {projects === null && project !== undefined && <div className={css.controlRow}>
-      <span className={css.muted}>{t('qgisProjectListFailed')}</span>
+      <span className={css.muted}>{t(listNotice ?? 'qgisProjectListFailed')}</span>
       <button type="button" className={css.btn} disabled={disabled} onClick={reload}>{t('retry')}</button>
     </div>}
     {guard && draft?.available && <section className={css.notice} aria-label={t('qgisDraftTitle')}>

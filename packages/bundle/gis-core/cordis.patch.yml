@@ -493,6 +493,7 @@
       config:
         - id: gis-qgis-studio
           name: '@deepseek-ai/dsh-gis-qgis-studio'
+          config: !!js JSON.parse(process.env.GIS_QGIS_INSTANCE_BINDING ?? '{}')
         - id: gis-qgis-layout-bridge
           name: '@deepseek-ai/dsh-gis-qgis-studio/layout-bridge'
 - id: plugin-manager

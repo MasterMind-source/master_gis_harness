@@ -55,8 +55,25 @@ function setup(manage: ManageQgis) {
 }
 
 const list = {
-  ok: true, kind: 'projects', projects: [first.path, second.path], truncated: false, fallbackMode: 'mode-b',
+  ok: true, kind: 'projects', projects: [first.path, second.path], truncated: false,
+  code: 'QGIS_VIEWER_UNAVAILABLE', fallbackMode: 'mode-b',
 } satisfies QgisProjectResult
+
+it('offers approved projects when closed and explains how to use Mode B without the desktop viewer', async () => {
+  const { ui, getSelect } = setup(async (_id, request) => request.action === 'list_projects' ? list
+    : { ok: true, kind: 'project', project: null, frame: null, code: 'NO_QGIS_PROJECT' })
+  await ui.findByText(en.qgisNoActiveProject)
+  expect((await ui.findByText(en.qgisModeAFallback)).textContent).toMatch(/Mode B.*offscreen PyQGIS/u)
+  expect(getSelect(en.qgisProject).disabled).toBe(false)
+  expect(ui.queryByRole('alert')).toBeNull()
+})
+
+it('explains a workspace refusal without suggesting a render', async () => {
+  const { ui } = setup(async () => ({ ok: false, code: 'UNTRUSTED_WORKSPACE' }))
+  expect((await ui.findByRole('alert')).textContent).toContain(en.qgisUntrustedWorkspace)
+  expect(ui.queryByText(en.qgisUnavailable)).toBeNull()
+  expect(ui.queryByText(en.loading)).toBeNull()
+})
 
 it('inspects layouts and updates geometry, label, map, legend and scale bar properties', async () => {
   let project: QgisProject = first

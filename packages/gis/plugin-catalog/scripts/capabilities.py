@@ -39,6 +39,7 @@ ARTIFACT_RECEIPTS = {
     'terrain.derive': ('gis-terrain-derivatives', 'native-v2', 'tiff', set()),
     'cube.aggregate_rasters': ('gis-time-cube', 'native-v2', 'netcdf', set()),
     'map.assets.resolve_symbols': ('gis-map-assets', 'map-symbols', 'json', {'svg'}),
+    'map.statistics.chart': ('gis-map-statistics', 'map-chart', 'png', {'json', 'pdf', 'svg'}),
     'map.statistics.classify': ('gis-map-statistics', 'map-classification', 'json', {'tsv'}),
     'map.styling.export': ('gis-map-styling', 'cartography-style', 'sld', {'qml'}),
     'map.styling.inspect': ('gis-map-styling', 'cartography-style', None, set()),
@@ -140,6 +141,8 @@ def audit(package, tools, rows, *, extension=None):
                     raise ValueError(f'unreviewed artifact receipt producer: {tool}')
                 if profile == 'native-v2' and grants:
                     raise ValueError(f'unreviewed native receipt grant: {tool}')
+                if profile == 'map-chart' and grants:
+                    raise ValueError(f'chart receipts require separate non-spatial delivery: {tool}')
                 kinds.update(reviewed[3])
             elif kind not in PROFILES.get(profile, set()):
                 raise ValueError(f'unreviewed receipt format: {tool}')

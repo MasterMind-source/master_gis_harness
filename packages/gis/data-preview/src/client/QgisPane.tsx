@@ -40,6 +40,9 @@ const projectNotice: Record<QgisProjectError, GisKey> = {
   BUSY: 'qgisProjectBusy',
   WRITE_UNKNOWN: 'qgisSaveUnknown',
   REFUSED: 'qgisProjectRefused',
+  UNTRUSTED_WORKSPACE: 'qgisUntrustedWorkspace',
+  NO_QGIS_PROJECT: 'qgisNoActiveProject',
+  QGIS_VIEWER_UNAVAILABLE: 'qgisModeAFallback',
 }
 
 /** @param props - Authorized tab and callbacks for reading, editing and attaching a selection.
@@ -67,6 +70,7 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
   const [project, setProject] = useState<QgisProject | null>()
   const projectIdentity = useRef('')
   const [projects, setProjects] = useState<ProjectList | null>()
+  const [projectListNotice, setProjectListNotice] = useState<GisKey | null>(null)
   const [statusAttempt, setStatusAttempt] = useState(0)
   const [checkingProject, setCheckingProject] = useState(Boolean(manage))
   const [mapViewInvalid, setMapViewInvalid] = useState(false)
@@ -129,14 +133,20 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
       if (reply.ok && reply.kind === 'project') {
         setNotice(null)
         acceptProject(reply)
-      } else if (projectIdentity.current) {
-        if (!reply.ok) setNotice(projectNotice[reply.code])
+      } else if (!reply.ok && (projectIdentity.current || reply.code === 'UNTRUSTED_WORKSPACE')) {
+        setNotice(projectNotice[reply.code])
+        if (reply.code === 'UNTRUSTED_WORKSPACE') {
+          load.current = null
+          setViewer(null)
+        }
       } else {
         setRequest({ pixel: null })
       }
     })
     void sendProject({ action: 'list_projects' }, owned).then((reply) => {
-      if (!owned.aborted) setProjects(reply.ok && reply.kind === 'projects' ? reply : null)
+      if (owned.aborted) return
+      setProjects(reply.ok && reply.kind === 'projects' ? reply : null)
+      setProjectListNotice(!reply.ok && reply.code === 'UNTRUSTED_WORKSPACE' ? projectNotice[reply.code] : null)
     })
     return () => { controller.abort() }
   }, [acceptProject, filePath, manage, sendProject, signal, statusAttempt])
@@ -262,10 +272,10 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
   }
   const disabled = editing || checkingProject || Boolean(notice)
   return <div className={css.body}>
-    {manage && <QgisProjectControls {...{ project, projects, disabled, t }} preferredPath={filePath}
+    {manage && <QgisProjectControls {...{ project, projects, disabled, t }} listNotice={projectListNotice} preferredPath={filePath}
       change={changeProject} reload={retry} />}
-    {viewer === undefined && <p role="status">{t('loading')}</p>}
-    {viewer === null && project === undefined && <div role="alert" className={css.alert}>
+    {(checkingProject || viewer === undefined) && <p role="status">{t('loading')}</p>}
+    {viewer === null && project === undefined && !notice && <div role="alert" className={css.alert}>
       {t('qgisUnavailable')}
       <button type="button" className={css.btn} onClick={retry}>{t('retry')}</button>
     </div>}

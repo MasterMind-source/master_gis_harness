@@ -43,6 +43,11 @@ function updateUsage(usage: TokenUsage, raw: unknown): void {
   }
 }
 
+function usageChunk(usage: TokenUsage): StreamChunk {
+  const totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+  return { type: 'usage', usage: { ...usage, totalTokens } }
+}
+
 function startBlock(event: Record<string, unknown>, index: number, names: ToolNames): Block {
   const native = object(event.content_block)
   let content: Block['content']
@@ -102,8 +107,8 @@ function stopReason(raw: unknown): FinishReason {
 /** Translate decoded SSE data into the Harness stream protocol.
  * @param events - framed, decoded provider events in arrival order.
  * @param model - requested model id stored in durable replay state.
- * @param names - request mapping that admits only active tool calls before the first chunk.
- * @returns blocks, one final usage value, and exactly one terminal finish.
+ * @param names - request mapping that admits only active tool calls before emitting a block.
+ * @returns blocks and usage followed by a finish or a sanitized tool rejection.
  */
 export async function* translate(
   events: AsyncIterable<Record<string, unknown>>, model: string, names: ToolNames,
@@ -114,6 +119,12 @@ export async function* translate(
   let started = false
   let reason: FinishReason | undefined
   for await (const event of events) {
+    // After rejection only cumulative usage matters. Never inspect the rejected call's payload.
+    if (rejectedTool) {
+      if (event.type === 'message_stop') break
+      if (event.type === 'message_delta' && event.usage !== undefined) updateUsage(usage, event.usage)
+      continue
+    }
     if (event.type === 'message_start') {
       if (started) return malformed('duplicate message_start')
       updateUsage(usage, object(event.message).usage)
@@ -125,8 +136,6 @@ export async function* translate(
       continue
     }
     if (!started) return malformed('event precedes message_start')
-    // Drain rejected calls for the provider's final counters without emitting unadmitted blocks.
-    if (rejectedTool && event.type !== 'message_delta' && event.type !== 'message_stop') continue
     if (event.type === 'content_block_start') {
       const wireIndex = indexOf(event)
       if (blocks.has(wireIndex) || reason !== undefined) return malformed('block starts after settlement or repeats an index')
@@ -161,9 +170,7 @@ export async function* translate(
       if (delta.stop_reason != null) reason = stopReason(delta.stop_reason)
       if (event.usage !== undefined) updateUsage(usage, event.usage)
     } else {
-      usage.totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      yield { type: 'usage', usage }
-      if (rejectedTool && reason?.kind !== 'max-tokens') throw rejectedTool
+      yield usageChunk(usage)
       if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
       if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
       // Truncated tool JSON is retained in the stream, then pruned by the shared assembler.
@@ -182,7 +189,7 @@ export async function* translate(
     }
   }
   if (rejectedTool) {
-    yield { type: 'usage', usage }
+    yield usageChunk(usage)
     throw rejectedTool
   }
   throw new LlmError('DeepSeek Messages stream ended before message_stop', 'STREAM_CLOSED')

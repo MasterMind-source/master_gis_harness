@@ -9,12 +9,33 @@ import { assemble, chunks, end, events, MODEL, sse, start, textEvents } from './
 const readNames = new ToolNames([{ name: 'read', description: '', parameters: {} }], [])
 
 describe('Messages stream', () => {
-  it.each(['unknown', 'dshx_read', 'dshx_forged_' + '0'.repeat(32)])('refuses %s before block-start', async (name) => {
+  it.each([
+    ['private-wire-name', 'unknown-wire-name'],
+    ['dshx_private', 'invalid-wire-name'],
+    ['dshx_forged_' + '0'.repeat(32), 'unknown-encoded-name'],
+  ])('drains counters for a rejected %s without emitting tool content', async (name, bucket) => {
+    const input = { argument: 'private-tool-argument' }
     const stream = translate(events([start,
-      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input: {} } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name, input } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } },
+      { type: 'content_block_stop', index: 0 }, ...end(name),
     ]), MODEL, readNames)
-    await expect(stream.next()).resolves.toMatchObject({ value: { type: 'usage', usage: { inputTokens: 12 } } })
-    await expect(stream.next()).rejects.toMatchObject({ code: 'UNKNOWN_OR_INACTIVE_TOOL' })
+    await expect(stream.next()).resolves.toEqual({ done: false, value: { type: 'usage', usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } } })
+    const rejection = stream.next()
+    await expect(rejection).rejects.toMatchObject({
+      code: 'UNKNOWN_OR_INACTIVE_TOOL', message: `DeepSeek Messages returned an unknown or inactive tool (${bucket})`,
+    })
+    await expect(rejection).rejects.not.toHaveProperty('cause')
+  })
+
+  it('retains partial usage when a stream ends after an inactive tool', async () => {
+    const names = new ToolNames([{ name: 'inactive-private', description: '', parameters: {}, deferLoading: true }], [])
+    const stream = translate(events([start,
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', name: 'inactive-private' } },
+      { type: 'message_delta', usage: { output_tokens: 3, cache_read_input_tokens: 4 } },
+    ]), MODEL, names)
+    await expect(stream.next()).resolves.toMatchObject({ value: { type: 'usage', usage: { inputTokens: 12, outputTokens: 3, cacheReadTokens: 4, totalTokens: 19 } } })
+    await expect(stream.next()).rejects.toMatchObject({ message: 'DeepSeek Messages returned an unknown or inactive tool (inactive)' })
   })
 
   it('streams text already present in the starting block', async () => {
@@ -162,6 +183,22 @@ describe('SSE framing and provider failures', () => {
     [400, { message: 'insufficient balance' }, 'QUOTA'],
   ])('classifies status %s and error %j', (status, error, code) => {
     expect(providerError({ error }, status)).toMatchObject({ code })
+  })
+  it.each([
+    ['UPSTREAM_DNS_ERROR', true, 'TRANSPORT'], ['UPSTREAM_DNS_ERROR', false, 'UPSTREAM_DNS_ERROR'],
+    ['UPSTREAM_TLS_ERROR', true, 'UPSTREAM_TLS_ERROR'], ['UPSTREAM_TIMEOUT', true, 'TIMEOUT'],
+    ['CLIENT_ABORTED', true, 'CLIENT_ABORTED'], ['UPSTREAM_HTTP_ERROR', true, 'SERVER'],
+    ['UPSTREAM_HTTP_ERROR', false, 'UPSTREAM_HTTP_ERROR'], ['UPSTREAM_SSE_TRUNCATED', true, 'UPSTREAM_SSE_TRUNCATED'],
+    ['USAGE_MISSING', true, 'USAGE_MISSING'], ['UPSTREAM_TIMEOUT', 'true', 'UPSTREAM_TIMEOUT'],
+  ])('maps proxy 502 %s with retryable %j to %s', (error, retryable, code) => {
+    const failure = providerError({ error, retryable, message: 'private-body' }, 502, new Headers({ 'x-request-id': 'call' }))
+    expect(failure.failure).toEqual({ code, status: 502, requestId: 'call', message: `DeepSeek Messages proxy failed (${error})` })
+    expect(failure.cause).toBeUndefined()
+  })
+  it('ignores unknown proxy codes and recognizes the envelope only on 502', () => {
+    expect(providerError({ error: 'private-unrecognized-code', retryable: true }, 502).failure)
+      .toEqual({ code: 'SERVER', status: 502, message: 'DeepSeek Messages request failed (502)' })
+    expect(providerError({ error: 'UPSTREAM_TIMEOUT', retryable: true }, 400).code).toBe('INVALID_REQUEST')
   })
   it('retains request identity and valid Retry-After without inventing missing counters', () => {
     expect(providerError(null, 429, new Headers({ 'retry-after': '2', 'request-id': 'r1' })).failure).toMatchObject({ requestId: 'r1', providerRetryAfterMs: 2000 })

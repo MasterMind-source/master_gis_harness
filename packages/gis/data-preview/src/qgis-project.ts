@@ -103,18 +103,19 @@ export type QgisProjectRequest =
 
 /** Refusal categories for project and layout operations. */
 export type QgisProjectError = QgisInteractionError | 'DRAFT_STALE' | 'BUSY' | 'WRITE_UNKNOWN' | 'REFUSED'
+  | 'UNTRUSTED_WORKSPACE' | 'NO_QGIS_PROJECT' | 'QGIS_VIEWER_UNAVAILABLE'
 
 /** Studio reply containing current state, a project list or a revision-bound print layout preview. */
 export type QgisProjectResult =
   | { ok: false; code: QgisProjectError }
-  | { ok: true; kind: 'project'; project: QgisProject | null; frame: QgisFrame | null }
+  | { ok: true; kind: 'project'; project: QgisProject; frame: QgisFrame | null }
+  | { ok: true; kind: 'project'; project: null; frame: null; code: 'NO_QGIS_PROJECT' }
   | {
     ok: true
     kind: 'projects'
     projects: string[]
     truncated: boolean
-    fallbackMode?: 'mode-b'
-  }
+  } & ({ code?: never; fallbackMode?: never } | { code: 'QGIS_VIEWER_UNAVAILABLE'; fallbackMode: 'mode-b' })
   | {
     ok: true
     kind: 'layout'

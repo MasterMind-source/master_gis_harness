@@ -6,14 +6,19 @@ import { join } from 'node:path'
 import { createPrivateFile, readPrivate, record, Refusal, units, windowsStorage } from './common.ts'
 import { resolveModelRate, resolveVisionModelRate, webSearchPolicy, type Rate, type WebSearch } from './pricing.ts'
 
-const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
+const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30,
+  publicDatasetDownloadPolicy: 'bounded-auto' } as const
 const maxPolicyBytes = 16 * 2 ** 20
+
+/** Authorization setting passed to the GIS Host for public dataset downloads. */
+export type PublicDatasetDownloadPolicy = 'bounded-auto' | 'ask'
 
 type PolicySettings = {
   rates: Record<string, Rate>
   webSearch?: WebSearch
   visionModels?: string[]
   semanticQa?: ReturnType<typeof mapPolicy>
+  publicDatasetDownloadPolicy: PublicDatasetDownloadPolicy
   budgetCap: number | null
   concurrency: number
   minBytes: number
@@ -44,6 +49,11 @@ export function parsePolicy(source: string | undefined): Record<string, unknown>
  * @returns Validated settings and effective defaults, excluding the release binding.
  */
 export function policySettings(input: Record<string, unknown>): PolicySettings {
+  const publicDatasetDownloadPolicy = input.publicDatasetDownloadPolicy === undefined
+    ? defaults.publicDatasetDownloadPolicy : input.publicDatasetDownloadPolicy
+  if (publicDatasetDownloadPolicy !== 'bounded-auto' && publicDatasetDownloadPolicy !== 'ask') {
+    throw new Refusal('INVALID_PUBLIC_DATASET_DOWNLOAD_POLICY')
+  }
   const rates = Object.fromEntries(Object.entries(record(input.rates ?? {})).map(([model, value]) =>
     [model, resolveModelRate(model, record(value))] as const))
   const models = input.visionModels === undefined ? [] : input.visionModels
@@ -57,6 +67,7 @@ export function policySettings(input: Record<string, unknown>): PolicySettings {
     ...(input.webSearch !== undefined && { webSearch: webSearchPolicy(input.webSearch, rates) }),
     ...(input.visionModels !== undefined && { visionModels }),
     ...(input.semanticQa !== undefined && { semanticQa: mapPolicy(input.semanticQa, visionModels, rates) }),
+    publicDatasetDownloadPolicy,
     rates, budgetCap: input.budgetCap == null ? null : units(input.budgetCap),
     concurrency: units(input.concurrency === undefined ? defaults.concurrency : input.concurrency, 1),
     minBytes: units(input.minBytes === undefined ? defaults.minBytes : input.minBytes),

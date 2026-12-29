@@ -44,7 +44,7 @@ async function rig(t, options = {}) {
     req.resume()
     options.readHeaders?.(req.headers)
     hits.push(req.url)
-    if (options.respond) options.respond(res)
+    if (options.respond) options.respond(res, hits.length)
     else res.end(JSON.stringify(reply))
   })
   server.listen(0, '127.0.0.1')
@@ -273,6 +273,123 @@ test('transport exceptions and response details never enter the search audit or 
     const bytes = readFileSync(file)
     for (const value of [key, 'private-text-', 'x-private', 'Perform a web search']) assert.equal(bytes.includes(value), false)
   }
+})
+
+function messageFailureRows(path) {
+  const read = new DatabaseSync(join(path, 'usage.sqlite'), { readOnly: true })
+  try {
+    assert.equal(read.prepare('SELECT count(*) AS count FROM search_usage').get().count, 0)
+    assert.equal(read.prepare('SELECT count(*) AS count FROM search_audit').get().count, 0)
+    return read.prepare(`SELECT code,httpStatus,retryable,status,reserved,promptTokens,completionTokens,totalTokens,estimatedCost
+      FROM message_failures JOIN requests USING(requestId) ORDER BY requestId`).all().map(row => ({ ...row }))
+  } finally { read.close() }
+}
+
+function unknownFailure(code, httpStatus, retryable) {
+  return { code, httpStatus, retryable: Number(retryable), status: 'unknown', reserved: 200,
+    promptTokens: null, completionTokens: null, totalTokens: null, estimatedCost: null }
+}
+
+test('ordinary Messages failures expose only the allowlisted code and retry decision', async t => {
+  const privateText = 'private-upstream-body ' + key
+  const cases = [
+    { native: 'EAI_AGAIN', code: 'UPSTREAM_DNS_ERROR', retryable: true },
+    { native: 'ENOTFOUND', code: 'UPSTREAM_DNS_ERROR', retryable: false },
+    { native: 'CERT_HAS_EXPIRED', code: 'UPSTREAM_TLS_ERROR', retryable: false },
+    { native: 'ETIMEDOUT', code: 'UPSTREAM_TIMEOUT', retryable: true },
+    { http: 503, body: privateText, code: 'UPSTREAM_HTTP_ERROR', retryable: true },
+    { http: 404, body: privateText, code: 'UPSTREAM_HTTP_ERROR', retryable: false },
+    { http: 200, body: privateText, code: 'UPSTREAM_HTTP_ERROR', retryable: false },
+    { http: 200, body: `data: ${JSON.stringify({ type: 'error', error: privateText })}\n\n`, stream: true,
+      code: 'UPSTREAM_HTTP_ERROR', retryable: false },
+    { http: 200, body: `event: error\ndata: ${JSON.stringify({ message: 'private-upstream-body' })}\n\n`, stream: true,
+      code: 'UPSTREAM_HTTP_ERROR', retryable: false },
+    { http: 200, body: 'data: {', stream: true, code: 'UPSTREAM_SSE_TRUNCATED', retryable: false },
+    { http: 200, body: JSON.stringify({ type: 'message' }), code: 'USAGE_MISSING', retryable: false },
+    { http: 200, body: JSON.stringify({ ...reply, usage: { input_tokens: -1, output_tokens: 0 } }),
+      code: 'USAGE_MISSING', retryable: false },
+    { http: 200, body: 'data: {"type":"message_stop"}\n\n', stream: true, code: 'USAGE_MISSING', retryable: false },
+  ]
+  for (const { native, http, body, stream, code, retryable } of cases) {
+    const { send, close, path, db } = await rig(t, { webSearch,
+      readMetadata({ requestId }) {
+        if (requestId === 'failed' && native) throw Object.assign(new Error(privateText), { code: native })
+      },
+      respond(res, count) {
+        if (!native && count === 1) res.writeHead(http, { 'x-private': privateText }).end(body)
+        else res.end(JSON.stringify(reply))
+      },
+    })
+    const failed = await send('failed', undefined, { stream })
+    assert.equal(failed.status, 502)
+    assert.deepEqual(JSON.parse(failed.text), { error: code, retryable })
+    assert.equal(db.summary().committed, 200)
+    assert.equal((await send('next')).status, 200)
+    assert.equal(db.summary().committed, 208)
+    await close()
+    assert.deepEqual(messageFailureRows(path), [unknownFailure(code, http ?? null, retryable)])
+    const bytes = readFileSync(join(path, 'usage.sqlite'))
+    for (const value of [key, 'private-upstream-body', 'x-private']) assert.equal(bytes.includes(value), false)
+  }
+})
+
+test('SSE abort after headers withholds the terminal event and retains the full debit', { timeout: 10_000 }, async t => {
+  for (const byClient of [false, true]) {
+    const upstream = Promise.withResolvers()
+    const initial = 'data: ' + JSON.stringify({ type: 'message_start', message: reply }) + '\n\n'
+    const delta = 'data: {"type":"message_delta","usage":{"output_tokens":2}}\n\n'
+    const { a, proxy, path, close, send } = await rig(t, { respond(res, count) {
+      if (count === 1) {
+        res.write(initial + delta)
+        upstream.resolve(res)
+      } else res.end(JSON.stringify(reply))
+    } })
+    const controller = new AbortController()
+    const response = await fetch(proxy.url + '/v1/messages', {
+      method: 'POST', signal: controller.signal,
+      headers: { authorization: 'Bearer ' + a.token, 'x-request-id': 'interrupted' },
+      body: JSON.stringify({ model: 'flash', max_tokens: 25, stream: true, messages: [] }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'text/event-stream')
+    const reader = response.body.getReader()
+    let received = ''
+    while (!received.includes(delta)) {
+      const { value, done } = await reader.read()
+      assert.equal(done, false)
+      received += Buffer.from(value).toString()
+    }
+    const ended = assert.rejects(reader.read())
+    if (byClient) controller.abort()
+    else (await upstream.promise).destroy()
+    await ended
+    await a.revoke()
+    assert.equal(received, initial + delta)
+    assert.equal((await send('later', proxy.issue('another').token)).status, 200)
+    await close()
+    assert.deepEqual(messageFailureRows(path), [unknownFailure(byClient ? 'CLIENT_ABORTED' : 'UPSTREAM_SSE_TRUNCATED', 200, false)])
+  }
+})
+
+test('legacy ordinary unknown reservations remain fully charged and cannot be finished again', async t => {
+  const location = directory(t)
+  const first = await rig(t, { location })
+  const ids = ['ae47a9e8', '61733825', 'eb95188d']
+  const historicalRate = { context: 1_048_576, input: 140, output: 280 }
+  for (const id of ids) {
+    first.db.reserve(id, 'first', 'flash', historicalRate)
+    first.db.finish(id, historicalRate)
+  }
+  await first.close()
+  const legacy = new DatabaseSync(join(location.path, 'usage.sqlite'))
+  try { legacy.exec('DROP TABLE message_failures') } finally { legacy.close() }
+  const { db, send, close } = await rig(t, { location, webSearch, rates: { flash: historicalRate }, cap: 1_000_000_000 })
+  for (const id of ids) assert.throws(() => db.finish(id, historicalRate, { prompt: 4, completion: 2 }), /RESERVATION_MISSING/)
+  assert.equal(db.summary().committed, 880_803_840)
+  assert.equal(db.summary().pending, 3)
+  assert.equal((await send('cap')).status, 402)
+  await close()
+  assert.deepEqual(messageFailureRows(location.path), [])
 })
 
 test('only the priced model can use the approved server tool while local web_search schemas remain ordinary tools', async t => {

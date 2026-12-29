@@ -83,4 +83,19 @@ describe('Messages tool names', () => {
     expect(() => removed.decode(wire)).toThrow(malformed)
     expect(() => restored.decode('dshx_gis_inspect')).toThrow(malformed)
   })
+
+  it('reports fixed buckets for unencoded, inactive, forged, unknown and invalid wire names', () => {
+    const names = new ToolNames([tool('private.canonical'), { ...tool('private.inactive'), deferLoading: true }], [])
+    for (const [wire, bucket] of [
+      ['private.canonical', 'unencoded-name'],
+      [names.encode('private.inactive'), 'inactive'],
+      ['dshx_private_' + 'a'.repeat(32), 'unknown-encoded-name'],
+      ['private-unknown', 'unknown-wire-name'],
+      ['dshx_private\nsecond-line', 'invalid-wire-name'],
+    ] as const) {
+      expect(() => names.decode(wire)).toThrow(expect.objectContaining({
+        code: 'UNKNOWN_OR_INACTIVE_TOOL', message: `DeepSeek Messages returned an unknown or inactive tool (${bucket})`,
+      }))
+    }
+  })
 })

@@ -22,6 +22,18 @@ export type SearchFailure = {
   errorClass: 'unauthorized' | 'over-limit' | 'mismatch' | 'missing-count' | 'unclassified'
 }
 
+const messageFailureCodes = [
+  'UPSTREAM_DNS_ERROR', 'UPSTREAM_TLS_ERROR', 'UPSTREAM_TIMEOUT', 'CLIENT_ABORTED',
+  'UPSTREAM_HTTP_ERROR', 'UPSTREAM_SSE_TRUNCATED', 'USAGE_MISSING',
+] as const
+
+/** Redacted outcome of an ordinary Messages request. Retry eligibility does not release its debit. */
+export type MessageFailure = {
+  code: typeof messageFailureCodes[number]
+  httpStatus: number | undefined
+  retryable: boolean
+}
+
 /** Original debit and pending state observed before the operator confirms reconciliation. */
 export type PendingSearch = {
   requestId: string
@@ -224,6 +236,12 @@ export class Ledger {
             ('unauthorized','over-limit','mismatch','missing-count','unclassified','bound-confirmed','settled')),
           createdAt INTEGER NOT NULL DEFAULT(unixepoch()), evidenceDigest TEXT, PRIMARY KEY(requestId,stage)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS message_failures (
+          requestId TEXT PRIMARY KEY REFERENCES requests(requestId),
+          code TEXT NOT NULL CHECK(code IN (${messageFailureCodes.map(code => `'${code}'`).join(',')})),
+          httpStatus INTEGER CHECK(httpStatus BETWEEN 100 AND 599),
+          retryable INTEGER NOT NULL CHECK(retryable IN (0,1))
+        ) STRICT;
         CREATE INDEX IF NOT EXISTS pending_search ON search_usage(requestId) WHERE searchRequests IS NULL;`)
       if (!hasClassification(this.#db)) {
         this.#db.exec(`ALTER TABLE search_usage ADD COLUMN classification TEXT
@@ -368,9 +386,9 @@ export class Ledger {
   /** Unknown outcomes consume the full debit. No transport failure alone establishes a fee bound.
    * @param id - Existing reservation.
    * @param rate - Original tariff.
-   * @param outcome - Final counters or redacted search failure. Omission retains the debit.
+   * @param outcome - Final counters or a redacted failure. Omission retains the debit without a diagnostic.
    */
-  finish(id: string, rate: RequestRate, outcome?: Usage | SearchFailure | 'unexpected-search'): void {
+  finish(id: string, rate: RequestRate, outcome?: Usage | SearchFailure | MessageFailure | 'unexpected-search'): void {
     // The exemption ends even if the settlement transaction fails.
     const active = this.#activeSearches.delete(id)
     const { rejected, overrun } = this.#write(() => {
@@ -400,10 +418,15 @@ export class Ledger {
           rejected = !!usage
           usage = undefined
           this.#db.prepare("UPDATE search_usage SET classification='global' WHERE requestId=?").run(id)
-          this.#audit(id, failure?.stage ?? 'response', reason ?? 'unclassified', failure?.httpStatus)
+          this.#audit(id, failure?.stage ?? 'response', reason ?? 'unclassified',
+            outcome === 'unexpected-search' ? 200 : failure?.httpStatus)
         }
       }
       const overrun = this.#record(id, 'reserved', rate, usage) === 'overrun'
+      if (report && 'code' in report) {
+        this.#db.prepare('INSERT INTO message_failures(requestId,code,httpStatus,retryable) VALUES(?,?,?,?)')
+          .run(id, report.code, report.httpStatus ?? null, Number(report.retryable))
+      }
       return { rejected, overrun }
     })
     if (rejected) throw new Refusal('SEARCH_USAGE_UNKNOWN', 502)

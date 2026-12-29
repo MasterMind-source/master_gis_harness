@@ -1056,7 +1056,8 @@
   "qgisHosts": {
     "gis-qgis-studio": {
       "id": "gis-qgis-studio",
-      "name": "@deepseek-ai/dsh-gis-qgis-studio"
+      "name": "@deepseek-ai/dsh-gis-qgis-studio",
+      "config": { "expression": "JSON.parse(process.env.GIS_QGIS_INSTANCE_BINDING ?? '{}')" }
     },
     "gis-qgis-layout-bridge": {
       "id": "gis-qgis-layout-bridge",

@@ -200,15 +200,33 @@ export interface FrameKey {
 }
 
 type StudioCode = NonNullable<z.infer<typeof wire.response>['error']> | 'CRASH' | 'CLOSED' | 'BUSY'
+  | 'UNTRUSTED_WORKSPACE' | 'QGIS_VIEWER_UNAVAILABLE'
   | 'LOCK_CONFLICT' | 'LOCK_LOST' | 'MODE_CONFLICT' | 'DIRTY_PROJECT' | 'STALE_LEASE' | 'CAS_CONFLICT'
   | 'WRITE_UNKNOWN' | 'HANDOVER_FAILED' | 'MODE_A_UNAVAILABLE' | 'MODE_A_FAILED'
   | 'ASSET_REGISTRY_REQUIRED' | 'ASSET_NOT_FOUND' | 'ASSET_REFUSED'
   | 'DRAFT_PENDING' | 'DRAFT_STALE' | 'DRAFT_FAILED'
 
+/** A status read with no active project can be followed by an explicit open. */
+export const closedProject = {
+  mode: 'closed',
+  code: 'NO_QGIS_PROJECT',
+  guidance: 'Open the target .qgz or .qgs in this Session only if the task requires that project. '
+    + 'Use file or format-specific tools for standalone data files.',
+} as const
+
+/** Mode A fallback guidance. Mode B still requires an approved project and PyQGIS. */
+export const viewerUnavailable = {
+  code: 'QGIS_VIEWER_UNAVAILABLE',
+  fallbackMode: 'mode-b',
+  guidance: 'Use Mode B with an approved .qgz or .qgs project and offscreen PyQGIS. '
+    + 'If a Mode A handover is pending, abort it before resuming the preview.',
+} as const
+
 const guidance: Partial<Record<StudioCode, string>> = {
   INVALID_INPUT: 'Check the required fields for this action and correct the arguments. Use file or format-specific tools for standalone data files.',
   INVALID_EXPRESSION: 'Use layer field names, literal values and comparison or boolean operators.',
-  CLOSED: 'Open the target .qgz or .qgs in this Session only if the task requires that project. Use file or format-specific tools for standalone data files.',
+  CLOSED: closedProject.guidance,
+  UNTRUSTED_WORKSPACE: 'Open this Session in the active instance workspace or ask the operator to approve the workspace.',
   DRAFT_PENDING: 'Recover or discard the saved draft before editing this project.',
   DRAFT_STALE: 'The draft belongs to a different saved version. Review the project or discard the draft.',
   DRAFT_FAILED: 'Check the project draft before resuming edits.',
@@ -216,7 +234,8 @@ const guidance: Partial<Record<StudioCode, string>> = {
   ASSET_REGISTRY_REQUIRED: 'Configure the approved GIS asset registry root.',
   ASSET_NOT_FOUND: 'Activate the asset or choose an asset and pin from committed registry history.',
   ASSET_REFUSED: 'Check the asset reference, approved digest and safe QGIS XML.',
-  MODE_A_UNAVAILABLE: 'Check Mode A helper availability before starting a desktop stream.',
+  MODE_A_UNAVAILABLE: viewerUnavailable.guidance,
+  QGIS_VIEWER_UNAVAILABLE: viewerUnavailable.guidance,
   MODE_A_FAILED: 'Check the desktop helpers and relative data sources. Abort the handover to resume preview.',
   LOCK_CONFLICT: 'Another Session holds this project. Wait until it closes.',
   LOCK_LOST: 'Project ownership cannot be verified. Stop editing and check the lock file.',

@@ -286,8 +286,10 @@ it('reports the real host capability without interrupting the preview', async ()
   expect((await worker.inspect()).layers).toHaveLength(1)
   vi.stubEnv('PATH', binding.workspaceRoot)
   const result = await studio.modeA.probe()
+  const fallbackGuidance: unknown = expect.stringMatching(/\.qgz.*offscreen PyQGIS/u)
   expect(result).toMatchObject({ available: false, backend: 'xpra', display: null, reason: { code: 'MISSING_HELPERS' },
-    missingHelpers: ['Xvfb', 'qgis', 'xpra'], fallbackMode: 'mode-b' })
+    missingHelpers: ['Xvfb', 'qgis', 'xpra'], code: 'QGIS_VIEWER_UNAVAILABLE', fallbackMode: 'mode-b',
+    guidance: fallbackGuidance })
   expect(JSON.stringify(result)).not.toContain(binding.workspaceRoot)
   const lease = await studio.beginModeAHandover('owner')
   await expect(studio.modeA.start(lease)).rejects.toMatchObject({ code: 'MODE_A_UNAVAILABLE', cause: result })

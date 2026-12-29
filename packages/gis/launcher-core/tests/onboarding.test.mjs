@@ -97,6 +97,7 @@ test('first-run policy applies bounded probe and startup timeouts and persists t
       assert.equal(existsSync(path), false)
       await app.dispatch({ action: 'configure', policy: { ...policy, ...overrides } })
       const saved = JSON.parse(readFileSync(path, 'utf8'))
+      assert.equal(saved.publicDatasetDownloadPolicy, 'bounded-auto')
       assert.equal(saved.probeTimeoutMs, overrides.probeTimeoutMs ?? 30000)
       assert.equal(saved.startupTimeoutMs, overrides.startupTimeoutMs ?? 60000)
       const timeout = t.mock.method(AbortSignal, 'timeout')
@@ -115,7 +116,8 @@ test('get-policy returns defaults and a content revision before setup and for an
   const app = await testLauncher(root, false, provider)
   t.after(() => app.close())
   const get = () => app.dispatch({ action: 'get-policy' })
-  const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30 }
+  const defaults = { probeTimeoutMs: 30_000, startupTimeoutMs: 60_000, concurrency: 4, minBytes: 2 ** 30,
+    publicDatasetDownloadPolicy: 'bounded-auto' }
   const first = await get()
   assert.deepEqual(first, { revision: createHash('sha256').digest('hex'), policy: { ...defaults, rates: {}, budgetCap: null } })
   assert.deepEqual(await get(), first)
@@ -135,6 +137,29 @@ test('get-policy returns defaults and a content revision before setup and for an
     await assert.rejects(get(), { code: 'INVALID_POLICY' })
     assert.equal(statSync(path).mode & 0o777, 0o666)
   }
+})
+
+test('invalid public dataset download policy is rejected on setup, update and reload', async t => {
+  const { root, provider, path } = setup(t)
+  const app = await testLauncher(root, false, provider)
+  const values = ['auto', null, true]
+  const refusal = { code: 'INVALID_PUBLIC_DATASET_DOWNLOAD_POLICY' }
+  try {
+    for (const value of values) {
+      await assert.rejects(app.dispatch({ action: 'configure', policy: { ...policy, publicDatasetDownloadPolicy: value } }), refusal)
+      assert.equal(existsSync(path), false)
+    }
+    await app.dispatch({ action: 'configure', policy: { ...policy, publicDatasetDownloadPolicy: 'ask' } })
+    const saved = readFileSync(path, 'utf8')
+    const { revision } = await app.dispatch({ action: 'get-policy' })
+    for (const value of values) {
+      await assert.rejects(app.dispatch({ action: 'update-policy', expectedRevision: revision,
+        policy: { publicDatasetDownloadPolicy: value } }), refusal)
+      assert.equal(readFileSync(path, 'utf8'), saved)
+    }
+  } finally { await app.close() }
+  writeFileSync(path, JSON.stringify({ ...policy, publicDatasetDownloadPolicy: 'auto' }))
+  await assert.rejects(testLauncher(root, false, provider), refusal)
 })
 
 test('update-policy rejects invalid controls and trust fields without rewriting the saved policy', async t => {
@@ -167,8 +192,8 @@ test('update-policy rejects invalid controls and trust fields without rewriting 
   const lower = { probeTimeoutMs: 1_000, startupTimeoutMs: 1_000, concurrency: 1, minBytes: 0 }
   const upper = { probeTimeoutMs: 600_000, startupTimeoutMs: 600_000, concurrency: 8, minBytes: 4096 }
   const changed = await update(lower)
-  assert.deepEqual(changed.policy, { ...policy, ...lower })
-  assert.deepEqual((await update(upper, changed.revision)).policy, { ...policy, ...upper })
+  assert.deepEqual(changed.policy, { ...policy, publicDatasetDownloadPolicy: 'bounded-auto', ...lower })
+  assert.deepEqual((await update(upper, changed.revision)).policy, { ...policy, publicDatasetDownloadPolicy: 'bounded-auto', ...upper })
 })
 
 test('cross-process policy CAS preserves every rate and requires a launcher restart',
@@ -186,7 +211,7 @@ test('cross-process policy CAS preserves every rate and requires a launcher rest
     const get = cli('get-policy')
     assert.equal(get.status, 0, get.stderr)
     const { revision: expectedRevision } = JSON.parse(get.stdout)
-    const otherEdit = { expectedRevision, policy: { concurrency: 2 } }
+    const otherEdit = { expectedRevision, policy: { concurrency: 2, publicDatasetDownloadPolicy: 'ask' } }
     const rename = fs.renameSync
     const inCommit = t.mock.method(fs, 'renameSync', (from, to) => {
       if (to === path) {
@@ -226,11 +251,15 @@ test('cross-process policy CAS preserves every rate and requires a launcher rest
     assert.equal(updated.status, 0, updated.stderr)
     const latest = await app.dispatch({ action: 'get-policy' })
     assert.deepEqual(JSON.parse(updated.stdout), { ...latest, effectScope: 'launcher-restart' })
-    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { ...legacy, minBytes: 0, concurrency: 2 })
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { ...legacy, minBytes: 0, ...otherEdit.policy })
+
+    const retained = await app.dispatch({ action: 'update-policy', expectedRevision: latest.revision, policy: { concurrency: 3 } })
+    assert.equal(retained.policy.publicDatasetDownloadPolicy, 'ask')
 
     const restarted = await testLauncher(root, false, provider)
     try {
       assert.equal((await restarted.dispatch({ action: 'status' })).usage.fullLauncherRestartRequired, false)
+      assert.deepEqual(await restarted.dispatch({ action: 'get-policy' }), { revision: retained.revision, policy: retained.policy })
     } finally { await restarted.close() }
   })
 
@@ -390,6 +419,7 @@ async function workbench(t, fields, memory = false) {
       patch: process.argv[process.argv.indexOf('--patch') + 1],
       snapshot: process.env.GIS_DOCTOR_SNAPSHOT,
       semanticQa: process.env.GIS_MAP_SEMANTIC_QA,
+      publicDatasetDownloadPolicy: process.env.GIS_PUBLIC_DATASET_DOWNLOAD_POLICY,
       python: process.env.GIS_HOST_PYTHON,
       profile: process.argv[process.argv.indexOf('--profile') + 1],
     }))
@@ -419,6 +449,21 @@ test('the signed child receives the verified interpreter and the configured read
     } finally {
       timer.mock.restore()
       await app.close()
+    }
+  })
+
+test('the GIS Host receives the effective dataset download policy and disables standalone providers',
+  { skip: process.platform !== 'linux' }, async t => {
+    for (const [fields, expected] of [[{}, 'bounded-auto'], [{ publicDatasetDownloadPolicy: 'ask' }, 'ask']]) {
+      const { app, start } = await workbench(t, fields)
+      try {
+        const launch = await start('map')
+        assert.equal(launch.publicDatasetDownloadPolicy, expected)
+        const rows = load(readFileSync(launch.patch, 'utf8'))
+        for (const id of ['web-deepseek-api', 'web-search-exa']) {
+          assert.equal(rows.findLast(row => row.id === id)?.disabled, true)
+        }
+      } finally { await app.close() }
     }
   })
 
@@ -614,18 +659,19 @@ test('a running instance retains its original budget and a second launcher canno
 
 test('CLI checks host credentials without echoing file contents or opening a ledger',
   { skip: process.platform !== 'linux' }, t => {
-    const { root, host } = setup(t)
+    const { root, host, path } = setup(t)
     const file = join(setup(t).root, 'private.env')
     const run = (action, data) => spawnSync(process.execPath,
       [join(import.meta.dirname, '../src/cli.ts'), root, action, JSON.stringify(data), '--authorize-memory'],
       { env: { GIS_LAUNCHER_ENV_FILE: file }, timeout: 5000, encoding: 'utf8' })
     writeFileSync(file, 'DEEPSEEK_API_KEY=' + key, { mode: 0o600 })
-    const configured = run('configure', { policy })
+    const configured = run('configure', { policy: { ...policy, publicDatasetDownloadPolicy: 'ask' } })
     const valid = run('probe', { model: 'flash' })
     writeFileSync(file, 'API_KEY=' + key + '\nAPI_MODEL=flash\nAPI_BASE_URL=bad-' + key)
     const invalid = run('probe', { model: 'flash' })
     for (const proc of [configured, valid, invalid]) assert.ok(!(proc.stdout + proc.stderr).includes(key))
     assert.equal(configured.status, 0)
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).publicDatasetDownloadPolicy, 'ask')
     assert.deepEqual(JSON.parse(valid.stdout), { credential: true, rate: true, connected: null })
     assert.equal(invalid.status, 1)
     assert.deepEqual(JSON.parse(invalid.stderr), { error: 'CREDENTIAL_UNAVAILABLE' })

@@ -1,5 +1,5 @@
 /** Shared host contract. Each consumer checks native events independently. */
-import { auditedProducer, matchesReceiptV2, verifiedNativeReceipt } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { auditedProducer, matchesReceiptV2, nativeFacts, verifiedNativeReceipt } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/cordis'
 
@@ -102,13 +102,25 @@ function approved(r: Record<string, unknown>): boolean {
   }
 }
 
+function approvedChart(
+  value: Record<string, unknown>, identity: { tool: string; plugin: string; sessionId: string; callId: string },
+): boolean {
+  if (value.tool !== identity.tool || value.plugin !== identity.plugin || value.output !== undefined) return false
+  if (value.receiptVersion === 'gis.receipt.v2') {
+    const workbench = object(value.workbench)
+    return Object.entries(identity).every(([key, field]) => workbench[key] === field) && matchesReceiptV2(value)
+  }
+  return value.workbench === undefined && value.verifiedFacts === undefined && value.deliveryCard === undefined
+    && nativeFacts(value, identity) !== undefined
+}
+
 /** Validate a unique ordered raw event pair against the audited receipt formats.
  * @param events - native Session events
  * @param id - expected call
  * @param session - source Session
  * @param fail - consumer refusal
  * @param readback - Authorized companion file bytes for native cards that omit measurements or invocation IDs.
- * @returns Normalized identity with original receipt fields. Nested cards remain under evidence.
+ * @returns Normalized identity with original receipt fields. Charts retain their published outputs array.
  */
 export function producerReceipt(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
@@ -150,9 +162,11 @@ export function producerReceipt(
   const producer = auditedProducer(call)
   if (!result || !call || !producer) fail('PRODUCER')
   const native = producer.profile === 'native-v2'
+  const identity = { tool: call, plugin: producer.id, sessionId: session, callId: id }
   if (native) {
-    const identity = { tool: call, plugin: producer.id, sessionId: session, callId: id }
     if (!verifiedNativeReceipt(result, identity, readback)) fail('PRODUCER')
+  } else if (producer.profile === 'map-chart') {
+    if (!approvedChart(result, identity)) fail('PRODUCER')
   } else if (result.tool !== call || result.success !== true || !approved(result)) fail('PRODUCER')
   if (!matchesIdentity(result, session, id, native)) fail('PRODUCER')
   for (const state of [result, object(result.execution)]) {
@@ -194,6 +208,7 @@ export function producerReceiptV1(
   events: readonly unknown[], id: string, session: string, fail: (code: string) => never,
 ): Record<string, unknown> {
   const value = producerReceipt(events, id, session, fail)
-  if (value.receiptVersion === 'gis.receipt.v2' || object(value.evidence).receiptVersion === 'gis.receipt.v2') fail('PRODUCER')
+  if (value.receiptVersion === 'gis.receipt.v2' || object(value.evidence).receiptVersion === 'gis.receipt.v2'
+    || auditedProducer(value.tool)?.profile === 'map-chart') fail('PRODUCER')
   return value
 }

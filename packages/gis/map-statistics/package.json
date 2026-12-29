@@ -69,7 +69,10 @@
         "tool": "map.statistics.area_legend"
       },
       {
-        "tool": "map.statistics.chart"
+        "tool": "map.statistics.chart",
+        "profile": "map-chart",
+        "version": "0.1.0",
+        "artifactKind": "png"
       },
       {
         "tool": "map.statistics.classify",
@@ -81,6 +84,9 @@
     "receiptVersion": 2,
     "artifactKinds": [
       "json",
+      "pdf",
+      "png",
+      "svg",
       "tsv"
     ],
     "runtimeLayer": "local",

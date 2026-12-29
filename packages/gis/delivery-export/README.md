@@ -23,6 +23,8 @@ The ZIP receipt includes a `gis.receipt.v2` card for source and archive byte cou
 
 The audited producer entry must grant `delivery` for the primary artifact kind. A valid preview receipt alone cannot authorize a ZIP member.
 
+For a single chart PNG, pass the `map.statistics.chart` call ID and the exact path from `outputs`. The Session tool requires successful readback and a matching SHA-256. It reports `GIS_DELIVERY_SOURCE_CHANGED` when the source digest differs, `GIS_DELIVERY_GPKG_FORMAT` for an invalid GeoPackage database or header, and `GIS_DELIVERY_OUTPUT_EXISTS` if another writer creates the destination before publication.
+
 For `bundle-typed-v2`, supply the primary path and call ID plus one to seven distinct `additionalCallIds` from the same source Session. Each recorded GeoPackage or PNG must declare its CRS. The ordered ZIP contains spatial data or map images, `report.json` and `MANIFEST_SHA256.json`. A separate read-only sandbox run verifies each member, including both JSON documents, before publication. The receipt lists `members` and `manifest`. The archive hash in the verified facts covers the complete manifest and all member bytes.
 
 Host code calls `exportEngineeringDelivery(ctx, settings, { session, host, runId, verifyStep, output, signal })` with the active Session, the workflow service `ctx.gisWorkflowDag`, and the scheduler's `verifyStepReceipt`. The service exports the completed run's receipts for that Session. The exporter checks the linked steps and hashes sealed workspace files, rechecks the run before ZIP creation and after independent readback, and publishes to a new workspace ZIP leaf. The result includes archive and manifest fingerprints, member metadata and byte counts.
