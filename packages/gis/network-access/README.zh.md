@@ -22,6 +22,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+读取 `graph.gpkg` 的 `nodes` 图层，按设施位置和层级匹配节点。将该行的 `node_id` 传给 `facility.nodeId`。道路编号或占位值会导致 `FACILITY_UNKNOWN`。
+
 `network.access` 计算单个已知设施节点出发或到达该设施时，各阈值内节点的最小静态代价。组合包条目默认停用，可独立于其他 GIS 插件运行。
 
 <a id="deployment-and-contract"></a>

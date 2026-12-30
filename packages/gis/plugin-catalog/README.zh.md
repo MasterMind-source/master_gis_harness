@@ -22,6 +22,8 @@ GIS 设计名录和原生宿主库存的只读视图。
 <a id="usage"></a>
 ## 用法
 
+组合请求仅接受 `composite.inputs`、`composite.output` 和 `composite.options`。模型和执行器共享通过 `recipeSchema` 声明的额外参数限制。请求无效时，诊断信息会给出所属工具的输入输出要求。
+
 `nativeFacts` 将支持的原生测量值、渲染结果与工作台调用身份绑定。`matchesReceiptV2` 核验绑定关系和卡片文本。卡片本身不授予预览或交付权限。 GeoAI 卡片只核验清单所记的文件计数、回读摘要与调用身份，脚本输出的指标不构成科学结论。制图卡片依据已发布的符号、分级、样式、布局、标注和图集元数据重算测量值。语义质检选中基线或候选时，目录核验生产清单摘要和字节数、选中版本的测量值，并按请求核对完整文件清单和各文件摘要。印刷版面必须同时包含 PNG 和 QPT，图集每页必须包含全部请求格式。合规卡片统计技术检查结果，并保留法律审查状态。
 
 只有 `map.produce_cartography` 拥有 `layoutDelivery` 授权。`verifiedCartographyLayout` 仅在 `single-v1` 模式下核对调用会话、调用标识、请求路径及已发布的 `production.json` 字节。工作进程输出的原始清单须与回执中的完整清单一致。存在 `selectedBundle` 时，宿主重序列化的结果还须匹配记录的字节数和 SHA-256。发布前，调用方须核对同目录唯一的 `layout.png` 的字节数、摘要和 PNG 文件签名。授权不含清单及其他文件。

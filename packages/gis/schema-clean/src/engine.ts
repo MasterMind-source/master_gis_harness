@@ -3,7 +3,7 @@ import { withSandbox, SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 
 import { lstat, realpath } from 'node:fs/promises'
 
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const helper = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -75,7 +75,12 @@ export class SchemaCleanEngine {
       if (!inside(workspace, root)) fail('WORKSPACE', 'Session workspace is outside GIS authorization')
       return await action(root, signal)
     } catch (error) {
-      if (error instanceof SandboxError) throw error
+      if (error instanceof SandboxError) {
+        if (error.code === 'CRS_MISSING') {
+          error.message += ' Use GeoJSON or GeoPackage with a source CRS. schema.crs only validates an existing CRS. Supply CSV attributes via table or join.'
+        }
+        throw error
+      }
       if (error instanceof SchemaCleanError && ['CLEANUP_OWNERSHIP', 'CLEANUP_FAILED', 'PUBLICATION_UNKNOWN'].includes(error.code)) throw error
       if (signal.aborted) fail(deadline.aborted && !exec.signal.aborted && !controller.signal.aborted ? 'TIMEOUT' : 'CANCELLED', 'GIS operation stopped; managed process and cleanup joined')
       if (error instanceof SchemaCleanError) throw error
@@ -95,8 +100,10 @@ export class SchemaCleanEngine {
     }
     return path
   }
-  private async path(root: string, value: string, output = false): Promise<string> {
-    if (typeof value !== 'string' || !value || value.length > 1024 || isAbsolute(value) || /[\\:\0|]/.test(value) || value.split('/').some(p => !p || p === '.' || p === '..') || !/\.gpkg$/i.test(value)) fail('PATH', 'Use a plain Session-relative .gpkg path without traversal')
+  private async path(root: string, value: string, role: 'spatial' | 'table' | 'output'): Promise<string> {
+    const output = role === 'output'
+    const suffix = { table: /\.csv$/i, output: /\.gpkg$/i, spatial: /\.(?:gpkg|geojson)$/i }[role]
+    if (typeof value !== 'string' || !value || value.length > 1024 || isAbsolute(value) || /[\\:\0|]/.test(value) || value.split('/').some(p => !p || p === '.' || p === '..') || !suffix.test(value)) fail('PATH', 'Use plain Session-relative paths without traversal. Supply .geojson or .gpkg geometry, .csv attributes and a new .gpkg output.')
     const full = resolve(root, value)
     if (!inside(root, full) || full === root) fail('PATH', 'Path escapes Session workspace')
     let cursor = root
@@ -124,27 +131,40 @@ export class SchemaCleanEngine {
     return this.execute(exec, async (root, signal) => {
       if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
       const required = cleaning ? ['input','layer','output','fieldMap','valueRules','onInvalid'] : ['input','layer','schema']
-      if (!required.every(key => key in args) || Object.keys(args).some(key => !required.includes(key) && !(cleaning && key === 'outputLayer')) || JSON.stringify(args).length > 131072) fail('SCHEMA', 'Strict bounded tool parameters required')
+      const optional = cleaning ? ['outputLayer', 'join'] : ['table']
+      if (!required.every(key => Object.hasOwn(args, key))
+        || Object.keys(args).some(key => !required.includes(key) && !optional.includes(key))
+        || JSON.stringify(args).length > 131072) fail('SCHEMA', 'Strict bounded tool parameters required')
       if (typeof args.input !== 'string' || cleaning && typeof args.output !== 'string') fail('PATH', 'Relative input and output required')
       const { input, layer } = args
-      const paths = [input]
-      for (const path of paths) await this.path(root, path)
+      await this.path(root, input, 'spatial')
+      const stem = basename(input).replace(/\.geojson$/i, '')
+      const sourceName = /\.geojson$/i.test(input) ? (stem === layer ? layer : 'source') + '.geojson' : 'source.gpkg'
+      const spec = args.join
+      if (spec !== undefined && (!spec || typeof spec !== 'object' || Array.isArray(spec) || typeof spec.input !== 'string')) {
+        fail('SCHEMA', 'join requires a CSV input and explicit keys')
+      }
+      const table = spec?.input ?? args.table
+      if (table !== undefined && typeof table !== 'string') fail('SCHEMA', 'Expected a CSV path')
+      if (table !== undefined) await this.path(root, table, 'table')
       const started = new Date().toISOString(), outputValue = cleaning ? args.output as string : undefined
-      if (outputValue) await this.path(root, outputValue, true)
+      if (outputValue !== undefined) await this.path(root, outputValue, 'output')
       const cleanupWarnings: string[] = []
       const { maxFileBytes, maxOutputBytes } = this.config
       return withSandbox({
         governance: { workload: 'vector_heavy', cpuThreads: 1 },
-        root, worker: helper, inputs: paths.map((path, i) => ({ path, name: i ? 'other.gpkg' : 'source.gpkg', maxBytes: maxFileBytes })),
+        root, worker: helper, inputs: [{ path: input, name: sourceName, maxBytes: maxFileBytes },
+          ...(table ? [{ path: table, name: 'table.csv', maxBytes: maxFileBytes }] : [])],
         inputBytes: maxFileBytes * 3, outputBytes: maxOutputBytes, stdoutBytes: 1048576,
         ...(outputValue && { destination: { path: outputValue, directory: false, files: ['result.gpkg'] } }),
       }, signal, async (job) => {
-        const source = job.inputs['source.gpkg'] ?? fail('QC_FAILED', 'Missing staged source GeoPackage')
+        const source = job.inputs[sourceName] ?? fail('QC_FAILED', 'Missing staged spatial input')
 
-        const request = { ...args, input: '/input/source.gpkg', mode: cleaning ? 'clean' : 'validate', output: '/output/result.gpkg', outputLimit: this.config.maxOutputBytes }
+        const request = { ...args, input: '/input/' + sourceName, mode: cleaning ? 'clean' : 'validate', output: '/output/result.gpkg', outputLimit: this.config.maxOutputBytes }
         const payload = { ...request, maxFields: this.config.maxFields, maxFeatures: this.config.maxFeatures }
         const first = await job.run(payload)
         const facts = object(JSON.parse(first.stdout))
+        if (table) facts.table = { path: table, sha256: job.inputs['table.csv']?.sourceSha256 ?? fail('QC_FAILED', 'Missing staged CSV') }
         if (!cleaning) {
           if (facts.success !== true || facts.tool !== 'dataset.schema_validate' || (facts.validationStatus !== 'passed' && facts.validationStatus !== 'failed')) fail('QC', 'Invalid validation result')
           return { ...facts, callId: exec.callId, sessionId: exec.sessionId,

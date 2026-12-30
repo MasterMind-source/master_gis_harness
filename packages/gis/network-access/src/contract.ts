@@ -19,7 +19,7 @@ export const parameters = {
   graphManifestSha256: { ...text, description: 'SHA-256 of the authorized graph manifest.' },
   facility: {
     required: true, type: 'object', additionalProperties: false,
-    properties: { nodeId: { ...text, description: 'An existing graph node ID for the facility.' } },
+    properties: { nodeId: { ...text, description: 'Set facility.nodeId to the exact nodes.node_id from graph.gpkg for the facility location and level. Inspect the nodes layer first. Never use probe or a road source ID.' } },
   },
   direction,
   thresholds: { required: true, type: 'array', items: threshold,

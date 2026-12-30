@@ -22,6 +22,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+自由 GPU 脚本会返回 `BLOCKED_NO_HW_VRAM_ISOLATION`。使用受信任的宿主 `approvedTrainer`，通过 `--include-dev --authorize-geoai-dev` 启动并取得单次批准。保持原始 GPU 直通关闭。
+
 插件包默认禁用。将 `workspaceRoot` 设为已存在 `assets/` 和 `runs/` 目录的规范绝对路径，给 `inputBytes`、`outputBytes`、`stdoutBytes`、`memoryBytes` 和 `timeoutMs` 配置正整数。预算应计入脚本和元数据。使用可信私有工作区和[沙箱执行器](../sandbox-runner/README.zh.md)。将 [Python 依赖](python/requirements.txt) 装入 CPU 镜像，或在 Linux 上指定工作区之外可信的只读依赖专用目录 `depsRoot`。禁止挂载凭据和通用项目目录。
 
 人工核对脚本原文、目的地和数据后，可信宿主调用 `ctx.get('gisGeoaiReview').approveOnce(session, { expId, script, inputs })`。每项输入包含相对路径 `path`（位于 `assets/` 下）及小写 SHA-256 摘要 `sha256`。支持独立的 TIFF、PNG、JPG、CSV、JSON、GeoJSON、NPY 或 NPZ 文件。无需数据可传空数组。每次复核都替换当前活动会话待用的随机数和凭证。安装包括 `gis-pack-workbench-all` 在内的任何包均不授予执行权。

@@ -110,7 +110,7 @@ if not AVAILABLE_FONTS.intersection(FALLBACKS):
     for font in Path("/usr/share/fonts").rglob("NotoSansCJK*.ttc"):
         font_manager.fontManager.addfont(font)
         AVAILABLE_FONTS.add(font_manager.FontProperties(fname=font).get_name())
-warnings.filterwarnings("error", message=r"Glyph .* missing from font")
+
 THEME = {
     "font.family": ["DejaVu Sans", *(name for name in FALLBACKS if name in AVAILABLE_FONTS)],
     "font.size": 10,
@@ -490,7 +490,13 @@ def render(request_path, output):
 
 if __name__ == "__main__":
     try:
-        render(Path("/input/chart-request.json"), Path("/output"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("default", UserWarning)
+            warnings.filterwarnings("error", message=r"Glyph .* missing from font", category=UserWarning)
+            render(Path("/input/chart-request.json"), Path("/output"))
+    except UserWarning:
+        # Only missing glyphs are promoted to errors. The host discards the entire private stage.
+        print(json.dumps({"error": "CHART_FONT_REQUIRED"}))
     except ModuleNotFoundError as error:
         if error.name != "scipy":
             raise

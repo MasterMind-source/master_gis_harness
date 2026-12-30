@@ -21,6 +21,8 @@ Find graph nodes within static network cost thresholds from a facility.
 
 ## Usage
 
+Read the `nodes` layer in `graph.gpkg` and match the facility location and level. Pass that row’s `node_id` as `facility.nodeId`. A road ID or placeholder can cause `FACILITY_UNKNOWN`.
+
 `network.access` calculates the minimum static costs for nodes within requested thresholds from or to one known facility node. The default-disabled bundle runs independently of other GIS plugins.
 
 ## Deployment and contract

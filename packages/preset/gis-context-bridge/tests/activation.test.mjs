@@ -7,6 +7,9 @@ import { test } from 'node:test'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { AgentRegistry } from '@deepseek-ai/dsh-agent'
+import { launcherPatch } from '../../../gis/bundle-manifest/compile.mjs'
+import { compilePacks, compose } from '../../../gis/bundle-manifest/packs.mjs'
+import profiles from '../../../gis/bundle-manifest/profiles.json' with { type: 'json' }
 import Activation from '../../../gis/plugin-activation/src/index.ts'
 import Discovery, { discoveryToolName } from '@deepseek-ai/dsh-gis-agent-tool-discovery'
 import Catalog from '@deepseek-ai/dsh-gis-plugin-catalog'
@@ -30,15 +33,17 @@ const [analysis, modeling, geoai, authoring] = catalog
 const name = analysis.tools[0]
 const control = 'gis_set_active_tools'
 
-async function fixture(t, { execute = async () => 'done', profileLoader = false, beforeLoad } = {}) {
+async function fixture(t, { execute = async () => 'done', profileLoader = false, beforeLoad, deployment } = {}) {
+  const entries = deployment ? Object.keys(deployment.configs).map(getGisCatalogEntry) : catalog
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   ctx.provide('systemPrompt', { tools() {} })
   ctx.provide('sandboxPolicy', {})
+  if (deployment) ctx.provide('sessions', {})
   ctx.provide('sessionProjections', { async register() {} })
   await ctx.plugin(Tools)
   await ctx.plugin(AgentRegistry)
-  new Activation(ctx, { schemaVersion: 1, revision: 'test', entries: catalog.map(entry => ({
+  new Activation(ctx, { schemaVersion: 1, revision: 'test', entries: entries.map(entry => ({
     id: entry.id, requires: entry === geoai ? [authoring.id] : [], optional: [], binding: null, readiness: 'not-required',
   })) })
   const executor = new NativeToolExecutor(ctx)
@@ -84,17 +89,18 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false,
   }
   await ctx.plugin(FixtureLoader)
   const config = {
-    pluginConfigs: Object.fromEntries(catalog.map(entry => [entry.id, settings])),
+    pluginConfigs: deployment?.configs ?? Object.fromEntries(catalog.map(entry => [entry.id, settings])),
     isRevoked: (_agent, entry) => revoked.has(entry.id),
     hasSeparateAuthorization: (owner, entry) => grants.has(`${owner.id}:${entry.id}`),
     ...profileLoader ? {} : { async resolvePlugin(specifier, entry) {
+      if (deployment && entry.id !== 'gis-ext-pdal') return deployment.load(entry.id)
       await beforeLoad?.(entry)
       return resolvePlugin(specifier, entry)
     } },
   }
   let readActivated
   const bridge = ctx.plugin({ inject: ['tools', 'agents', 'gisPluginActivation', 'loader'],
-    apply(child) { readActivated = installActivation(child, catalog.flatMap(entry => entry.tools), config) },
+    apply(child) { readActivated = installActivation(child, entries.flatMap(entry => entry.tools), config) },
   })
   await bridge
   const later = await addAgent('later')
@@ -111,6 +117,53 @@ async function fixture(t, { execute = async () => 'done', profileLoader = false,
   const select = async (names, toolSet, owner) => (await run(control, toolSet, { names }, owner)).value
   return { ctx, existing, later, agent, bridge, imports, children, routeDenied, revoked, grants, step, run, select, readActivated }
 }
+
+function scenarioConfigs(pack, overrides) {
+  const selection = compose(compilePacks(profiles.deferredRemote), ['gis-pack-scenario-' + pack])
+  const rows = launcherPatch(selection, overrides).flatMap(row => row.insert ?? [row])
+  return rows.find(row => row.id === 'gis-context-bridge').config.thematicActivation.pluginConfigs
+}
+
+test('survey activation mounts the three point tools alongside a separately configured PDAL tool', async t => {
+  const pdal = { workspaceRoot: '/workspace' }
+  const compiled = scenarioConfigs('survey-model', { 'gis-ext-pdal': pdal })
+  const configs = { 'gis-ext-pdal': pdal }
+  for (const id of ['gis-pointcloud-io', 'gis-pointcloud-processing', 'gis-pointcloud-surface']) {
+    assert.ok(compiled[id].workspaceRoot.expression.includes('GIS_WORKSPACE_ROOT'))
+    configs[id] = { ...compiled[id], workspaceRoot: '/workspace', python: '/usr/bin/python3' }
+  }
+  const { step, select } = await fixture(t, { deployment: { configs,
+    load: id => import(`../../../gis/${id.slice(4)}/src/index.ts`) } })
+  const names = ['pointcloud.io', 'pointcloud.filter', 'gis_ext_pdal.run', 'pointcloud.surface']
+  assert.deepEqual(await select(names, await step()), { status: 'STAGED', active: names.sort() })
+  const after = await step()
+  assert.ok(names.every(tool => after.exposure(tool) === 'activated'))
+})
+
+test('accessibility activation probes all three graph tools with the shared OCI runtime', async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'network-batch-'))
+  const env = { GIS_SANDBOX_MODE: 'L1_OCI', GIS_RESOURCE_BROKER_DB: join(root, 'broker.sqlite') }
+  for (const [key, value] of Object.entries(env)) {
+    const prior = process.env[key]
+    process.env[key] = value
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior })
+  }
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const access = { workspaceRoot: root, runtimeRoot: '/runtime' }
+  const build = { workspaceRoot: root, backendRoot: '/runtime', datasets: [{
+    path: 'data/roads.gpkg', layer: 'roads', idField: 'source_id', levelField: 'road_level', directionField: 'travel_dir',
+    licenseRef: 'CC0', acquiredAt: '2026-01-01T00:00:00Z', sourceUrl: 'urn:fixture', turnsStatus: 'EXPLICIT_NONE_DECLARED',
+  }] }
+  const compiled = scenarioConfigs('accessibility', { 'gis-network-access': access, 'gis-network-build': build })
+  assert.deepEqual(compiled['gis-network-route'], compiled['gis-network-access'])
+  const configs = { 'gis-network-build': build, 'gis-network-access': access, 'gis-network-route': access }
+  const { step, select } = await fixture(t, { deployment: { configs,
+    load: id => import(`../../../gis/${id.slice(4)}/src/index.ts`) } })
+  const names = ['network.build', 'network.access', 'network.route']
+  assert.deepEqual(await select(names, await step()), { status: 'STAGED', active: names.sort() })
+  const after = await step()
+  assert.ok(names.every(tool => after.exposure(tool) === 'activated'))
+})
 
 test('the full selection mounts catalog tools for the next step of the selecting Agent', async t => {
   const { ctx, agent, later, imports, step, run, select } = await fixture(t, { profileLoader: true })
@@ -486,9 +539,19 @@ test('workbench rules fit the UTF-8 context cap and describe the next action in 
   const rules = f.systemSections.get('gis-workbench-rules')
   const { maxBytes } = bridgePlugin.gisContextBudgetSchema.parse({})
   assert.equal(maxBytes, 4096)
-  assert.ok(Buffer.byteLength(JSON.stringify(rules), 'utf8') < maxBytes)
+  const bytes = Buffer.byteLength(JSON.stringify(rules), 'utf8')
+  t.diagnostic(`gis-workbench-rules: ${bytes} UTF-8 bytes`)
+  assert.ok(bytes <= maxBytes)
   for (const wording of [
     /omits filenames or steps, inspect the workspace and data\/ before asking/u,
+    /ONE concise merged question.*cutoffs.*requested chart and report/u,
+    /unknown.*Never fabricate or publish heuristic cloud-mask rasters/u,
+    /BLOCKED_NO_HW_VRAM_ISOLATION.*Never suggest raw GPU passthrough.*approvedTrainer.*--include-dev --authorize-geoai-dev/u,
+    /unobserved.*pack_inactive.*policy_denied.*UNAVAILABLE.*Never fake execution.*QGIS Mode B.*hydro\.watershed.*GDAL\/GRASS.*rs-\*.*GeoPackage/u,
+    /explain all three modes before or alongside.*首轮前选预设/u,
+    /four-state key.*Xpra.*QGIS Mode B.*gis-pack-qgis/u,
+    /raster\.quality_mask and raster\.change_detect together.*workbench-all.*qaMask.*runs\/name\.tif.*NDWI/u,
+    /GeoJSON\/GPKG plus CSV.*table.*join.*blank-key repair/u,
     /scope, time range, thresholds or deliverables.*one turn and never re-ask/u,
     /skill-geodata-intake.*dataset\.schema_validate and dataset\.attributes\.clean.*preserve the originals.*Never guess a missing CRS/u,
     /gis_set_active_tools and wait until the next step.*before the first turn.*switch it in Launcher and restart/u,
@@ -843,3 +906,39 @@ test('Host pipe covers running turns, latched wakes, workflow jobs and the nativ
   assert.equal(Object.hasOwn(workflow, 'queue'), false)
   assert.equal(input.listenerCount('data'), 0)
 })
+
+for (const pack of ['gis-pack-workbench-all', 'gis-pack-scenario-change-detection']) {
+  test(`${pack} stages both registered data QA and change tools for the next step`, async t => {
+    const workspaceRoot = await mkdtemp(join(await realpath(tmpdir()), 'registered-rs-'))
+    const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+    process.env.GIS_RESOURCE_BROKER_DB = join(workspaceRoot, 'broker.sqlite')
+    t.after(() => {
+      if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+      else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+    })
+    t.after(() => rm(workspaceRoot, { recursive: true, force: true }))
+    const asset = path => ({ path: 'data/' + path, sha256: 'a'.repeat(64) })
+    const before = asset('before.tif')
+    const mask = asset('mask.tif')
+    const configs = {
+      'gis-rs-quality': { workspaceRoot, assets: [{ ...before, source: 'test', license: 'MIT' },
+        { ...mask, source: 'test', license: 'MIT', qaSource: 'fixture QA' }] },
+      'gis-rs-change': { workspaceRoot, pairs: [{ before, after: asset('after.tif'), mask, declaration: asset('pair.json') }] },
+    }
+    const selection = compose(compilePacks(profiles.deferredRemote), [pack])
+    const patch = launcherPatch(selection, configs).flatMap(row => row.insert ?? [row])
+    const bridge = patch.find(row => row.id === 'gis-context-bridge').config
+    const names = ['raster.change_detect', 'raster.quality_mask']
+    assert.ok(names.every(name => bridge.deferredTools.includes(name)))
+    for (const [id, config] of Object.entries(configs)) {
+      assert.equal(bridge.thematicActivation.pluginConfigs[id].expression, 'JSON.parse(' + JSON.stringify(JSON.stringify(config)) + ')')
+    }
+    const { step, select } = await fixture(t, { deployment: { configs,
+      load: id => import(`../../../gis/${id.slice(4)}/src/index.ts`) } })
+    const initial = await step()
+    assert.deepEqual(await select(names, initial), { status: 'STAGED', active: names })
+    assert.ok(names.every(name => initial.registration(name) === undefined))
+    const active = await step()
+    assert.ok(names.every(name => active.exposure(name) === 'activated'))
+  })
+}

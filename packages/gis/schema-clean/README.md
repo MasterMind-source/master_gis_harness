@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dataset.schema_validate` to check GeoPackage vector fields, declared CRS, units, two-dimensional geometry, and explicit field and value rules without editing the source. Use `dataset.attributes.clean` to apply an explicit mapping and ordered operations to attributes. It publishes a new GeoPackage after reopening it and checking every record. Profile installation and certification of topology, location, or business meaning are outside this package's scope.
+Use `dataset.schema_validate` to check GeoJSON or GeoPackage vector fields, declared CRS, units, two-dimensional geometry, and explicit field and value rules without editing the source. Use `dataset.attributes.clean` to apply an explicit mapping and ordered operations to attributes. It publishes a new GeoPackage after reopening it and checking every record. Profile installation and certification of topology, location, or business meaning are outside this package's scope.
 
 ## Table of Contents
 
@@ -23,9 +23,13 @@ Use `dataset.schema_validate` to check GeoPackage vector fields, declared CRS, u
 
 ## Use this package
 
+Both tools require spatial GeoJSON or GeoPackage with a source CRS. `schema.crs` only validates that CRS. Supply a UTF-8 CSV as `table` during validation to inspect headers, row count and blank counts. Each receipt includes the CSV path and digest when supplied.
+
+For a confirmed one-to-one join, set `onInvalid` to `fail` and supply `join` with CSV `input`, spatial `leftKey`, CSV `rightKey` and `normalize` (`exact` or `trim_upper`). Both keys are strings. Map spatial attributes by name and CSV columns as `csv.Column`. An optional owner-confirmed `repair` sets one blank CSV key to `key` when another `field` matches `equals` exactly once. Duplicate, missing or unmatched keys after normalization prevent publication.
+
 Mount `gis-schema-clean` as a function Plugin in a Host composition that already provides `tools` and the Host's `LocalSubprocessRuntime`. Configure the absolute Python executable, GIS authorization root and positive file, output, feature, field and runtime budgets. The selected interpreter must import GDAL/OGR 3.11.5; no dependency discovery, download, installation, or alternate backend is performed. The caller must supply a real Session and use its workspace root.
 
-`dataset.schema_validate` reads one Session-relative `.gpkg` and exact layer. It reports fields, declared CRS, coordinate units, geometry type, nullability, geometry findings and ordered value-rule counts. Optional field types are limited to string, integer, real, boolean and date. Value rules are `not_null`, finite numeric `range`, and typed `allowed_values`; pattern rules, SQL and rule expressions are refused. A missing source CRS is reported as an error rather than inferred. Validation returns `passed` or `failed`; a failed check does not modify the source.
+`dataset.schema_validate` reads one Session-relative `.geojson` or `.gpkg` and exact layer. It reports fields, declared CRS, coordinate units, geometry type, nullability, geometry findings and ordered value-rule counts. Optional field types are limited to string, integer, real, boolean and date. Value rules are `not_null`, finite numeric `range`, and typed `allowed_values`; pattern rules, SQL and rule expressions are refused. A missing source CRS is reported as an error rather than inferred. Validation returns `passed` or `failed`; a failed check does not modify the source.
 
 `dataset.attributes.clean` requires a nonempty explicit source-to-target field map, each target type and nullability, an ordered list of `trim`, `change_case`, `replace_value` or `map_null` operations, and an explicit `onInvalid` policy. Type conversion rejects values that cannot be represented without loss. `fail` creates no published output if a feature is invalid. `quarantine` copies each invalid feature's complete original attributes and geometry into a `quarantine` layer and returns its count and bounded issue report. The primary output copies source geometry and layer CRS without transforming either. Field and rule counters cover attempted operations across all source rows, including rows later quarantined; independent QC replay does not increment them. Each counter records attempted, passed, failed, changed and nullified operations, with unattempted counts for work skipped after a row failure. Rule `applied` aliases attempted; field `converted` aliases changed, while report `converted` counts accepted rows and report `nullified` counts successful rule transitions to null.
 

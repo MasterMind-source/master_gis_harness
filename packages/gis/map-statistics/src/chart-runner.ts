@@ -27,7 +27,7 @@ const metadataSpec = z.strictObject({
  * @param worker - Absolute path of the packaged Python worker.
  * @param stage - Private directory with input and result subdirectories.
  * @param signal - Invocation deadline and cancellation.
- * @returns Verified metadata and files, or the missing SciPy diagnostic for KDE.
+ * @returns Verified metadata and files, or a missing font or SciPy diagnostic.
  */
 export async function renderChart(request: ChartRenderRequest, worker: string, stage: string, signal: AbortSignal) {
   const { chart, title, xLabel, yLabel, formats, memoryTierGiB, stagingBytes, output, sourceArtifact } = request
@@ -43,7 +43,7 @@ export async function renderChart(request: ChartRenderRequest, worker: string, s
   } as const
   const stdout = await runStaged({ ...sandbox, root, output: result }, signal)
   if (stdout.trim()) {
-    return z.strictObject({ error: z.literal('CHART_SCIPY_REQUIRED') }).parse(JSON.parse(stdout))
+    return z.strictObject({ error: z.enum(['CHART_SCIPY_REQUIRED', 'CHART_FONT_REQUIRED']) }).parse(JSON.parse(stdout))
   }
 
   const entries = new Set(await readdir(result))

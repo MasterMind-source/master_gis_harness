@@ -1,6 +1,6 @@
 {
   "name": "gis_io_convert.batch",
-  "description": "Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified. Alternatively supply only composite. One CSV/XLS/XLSX to .gpkg or .geojson. options {longitude, latitude} or {wkt} names WGS84 columns. Trim values and remove duplicate rows.",
+  "description": "Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified. Alternatively supply only composite. Import one UTF-8 CSV or XLS/XLSX with confirmed WGS84 (EPSG:4326) coordinates. Use only composite.inputs [path], composite.output (new .gpkg or .geojson) and composite.options {longitude, latitude} or {wkt} naming columns. Omit layer, crs and batch fields. The GPKG output layer is clean. Trims values and removes duplicate rows. Preserve the original.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -68,7 +68,7 @@
       },
       "composite": {
         "type": "object",
-        "description": "One CSV/XLS/XLSX to .gpkg or .geojson. options {longitude, latitude} or {wkt} names WGS84 columns. Trim values and remove duplicate rows.",
+        "description": "Import one UTF-8 CSV or XLS/XLSX with confirmed WGS84 (EPSG:4326) coordinates. Use only composite.inputs [path], composite.output (new .gpkg or .geojson) and composite.options {longitude, latitude} or {wkt} naming columns. Omit layer, crs and batch fields. The GPKG output layer is clean. Trims values and removes duplicate rows. Preserve the original.",
         "required": [
           "inputs",
           "output",

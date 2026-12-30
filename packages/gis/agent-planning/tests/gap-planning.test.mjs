@@ -51,7 +51,7 @@ test('paired discovery advice explains activation, presets, packs and authorizat
     [{ status: 'forbidden', reason: 'policy' }, 'policy_forbidden', 'respect_policy',
       'refuse-creation-mode', /Current policy blocks/u],
     [{ status: 'forbidden', reason: 'separate-authorization' }, 'dev_authorization_required', 'request_separate_dev_authorization',
-      'refuse-creation-mode', /separate authorization.*single-use approval/u, { recommendedPacks: ['gis-pack-geoai-dev'] }],
+      'refuse-creation-mode', /separate authorization.*single-use approval.*approvedTrainer.*BLOCKED_NO_HW_VRAM_ISOLATION/u, { recommendedPacks: ['gis-pack-geoai-dev'] }],
   ]
   for (const [gap, reasonCode, nextAction, action, wording, selections] of cases) {
     const capability = 'mapping-task'
@@ -68,7 +68,7 @@ test('paired discovery advice explains activation, presets, packs and authorizat
 test('paired discovery advice distinguishes broken, unobserved and unprobed runtimes', () => {
   const capability = 'geoai_gpu'
   const cases = [
-    ['unavailable', 'backend-unready', 'runtime_unavailable', 'check_runtime', /UNAVAILABLE.*Verify CUDA passthrough/u, 'Verify CUDA passthrough.'],
+    ['unavailable', 'backend-unready', 'runtime_unavailable', 'check_runtime', /UNAVAILABLE.*approvedTrainer/u, 'Use the trusted Host approvedTrainer.'],
     ['unknown', 'index-incomplete', 'unobserved', 'refresh_discovery', /observations are incomplete.*Refresh discovery/u],
     ['unknown', 'runtime-tier', 'not_probed', 'run_doctor', /Run Doctor.*Select OCI and rerun Doctor/u, 'Select OCI and rerun Doctor.'],
     ['unknown', 'runtime-tier', 'selected', 'check_exact_tool', /Check the exact tool/u],

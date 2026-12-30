@@ -22,6 +22,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+标签缺字时返回 `CHART_FONT_REQUIRED`，不发布任何文件。可选择具备所需字体的获批渲染环境，或用受支持的等义标签并在报告中保留原文。
+
 `map.statistics.chart` 由 `cartography-pro` 包提供。`parcel-map` 包包含 `cartography-pro`。如果 `gis-core` 配置只选用了 `foundation`，需再选择上述任一包才能使用图表工具。
 
 `gis-map-statistics@0.1.0` registers `map.statistics.area_legend`. It builds a choropleth legend from published land or water area attributes for the 50 states, the District of Columbia and Puerto Rico.

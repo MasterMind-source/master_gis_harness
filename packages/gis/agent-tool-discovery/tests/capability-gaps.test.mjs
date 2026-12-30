@@ -153,7 +153,7 @@ test('Doctor applicability holds for cards, exact requests and the six runtime t
   assert.equal(native.candidateCapabilities[0].runtime, undefined)
   assert.deepEqual(native.runtimeCapabilities.qgis_cartography, viewer)
   assert.equal(native.capabilityGaps.at(-1).status, 'available')
-  assert.match(native.capabilityGaps.at(-1).runtime.remediation, /Xpra/u)
+  assert.match(native.capabilityGaps.at(-1).runtime.remediation, /Xpra.*gis-pack-qgis.*QGIS Mode B/u)
   assert.deepEqual(capabilities.geoai_cpu, tier('blocked', 'PACK_NOT_SELECTED', 'gis-pack-geoai-dev'))
 
   const oci = await read(['oci_sandbox', 'vector.buffer'], { mode: 'oci', capabilities })
@@ -803,6 +803,7 @@ test('unobserved and unprobed tiers remain distinct from measured host, OCI and 
   assert.deepEqual(failed.capabilityGuidance.map(row => row.reasonCode),
     ['runtime_unavailable', 'runtime_unavailable', 'runtime_unavailable', 'dev_authorization_required'])
   assert.deepEqual(failed.capabilityGaps.map(row => row.runtime.tier), requests)
+  assert.match(failed.capabilityGaps[2].runtime.remediation, /approvedTrainer.*--include-dev --authorize-geoai-dev.*BLOCKED_NO_HW_VRAM_ISOLATION/u)
 })
 
 test('absent pack observations cannot establish inactivity or absence, and development stays separate', async t => {
@@ -840,6 +841,9 @@ test('Chinese and English task phrases discover the same tools without making ga
     ['看一下医院的路网可达性', 'Measure accessibility on the road network', ['network.access', 'network.build']],
     ['从高程模型划分流域并估算洪水淹没', 'Delineate a watershed from the DEM and estimate inundation',
       ['hydro.watershed', 'terrain.derive', 'hydro.flood_scenario']],
+    ['两期卫星影像植被和水体变化', 'vegetation index band math change detection',
+      ['raster.quality_mask', 'raster.change_detect', 'raster.spectral_index']],
+    ['表格清洗合并缺关联键', 'CSV table join', ['dataset.schema_validate', 'dataset.attributes.clean']],
     ['遥感影像先做云掩膜再算植被指数和水体指数', 'Apply cloud QA and calculate NDVI and NDWI',
       ['raster.quality_mask', 'raster.spectral_index']],
     ['用激光雷达点云生成数字地表模型', 'Make a DSM and DTM from LiDAR point clouds with PDAL',
@@ -884,4 +888,22 @@ test('intent expansion and card limits hold without losing literal results or ro
   const revoked = await f.discover(undefined, { text: '帮我做数据体检' })
   assert.deepEqual(revoked.admittedTools, [])
   assert.ok(revoked.candidateCapabilities.every(card => !card.tools.includes('dataset.schema_validate')))
+})
+
+test('Xpra searches show a headless host alternative independently of tool admission', async t => {
+  const f = await fixture(t)
+  f.register('gis.qgis.handover')
+  const processing = 'gis_ext_qgis_processing.run'
+  for (const text of ['xpra remote desktop QGIS', '远程桌面打开 QGIS', 'Xpra']) {
+    const result = await f.discover(undefined, { text })
+    assert.match(result.qgisAlternative, /gis-pack-qgis.*QGIS Mode B.*headless Host/u)
+    assert.ok(result.admittedTools.includes('gis.qgis.handover'))
+    assert.ok(result.candidateCapabilities.some(row => row.tools.includes(processing)))
+    assert.equal(result.capabilityGuidance, undefined)
+  }
+  f.state.denied.add(processing)
+  const denied = await f.discover([processing], { text: 'xpra' })
+  assert.equal(denied.capabilityGuidance[0].reasonCode, 'policy_forbidden')
+  assert.ok(!denied.candidateCapabilities.some(row => row.tools.includes(processing)))
+  assert.equal((await f.discover(undefined, { text: 'water' })).qgisAlternative, undefined)
 })

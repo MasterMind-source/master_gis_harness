@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { apply, name } from '../src/index.ts'
 import { governance, toolName } from '../src/v8.ts'
@@ -32,9 +33,10 @@ async function setup(t, makeInputs) {
   const root = mkdtempSync(join(tmpdir(), name + '-v8-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'assets'))
+  mkdirSync(join(root, 'data'))
   mkdirSync(join(root, 'runs'))
   const stamp = path => ({ path, sha256: sha256(readFileSync(join(root, path))) })
-  const asset = basename => stamp('assets/' + basename + '.tif')
+  const asset = basename => stamp((basename === 'reflectance' ? 'data/' : 'assets/') + basename + '.tif')
   const inputs = makeInputs(root, asset)
   const declare = (path, content) => {
     writeFileSync(join(root, path), JSON.stringify(content))
@@ -73,6 +75,8 @@ test('the registered tool publishes measured evidence and rejects pending reflec
   const args = { input: asset('reflectance').path, index: 'ndvi', bandMap: { red: 1, nir: 2 } }
   const invalid = { input: asset('bad').path }
   assert.equal(registered.name, toolName)
+  await assert.rejects(registered.execute({ ...args, input: 'data/../bad.tif', output: 'runs/refused' }, execution), /INVALID_REQUEST/)
+  await assert.rejects(registered.execute({ ...args, input: 'data/copy.tif', output: 'runs/refused' }, execution), /PATH_DENIED.*registered/)
   assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.spectral"/u)
   assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
   for (const port of contract.inputs) assert.ok(Object.hasOwn(registered.parameters.properties, port.name))
@@ -146,7 +150,7 @@ def raster(name, data, dtype=gdal.GDT_Float32, unit='1', roles=None,
     if layers.ndim == 2:
         layers = layers[None, :, :]
     count, height, width = layers.shape
-    path = root / 'assets' / (name + '.tif')
+    path = root / ('data' if name == 'reflectance' else 'assets') / (name + '.tif')
     with gdal.GetDriverByName('GTiff').Create(str(path), width, height, count, dtype) as dataset:
         dataset.SetSpatialRef(crs)
         dataset.SetGeoTransform((x, 30, 0, 4100000, 0, -30))

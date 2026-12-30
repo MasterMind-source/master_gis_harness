@@ -5,13 +5,14 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { apply } from '../src/index.ts'
 
 test('quality masking accepts decoded numeric and QA rasters with verified evidence', async t => {
   const root = mkdtempSync(join(tmpdir(), 'gis-quality-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'assets'))
+  mkdirSync(join(root, 'data'))
   mkdirSync(join(root, 'runs'))
   execFileSync('/usr/bin/python3', ['-B', '-c', `
 from osgeo import gdal, osr
@@ -20,13 +21,13 @@ osr.UseExceptions()
 srs = osr.SpatialReference()
 srs.ImportFromEPSG(3857)
 for name, kind, value in [('numeric', gdal.GDT_Float32, .5), ('qa', gdal.GDT_Byte, 1)]:
-    with gdal.GetDriverByName('GTiff').Create(f'assets/{name}.tif', 2, 1, 1, kind) as raster:
+    with gdal.GetDriverByName('GTiff').Create(f'data/{name}.tif', 2, 1, 1, kind) as raster:
         raster.SetGeoTransform((0, 1, 0, 1, 0, -1))
         raster.SetSpatialRef(srs)
         raster.GetRasterBand(1).Fill(value)
 `], { cwd: root })
   const artifact = (name, format) => {
-    const path = 'assets/' + name + '.tif'
+    const path = 'data/' + name + '.tif'
     const sha256 = createHash('sha256').update(readFileSync(join(root, path))).digest('hex')
     return { path, sha256, artifact_kind: 'geotiff', format }
   }
@@ -50,12 +51,18 @@ for name, kind, value in [('numeric', gdal.GDT_Float32, .5), ('qa', gdal.GDT_Byt
   })
   assert.match(tool.description, /call gis_extension_run_operator with capability_tag "rs\.quality"/u)
   assert.match(tool.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
+  const { qaSource, qaEncoding } = tool.parameters.properties
+  assert.ok(qaSource.description.includes(JSON.stringify({ qaMask: qaMask.path, qaSource: 'fixture QA' })))
+  assert.equal(qaEncoding.const, '1_INCLUDE_0_EXCLUDE_255_UNKNOWN')
   const params = { input, qaMask, qaSource: 'fixture QA', qaEncoding: '1_INCLUDE_0_EXCLUDE_255_UNKNOWN', bands: [1] }
   await assert.rejects(tool.execute({ ...params, qaMask: { ...qaMask, artifact_kind: 'geoparquet' },
     output: 'runs/refused' }, exec), /INVALID_ARTIFACT_KIND/)
   await assert.rejects(tool.execute({ ...params, qaMask: { ...qaMask, sha256: 'f'.repeat(64) },
     output: 'runs/refused' }, exec), /INPUT_CHANGED/)
   assert.deepEqual(readdirSync(join(root, 'runs')), [])
+  await assert.rejects(tool.execute({ ...params, input: 'data/../numeric.tif', output: 'runs/refused' }, exec), /INVALID_REQUEST/)
+  await assert.rejects(tool.execute({ ...params, input: 'data/copy.tif', output: 'runs/refused' }, exec), /PATH_DENIED.*registered/)
+  await assert.rejects(tool.execute({ ...params, qaSource: 'other', output: 'runs/refused' }, exec), /QA_ENCODING_REQUIRED/)
   const baseline = await tool.execute({ ...params, input: input.path, qaMask: qaMask.path, output: 'runs/baseline' }, exec)
   const result = await tool.execute({ ...params, output: 'runs/decoded' }, exec)
   assert.deepEqual(result.qualityCounts, baseline.qualityCounts)

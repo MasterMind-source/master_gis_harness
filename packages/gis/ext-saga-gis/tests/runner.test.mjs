@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { algorithmId, backendFiles, digest, nodataPolicy } from '../src/contract.ts'
 import { apply } from '../src/index.ts'
+import { builtinAssetSnapshotDigest } from '../src/recipes.ts'
 import { SagaRunner } from '../src/runner.ts'
 
 async function fixture(t) {
@@ -41,6 +42,34 @@ async function fixture(t) {
   t.after(() => runner.dispose())
   return { args, config, ctx, exec, isolate, runner, runs }
 }
+
+test('unprovisioned terrain recipes identify the missing module before execution', async t => {
+  const { args, exec, runner, isolate, runs } = await fixture(t)
+  await runner.preflight()
+  for (const product of ['slope', 'aspect']) {
+    await assert.rejects(runner.execute({ ...args, recipe: 'ta_morphometry:0:' + product,
+      assetSnapshotDigest: builtinAssetSnapshotDigest, params: { unit: 0 } }, exec),
+    /BACKEND_UNAVAILABLE.*ta_morphometry.*GRASS.*GDAL/u)
+  }
+  assert.equal(isolate.mock.callCount(), 1)
+  assert.deepEqual(await readdir(runs), [])
+})
+
+test('the v7 image cannot use a native terrain module pin', async t => {
+  const { args, config, exec, runner, isolate } = await fixture(t)
+  const prior = process.env.GIS_SANDBOX_MODE
+  process.env.GIS_SANDBOX_MODE = 'L1_OCI'
+  t.after(() => {
+    if (prior === undefined) delete process.env.GIS_SANDBOX_MODE
+    else process.env.GIS_SANDBOX_MODE = prior
+  })
+  config.recipeBackendHashes = { ta_morphometry: 'a'.repeat(64) }
+  await runner.preflight()
+  await assert.rejects(runner.execute({ ...args, recipe: 'ta_morphometry:0:slope',
+    assetSnapshotDigest: builtinAssetSnapshotDigest, params: { unit: 0 } }, exec),
+  /BACKEND_UNAVAILABLE.*ta_morphometry.*GRASS.*GDAL/u)
+  assert.equal(isolate.mock.callCount(), 1)
+})
 
 const denial = {
   ok: false, code: 'RESOURCE_BUSY', reason: 'RAM_HEADROOM',

@@ -21,11 +21,11 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-光谱转移分析只传 `composite`。在 `inputs` 中依次提供已批准的前后期红光与近红外双波段 GeoTIFF、前期网格掩膜和声明 `{"red":1,"nir":2,"resampling":"nearest"}`。设置 `options.threshold` 和新 `runs/*.tif` 输出路径 `output`。四个波段依次保存前期网格上的两期 NDVI、有符号差值与转移编码（前期高值标志的两倍加后期高值标志）。等于阈值归高值。卡片按矩阵单元及行列合计显示投影面积，单位为平方米和公顷。
+光谱转移分析只传 `composite`。在 `inputs` 中依次提供已批准的前后期红光与近红外双波段 GeoTIFF、前期网格掩膜和声明 `{"red":1,"nir":2,"resampling":"nearest"}`。将 `options.threshold` 设为 [-1, 1] 内的单个数值，并指定新 `runs/*.tif` 输出路径 `output`。四个波段依次保存前期网格上的两期 NDVI、有符号差值与转移编码（前期高值标志的两倍加后期高值标志）。等于阈值归高值。卡片按矩阵单元及行列合计显示投影面积，单位为平方米和公顷。
 
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
-Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/` or `runs/`. Declarations live under `assets/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
+Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/`, `data/` or `runs/`. Declarations live under `assets/` or `data/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
 
 Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`, `positive_threshold`, and a new `output` directory under `runs/`. Supply a negative and positive threshold within [-2, 2]. Use physical NDVI Float32 with unit `1` and identity scaling, and mask values 1 for include, 0 for exclude, and 255 for unknown. The three classic GeoTIFFs must share a north-up projected metre grid, dimensions and pixel registration. Limits are 2048 pixels per axis and 24 MiB per input raster.
 

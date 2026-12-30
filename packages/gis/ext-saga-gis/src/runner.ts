@@ -175,6 +175,8 @@ export class SagaRunner {
       const additionalFiles: Record<string, string> = {}
       if (selected.operation.dependency) {
         const module = selected.operation.dependency
+        // The pinned v7 image contains only grid_filter. A native module hash cannot supply its binary.
+        if (module === 'ta_morphometry' && usesOci('gis-oci-saga')) fail('BACKEND_UNAVAILABLE')
         additionalFiles['/saga/tools/lib' + module + '.so'] = this.config.recipeBackendHashes?.[module] ?? fail('BACKEND_UNAVAILABLE')
       }
       const recipeIdentity = explicitRecipe ? {

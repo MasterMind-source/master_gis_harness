@@ -26,8 +26,8 @@ const canonical = (path: string) => isAbsolute(path) && path === resolve(path) &
 const errors = {
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, NumPy, PROJ and CPython runtime.',
   BACKEND_FAILED: 'The isolated spectral index worker failed.',
-  PATH_DENIED: 'Use the approved GeoTIFF and a writable Session runs directory.',
-  INVALID_REQUEST: 'Request NDWI_MCFEETERS with green and nir or ndvi with red and nir and a new output.',
+  PATH_DENIED: 'Use the approved GeoTIFF and a writable Session runs directory. Match the exact registered assets/, data/ or runs/ paths. A discovered copy or algebra output is not automatically approved.',
+  INVALID_REQUEST: 'Request NDWI_MCFEETERS with green and nir or ndvi with red and nir and a new output. Use registered assets/, data/ or runs/ GeoTIFFs and output runs/name without an extension.',
   DECLARATION_INVALID: 'Use the approved versioned surface reflectance declaration for this exact GeoTIFF.',
   INPUT_CHANGED: 'Restore the approved GeoTIFF and declaration revisions.',
   INVALID_RASTER: 'Use a self-contained classic GeoTIFF.',
@@ -53,8 +53,8 @@ const fail = (code: keyof typeof errors): never => { throw new SpectralError(cod
 const indexName = 'NDWI_MCFEETERS'
 const formulaVersion = 'mcfeeters-1996-v1'
 const denominatorMinimum = 1e-6
-const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
-const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
+const safeRaster = /^(?:assets|data|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF]{1,2}$/u
+const safeDeclaration = /^(?:assets|data)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const bandIndex = z.number().int().min(1).max(32)
@@ -307,6 +307,7 @@ export async function apply(ctx: Context, config: Config) {
   const registration = defineTool({
     name: tool,
     description: 'Compute NDVI or McFeeters NDWI from approved physical reflectance. Returns an index raster and a receipt.'
+      + ' Use exact registered paths under assets/, data/ or runs/. Discovery does not authorize copies. Output runs/name is a new directory without an extension.'
       + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.spectral" or choose an approved extension_id for that tag.'
       + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {

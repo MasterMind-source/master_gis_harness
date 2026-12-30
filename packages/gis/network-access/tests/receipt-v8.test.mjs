@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { parameters } from '../src/contract.ts'
 import { artifactReceipt, governance } from '../src/v8.ts'
+
+test('facility selection uses the graph nodes layer and its exact ID', () => {
+  assert.match(parameters.facility.properties.nodeId.description, /facility.nodeId.*nodes.node_id.*graph.gpkg.*Never use probe/u)
+})
 
 test('workflow ports declare authority and the active CPU resource class', () => {
   const { workflowContract } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))

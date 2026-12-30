@@ -25,6 +25,8 @@ kind: package-reference
 <a id="use-this-package"></a>
 ## 使用本包
 
+CSV 必须使用 UTF-8 编码。工作进程先配置 BLAS 再加载 GDAL，导入和回读时都核验运行清单。GeoPackage 图层名为 `clean`。导入前确认 EPSG:4326，省略 `crs` 和 `layer`。Web 部署需要获批的运行清单。策略禁止转换时保留原件，并请求已准备好的空间 GeoPackage。
+
 快速入图时只传 `composite`。在 `inputs` 中给出单个 CSV、XLS 或 XLSX 路径，在 `output` 中指定新的 `.gpkg` 或 `.geojson`，在 `options` 中用 `longitude` 和 `latitude` 或 `wkt` 指定列名。仅支持单表和 WGS84 坐标。执行器去除字段两端空白、删除重复行，拒绝混合几何类型及非法坐标。卡片显示读回的 EPSG 编号及计数。
 
 在 `dsh` 组合中将插件挂载到既有原生 tools 和本地 subprocess 服务旁。

@@ -67,7 +67,7 @@ export function apply(ctx: Context, config: Config): void {
       })
     },
   }), import.meta.url,
-  'One CSV/XLS/XLSX to .gpkg or .geojson. options {longitude, latitude} or {wkt} names WGS84 columns. Trim values and remove duplicate rows.', config)
+  'Import one UTF-8 CSV or XLS/XLSX with confirmed WGS84 (EPSG:4326) coordinates. Use only composite.inputs [path], composite.output (new .gpkg or .geojson) and composite.options {longitude, latitude} or {wkt} naming columns. Omit layer, crs and batch fields. The GPKG output layer is clean. Trims values and removes duplicate rows. Preserve the original.', config)
   ctx.effect(() => {
     const unregister = ctx.tools.register(tool)
     return async () => { unregister(); await converter.dispose() }

@@ -533,6 +533,56 @@
         "maxFeatures": 1000
       }
     },
+    "gis-pointcloud-io": {
+      "id": "gis-pointcloud-io",
+      "name": "@deepseek-ai/dsh-gis-pointcloud-io",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "maxFileBytes": 67108864,
+        "timeoutMs": 120000,
+        "pdalBinary": "/usr/bin/pdal",
+        "maxOutputBytes": 67108864,
+        "maxPoints": 2000000
+      }
+    },
+    "gis-pointcloud-processing": {
+      "id": "gis-pointcloud-processing",
+      "name": "@deepseek-ai/dsh-gis-pointcloud-processing",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "maxFileBytes": 67108864,
+        "timeoutMs": 120000,
+        "maxPoints": 1000000
+      }
+    },
+    "gis-pointcloud-surface": {
+      "id": "gis-pointcloud-surface",
+      "name": "@deepseek-ai/dsh-gis-pointcloud-surface",
+      "config": {
+        "workspaceRoot": {
+          "expression": "process.env.GIS_WORKSPACE_ROOT ?? process.cwd()"
+        },
+        "python": {
+          "expression": "process.env.GIS_BACKEND_PYTHON ?? '/usr/bin/python3'"
+        },
+        "maxFileBytes": 67108864,
+        "timeoutMs": 120000,
+        "pdalBinary": "/usr/bin/pdal",
+        "maxOutputBytes": 67108864,
+        "pdalVersion": "2.9.3",
+        "maxCells": 25000000
+      }
+    },
     "gis-3d-conversion": {
       "id": "gis-3d-conversion",
       "name": "@deepseek-ai/dsh-gis-3d-conversion",

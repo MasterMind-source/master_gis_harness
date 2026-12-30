@@ -67,7 +67,7 @@ export function apply(ctx: Context, config: Config): void {
         })
       },
     }), import.meta.url,
-    'One metre DEM to .tif D8 direction, accumulation, basin and connected static depth. options {row,column,waterLevelM}, zero-based outlet.', config))
+    'For one DEM in metres send only composite.inputs [DEM], composite.output "runs/basin.tif" and composite.options {row,column,waterLevelM} with a zero-based outlet. Omit output_dir and all flow-bundle fields. Outputs D8 direction, accumulation, basin and connected static depth.', config))
     return async () => { stop(); await runner.dispose() }
   })
 }

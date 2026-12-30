@@ -64,6 +64,11 @@ for (const [probeVersion, runtimeVersion, accepted] of [
     })
     const publish = t.mock.method(runner, 'publish', async () => {})
     await runner.preflight()
+    const sessionExec = { agent: { id: session.id, session }, signal: AbortSignal.timeout(5000), callId: 'invalid' }
+    for (const valueMap of [{ 0: 0 }, { 0: 'GROUND' }, { road_level: { 0: '0' } }]) {
+      await assert.rejects(runner.execute({ ...args, levels: { ...args.levels, valueMap } }, sessionExec),
+        { code: 'LEVEL_UNKNOWN', message: /levels.valueMap.*"0":"0".*bridgeField.*tunnelField/u })
+    }
     const result = runner.execute(args, { agent: { id: session.id, session }, signal: AbortSignal.timeout(5000), callId: 'call' })
     if (accepted) {
       const receipt = await result

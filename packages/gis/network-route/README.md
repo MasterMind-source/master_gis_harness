@@ -21,7 +21,7 @@ Find static directed shortest paths in authorized GeoPackage network graphs.
 
 ## Usage
 
-`network.route` returns the shortest directed route between two graph node IDs. It uses NetworkX 3.6.1 with static length in metres or a registered static travel cost in seconds. The default-disabled bundle loads independently of other GIS plugins.
+`network.route` returns the shortest directed route between two graph node IDs. Native mode pins NetworkX 3.6.1 and the v7 CPU image pins 3.7. The receipt records the verified version. Routing uses static length in metres or a registered static travel cost in seconds. The default-disabled bundle loads independently of other GIS plugins.
 
 ## Deployment and contract
 

@@ -23,6 +23,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+用扁平的 `levels.valueMap` 将每个原始层级映射成整数字符串，例如 `{"0":"0"}`。桥梁使用正层级，隧道使用负层级，另行提供已登记的标志列。
+
 此可选 Host 插件需要[发布配置](src/backend-profile.json)锁定的 Linux x86-64 后端，包括 CPython 3.14、PyQGIS、GDAL、GEOS 和 PROJ。工作进程接受 3.6.1 起的 NetworkX 3.x 正式版，并在图清单中记录实际加载的版本。如果构图进程加载的 NetworkX 版本与启动探测时不同，Host 会在发布前以 `BACKEND_UNAVAILABLE` 拒绝构图。OCI 使用镜像内的系统包。原生部署时，在解压后的包内运行 `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.lock`，把 NetworkX 安装到独立目录。将 Session 工作区外的该规范绝对路径配置为 `backendRoot`。Host 使用原生本地子进程和 bubblewrap，工作进程禁网。GIS 插件依赖为零。
 
 <a id="register-roads-and-choose-costs"></a>

@@ -26,7 +26,7 @@ const messages = {
   CRS_UNIT: 'Use an explicit EPSG metre-based projected CRS in XY order.',
   INVALID_GEOMETRY: 'Use finite, simple 2D line parts with unique source IDs and positive length.',
   DIRECTION_UNKNOWN: 'Map every road direction to FWD, REV, BOTH or CLOSED.',
-  LEVEL_UNKNOWN: 'Map all levels and use consistent explicit bridge and tunnel flags.',
+  LEVEL_UNKNOWN: 'Set levels.levelField to the registered column (e.g. road_level) and levels.valueMap to a flat string map like {"0":"0","1":"1","-1":"-1"}. Map every value. Use registered bridgeField/tunnelField flags (0/1), with positive bridge and negative tunnel levels.',
   AMBIGUOUS_TOPOLOGY: 'Pre-node same-level junctions. Resolve overlap and coordinate-key collisions before building.',
   COST_INVALID: 'Use metres for length or a registered finite positive speed and seconds for time.',
   TURN_MAPPING: 'Use the registered turn declaration. This release accepts UNKNOWN or explicit none, with U-turns allowed.',

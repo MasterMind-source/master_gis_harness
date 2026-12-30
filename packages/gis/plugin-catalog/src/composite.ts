@@ -23,6 +23,8 @@ interface Limits {
   python?: string
   runtimeManifest?: string
   outputRoot?: string
+  /** Additional recipe constraints shared by the model schema and executor. */
+  recipeSchema?: z.ZodObject
   authorize?: (exec: ToolRunContext, inputs: string[], options: Record<string, unknown>) => string[] | undefined
 }
 
@@ -61,7 +63,14 @@ export function withComposite(ctx: Context, original: ToolDefinition, moduleUrl:
   const output = original.output.schema
   const legacy = parameters.properties
   if (!legacy || typeof legacy !== 'object') throw new SandboxError('CONFIG')
-  const properties = { ...legacy, composite: {
+  function invalidComposite(): never {
+    const error = new SandboxError('INVALID_REQUEST')
+    error.message = 'INVALID_REQUEST — Supply only composite.inputs, composite.output and composite.options. ' + description
+    throw error
+  }
+  const recipe = limits.recipeSchema && z.toJSONSchema(limits.recipeSchema, { target: 'draft-7' })
+  const properties = { ...legacy, composite: recipe ? { description, type: 'object', properties: recipe.properties,
+    required: recipe.required, additionalProperties: false } : {
     type: 'object', description, required: ['inputs', 'output', 'options'], additionalProperties: false,
     properties: { inputs: { type: 'array', items: { type: 'string' } }, output: { type: 'string' },
       options: { type: 'object', additionalProperties: true } },
@@ -77,7 +86,9 @@ export function withComposite(ctx: Context, original: ToolDefinition, moduleUrl:
       if (!args || typeof args !== 'object' || !Object.hasOwn(args, 'composite')) return original.execute(args, exec)
       if (active || uncertain) throw new SandboxError(uncertain ? 'OUTCOME_UNKNOWN' : 'BUSY')
       const spec = request.safeParse(args)
-      if (!spec.success) throw new SandboxError('INVALID_REQUEST')
+      if (!spec.success || (limits.recipeSchema && !limits.recipeSchema.safeParse(spec.data.composite).success)) {
+        invalidComposite()
+      }
       const { inputs, output: target, options } = spec.data.composite
       if (!exec.agent) throw new SandboxError('PATH_DENIED')
       const { session } = exec.agent
@@ -96,7 +107,7 @@ export function withComposite(ctx: Context, original: ToolDefinition, moduleUrl:
       const suffix = extname(target).slice(1)
       const name = 'result.' + suffix
       if (!Object.hasOwn(media, suffix) || inputs.some(p => !/\.(?:csv|xlsx?|geojson|gpkg|tiff?|json)$/i.test(p))) {
-        throw new SandboxError('INVALID_REQUEST')
+        invalidComposite()
       }
       const sources = inputs.map((path, i) => ({ path, name: String(i) + extname(path).toLowerCase(),
         maxBytes: limits.maxFileBytes, exactBytes: true, ...(hashes?.[i] ? { sha256: hashes[i] } : {}) }))

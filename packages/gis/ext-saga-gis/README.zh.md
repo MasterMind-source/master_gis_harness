@@ -24,6 +24,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+`gis-oci-saga:v7` 镜像只含 `grid_filter`。缺少获批地形模块时，坡度和坡向配方返回 `BACKEND_UNAVAILABLE`。推荐 GRASS 或 GDAL 前先检查可用性。
+
 此可选 Host 插件注册 `gis_ext_saga_gis.run`，运行 SAGA Simple Filter 的 `grid_filter` 工具 0。已验部署为 Fedora 43 x86-64，使用 Debian SAGA `9.8.0+dfsg-1` amd64 产物及 GDAL 3.11.5。插件使用 DSH 原生 Session、沙箱策略和本地子进程服务，
 
 <a id="choose-a-recipe"></a>

@@ -2,6 +2,7 @@
   "variant": "fedora-linux-x64-networkx",
   "python": "3.14.5",
   "networkx": "3.6.1",
+  "ociNetworkx": "3.7",
   "sqlite": "3.50.2",
   "limits": {
     "jsonBytes": 65536,

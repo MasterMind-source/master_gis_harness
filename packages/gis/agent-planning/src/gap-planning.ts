@@ -29,7 +29,7 @@ const messages = {
   pack_inactive: 'Check which pack provides this capability, then switch to it in Launcher and restart the workbench.',
   selected: 'Check the exact tool to confirm it is available in this step.',
   policy_forbidden: 'Current policy blocks this capability. Explain the restriction and continue within the permitted tools.',
-  dev_authorization_required: 'Request separate authorization for the GeoAI developer launch. Obtain single-use approval for the specific run when required.',
+  dev_authorization_required: 'Request separate authorization for the GeoAI developer launch. Obtain single-use approval for the specific run when required. For GPU training use trusted Host approvedTrainer with --include-dev --authorize-geoai-dev. Free GPU scripts are prohibited (BLOCKED_NO_HW_VRAM_ISOLATION).',
   unobserved: 'Current observations are incomplete. Refresh discovery before deciding which action is available.',
   not_probed: 'Run Doctor to check the required runtime before deciding whether it is available.',
   runtime_unavailable: 'The required runtime is UNAVAILABLE. Check the host, OCI worker or GPU reported by Doctor.',

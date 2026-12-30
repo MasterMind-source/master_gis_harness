@@ -23,6 +23,8 @@ Smooth, sharpen or derive terrain rasters from an approved GeoTIFF with SAGA.
 
 ## Usage
 
+The `gis-oci-saga:v7` image contains only `grid_filter`. Slope and aspect return `BACKEND_UNAVAILABLE` without the approved terrain module. Check GRASS or GDAL support before proposing either alternative.
+
 This optional Host plugin exposes `gis_ext_saga_gis.run` for SAGA Simple Filter, library `grid_filter`, tool 0. The tested runtime uses Debian SAGA `9.8.0+dfsg-1` amd64 artifacts on Fedora 43 x86-64 with GDAL 3.11.5. The plugin uses native DSH Session, sandbox policy and local subprocess services.
 
 ## Choose a recipe

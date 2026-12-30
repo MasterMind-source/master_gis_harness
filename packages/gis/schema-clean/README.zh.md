@@ -9,7 +9,7 @@ kind: package-bundle
 
 ## 概述
 
-用 `dataset.schema_validate` 检查 GeoPackage 矢量字段、声明的 CRS、坐标单位、二维几何及显式字段和值规则，源文件保持原样。用 `dataset.attributes.clean` 按显式映射和有序操作清洗属性。重新打开新 GeoPackage 并逐条回读核验后才发布。配置档安装以及拓扑、位置和业务含义认证均超出本包范围。
+用 `dataset.schema_validate` 检查 GeoJSON 或 GeoPackage 矢量字段、声明的 CRS、坐标单位、二维几何及显式字段和值规则，源文件保持原样。用 `dataset.attributes.clean` 按显式映射和有序操作清洗属性。重新打开新 GeoPackage 并逐条回读核验后才发布。配置档安装以及拓扑、位置和业务含义认证均超出本包范围。
 
 ## 目录
 
@@ -24,9 +24,13 @@ kind: package-bundle
 <a id="use-this-package"></a>
 ## 使用本包
 
+两个工具均要求空间 GeoJSON 或 GeoPackage 自带坐标参考系。`schema.crs` 只校验已有坐标参考系。校验时可用 `table` 指定 UTF-8 CSV，检查表头、行数及各列空白计数。传入 CSV 时，两种收据均包含其路径和摘要。
+
+确认一对一关联后，将 `onInvalid` 设为 `fail`，在 `join` 中指定 CSV 路径 `input`、空间图层键 `leftKey`、CSV 键 `rightKey` 和规范化方式 `normalize`（`exact` 或 `trim_upper`）。两侧键均为字符串。空间字段按原名映射，CSV 列用 `csv.Column`。经数据所有者确认后，可用 `repair` 在另一列 `field` 精确匹配 `equals` 且只匹配一行时，将该行的空白键补为 `key`。规范化后仍有重复、缺失或无法配对的键时不发布。
+
 请在已提供 `tools` 和 Host `LocalSubprocessRuntime` 的 Host 组合中，以 function Plugin 方式挂载 `gis-schema-clean`。明确配置绝对 Python 可执行文件、GIS 授权根目录，以及正数的文件、输出、要素、字段和运行时限额。指定的解释器必须能导入 GDAL/OGR 3.11.5；本插件不会发现、下载、安装依赖，也不会切换后端。调用方必须提供真实 Session，并使用其工作区根目录。
 
-`dataset.schema_validate` 读取一个 Session 相对 `.gpkg` 文件和显式图层。报告字段、声明的 CRS、坐标单位、几何类型、空值性、几何问题和有序值规则计数。可选字段类型仅包括 string、integer、real、boolean 和 date。值规则支持 `not_null`、有限数值 `range` 和类型匹配的 `allowed_values`；拒绝 pattern 规则、SQL 和规则表达式。源 CRS 缺失时报告错误，不推断 CRS。验证返回 `passed` 或 `failed`，失败检查不会修改源文件。
+`dataset.schema_validate` 读取一个 Session 相对 `.geojson` 或 `.gpkg` 文件和显式图层。报告字段、声明的 CRS、坐标单位、几何类型、空值性、几何问题和有序值规则计数。可选字段类型仅包括 string、integer、real、boolean 和 date。值规则支持 `not_null`、有限数值 `range` 和类型匹配的 `allowed_values`；拒绝 pattern 规则、SQL 和规则表达式。源 CRS 缺失时报告错误，不推断 CRS。验证返回 `passed` 或 `failed`，失败检查不会修改源文件。
 
 `dataset.attributes.clean` 要求非空的显式源字段到目标字段映射、每个目标字段的类型和空值性、有序的 `trim`、`change_case`、`replace_value` 或 `map_null` 操作，以及显式 `onInvalid` 策略。无法无损表示的类型转换会被拒绝。使用 `fail` 时，任何要素无效都不会发布成果。使用 `quarantine` 时，插件会将无效要素的完整原始属性和几何复制至 `quarantine` 图层，并返回计数和有界问题报告。主输出复制源几何和图层 CRS，不转换二者。字段与规则计数涵盖所有源记录中已尝试的操作，包括随后被隔离的记录；独立 QC 回放不增加计数。每项记录尝试、通过、失败、变化和置空数，并以未尝试数记录行失败后跳过的工作。规则 `applied` 等同于尝试数，字段 `converted` 等同于变化数；报告 `converted` 表示被接受的行数，报告 `nullified` 表示成功规则操作导致的置空次数。
 

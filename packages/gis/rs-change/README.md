@@ -20,11 +20,11 @@ Compute signed two-date NDVI differences on a declared grid and comparison mask.
 
 ## Usage
 
-For spectral transitions pass only `composite`. Supply the approved earlier and later red/NIR GeoTIFFs, first-grid mask and declaration `{"red":1,"nir":2,"resampling":"nearest"}` in `inputs`. Set `options.threshold` and a new `runs/*.tif` as `output`. The four bands store both NDVIs on the earlier grid, their signed difference and transition code (twice the earlier high flag plus the later flag). High includes equality. The card gives projected square metres and hectares by cell, row and column of the matrix.
+For spectral transitions pass only `composite`. Supply the approved earlier and later red/NIR GeoTIFFs, first-grid mask and declaration `{"red":1,"nir":2,"resampling":"nearest"}` in `inputs`. Set `options.threshold` to one number in [-1, 1] and use a new `runs/*.tif` as `output`. The four bands store both NDVIs on the earlier grid, their signed difference and transition code (twice the earlier high flag plus the later flag). High includes equality. The card gives projected square metres and hectares by cell, row and column of the matrix.
 
 The following reference includes deployment and verification details.
 
-Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/` or `runs/`. Declarations live under `assets/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
+Enable the optional Linux x64 bundle with a writable Session workspace. Each configured pair approves two single-band NDVI GeoTIFFs, a Byte comparison mask, and a `gis-harness/two-date-ndvi-input@1.0` JSON declaration by workspace-relative path and SHA-256. Raster paths can be under `assets/`, `data/` or `runs/`. Declarations live under `assets/` or `data/`. The declaration binds both dates, asset hashes, the NDVI definition and source, and mask source history.
 
 Call `raster.change_detect` with `before`, `after`, `mask`, `negative_threshold`, `positive_threshold`, and a new `output` directory under `runs/`. Supply a negative and positive threshold within [-2, 2]. Use physical NDVI Float32 with unit `1` and identity scaling, and mask values 1 for include, 0 for exclude, and 255 for unknown. The three classic GeoTIFFs must share a north-up projected metre grid, dimensions and pixel registration. Limits are 2048 pixels per axis and 24 MiB per input raster.
 

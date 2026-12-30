@@ -4,12 +4,10 @@ import math
 from pathlib import Path
 import sys
 
-from osgeo import ogr, osr, gdal
-
-gdal.UseExceptions()
-ogr.UseExceptions()
+# runtime selects the pinned BLAS backend before GDAL loads native libraries.
 sys.path.insert(0, '/app')
 import runtime
+from runtime import gdal, ogr, osr
 runtime.verify(json.loads(Path('/input/runtime.json').read_bytes()))
 job = json.load(sys.stdin)
 source, = job['inputs']

@@ -106,7 +106,7 @@ Path("/output/eval-train-rasters.npy").write_bytes(b"fit")
 ` }
   const args = { ...request, ...review.approveOnce(session, request) }
   for (const device of ['cuda', 'gpu', 'cuda:1', 'rocm', 'mps', driver.uuid]) {
-    await assert.rejects(tool.execute({ ...args, device }, context), /BLOCKED_NO_HW_VRAM_ISOLATION/)
+    await assert.rejects(tool.execute({ ...args, device }, context), /BLOCKED_NO_HW_VRAM_ISOLATION.*approvedTrainer.*--include-dev --authorize-geoai-dev/u)
   }
   const receipt = await tool.execute({ ...args, device: 'cpu' }, context)
   assert.equal(receipt.receiptVersion, 'gis.receipt.v2')

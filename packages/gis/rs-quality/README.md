@@ -22,9 +22,9 @@ Write numeric validity and separately declared QA states for same-grid GeoTIFFs.
 
 The following reference includes deployment and verification details.
 
-Enable the optional Linux x64 bundle with a canonical writable Session workspace and an asset list. Each asset provides its path under `assets/` or `runs/`, SHA-256, source, and license. Set `qaSource` to the approved label for a QA asset and omit it for a numeric input.
+Enable the optional Linux x64 bundle with a canonical writable Session workspace and an asset list. Each asset provides its path under `assets/`, `data/` or `runs/`, SHA-256, source, and license. Set `qaSource` to the approved label for a QA asset and omit it for a numeric input.
 
-Call `raster.quality_mask` with `input`, a new `output` directory such as `runs/qa`, and one to eight distinct one-based `bands`. The optional `qaMask`, `qaEncoding`, and `qaSource` are supplied together. Use the deployment's exact source label and `1_INCLUDE_0_EXCLUDE_255_UNKNOWN`.
+Call `raster.quality_mask` with `input`, a new `output` directory such as `runs/qa`, and one to eight distinct one-based `bands`. The optional `qaMask`, `qaEncoding`, and `qaSource` are supplied together. Copy the exact label paired with the mask path in the `qaSource` parameter description and `1_INCLUDE_0_EXCLUDE_255_UNKNOWN`.
 
 The input format is self-contained classic GeoTIFF on a declared north-up projected metre grid. The QA asset is a same-grid single Byte band containing exactly 1 for include, 0 for exclude, and 255 for unknown. Its NoData is absent or 255. Input dimensions are bounded at 2048 pixels per axis, selected pixels at 8 Mi band-pixels, and each file at 48 MiB.
 

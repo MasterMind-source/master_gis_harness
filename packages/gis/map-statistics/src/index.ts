@@ -61,6 +61,7 @@ const messages = {
   OUTCOME_UNKNOWN: 'Worker exit or publication could not be verified. Inspect the workspace before retrying.',
   INVALID_VECTOR: 'Supply an approved GeoJSON FeatureCollection and a numeric property column.',
   INVALID_CHART: 'Check the chart observations, labels, requested formats and destination.',
+  CHART_FONT_REQUIRED: 'No chart published. Use an approved renderer with fonts covering all labels (Noto Sans CJK for Chinese), or retry with equivalent supported labels and preserve the original wording in the report.',
   CHART_SCIPY_REQUIRED: 'Gaussian KDE for nonconstant residuals requires SciPy. Select the offline scientific OCI runtime.',
   CHART_QC_FAILED: 'The staged chart failed readback. Check the metadata and requested formats.',
   OUTPUT_COMMITTED: 'Publication completed before cancellation settled. Read the receipt.',
@@ -526,7 +527,7 @@ export async function apply(ctx: Context, config: Config) {
   })
   const charts = defineTool({
     name: chartTool,
-    description: 'Render a statistical chart offline and save verified PNG, SVG or PDF files.',
+    description: 'Render a statistical chart offline and save verified PNG, SVG or PDF files. If labels lack glyphs, use a CJK-capable renderer or equivalent supported labels.',
     parameters: chartParameters,
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },

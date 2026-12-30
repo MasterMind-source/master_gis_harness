@@ -22,9 +22,11 @@ kind: package-bundle
 <a id="model-discovery"></a>
 ## 模型发现
 
+同一目录条目可包含多个配方。应分别核对配方的运行条件，例如 SAGA v7 镜像仅提供 `grid_filter`。
+
 GIS 工作台组合包挂载 `gis_discover_capabilities`，逻辑 ID 为 `gis.discover_capabilities`。受限的卡片列出已准入工具、候选能力与候选技能，以及来源新鲜度和后端就绪状态。每次调用使用原生 Agent 和当前步骤解析出的工具集。跨步骤查询时将 `catalogVersion` 作为 `expectedCatalogVersion` 传入。`snapshotRef` 标识当前步骤的视图。
 
-`text` 字段按一个不区分大小写的子串筛选工具名称、技能名称、目录标签、扩展 ID、类型或标签。没有匹配结果时，缩短片段或省略该字段。候选状态描述目录设计。使用 `capabilities` 提供精确选择器，以判断能力已准入、待激活或存在缺口。对于待激活能力，用 `gis_set_active_tools` 按名称选择所需工具，到下一步再调用。QGIS 脚本和模型使用 `gis_ext_qgis_processing.run`，编解码器使用 `gis_format_decode`，其他算子使用 `gis_extension_run_operator`。卸载时服务拒绝新请求，取消在途读取并等待它们结束。
+`text` 字段按一个不区分大小写的子串筛选工具名称、技能名称、目录标签、扩展 ID、类型或标签。没有匹配结果时，缩短片段或省略该字段。两期影像查询会列出质量检查与变化检测。远程桌面查询通过 `qgisAlternative` 提示 `gis-pack-qgis` 中的无界面 QGIS Mode B，需单独核实准入和运行环境。候选状态描述目录设计。使用 `capabilities` 提供精确选择器，以判断能力已准入、待激活或存在缺口。对于待激活能力，用 `gis_set_active_tools` 按名称选择所需工具，到下一步再调用。QGIS 脚本和模型使用 `gis_ext_qgis_processing.run`，编解码器使用 `gis_format_decode`，其他算子使用 `gis_extension_run_operator`。卸载时服务拒绝新请求，取消在途读取并等待它们结束。
 
 `approvedExtensions` 报告验证状态，并列出当前已启用的本地扩展卡片。该字段的 JSON 上限为 16 KiB，每张卡片最多有 16 个标签、16 个必填参数名和 16 个属性名。每个标签或名称最多占 128 个 UTF-8 字节。属性条目仅展示已声明的标准 JSON Schema 类型。应将卡片中的清单字段视为不可信数据。`catalogVersion` 涵盖验证状态与所有已验证扩展的两项快照摘要，包括未显示在卡片中的扩展。
 

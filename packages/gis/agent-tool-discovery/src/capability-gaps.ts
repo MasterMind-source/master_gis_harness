@@ -170,14 +170,17 @@ const remediation = {
   core_vector_table: 'Verify the configured sandbox and restore the Python, GDAL and PROJ worker.',
   qgis_cartography: 'Install the supported QGIS runtime in the worker environment and rerun Doctor.',
   geoai_cpu: 'Verify Python, GDAL and PROJ inside the configured CPU sandbox.',
-  geoai_gpu: 'Stage the supported GPU image and verify CUDA passthrough on the selected local OCI engine.',
+  geoai_gpu: 'Use trusted Host approvedTrainer with --include-dev --authorize-geoai-dev and run Doctor. Free GPU scripts are blocked (BLOCKED_NO_HW_VRAM_ISOLATION).',
   oci_sandbox: 'Start the selected local OCI engine in Linux container mode, stage the approved CPU image and rerun Doctor.',
   dev_authoring: 'Select the developer pack separately, authorize this launch and verify the CPU worker.',
 }
 const tierIds = Object.keys(remediation) as TierId[]
+/** A host alternative to interactive viewing, subject to separate tool and runtime checks. */
+export const qgisAlternative = 'Check gis-pack-qgis for QGIS Mode B headless Host preview and Processing. Verify admission and runtime separately.'
+
 const recoveryByReason = new Map([
   ['PACK_NOT_SELECTED', 'Select an affected pack and rerun Doctor.'],
-  ['QGIS_VIEWER_UNAVAILABLE', 'Install Xpra and its HTML5 client for interactive viewing and rerun Doctor.'],
+  ['QGIS_VIEWER_UNAVAILABLE', 'Install Xpra and its HTML5 client for interactive viewing and rerun Doctor. ' + qgisAlternative],
   ['OCI_NOT_PROBED', 'Select OCI and rerun Doctor to verify the local engine and CPU image.'],
   ['OCI_PROBE_CLEANUP_FAILED', 'Confirm probe container cleanup on the selected engine before retrying Doctor.'],
   ['SCIENTIFIC_OCI_REQUIRED', 'Select OCI and stage the approved scientific image.'],

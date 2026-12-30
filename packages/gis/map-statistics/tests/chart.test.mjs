@@ -77,6 +77,15 @@ async function fixture(t, mode) {
   return { work, root, scratch, call, dispose }
 }
 
+test('the offline sci image reports missing CJK glyphs without publishing a partial chart', async t => {
+  const { work, call } = await fixture(t, 'L1_OCI')
+  const result = await call({ title: '诊断', xLabel: '类别', yLabel: '值', formats: ['png'],
+    chart: { type: 'bar', categories: ['A', 'B'], values: [1, 2] }, output: 'runs/cjk' })
+  assert.equal(result.isError, true)
+  assert.match(JSON.stringify(result.content), /CHART_FONT_REQUIRED.*Noto Sans CJK/u)
+  assert.deepEqual(await readdir(join(work, 'runs')), [])
+})
+
 test('publishes all chart types and reads upstream artifacts through the offline sci sandbox', { timeout: 180_000 }, async t => {
   const { work, root, scratch, call, dispose } = await fixture(t, 'L1_OCI')
   async function render(args, count, sourceArtifact) {

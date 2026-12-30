@@ -69,12 +69,13 @@ const arc = z.strictObject({
   direction: z.enum(['FWD', 'REV']), cost, length_m: z.number().positive(), source_id: z.string().min(1).max(512),
   part_index: z.number().int().min(0), segment_index: z.number().int().min(0),
 })
+const networkx = z.enum([profile.networkx, profile.ociNetworkx])
 const results = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('ready'), networkx: z.literal(profile.networkx),
+  z.strictObject({ status: z.literal('ready'), networkx,
     python: z.literal(profile.python), sqlite: z.literal(profile.sqlite) }),
   z.strictObject({ status: z.literal('error'), code: z.enum(Object.keys(codeText) as [Code, ...Code[]]) }),
   z.strictObject({
-    status: z.literal('ok'), graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+    status: z.literal('ok'), networkx, graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     source_sha256: digest, source_license: z.string().min(1).max(512), source_url: z.string().min(1).max(512),
     crs: z.string().regex(/^EPSG:[1-9][0-9]{1,7}$/u), nodes: z.array(nodeId).max(limits.routeArcs + 1),
     arcs: z.array(arc).max(limits.routeArcs), total_cost: cost, unit: z.enum(['m', 's']),
@@ -280,7 +281,7 @@ export class RouteRunner {
         origin: args.origin.nodeId, destination: args.destination.nodeId,
         inputs: { manifest: manifest.ref, graph: graph.ref, qc: qc.ref, source_sha256: reply.source_sha256,
           source_url: reply.source_url, source_license: reply.source_license },
-        backend: { name: 'NetworkX', version: profile.networkx, python: profile.python, sqlite: profile.sqlite,
+        backend: { name: 'NetworkX', version: reply.networkx, python: profile.python, sqlite: profile.sqlite,
           method: 'single_source_dijkstra', worker_sha256: this.workerSha256,
           profile_sha256: sha(await readFile(join(app, 'backend-profile.json'))) },
         returned: reply.arcs.length, truncated: false, limitations,
@@ -332,6 +333,7 @@ export class RouteRunner {
     const reply = results.safeParse(JSON.parse(stdout))
     if (!reply.success) fail('QC_FAILED')
     if (reply.data.status === 'error') fail(reply.data.code)
+    if (reply.data.networkx !== (usesOci() ? profile.ociNetworkx : profile.networkx)) fail('BACKEND_UNAVAILABLE')
     return reply.data
   }
 

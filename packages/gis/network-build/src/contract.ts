@@ -10,7 +10,7 @@ const boolean = { type: 'boolean', required: true } as const
 const nullableString = { oneOf: [{ type: 'string' }, { type: 'null' }], required: true } as const
 const valueMap = {
   type: 'object', additionalProperties: true, required: true,
-  description: 'Explicit map from source field values to approved rule values.',
+  description: 'Flat levels.valueMap from each raw road_level string to a canonical integer string (-99 to 99), e.g. {"0":"0"}. Use positive levels for bridges and negative for tunnels. Set bridgeField and tunnelField to the registered 0/1 column names or null when absent.',
 } as const
 
 export const schemaId = 'gis-harness/network-graph'

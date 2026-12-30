@@ -1,4 +1,5 @@
 """Bounded OGR operations on private snapshots; no expressions or SQL."""
+import csv
 import datetime
 import hashlib
 import json
@@ -89,9 +90,10 @@ def value(f,i,t):
     return bool(v) if v is not None and t=='boolean' else v.replace('/','-') if v is not None and t=='date' else v
 def load(q,path,layer):
     if gdal.VersionInfo('RELEASE_NAME')!='3.11.5':fail('NOT_READY','Approved GDAL 3.11.5 required')
-    try:ds=gdal.OpenEx(path,gdal.OF_VECTOR|gdal.OF_READONLY,allowed_drivers=['GPKG'])
-    except RuntimeError:fail('FORMAT','Readable GeoPackage required', field_role='layer')
-    if ds is None:fail('FORMAT','Readable GeoPackage required', field_role='layer')
+    driver = 'GeoJSON' if Path(path).suffix == '.geojson' else 'GPKG'
+    try:ds=gdal.OpenEx(path,gdal.OF_VECTOR|gdal.OF_READONLY,allowed_drivers=[driver])
+    except RuntimeError:fail('FORMAT','Readable spatial dataset required', field_role='layer')
+    if ds is None:fail('FORMAT','Readable spatial dataset required', field_role='layer')
     l=ds.GetLayerByName(name(layer, field_role='layer'))
     if l is None:fail('LAYER','Explicit layer missing', field_role='layer')
     d=l.GetLayerDefn()
@@ -127,6 +129,74 @@ def geometry(f, ordinal, *, phase='preflight'):
     fail(code, f'Feature {ordinal}: nonempty supported 2D geometry required', reason=reason,
          field_role='geometry', feature_ordinal=ordinal, phase=phase)
 def engine():return {'backend':'GDAL/OGR','gdal':gdal.VersionInfo('RELEASE_NAME'),'proj':'.'.join(str(v) for v in (osr.GetPROJVersionMajor(),osr.GetPROJVersionMinor(),osr.GetPROJVersionMicro())),'pythonVersion':sys.version.split()[0],'helperSha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'networkEnabled':False,'qgis':'not used'}
+def read_table(q):
+    try:
+        with open('/input/table.csv', encoding='utf-8-sig', newline='') as stream:
+            reader = csv.reader(stream, strict=True)
+            headers = next(reader, [])
+            if not 1 <= len(headers) <= q['maxFields']:
+                fail('SCHEMA', 'Expected bounded CSV headers')
+            if len(set(h.casefold() for h in headers)) != len(headers):
+                fail('FIELD_CONFLICT', 'Duplicate CSV header', reason='DUPLICATE', field_role='attribute')
+            for header in headers:
+                name(header)
+            rows = []
+            for row in reader:
+                if len(rows) >= q['maxFeatures']:
+                    fail('LIMIT', 'CSV row budget exceeded')
+                if len(row) != len(headers) or any(not scalar(v) or chr(0) in v for v in row):
+                    fail('SCHEMA', 'Malformed or oversized CSV row')
+                rows.append(dict(zip(headers, row)))
+            return headers, rows
+    except (UnicodeError, csv.Error):
+        fail('SCHEMA', 'Expected strict UTF-8 CSV')
+
+
+def join_table(q, layer, fields):
+    spec = q['join']
+    exact(spec, ('input', 'leftKey', 'rightKey', 'normalize'), ('repair',))
+    left, right = name(spec['leftKey']), name(spec['rightKey'])
+    headers, rows = read_table(q)
+    if (q['onInvalid'] != 'fail' or spec['normalize'] not in ('exact', 'trim_upper')
+            or not any(f['name'] == left and f['type'] == 'string' for f in fields)
+            or right not in headers or not rows or any(f['name'].lower().startswith('csv.') for f in fields)):
+        fail('SCHEMA', 'Expected explicit, unambiguous string keys and fail policy')
+    if 'repair' in spec:
+        repair = spec['repair']
+        exact(repair, ('field', 'equals', 'key'))
+        field = name(repair['field'])
+        if field not in headers or field == right or not all(isinstance(v, str) and scalar(v) and chr(0) not in v for v in repair.values()):
+            fail('SCHEMA', 'Invalid CSV repair selector')
+        matches = [row for row in rows if row[field] == repair['equals']]
+        if len(matches) != 1 or matches[0][right].strip():
+            fail('VALUE', 'Repair must select one blank CSV key')
+        matches[0][right] = repair['key']
+
+    def key(value):
+        if not isinstance(value, str) or not value.strip():
+            fail('VALUE', 'Missing join key')
+        return value.strip().upper() if spec['normalize'] == 'trim_upper' else value
+
+    by_key = {}
+    for row in rows:
+        k = key(row[right])
+        if k in by_key:
+            fail('VALUE', 'Duplicate CSV key')
+        by_key[k] = {'csv.' + h: row[h] for h in headers}
+        by_key[k].update({left: k, 'csv.' + right: k})
+    joined = []
+    for feature in layer:
+        values = by_key.pop(key(feature.GetField(left)), None)
+        if values is None:
+            fail('VALUE', 'Unmatched or duplicate spatial key')
+        joined.append(values)
+    layer.ResetReading()
+    if by_key:
+        fail('VALUE', 'Unmatched CSV key')
+    fields.extend({'name': 'csv.' + h, 'type': 'string'} for h in headers)
+    return joined
+
+
 def validate(q):
     ds,l,fs,count=load(q,q['input'],q['layer']);s=l.GetSpatialRef();schema=q['schema'];exact(schema,(),('geometryType','crs','requiredFields','valueRules'))
     findings=[];geof=[];lookup={f['name']:f for f in fs};required=schema.get('requiredFields',[]);rules=schema.get('valueRules',[])
@@ -195,7 +265,12 @@ def validate(q):
             c['passed' if passed else 'failed']+=1
     if checked!=count:fail('QC','Feature count changed')
     findings.extend({'field':key,'kind':'nullability','failed':n} for key,n in nulls.items() if n)
-    return {'success':True,'tool':'dataset.schema_validate','source':{'layer':q['layer']},'schemaReport':{'checkedFeatures':checked,'fields':fs,'crs':s.ExportToWkt(),'coordinateUnit':s.GetAngularUnitsName() if s.IsGeographic() else s.GetLinearUnitsName(),'geometryType':ogr.GeometryTypeToName(l.GetGeomType()),'fieldFindings':findings,'geometryFindings':geof,'ruleCounts':counts},'warnings':['Structure does not certify topology, position or business meaning.'],'validationStatus':'failed' if findings or geof or any(c['failed'] for c in counts) else 'passed','engine':engine()}
+    inspection = {}
+    if 'table' in q:
+        headers, rows = read_table(q)
+        inspection['csvReport'] = {'rows': len(rows), 'blankCounts': {
+            h: sum(not row[h].strip() for row in rows) for h in headers}}
+    return {**inspection,'success':True,'tool':'dataset.schema_validate','source':{'layer':q['layer']},'schemaReport':{'checkedFeatures':checked,'fields':fs,'crs':s.ExportToWkt(),'coordinateUnit':s.GetAngularUnitsName() if s.IsGeographic() else s.GetLinearUnitsName(),'geometryType':ogr.GeometryTypeToName(l.GetGeomType()),'fieldFindings':findings,'geometryFindings':geof,'ruleCounts':counts},'warnings':['Structure does not certify topology, position or business meaning.'],'validationStatus':'failed' if findings or geof or any(c['failed'] for c in counts) else 'passed','engine':engine()}
 def cleaning_plan(q,fs):
     maps=q['fieldMap'];rules=q['valueRules'];lookup={f['name']:f for f in fs}
     if q['onInvalid'] not in ('fail','quarantine') or not isinstance(maps,list) or not 1<=len(maps)<=q['maxFields'] or not isinstance(rules,list) or len(rules)>q['maxFields']:fail('SCHEMA','Explicit bounded mapping, rules and invalid policy required')
@@ -232,10 +307,15 @@ def cleaning_plan(q,fs):
             if not isinstance(r['nullTokens'],list) or not 1<=len(r['nullTokens'])<=256 or any(type(t) is not str or len(t.encode())>4096 for t in r['nullTokens']):fail('SCHEMA','Bounded explicit nullTokens required')
         else:fail('SCHEMA','Unsupported operation')
     return maps,rules
-def mapped(f,maps,rules,fs,ordinal,report=None):
+def mapped(f,maps,rules,fs,ordinal,report=None,joined=None):
     vals=[]
     for m in maps:
-        index=next(i for i,s in enumerate(fs) if s['name']==m['source']);v=value(f,index,fs[index]['type']);original=v
+        if joined is not None and m['source'] in joined[ordinal - 1]:
+            v = joined[ordinal - 1][m['source']]
+        else:
+            index = next(i for i, s in enumerate(fs) if s['name'] == m['source'])
+            v = value(f, index, fs[index]['type'])
+        original = v
         location='Feature '+str(ordinal)+', field '+m['target']
         c=report['fields'][m['target']] if report is not None else None
         if c is not None:c['attempted']+=1;c['unattempted']-=1
@@ -278,7 +358,9 @@ def write_feature(dest,g,vals):
         else:nf.SetField(i,v)
     if dest.CreateFeature(nf)!=0:fail('PUBLISH','Feature creation failed')
 def clean(q):
-    ds,l,fs,count=load(q,q['input'],q['layer']);maps,rules=cleaning_plan(q,fs);layername=name(q.get('outputLayer','cleaned'), field_role='output')
+    ds,l,fs,count=load(q,q['input'],q['layer'])
+    joined = join_table(q, l, fs) if 'join' in q else None
+    maps,rules=cleaning_plan(q,fs);layername=name(q.get('outputLayer','cleaned'), field_role='output')
     if layername.lower()=='quarantine':
         fail('FIELD_CONFLICT', 'outputLayer conflicts with quarantine', reason='RESERVED', field_role='output')
     report={'counterScope':'Attempted operations across all source records, including quarantined records; QC replay excluded','converted':0,'nullified':0,'rejected':0,'quarantined':0,'fields':{m['target']:{'source':m['source'],'type':m['type'],'attempted':0,'unattempted':count,'passed':0,'failed':0,'nulls':0,'changed':0,'converted':0,'nullified':0} for m in maps},'rules':[dict(r,order=i,attempted=0,unattempted=count,applied=0,passed=0,failed=0,changed=0,nullified=0) for i,r in enumerate(rules)],'issues':[]}
@@ -305,7 +387,7 @@ def clean(q):
                 checked+=1
                 if checked>q['maxFeatures']:fail('LIMIT','Feature budget exceeded')
                 geometry(f,checked)
-                try:vals=mapped(f,maps,rules,fs,checked,report)
+                try:vals=mapped(f,maps,rules,fs,checked,report,joined)
                 except Refusal as error:
                     if error.code!='VALUE':raise
                     report['rejected']+=1
@@ -340,7 +422,7 @@ def clean(q):
     valid=invalid=0
     for ordinal,f in enumerate(l,1):
         wkb=geometry(f,ordinal)
-        try:vals=mapped(f,maps,rules,fs,ordinal)
+        try:vals=mapped(f,maps,rules,fs,ordinal,joined=joined)
         except Refusal as error:
             if error.code!='VALUE' or q['onInvalid']!='quarantine':raise
             other=qr.GetNextFeature();invalid+=1

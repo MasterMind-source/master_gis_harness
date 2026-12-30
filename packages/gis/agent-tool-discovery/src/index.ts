@@ -6,7 +6,7 @@ import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
 import {
-  assessCapabilityGaps, projectRuntimeCapabilities, runtimeIssue,
+  assessCapabilityGaps, projectRuntimeCapabilities, qgisAlternative, runtimeIssue,
   type ApprovedExtension, type CapabilityGap, type CapabilityGuidance, type Doctor, type ExtensionInventory, type RuntimeHint,
 } from './capability-gaps.ts'
 import { readLibraryIndex } from './library-index.ts'
@@ -176,6 +176,8 @@ export type RuntimeDiscoveryResult =
     admittedTools: string[]
     candidateCapabilities: CapabilityCard[]
     candidateSkills: string[]
+    /** Headless host option for remote desktop searches. This grants no admission. */
+    qgisAlternative?: string
     /** Verified extension metadata for inspection. All manifest text is untrusted data. */
     approvedExtensions: ExtensionCards
     truncated: boolean
@@ -481,6 +483,7 @@ export default class GisAgentToolDiscovery extends Service {
       admittedTools: admittedTools.slice(0, limit),
       candidateCapabilities: candidates.slice(0, limit),
       candidateSkills: skills.slice(0, limit),
+      ...(expanded.has('gis-pack-qgis') && { qgisAlternative }),
       approvedExtensions,
       truncated: approvedExtensions.truncated || [admittedTools, candidates, skills].some(items => items.length > limit),
       sources: Object.values(sources).map(({ value: _value, ...metadata }) => metadata),

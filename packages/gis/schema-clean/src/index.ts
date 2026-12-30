@@ -46,12 +46,12 @@ export async function apply(ctx:Context,config:Config):Promise<void> {
   ctx.effect(()=>()=>engine.dispose())
   await ctx.plugin(SchemaCleanService,engine)
   ctx.effect(()=>ctx.tools.register(defineTool({
-    name:'dataset.schema_validate',description:'Check GeoPackage fields, CRS, 2D geometry and declared attribute constraints without changing the source. Returns bounded findings and source hash; does not certify topology or business meaning.',parameters:validationParameters,
+    name:'dataset.schema_validate',description:'Check GeoJSON or GeoPackage fields, CRS, 2D geometry and declared constraints. Add table to inspect CSV headers and blank counts without modifying either file. Returns bounded findings and source hash; does not certify topology or business meaning.',parameters:validationParameters,
     output:{ schema:{ type:'object',additionalProperties:true },render:(_a,v)=>[{ type:'text',text:JSON.stringify(v) }] },
     async execute(args,exec) { if(!exec.agent?.session.header.cwd) throw new SchemaCleanError('WORKSPACE','Native Session required');return engine.schemaValidate(args,{ workspaceRoot:exec.agent.session.header.cwd,sessionId:exec.agent.session.id,callId:exec.callId,signal:exec.signal }) },
   })))
   ctx.effect(()=>ctx.tools.register(defineTool({
-    name:'dataset.attributes.clean',description:'Apply explicit field mappings and ordered attribute operations into a new GeoPackage. Preserves geometry, verifies full readback and source hash, and returns an auditable receipt. Invalid values fail the call or remain complete in quarantine.',parameters:cleaningParameters,
+    name:'dataset.attributes.clean',description:'Optionally join GeoJSON or GeoPackage to UTF-8 CSV by confirmed keys. Apply explicit field mappings and ordered attribute operations into a new GeoPackage. Preserves geometry, verifies full readback and source hash, and returns an auditable receipt. Invalid values fail the call or remain complete in quarantine.',parameters:cleaningParameters,
     output:{ schema:{ type:'object',additionalProperties:true },render:(_a,v)=>[{ type:'text',text:JSON.stringify(v) }] },
     async execute(args,exec) { if(!exec.agent?.session.header.cwd) throw new SchemaCleanError('WORKSPACE','Native Session required');return engine.attributesClean(args,{ workspaceRoot:exec.agent.session.header.cwd,sessionId:exec.agent.session.id,callId:exec.callId,signal:exec.signal }) },
   })))

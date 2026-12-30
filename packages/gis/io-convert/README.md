@@ -24,6 +24,8 @@ Decode GIS datasets with explicit scientific selectors and approved offline code
 
 ## Use this package
 
+CSV input must be UTF-8. The worker configures BLAS before loading GDAL and verifies the manifest on import and readback. The GeoPackage layer is `clean`. Confirm EPSG:4326 before import and omit `crs` and `layer`. Web deployments require an approved runtime manifest. If policy blocks conversion, preserve the source and request a prepared spatial GeoPackage.
+
 For a quick import, pass only `composite` with one CSV, XLS or XLSX path in `inputs`, a new `.gpkg` or `.geojson` in `output` and column names in `options` using `longitude` and `latitude` or `wkt`. Use one sheet and WGS84 coordinates. The worker trims fields, removes duplicate rows and rejects mixed geometry types or invalid coordinates. The card gives the reopened EPSG code and counts.
 
 Mount the plugin beside the existing native tools and local subprocess services in a `dsh` composition.

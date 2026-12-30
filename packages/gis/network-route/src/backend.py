@@ -199,10 +199,14 @@ def main():
     for key, value in ((resource.RLIMIT_AS, as_limit), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
                        (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0)):
         resource.setrlimit(key, (value, value))
-    sys.path.append("/runtime")
+    sys.path.insert(0, "/runtime")
     try:
         import networkx as nx
-        check(platform.python_version() == profile["python"] and nx.__version__ == profile["networkx"]
+        native = Path("/runtime").exists()
+        if native:
+            check(Path(nx.__file__).resolve() == Path("/runtime/networkx/__init__.py"), "BACKEND_UNAVAILABLE")
+        expected = profile["networkx" if native else "ociNetworkx"]
+        check(platform.python_version() == profile["python"] and nx.__version__ == expected
               and sqlite3.sqlite_version == profile["sqlite"], "BACKEND_UNAVAILABLE")
         if sys.argv[1:] == ["--probe"]:
             graph = nx.DiGraph()
@@ -211,6 +215,7 @@ def main():
             reply = dict(status="ready", networkx=nx.__version__, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
         else:
             reply = route(nx, read("request.json"), limits)
+            reply["networkx"] = nx.__version__
     except Rejected as error:
         reply = dict(status="error", code=str(error))
     except ImportError:

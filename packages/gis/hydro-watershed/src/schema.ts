@@ -18,7 +18,7 @@ export const parameters = {
     x: number, y: number, crs: { ...text, description: 'Projected metre CRS, for example EPSG:32650.' },
   } },
   snap_max_distance_m: { ...number, description: 'Maximum Euclidean distance from the requested point to a valid pixel centre.' },
-  output_dir: { ...text, description: 'New ASCII directory name directly under the Session workspace.' },
+  output_dir: { ...text, description: 'Flow-bundle mode only. New ASCII directory directly under the workspace. Omit output_dir for DEM composite.' },
 } as const
 
 const snapped = { ...item, properties: {

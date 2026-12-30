@@ -21,6 +21,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+只有流向数据包模式使用 `output_dir`。DEM 组合模式要求 `composite.output` 指定新文件，例如 `runs/basin.tif`。混用两种输出参数会返回 `INVALID_REQUEST`。
+
 一键筛查只传 `composite`。在 `inputs` 中提供单个米制 DEM，在 `output` 中指定新 `.tif`，在 `options` 中设置从零起算的出口 `row`、`column` 和静水位 `waterLevelM`。四个波段依次保存从正东顺时针编码的 D8 流向、含自身的汇流像元数、流域掩膜和出口连通水深（米）。平坦处和洼地停止汇流。卡片显示边界接触与淹没面积，模型不模拟动态洪水演进。
 
 `hydro.watershed` 只消费 `gis-hydro-terrainflow` 生成的 `hydro-flow-bundle/1`，读取其中的 D8 流向和汇流 GeoTIFF，不重新处理 DEM 或重算流向。出口坐标必须是流向清单中的米制投影坐标，CRS 必须等价，工具不自动重投影。

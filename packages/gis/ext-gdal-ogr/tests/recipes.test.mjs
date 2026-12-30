@@ -115,6 +115,10 @@ void test('tool diagnostics identify the invalid field and omit host and worker 
   const identity = { sessionId: 'diagnostic-session', callId: 'diagnostic-call' }
   const slope = { algorithm_id: 'gdal.dem.slope', input: 'data/input.tif', output: 'out/result.tif' }
   const translate = { algorithm_id: 'ogr.translate.vector', input: 'data/input.gpkg', output: 'out/result.gpkg', params: {} }
+  for (const recipe of [undefined, 'ogr.translate.vector']) {
+    await assert.rejects(runner.execute({ ...translate, input: 'data/field-survey-utf8.csv', recipe }, root, signal, identity),
+      /PATH_DENIED.*UTF-8 CSV.*EPSG:4326.*gis_io_convert.batch.*composite.options.*prepared spatial GeoPackage/u)
+  }
   const cutline = { ...slope, algorithm_id: 'gdal.cutline.raster', cutline: 'data/mask.gpkg' }
   const privatePath = join(root, 'private.gpkg')
   for (const [args, code, message] of [

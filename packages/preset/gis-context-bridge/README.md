@@ -20,6 +20,8 @@ GIS workbench context and capability discovery composition.
 
 ## Usage
 
+The workbench rules group decisive questions before analysis, require requested deliverables and distinguish unobserved capabilities from pack, policy and runtime restrictions. Deferred tools take effect on the next step. Select a preset before the first turn and restart after switching packs in Launcher. For two-date imagery, check declared QA before change detection. Missing QA leaves cloud quality unknown.
+
 During a supervised pack switch, active Agent maintenance, including manual context compaction, returns `busy` and leaves admission open. A frozen Host refuses new maintenance until release.
 
 For authorized Sessions, the pre-step hook adds verified RPC selection snapshots as data in a logged context message. User text and attachment names cannot supply these snapshots.

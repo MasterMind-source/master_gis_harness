@@ -35,8 +35,8 @@ const sameInput = (a: BigIntStats, b: BigIntStats) => sameIdentity(a, b)
 const errors = {
   BACKEND_UNAVAILABLE: 'Provide the pinned Fedora GDAL, NumPy, PROJ and CPython runtime.',
   BACKEND_FAILED: 'The isolated change worker failed.',
-  PATH_DENIED: 'Use the approved before, after and mask set and a writable Session runs directory.',
-  INVALID_REQUEST: 'Use declared raster paths, signed thresholds within [-2, 2], and a new runs directory.',
+  PATH_DENIED: 'Use the approved before, after and mask set and a writable Session runs directory. Match the exact registered assets/, data/ or runs/ paths. A discovered copy or algebra output is not automatically approved.',
+  INVALID_REQUEST: 'Use declared raster paths, signed thresholds within [-2, 2], and a new runs directory. Use registered assets/, data/ or runs/ GeoTIFFs and output runs/name without an extension.',
   DECLARATION_INVALID: 'Use a versioned NDVI pair declaration with both dates, asset hashes, and mask semantics.',
   INPUT_CHANGED: 'Restore the approved input revisions.',
   INVALID_RASTER: 'Use self-contained classic GeoTIFF inputs.',
@@ -63,8 +63,8 @@ class ChangeError extends Error {
 }
 const fail = (code: keyof typeof errors): never => { throw new ChangeError(code) }
 
-const safeRaster = /^(?:assets|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF](?:[fF])?$/u
-const safeDeclaration = /^assets\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
+const safeRaster = /^(?:assets|data|runs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.[tT][iI][fF]{1,2}$/u
+const safeDeclaration = /^(?:assets|data)\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_.-]{0,96}\.json$/u
 const safeRun = /^runs\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const label = z.string().min(1).max(500).refine(value => value === value.trim() && !/\p{Cc}/u.test(value))
 const requestSpec = z.strictObject({
@@ -385,7 +385,8 @@ export async function apply(ctx: Context, config: Config) {
   const backend = await runner.preflight()
   const native = defineTool({
     name: tool,
-    description: 'Subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.'
+    description: 'For two-band red/NIR use only composite, with a .tif output. For single-band physical NDVI, subtract before from after for an approved pair of same-grid NDVI rasters. Applies the declared mask and two signed thresholds.'
+      + ' Use exact registered paths under assets/, data/ or runs/. Discovery does not authorize copies. Only the single-band output runs/name is a new directory without an extension.'
       + ' For a custom algorithm, call gis_extension_run_operator with capability_tag "rs.change" or choose an approved extension_id for that tag.'
       + ' Forward snapshot_id when pinned, map artifact paths to inputs by alias, and pass the operator parameters in params.',
     parameters: {
@@ -412,13 +413,18 @@ export async function apply(ctx: Context, config: Config) {
   })
   const { additionalProperties: _open, ...schema } = native.output.schema
   const registration = withComposite(ctx, { ...native, output: { ...native.output, schema } }, import.meta.url,
-    'Approved red/NIR two-band GeoTIFF pair, before-grid inclusion mask and pinned band declaration to .tif. options {threshold} for low/high NDVI transitions.', {
+    'For NDVI transitions use composite.inputs in order [earlier red/NIR .tif, later red/NIR .tif, inclusion mask .tif, pinned band declaration .json]. Use registered paths including data/. Set composite.output to a new runs/name.tif file and composite.options to {threshold: number} in [-1,1] for low/high NDVI. Omit all top-level raster fields.', {
+      recipeSchema: z.strictObject({
+        inputs: z.array(z.string()).length(4),
+        output: z.string().regex(/^runs\/.+\.tif$/u),
+        options: z.strictObject({ threshold: z.number().min(-1).max(1) }),
+      }),
       workspaceRoot: config.workspaceRoot, maxFileBytes: limits.maxRasterBytes, maxCells: limits.maxPixels,
       maxOutputBytes: limits.maxRasterOutputBytes, timeoutMs: limits.timeoutMs,
       outputRoot: 'runs',
       authorize: (exec, inputs) => {
         const pair = verified.data.pairs.find(p => p.before.path === inputs[0] && p.after.path === inputs[1]
-        && p.mask.path === inputs[2] && p.declaration.path === inputs[3])
+          && p.mask.path === inputs[2] && p.declaration.path === inputs[3])
         if (pair && exec.agent && ctx.sessions.get(exec.agent.id) === exec.agent.session) {
           return [pair.before.sha256, pair.after.sha256, pair.mask.sha256, pair.declaration.sha256]
         }

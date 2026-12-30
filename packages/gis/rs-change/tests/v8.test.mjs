@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { apply, name } from '../src/index.ts'
 import { governance, toolName } from '../src/v8.ts'
@@ -30,10 +31,11 @@ test('the registered tool publishes measured evidence and rejects an unknown com
   const root = mkdtempSync(join(tmpdir(), name + '-v8-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, 'assets'))
+  mkdirSync(join(root, 'data'))
   mkdirSync(join(root, 'runs'))
   makeFixture(root)
   const stamp = path => ({ path, sha256: sha256(readFileSync(join(root, path))) })
-  const asset = basename => stamp('assets/' + basename + '.tif')
+  const asset = basename => stamp((basename === 'mask' ? 'data/' : 'assets/') + basename + '.tif')
   const declare = (basename, content) => {
     const path = 'assets/' + basename + '.json'
     writeFileSync(join(root, path), JSON.stringify(content))
@@ -77,6 +79,8 @@ test('the registered tool publishes measured evidence and rejects an unknown com
   })
   await apply(ctx, { workspaceRoot: root, ...config })
   assert.equal(registered.name, toolName)
+  await assert.rejects(registered.execute({ ...args, mask: 'data/../bad.tif', output: 'runs/refused' }, execution), /INVALID_REQUEST/)
+  await assert.rejects(registered.execute({ ...args, mask: 'data/copy.tif', output: 'runs/refused' }, execution), /PATH_DENIED.*registered/)
   assert.match(registered.description, /call gis_extension_run_operator with capability_tag "rs\.change"/u)
   assert.match(registered.description, /extension_id[^.]+\. Forward snapshot_id[^,]+, map artifact paths to inputs by alias/u)
   for (const port of contract.inputs) assert.ok(Object.hasOwn(registered.parameters.properties, port.name))
@@ -140,7 +144,7 @@ def raster(name, data, dtype=gdal.GDT_Float32, unit='1', roles=None,
     if layers.ndim == 2:
         layers = layers[None, :, :]
     count, height, width = layers.shape
-    path = root / 'assets' / (name + '.tif')
+    path = root / ('data' if name == 'mask' else 'assets') / (name + '.tif')
     with gdal.GetDriverByName('GTiff').Create(str(path), width, height, count, dtype) as dataset:
         dataset.SetSpatialRef(crs)
         dataset.SetGeoTransform((x, 30, 0, 4100000, 0, -30))
@@ -181,3 +185,54 @@ with gdal.Open(sys.argv[1]) as dataset:
 ${checks}
 `, join(root, path))
 }
+
+test('registered data red/NIR pairs publish a transition file only with the declared mask and numeric cutoff', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'rs-pair-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of ['data', 'runs']) mkdirSync(join(root, dir))
+  python(`
+from osgeo import gdal, osr
+import sys
+gdal.UseExceptions()
+srs = osr.SpatialReference()
+srs.ImportFromEPSG(32632)
+for name, values in [('before', (3, 1)), ('after', (1, 3)), ('mask', (1,))]:
+    with gdal.GetDriverByName('GTiff').Create(sys.argv[1]+'/data/'+name+'.tif',2,1,len(values),gdal.GDT_Byte) as ds:
+        ds.SetSpatialRef(srs)
+        ds.SetGeoTransform((500000,30,0,4100000,0,-30))
+        for i, value in enumerate(values, 1):
+            ds.GetRasterBand(i).Fill(value)
+`, root)
+  const declaration = 'data/pair.json'
+  writeFileSync(join(root, declaration), JSON.stringify({ red: 1, nir: 2, resampling: 'nearest' }))
+  const inputs = ['data/before.tif', 'data/after.tif', 'data/mask.tif', declaration]
+  const pair = Object.fromEntries(['before', 'after', 'mask', 'declaration'].map((role, i) =>
+    [role, { path: inputs[i], sha256: sha256(readFileSync(join(root, inputs[i]))) }]))
+  const session = { id: 'session', header: { cwd: root } }
+  const exec = { agent: { id: session.id, session }, callId: 'pair', signal: AbortSignal.timeout(60000) }
+  const policy = { resolve: () => ({ workspaceRoot: root, mode: 'workspace-write' }) }
+  let tool
+  const disposers = []
+  t.after(async () => { for (const dispose of disposers.reverse()) await dispose() })
+  await apply({ sessions: { get: () => session }, sandboxPolicy: policy,
+    get: key => key === 'sandboxPolicy' ? policy : undefined,
+    tools: { register(row) { tool = row; return () => {} } },
+    effect: mount => disposers.push(mount()),
+  }, { workspaceRoot: root, pairs: [pair] })
+  const composite = { inputs, output: 'runs/change.tif', options: { threshold: 0 } }
+  const run = patch => tool.execute({ composite: { ...composite, ...patch } }, exec)
+  const schema = tool.parameters.properties.composite
+  assert.equal(schema.properties.inputs.minItems, 4)
+  assert.deepEqual(schema.properties.options.required, ['threshold'])
+  for (const patch of [{ output: 'runs/change' }, { output: 'runs/../escape.tif' }, { inputs: inputs.slice(0, 3) },
+    { options: {} }, { options: { threshold: { low: -0.1, high: 0.1 } } }]) {
+    await assert.rejects(run(patch), /INVALID_REQUEST.*runs\/name.tif/)
+  }
+  await assert.rejects(run({ inputs: [inputs[1], inputs[0], ...inputs.slice(2)] }), { code: 'PATH_DENIED' })
+  assert.deepEqual(readdirSync(join(root, 'runs')), [])
+  const result = await run({})
+  assert.equal(result.readback.lowHigh, 2)
+  assert.equal(result.output.sha256, sha256(readFileSync(join(root, composite.output))))
+  writeFileSync(join(root, declaration), '{}')
+  await assert.rejects(run({ output: 'runs/changed.tif' }), { code: 'APPROVAL_DIGEST_MISMATCH' })
+})

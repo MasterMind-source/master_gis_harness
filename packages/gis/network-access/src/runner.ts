@@ -27,7 +27,7 @@ const codeText = {
   GRAPH_SCHEMA_UNSUPPORTED: 'Supply a gis-harness/network-graph@1.0 bundle and its declared companion files.',
   GRAPH_HASH_MISMATCH: 'Use the registered manifest and unchanged companion file hashes.',
   GRAPH_QC_FAILED: 'The graph or result did not pass structural checks.',
-  FACILITY_UNKNOWN: 'Use a facility node ID contained in the graph.',
+  FACILITY_UNKNOWN: 'Set facility.nodeId to the exact nodes.node_id from graph.gpkg for the facility location and level. Inspect the nodes layer first. Never use probe or a road source ID.',
   TURN_RULES_UNKNOWN: 'Supply a graph with an explicit no-turn-restrictions declaration.',
   TURN_RESTRICTIONS_UNSUPPORTED: 'This worker requires empty turn restrictions and ALLOW U-turns.',
   THRESHOLD_INVALID: 'Use 1–32 distinct finite positive thresholds within the cost budget.',

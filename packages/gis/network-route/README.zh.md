@@ -22,7 +22,7 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
-`network.route` 查找两个图节点 ID 之间的有向最短路。后端为 NetworkX 3.6.1，使用米制长度或已登记的秒制静态通行代价。组合包条目默认停用，可独立于其他 GIS 插件加载。
+`network.route` 查找两个图节点 ID 之间的有向最短路。原生模式固定 NetworkX 3.6.1，v7 CPU 镜像固定 3.7。回执记录核验后的版本。路由使用米制长度或已登记的秒制静态通行代价。组合包条目默认停用，可独立于其他 GIS 插件加载。
 
 <a id="deployment-and-contract"></a>
 ## 部署与合同

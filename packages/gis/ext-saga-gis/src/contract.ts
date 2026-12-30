@@ -60,7 +60,7 @@ const messages = {
   INPUT_CHANGED: 'Check the raster against its registered SHA-256.',
   FORMAT_UNSUPPORTED: 'Use one Float32 GeoTIFF band on a north-up square EPSG:26918 grid with finite data.',
   OUTPUT_EXISTS: 'Choose an unused output directory.',
-  BACKEND_UNAVAILABLE: 'Register the approved SAGA CLI, API library, filter module and GDAL runtime.',
+  BACKEND_UNAVAILABLE: 'Check the approved SAGA CLI, API, filter module and GDAL runtime. saga:v7 lacks ta_morphometry. For slope or aspect, check GRASS r.slope.aspect or GDAL DEMProcessing availability.',
   BUDGET_EXCEEDED: 'Reduce the input raster within the deployed byte or cell limit.',
   PROCESS_FAILED: 'The isolated SAGA filter failed.',
   OUTPUT_QC_FAILED: 'The filtered raster failed grid, value or file readback.',

@@ -25,6 +25,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+GPU 训练须由单独授权的宿主 `approvedTrainer` 执行。即使取得开发授权，也禁止运行自由 GPU 脚本。
+
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
 A trusted Host consumer can validate a versioned GIS plan and compute which steps need reconsideration after a change. The optional bundle starts disabled. It uses the native Agent and Tool services.

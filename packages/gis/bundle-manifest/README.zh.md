@@ -24,6 +24,8 @@ kind: package-bundle
 <a id="usage"></a>
 ## 用法
 
+启动器为点云读写、过滤和表面生成配置工作区和资源上限。未单独配置路由时，路由沿用可达性工具的工作区和 NetworkX 运行目录。道路数据集与 PDAL 扩展授权仍由部署方提供。
+
 以下保留英文技术说明中的参数、示例和核验条件，便于与原始实现逐项核对。
 
 This optional Cordis bundle exposes `ctx.gisBundleManifest.validateBundle(document, inventory, signal)`. The Host enables it explicitly. The service returns a preview of typed composition references, version conflicts, and dependency readiness within the supplied inventory.

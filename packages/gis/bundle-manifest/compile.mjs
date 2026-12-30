@@ -132,6 +132,12 @@ function themedConfig(ids, selection, authorization, configs = {}, platform = pr
       pluginConfigs[id] = literalConfig(configs[id])
       continue
     }
+    // Both graph readers use the same approved NetworkX deployment. Keep independent budgets.
+    if (id === 'gis-network-route' && configs['gis-network-access']) {
+      const { workspaceRoot, runtimeRoot } = configs['gis-network-access']
+      pluginConfigs[id] = literalConfig({ workspaceRoot, runtimeRoot })
+      continue
+    }
     const row = source.rows[id]
     if (row?.disabled?.expression) disabled.push(`(entry.id === ${JSON.stringify(id)} && (${row.disabled.expression}))`)
     const config = cartography[id] ?? row?.config ?? (packDeferred.has(id) && {

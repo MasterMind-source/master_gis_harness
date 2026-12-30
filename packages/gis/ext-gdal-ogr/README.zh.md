@@ -23,6 +23,8 @@ kind: package-reference
 <a id="usage"></a>
 ## 用法
 
+导入带坐标的 CSV 前先检查 `gis_io_convert.batch` 是否可用。表格组合操作要求 UTF-8 编码和已确认的 EPSG:4326 坐标。不可用时，请用户提供准备好的空间 GeoPackage。
+
 `gis_ext_gdal_ogr.run` 支持以下旧版调用，包括栅格信息读取、GeoTIFF 转换、显式 EPSG 与重采样的栅格 Warp，以及将指定矢量图层写入新的 GeoPackage。
 
 - `gdal.info.raster` 读取本地栅格描述。只需传入 `algorithm_id` 和 `input`。即使显式指定配方，也要省略 `format` 和 `output`。

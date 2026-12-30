@@ -23,6 +23,8 @@ Validate GIS bundle declarations against an authorized, read-only Host inventory
 
 ## Usage
 
+Launcher supplies bounded workspace configurations for point cloud I/O, filtering and surface generation. Unless explicitly configured, routing shares the access tool’s workspace and NetworkX runtime roots. Road datasets and PDAL extension approvals remain deployment inputs.
+
 The following reference includes deployment and verification details.
 
 This optional Cordis bundle exposes `ctx.gisBundleManifest.validateBundle(document, inventory, signal)`. The Host enables it explicitly. The service returns a preview of typed composition references, version conflicts, and dependency readiness within the supplied inventory.

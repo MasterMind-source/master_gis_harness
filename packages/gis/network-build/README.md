@@ -22,6 +22,8 @@ Build auditable directed road graphs from pre-noded GeoPackages.
 
 ## Usage
 
+Map every raw level to an integer string in a flat `levels.valueMap`, for example `{"0":"0"}`. Use positive levels for bridges and negative levels for tunnels. Supply the registered flag columns separately.
+
 This optional Host plugin requires the pinned Linux x86-64 backend in [the release profile](src/backend-profile.json), including CPython 3.14, PyQGIS, GDAL, GEOS and PROJ. The worker accepts stable NetworkX 3.x releases starting at 3.6.1 and records the loaded version in the graph manifest. If the build worker loads a different NetworkX version than the startup probe, the Host rejects the build with `BACKEND_UNAVAILABLE` before publishing. The OCI worker uses the image’s system package. For native execution, install the locked NetworkX wheel into a dedicated directory with `python3.14 -m pip install --only-binary=:all: --require-hashes --target <backend-dir> -r lib/requirements.lock`. Configure its canonical absolute path as `backendRoot` outside the Session workspace. Native execution uses a local subprocess and bubblewrap with networking disabled. GIS plugin dependencies are zero.
 
 ## Register roads and choose costs

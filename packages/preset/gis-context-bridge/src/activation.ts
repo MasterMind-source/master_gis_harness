@@ -191,7 +191,7 @@ export function installActivation(ctx: Context, names: readonly string[], config
   const control = defineTool({
     name: 'gis_set_active_tools',
     description: 'Replace the thematic selection for the next step. After reopening a Session, reselect deferred tools before calling them. '
-      + 'Use exact names. Immediate GIS tools stay active. Only [] explicitly clears all thematic tools.',
+      + 'Use exact names. Select presets before the first turn of a new session. Switch packs in Launcher and restart. Immediate GIS tools stay active. Only [] explicitly clears all thematic tools.',
     parameters: { names: { type: 'array', items: { type: 'string' }, required: true, description: 'Complete desired selection.' } },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },

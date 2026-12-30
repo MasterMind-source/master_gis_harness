@@ -22,7 +22,7 @@ Compute NDVI or McFeeters NDWI from approved physical reflectance.
 
 The following reference includes deployment and verification details.
 
-Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/` or `runs/` and a JSON declaration under `assets/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and red/NIR or green/NIR band indices and wavelength ranges in nanometres.
+Enable the optional bundle with the [shared runner](../sandbox-runner/README.md) in a writable Session workspace with an approved asset list. Each asset binds a GeoTIFF under `assets/`, `data/` or `runs/` and a JSON declaration under `assets/` or `data/` by path and SHA-256. The `gis-harness/surface-reflectance-input@1.0` declaration binds the same raster path and digest, quantity `SURFACE_REFLECTANCE`, unit `1`, encoding `PHYSICAL_VALUES`, pixel QA `UNVERIFIED`, source, license, sensor, and red/NIR or green/NIR band indices and wavelength ranges in nanometres.
 
 Call `raster.spectral_index` with `input`, `index: NDWI_MCFEETERS`, `formulaVersion: mcfeeters-1996-v1`, distinct one-based `bandMap.green` and `bandMap.nir` values, and a new `output` directory under `runs/`. The roles must match the approved declaration and source band descriptions `green` and `nir`.
 

@@ -22,6 +22,8 @@ Inspect, translate, reproject, derive terrain rasters, clip or contour local dat
 
 ## Usage
 
+For coordinate CSV input, check `gis_io_convert.batch` availability. Its table composite requires UTF-8 and confirmed EPSG:4326 coordinates. If unavailable, request a prepared spatial GeoPackage.
+
 `gis_ext_gdal_ogr.run` supports these legacy calls.
 
 - `gdal.info.raster` reads a local raster descriptor. Pass only `algorithm_id` and `input`. Even with an explicit recipe, omit `format` and `output`.

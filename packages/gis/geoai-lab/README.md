@@ -21,6 +21,8 @@ Run one reviewed Python script on CPU in an isolated GIS workspace. The plugin p
 
 ## Usage
 
+A free GPU script returns `BLOCKED_NO_HW_VRAM_ISOLATION`. Use the trusted Host `approvedTrainer` with `--include-dev --authorize-geoai-dev` and single-use approval. Keep raw GPU access disabled.
+
 The bundle starts disabled. Configure an absolute canonical `workspaceRoot` with existing `assets/` and `runs/` directories, positive integer `inputBytes`, `outputBytes`, `stdoutBytes`, `memoryBytes` and `timeoutMs`. Include source and metadata in the budgets. Use a trusted private workspace and the [sandbox runner](../sandbox-runner/README.md). Install the [Python dependencies](python/requirements.txt) in the CPU image or supply a dedicated, trusted, read-only `depsRoot` outside the workspace for Linux. Never mount secrets or general project trees there.
 
 After a person reviews the exact script, destination and data, the trusted host calls `ctx.get('gisGeoaiReview').approveOnce(session, { expId, script, inputs })`. Each input supplies a relative `assets/` path and lowercase SHA-256 in `sha256`. Use self-contained TIFF, PNG, JPG, CSV, JSON, GeoJSON, NPY or NPZ files. An empty array allows computation without assets. Each review replaces this live Session's pending nonce and credential. Installing a pack, including `gis-pack-workbench-all`, grants no approval.

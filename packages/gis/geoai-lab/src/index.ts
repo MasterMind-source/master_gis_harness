@@ -125,7 +125,7 @@ const failures = {
   INVALID_REQUEST: 'Review the Python source, asset digests and experiment ID.',
   PATH_DENIED: 'Use the live Session in the approved writable workspace.',
   APPROVAL_REQUIRED: 'Obtain a new independent review for this Session and exact request.',
-  BLOCKED_NO_HW_VRAM_ISOLATION: 'GPU scripts are disabled. Select an audited training driver.',
+  BLOCKED_NO_HW_VRAM_ISOLATION: 'Free GPU scripts are prohibited. Use trusted Host approvedTrainer with --include-dev --authorize-geoai-dev and single-use approval. Never enable raw GPU passthrough.',
   CANCELLED: 'The CPU run stopped. Review the request again before retrying.',
   TIMEOUT: 'The CPU deadline expired. Reduce the workload and request another review.',
   INSPECTION_REQUIRED: 'Inspect the workspace and sandbox cleanup before reloading this plugin.',
@@ -281,7 +281,7 @@ export async function apply(ctx: Context, config: Config) {
       + 'with capability_tag geoai.lab.',
     parameters: {
       expId: { ...text, description: 'Unused experiment name under runs.' },
-      device: { ...text, description: 'Only cpu is permitted.' },
+      device: { ...text, description: 'Only cpu is permitted. GPU scripts are blocked (BLOCKED_NO_HW_VRAM_ISOLATION). Use trusted Host approvedTrainer for approved training.' },
       script: { ...text, description: 'Exact reviewed Python source.' },
       inputs: { type: 'array', required: true, items: experimentSourceSpec,
         description: 'Reviewed assets/ files or gis_format_decode references. A path alone reuses the SHA-256 from its review.' },

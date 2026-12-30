@@ -24,6 +24,8 @@ Validate GIS plans, compare revisions and execute a reviewed workflow node in an
 
 ## Usage
 
+For GPU training, request a separately authorized Host `approvedTrainer` run. Free GPU scripts remain blocked even with developer authorization.
+
 The following reference includes deployment and verification details.
 
 A trusted Host consumer can validate a versioned GIS plan and compute which steps need reconsideration after a change. The optional bundle starts disabled. It uses the native Agent and Tool services.

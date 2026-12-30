@@ -62,7 +62,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => {
     const unregister = ctx.tools.register(defineTool({
       name: tool,
-      description: 'Run a bounded saga-gis recipe on an approved GeoTIFF and publish a checked raster and receipt.',
+      description: 'Run a bounded saga-gis recipe on an approved GeoTIFF and publish a checked raster and receipt. The v7 SAGA image supports grid_filter only. Slope and aspect require a separately approved ta_morphometry module. Check GRASS/GDAL alternatives.',
       parameters,
       output: { schema: output, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => runner.execute(args, exec),

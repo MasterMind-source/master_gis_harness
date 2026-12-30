@@ -21,6 +21,8 @@ Read-only projection of GIS designs and native Host inventory.
 
 ## Usage
 
+A composite request accepts only `composite.inputs`, `composite.output` and `composite.options`. The model and executor share any additional recipe constraints declared through `recipeSchema`. An invalid request includes the owning tool’s input and output guidance.
+
 The `nativeFacts` export binds supported native measurements to the rendered result and workbench invocation. `matchesReceiptV2` checks that binding and the formatted card. A card grants no preview or delivery permission. The GeoAI card binds the manifest file count to its readback and invocation. Script metrics remain untrusted. Cartography cards recompute measurements from published symbol, classification, style, layout, labeling and atlas metadata. For either semantic QA winner, the catalog verifies the manifest digest and byte count, selected measurements and complete file identities against the requested files. Print layouts require both PNG and QPT. Each atlas page requires every requested format. Compliance cards count technical findings and preserve the legal review status.
 
 Only `map.produce_cartography` has a `layoutDelivery` grant. For `single-v1`, `verifiedCartographyLayout` checks the invoking Session, call, requested path and published `production.json` bytes. The raw worker manifest must match the complete receipt manifest. With `selectedBundle`, the Host serialization must also match the recorded size and SHA-256. The caller must check the unique sibling `layout.png` against the returned size and digest and verify its PNG signature before publication. The grant excludes the manifest and every other file.

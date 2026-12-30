@@ -21,6 +21,8 @@ Render statistical charts offline and classify numeric observations for thematic
 
 ## Usage
 
+Missing label glyphs return `CHART_FONT_REQUIRED` without publishing any files. Use an approved renderer with the required fonts or use equivalent supported labels and retain the original wording in the report.
+
 `map.statistics.chart` comes with the `cartography-pro` pack. The `parcel-map` pack includes `cartography-pro`. Select one of these packs to use charts from a `gis-core` profile with `foundation`.
 
 `gis-map-statistics@0.1.0` registers `map.statistics.area_legend`. It builds a choropleth legend from published land or water area attributes for the 50 states, the District of Columbia and Puerto Rico.
