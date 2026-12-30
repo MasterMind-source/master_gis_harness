@@ -4,11 +4,11 @@ import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, posix, relative, sep } from 'node:path'
 
-/** Files loaded by the launcher outside the normal package entry points. */
+/** Files staged for launcher probes and host operations, including the Linux Docker GPU fallback. */
 export const helpers = [
   'scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
   'packages/gis/sandbox-runner/hardware/index.mjs',
-  ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py'),
+  ...['files', 'extension', 'gpu_device', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py'),
 ]
 
 const system = '@deepseek-ai/node-addon-system'

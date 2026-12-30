@@ -24,7 +24,7 @@ node "$tool" install "$STAGE" "$STORE"
 
 `stage.mjs --materialized` 生成 `balanced/` 和不含链接的 `runtime/`，并在后者写入 `gis-runtime-closure.json`。工具保留原始包清单，记录包名和确切版本，为包括旧版子入口在内的所有载荷文件计算 SHA-256。工作树中的普通文件可以有多个硬链接。暂存时逐份复制文件内容，并拒绝文件符号链接。无版本子清单只能声明入口元数据，所有入口路径必须留在所属包内。即使清单未声明相关依赖，签名器也会在 Linux 和 macOS 上检查原生入口和目标平台二进制文件。若缺少原生二进制文件或摘要不符，请重新构建输入并在新目录中暂存。
 
-可信启动器核对文件清单，并将自身的 `release-spki.txt` 写入工作区和每份已安装的沙箱运行器副本。签名时，工具复核公钥和文件清单，通过可信 Python 校验器逐字节比对归档与暂存的运行时文件，再对整个目录签名。对于 MCP 依赖，校验器从引用该依赖的包目录开始，逐级查找 `node_modules`，直到运行时根目录。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。
+可信启动器和独立运行时的文件清单均包含 Doctor 在 Linux Docker GPU 回退时使用的 Python 辅助文件。可信启动器核对运行时文件清单，并将自身的 `release-spki.txt` 写入工作区和每份已安装的沙箱运行器副本。签名时，工具复核公钥和文件清单，通过可信 Python 校验器逐字节比对归档与暂存的运行时文件，再对整个目录签名。对于 MCP 依赖，校验器从引用该依赖的包目录开始，逐级查找 `node_modules`，直到运行时根目录。安装主机使用独立取得的启动器执行 `verify` 和 `install`，将安装命令输出的绝对路径写入 [policy.directory](../../packages/gis/launcher-core/README.zh.md#host-policy)。
 
 两条暂存命令默认排除 GeoAI 开发包。如需分发创作配置和预构建的离线试跑程序，请在两条命令末尾都加上 `--include-dev`。试跑程序缺失、为空或为符号链接时，暂存失败。启动开发包时另需 `--authorize-geoai-dev`。离线测试使用单独的 `test-build` 目录，依次执行 `stage`、`test-sign`、`test-verify`、`test-install`。直接从工作树暂存仅用于 dev-test。为 `test-sign` 添加 `--check-runtime --build-python "$BUILD_PYTHON"` 可执行相同的归档比对。测试密钥是公开的。
 

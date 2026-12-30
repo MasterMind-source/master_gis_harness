@@ -1,6 +1,7 @@
 /** Exercise diagnostics with the host GIS tools and task-owned fixtures. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { doctor, doctorHardware } from '../../packages/gis/launcher-core/src/doctor.ts'
+import { fixture as releaseFixture, signer } from '../../packages/gis/launcher-core/tests/release-fixture.mjs'
 import { diagnose, formatHuman, loadEnvSpec } from './index.mjs'
 import { boundedProjection, capabilityMatrix } from './matrix.mjs'
 
@@ -306,6 +308,24 @@ test('launch check keeps the core ready when QGIS and GPU are missing', () => {
     assert.equal(vectorOnly.capabilities[id].reason.code, 'PACK_NOT_SELECTED')
   }
   assert.equal(vectorOnly.ready, true)
+})
+
+test('trusted launcher pins and can import the Linux Docker GPU fallback', { skip: !linux }, async t => {
+  const { root } = releaseFixture(t)
+  const trusted = join(root, 'trusted')
+  await run(process.execPath, [signer, 'release-build', trusted, join(root, 'publisher.key')])
+  const { files } = JSON.parse(await readFile(join(trusted, 'launcher.json'), 'utf8'))
+  const helpers = 'packages/gis/sandbox-runner/host'
+  for (const name of ['gpu_device.py', 'thread_env.py', 'files.py']) {
+    const path = `${helpers}/${name}`
+    const bytes = await readFile(join(trusted, path))
+    assert.equal(files[path], createHash('sha256').update(bytes).digest('hex'))
+  }
+  await run(python, ['-I', '-B', '-c', `
+import sys
+sys.path.insert(0, sys.argv[1])
+from gpu_device import GPU_IMAGE, Nvidia, device_uuid, devices
+`, join(trusted, helpers)])
 })
 
 for (const [scenario, attempts, ready] of [

@@ -19,7 +19,7 @@ const closure = 'gis-runtime-closure.json'
 const helpers = [
   'scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
   'packages/gis/sandbox-runner/hardware/index.mjs',
-  ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py'),
+  ...['files', 'extension', 'gpu_device', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py'),
 ]
 
 function safePath(name) {

@@ -6,9 +6,14 @@ import { en } from '../src/client/locales.ts'
 import { MapView, type MapLayerSpec } from '../src/client/MapView.tsx'
 import { contrast, workbenchTheme } from './panel-contrast.client.ts'
 
-function measureLabel(text: string) {
-  return { width: text.length * 7, actualBoundingBoxLeft: 0, actualBoundingBoxRight: text.length * 7,
-    actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }
+function measureLabel(text: string): TextMetrics {
+  const width = text.length * 7
+  return {
+    width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+    actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+    fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2, emHeightAscent: 8, emHeightDescent: 2,
+    alphabeticBaseline: 0, hangingBaseline: 0, ideographicBaseline: 0,
+  }
 }
 
 function recordingContext() {
@@ -24,7 +29,8 @@ function recordingContext() {
     fillText(text: string, x: number, y: number) { labels.push({ text, x, y, color: ctx.fillStyle }) },
     fillRect() { backgrounds.push(ctx.fillStyle) },
   }
-  return { ctx: ctx as CanvasRenderingContext2D, strokes, labels, backgrounds }
+  const canvasContext: Partial<CanvasRenderingContext2D> = ctx
+  return { ctx: canvasContext as CanvasRenderingContext2D, strokes, labels, backgrounds }
 }
 
 it('repaints both comparison canvases when the presented theme changes', async () => {

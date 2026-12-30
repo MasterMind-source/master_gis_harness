@@ -41,7 +41,7 @@ for pack_id in sys.argv[3:]:
 function writeClosure(runtime) {
   for (const name of ['scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
     runner + '/hardware/index.mjs',
-    ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => `${runner}/host/${name}.py`)]) {
+    ...['files', 'extension', 'gpu_device', 'runner', 'scratch', 'thread_env'].map(name => `${runner}/host/${name}.py`)]) {
     mkdirSync(dirname(join(runtime, name)), { recursive: true })
     cpSync(new URL('../../../../' + name, import.meta.url), join(runtime, name))
   }

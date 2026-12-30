@@ -94,7 +94,7 @@ test('trusted desktop descriptor pins the compiled broker, hardware and host hel
     assert.ok(!Object.keys(files).some(name => name.startsWith('python/') || name === 'python-runtime.json'))
     for (const name of ['scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json',
       'packages/gis/sandbox-runner/hardware/index.mjs',
-      ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py')]) {
+      ...['files', 'extension', 'gpu_device', 'runner', 'scratch', 'thread_env'].map(name => 'packages/gis/sandbox-runner/host/' + name + '.py')]) {
       const bytes = readFileSync(join(trusted, name))
       assert.equal(files[name], sha(bytes))
       assert.deepEqual(bytes, readFileSync(new URL('../../' + name, import.meta.url)))
@@ -154,7 +154,7 @@ const native = system + '-' + host
 const foreign = system + '-' + (process.platform === 'linux' ? 'darwin' : 'linux') + '-' + process.arch
 const runner = 'packages/gis/sandbox-runner'
 const helpers = ['scripts/gis-doctor/matrix.mjs', 'scripts/gis-doctor/capability-spec.json', runner + '/hardware/index.mjs',
-  ...['files', 'extension', 'runner', 'scratch', 'thread_env'].map(name => runner + '/host/' + name + '.py')]
+  ...['files', 'extension', 'gpu_device', 'runner', 'scratch', 'thread_env'].map(name => runner + '/host/' + name + '.py')]
 const anchor = runner + '/hardware/release-spki.txt'
 const closure = 'gis-runtime-closure.json'
 
