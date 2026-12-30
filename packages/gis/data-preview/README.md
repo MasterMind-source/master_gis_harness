@@ -9,13 +9,13 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Both GIS profiles preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF in the Session Sidebar. For small GeoPackages with a declared CRS, pan, zoom, toggle layers, inspect attributes and compare files in the same CRS.
+Both GIS profiles preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF in the Session Sidebar. Pan, zoom, toggle layers, inspect attributes and compare small GeoPackages with matching declared CRS.
 
-Vector controls sit above the map. Layer controls wrap in narrow panes, and the attribute table indicates horizontal scroll direction.
+Above-map vector controls include layer controls that wrap in narrow panes. Attribute tables show horizontal scroll cues.
 
-Map backgrounds, graticules and selection highlights update with the workbench theme in both comparison panes. Graticule labels appear where they fit inside the map and clear adjacent labels and bottom controls. Layer colors stay tied to the data palette. Raster histograms and QGIS status badges use the active theme colors.
+Both comparison panes, raster histograms and QGIS status badges follow the theme. Layers keep their data palette. [Map styling details](../../../docs/gis/visualization-studio.md#map-selection-and-visual-review)
 
-Review selections from the 2D map, 3D viewer or QGIS. Draft prompts with suggested questions. Choose **Attach selection** to add the selection and see its remaining lifetime.
+Review 2D, 3D or QGIS selections and draft prompts from suggested questions. Choose **Attach selection** to add a selection and see when it expires.
 
 ## Table of Contents
 

@@ -36,3 +36,4 @@ Start a session with a vector dataset in the workspace. Give the agent the works
 - [Domain recipes](../../gis/domain-recipes.md)
 - [Publish the Web UI behind a reverse proxy](./public-deployments.md)
 - [Use the Python SDK](./python-sdk.md)
+- [Create your first plugin](../develop/basic/index.md)

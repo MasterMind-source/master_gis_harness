@@ -36,3 +36,4 @@
 - [专业领域计算速查](../../gis/domain-recipes.zh.md)
 - [在反向代理之后发布 Web UI](./public-deployments.zh.md)
 - [使用 Python SDK](./python-sdk.zh.md)
+- [创建第一个插件](../develop/basic/index.zh.md)

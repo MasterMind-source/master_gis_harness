@@ -256,7 +256,7 @@ export function apply(ctx: Context, config: Config): void {
                     (revision !== undefined && revision !== history.revision)) fail('SESSION_CHANGED')
                   revision = history.revision
                   const value = history.get(callId)
-                  if (!value || (cross && value.tool === 'map.produce_cartography')) fail('PRODUCER')
+                  if (cross && value.tool === 'map.produce_cartography') fail('PRODUCER')
                   if (grant) match(value.output, grant)
                   const raw = JSON.stringify(value)
                   if (original !== undefined && original !== raw) fail('SESSION_CHANGED')
