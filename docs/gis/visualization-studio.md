@@ -34,6 +34,8 @@ Use an authorized, writable workspace and register inputs and output directories
 
 In the Content center, the host owner can inspect one asset pack by exact version or digest through `gisAssetRegistry/inspectPack`. The read-only summary is limited to 2 KiB of JSON and 12 file types. Use **Open Assets tab** for existing asset actions such as installation and rollback. LiveShare viewers are denied Content center access and pack inspection.
 
+The Content center uses the workbench's light or dark theme. In a narrow sidebar, category controls fit in two columns and metadata values wrap below their labels.
+
 <a id="map-selection-and-visual-review"></a>
 
 ## 2D map selections and visual review
@@ -47,6 +49,8 @@ In the Content center, the host owner can inspect one asset pack by exact versio
 ![Sichuan settlement selected on the map and in the attribute table](../assets/manual/map-feature-selection.png)
 
 In the dataset preview, use **Browse workspace** to fill the overlay path with a compatible workspace file, then select **Add layer**. You can also enter a workspace-relative path.
+
+In GIS Data Preview, status and CRS badge text meets WCAG AA contrast in both themes. When the theme changes, both side-by-side map canvases redraw their backgrounds, graticules and selection highlights. Graticule labels appear only where they fit inside the map and clear other labels and the bottom controls. Raster histogram bars, axes and labels follow the active theme.
 
 **Detail pages.** `selectionPolicy.maxDetailFeatures` sets the number of features per detail page (1–32, default 8). `selectionPolicy.maxDetailAttributes` caps attributes per feature (1–24, default 6). When the selection exceeds the feature limit or its details exceed the snapshot size, the attachment contains `featureCount`, `bbox`, and `detailReference` with `version` and `offset`. Choose **Attach details from feature** to attach subsequent pages. A page may be shortened to fit, and a feature may report `omittedAttributes`.
 
@@ -85,6 +89,8 @@ The Lower Manhattan map shades 799 parcels by the number of intersecting buildin
 ## QGIS Mode B cartography and GeoPDF atlases
 
 ### Embedded preview and draft rendering
+
+The embedded QGIS pane follows the active workbench theme, including the badges for saved and unsaved changes.
 
 1. Open the Minjiang project in the embedded Mode B preview. Enable multi-layer print layout and atlas tools, and set the landscape map extent to the lightweight DEM.
 2. Stack sub-basins, the Minjiang main stem, and towns over the elevation layer. Set title `岷江走廊` and add a legend and scale bar.

@@ -55,6 +55,8 @@ description: "在 CPU 上拟合空间表格模型，在独占 GPU 租约下训�
 
 Doctor v2 分别报告 `geoai_cpu` 和 `geoai_gpu` 两项能力。满足核心要求时，即使缺少 GPU，也可仅启动核心功能。已挂载的 GeoAI Lab 条目会在内容中心显示报告中的 CPU 状态 `blocked` 或 `degraded` 及其原因。规划 GPU 训练前，单独检查 `geoai_gpu` 能力。
 
+Linux Docker 的标准 CUDA 探测失败时，Doctor 可在无需 CDI 的情况下重试，使用与 `approvedTrainer` 相同的 NVML 验证设备映射和只读驱动库挂载。探测通过表示运行环境已就绪。训练仍需单独获批并取得独占租约。[环境检查](operations.zh.md#choose-and-verify-packs)
+
 1. **硬件盘点。** 记录 GPU 型号、设备 UUID、实时空闲显存与可用系统内存。规划分别报告通用 OCI GPU 探测状态与获准的直接 UUID 训练器状态。这些结果仅供参考，并报告 `executionAuthorized: false`。按两项内存预算设定切片与批大小。
 2. **空间分组。** 采用米制投影坐标划定互不重叠的训练、验证与盲测区并设隔离带（如岷江走廊西/中/东分区，或 10 米桥梁影像 800 米隔离带）。
 3. **冻结划分。** 在数据准备阶段先锁定分块尺寸、隔离带、随机种子、参考格网与输入摘要，再重采样或切片。留出数据不参与训练或模型选型，空间分组 ID 不进入特征。

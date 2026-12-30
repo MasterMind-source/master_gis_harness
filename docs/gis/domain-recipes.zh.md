@@ -48,7 +48,8 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 
 1. 统计与各地块相交的建筑数并保留零计数地块（跨地块建筑分别计入各相交地块）。
 2. 计算覆盖率时按地块边界裁切建筑面、防止面重叠重复计面积，以地块面积作分母。
-3. 保存统计表与成图，按图例汇总分布特征。
+3. 若 GDAL/OGR 配方需要 GeoPackage，先用 `gis_io_convert.batch` 的 `vector_geojson_to_gpkg` 转换符合要求的地块 GeoJSON，也可直接使用已准备的 GeoPackage。保存统计表，并用 `map.produce_cartography` 渲染地图。[转换说明](creation-mode.zh.md#recover-from-common-errors)
+4. 按图例汇总分布特征。若要将经核验的 `layout.png` 以 ZIP 交付，在同一会话中用 `gis.delivery.export` 的 `single-v1` 模式导出。[版式交付](creation-mode.zh.md#honest-boundaries-and-advanced-tips)
 
 > 统计与各地块相交的建筑数量，保留计数为零的地块。保存统计结果并按数量制图。
 
@@ -123,6 +124,8 @@ description: "速查七个专业领域所需的整合包、计算配方、预期
 路网使用获准的米制投影有向图，采用静态距离或时间成本，并预先定位设施节点。降水示例采用 2024 年 1 月 24 日的 42 个 NOAA GHCN-Daily 站点（`EPSG:26918`）及含 `station_id`、`precipitation_mm` 的站点分区面。
 
 ### 路网可达性
+
+在 OCI 模式下，使用内含 `>=3.6.1, <4` 范围内稳定版 NetworkX 的镜像。可达性回执记录实际用于计算的版本。
 
 1. 提供固定版本的路网清单、设施节点及与路网单位一致的正数阈值（米或秒）。
 2. 选择出向（从设施出发）或入向（朝设施行进）分析，对照保存的最小成本核对各阈值内的可达节点数。[路网可达性契约](../../packages/gis/network-access/README.zh.md#deployment-and-contract)

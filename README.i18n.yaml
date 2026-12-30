@@ -3,44 +3,44 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis:
-  en: c271f914b8ed4ca4
-  zh: 8b508b06bd6071b5
+  en: d133e5018543112b
+  zh: 6a74411e44f39298
 /master-gis/core-capabilities:
-  en: bc494c0733b09ab4
-  zh: 6e6d5b38a6efcb6e
+  en: 65e4df2ecf228369
+  zh: 0a52c0fff8f0034b
 /master-gis/core-capabilities/1-spatial-agent-loop-task-planning:
-  en: 2b04bb8990c4f7b8
-  zh: 92e6e3341b09081f
+  en: 79a0d67705c016d7
+  zh: 984684c180aa0eff
 /master-gis/core-capabilities/2-spatial-data-formats-core-operators-cartography:
-  en: b00f1e6f64f3d46c
-  zh: 56a5774fee5c9693
+  en: 0298325ca90d9103
+  zh: 9f535be6d714b99a
 /master-gis/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
-  en: 7a92f51e8062e91d
-  zh: 1ca709edce080cd2
+  en: 5ce5da23a62e679f
+  zh: 174751494f2a21f9
 /master-gis/core-capabilities/4-geoai-modeling-training-evaluation:
-  en: 12bca8c11044f86c
-  zh: 502a538897605f54
+  en: dfa0f12deed302d4
+  zh: deed33659858351e
 /master-gis/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
-  en: 4c4fea55209e8014
-  zh: 0c8807f3119cfdb5
+  en: 4194b865faf5e6f7
+  zh: 18c19711b9a6e61e
 /master-gis/integrated-packs-and-manuals:
-  en: 2607a9629fc0fe50
-  zh: ccba960b534e7309
+  en: 0e595eac55c168c6
+  zh: b2b5e9da2784e5a9
 /master-gis/quick-start:
-  en: 27ac26a884324386
-  zh: 67aebfb96c975a34
+  en: 87ad3e3f9f022a46
+  zh: f35911f5d67b2d46
 /master-gis/quick-start/source-launch-on-linux-x86-64:
-  en: 16c95a97b91d3ae7
-  zh: cb4a4239f7ca5766
+  en: 160cec9cf419b2e7
+  zh: c4043d540698d12e
 /master-gis/live-gis-showcase:
-  en: 0de4870e098da31c
-  zh: 449545171b7041a7
+  en: d74c097c5b248681
+  zh: adca3f699d23924b
 /master-gis/safety-and-runtime-limits:
-  en: 36aa21d545265811
-  zh: 17abb912a8792fa1
+  en: 9e4eec71568b2dc3
+  zh: 2c0f29f23bf55284
 /master-gis/workbench-components:
-  en: 1e118a8f2e83dedb
-  zh: 486d971f16e75519
+  en: 2ffc4b6ac78faddb
+  zh: 86e9018d9d5c7509
 /master-gis/license-and-notices:
   en: 1cb804546c357eef
   zh: 11c5139cd25c3826

@@ -112,6 +112,8 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 | `UNSAFE_DEV_EXTENSION_STORAGE`、`KEY_INVALID`、`INVALID_PAYLOAD` 或 `REVOCATION_INVALID` | 报告所指的开发存储、签名密钥、快照载荷或撤销记录未通过核验。 | 核对预期属主 UID 与权限，包括 `0700` 密钥目录和 `0600` 私钥。使用实际文件与目录，修复密钥存储时核对密钥配对。必要时从私有备份恢复可信文件。 |
 | `WINDOWS_PRIVATE_PERMISSION_UNVERIFIED` | Windows 上的权限检查无法确认访问权限为私有。 | 检查私有存储是否位于 NTFS，并确认启动器能核验其属主和 ACL。 |
 | 离线试跑失败 | 候选版本、样本或已配置的运行时未通过审计、执行或回读。 | 按试跑诊断修正具体问题。只有可恢复错误可在同轮内使用获准修复次数。遇清理、信任、撤销、安全或审计截断问题时停止。 |
+| GDAL/OGR 配方要求使用 GeoPackage | 源文件为 GeoJSON。 | 若获准使用 `gis_io_convert.batch`，对显式声明 WGS84 的单图层输入使用 `vector_geojson_to_gpkg`。否则在会话工作区提供预先转换的 GeoPackage。使用相对工作区的路径和确切的图层名。 |
+| `map.produce_cartography` 报告工作进程失败 | 宿主校验 `code`、`phase` 和 `reason`，仅返回预定义的值，并过滤包括堆栈跟踪在内的工作进程原始输出。 | 按报告提示处理。若 `execute` 阶段返回 `PROCESS_FAILED` 且原因为 `FAILED`，检查 QGIS 运行时与分配的内存。导出图幅较大时，缩小页面尺寸或降低 DPI。 |
 | `APPROVAL_REJECTED`，且 `denial.reason: policy-never` | 策略禁止发起审批。 | 停止重试。等待用户切换到 `workspace-write / ask` 后再申请单次批准。 |
 | `PUBLICATION_UNKNOWN` | 发布结果未知。 | 停止变更，核对活动选择及撤销检查点后再发起操作。 |
 
@@ -120,5 +122,7 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 ## 安全与运行边界
 
 试跑离线读取获准输入并隔离输出。试跑暂存无法访问永久签名密钥，也无法变更活动选择。永久密钥、信任记录与原始审批凭证由宿主管理。禁止任意 GPU 脚本。试跑仅覆盖小样本，实际成果须独立核验。
+
+交付经核验的 `map.produce_cartography` 打印版式时，在同一会话中使用 `gis.delivery.export`。在 `single-v1` 模式下传入已完成的制图调用 ID、`layout.png` 相对会话工作区的确切路径，以及新的 ZIP 路径。此模式打包单个版式。导出工具对照回执核验原始 `production.json`，并检查同目录下 PNG 的大小、SHA-256 和文件签名。ZIP 包含 `map/map.png` 和交付清单。[交付导出](../../packages/gis/delivery-export/README.zh.md)
 
 参见[工作台配置与运行限制](operations.zh.md#boundaries-and-advanced-tips)、[DAG 审批](workflows.zh.md#use-the-workbench-and-confirm-the-run)及内置 Processing 步骤的 [QGIS 目录配方](domain-recipes.zh.md#qgis-catalog-recipes)。

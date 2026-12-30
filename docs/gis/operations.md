@@ -63,6 +63,10 @@ The standalone check distinguishes host Python (`GIS_HOST_PYTHON`), worker Pytho
 
 With the required checks passing, the core can start when optional QGIS or GPU support is absent. In OCI mode, the probe, worker execution, and cleanup use the same local engine binding. `docker/generate-lock.py` generates an architecture-specific lock from a staged local Docker CPU image and pinned dependencies. `docker/build.py` accepts `--target-arch amd64|arm64` and refuses an ARM64 build when `docker/build-locks/arm64.json` is missing.
 
+On Linux Docker, if the standard CUDA probe fails, Doctor can retry without Container Device Interface (CDI) for a physical NVIDIA GPU with MIG disabled. The helper shipped with the trusted Launcher verifies the GPU UUID in NVIDIA Management Library (NVML), maps the selected GPU and required control devices, and mounts the driver libraries read-only.
+
+In OCI, road graph construction and accessibility use the image's system NetworkX package. Use a stable release in the range `>=3.6.1, <4`. [Road network accessibility](domain-recipes.md#network-and-spatial-statistics)
+
 <a id="platform-maturity"></a>
 
 ### Platform verification matrix
@@ -86,6 +90,8 @@ Windows users with legacy DPAPI XML credentials must re-enter their key in Windo
 Select signed `.dspack` files by task. GIS tools start unloaded and are discovered and mounted on demand from the authorized composition. The foundation accompanies every GIS selection. Scenario, flagship, and alias packs reference physical packs. Selection grants eligibility for discovery. The host separately grants file access and configures the required engines. [Pack declarations](../../packages/gis/bundle-manifest/packs/)
 
 `gis_set_active_tools` takes the complete desired list of deferred tool names and replaces the selection atomically. The host rechecks route authorization for every requested tool after loading and immediately before committing the change. If any tool fails validation, preparation or authorization, the previous selection stays in effect. A successful replacement is available from the next step. An empty list revokes all thematic tools and lets running calls finish.
+
+Permitted, callable GIS tools that are available immediately appear in `alreadyActive`. A request containing only those tools preserves the current deferred selection. After reopening a Session, use `gis_discover_capabilities` to confirm available tools, then send the complete desired deferred list again before using those tools.
 
 A refusal returns `UNAVAILABLE` with `unavailableTools`, `suggestedPacks` and `guidance`. Reported tools carry a reason such as `UNKNOWN_TOOL_NAME`, `NOT_DEFERRED_IN_PROFILE`, `ROUTE_DENIED` or the generic `UNAVAILABLE`. Pack suggestions identify owners in the official library catalog. Check installation and readiness separately. Use `gis_discover_capabilities` to check exact names and current availability. Retry only after correcting the full list or after availability changes. [Tool selection](../../packages/preset/gis-context-bridge/README.md)
 
@@ -123,6 +129,8 @@ Verify the platform archive SHA-256 against the publisher’s authenticated dige
 1. Open **master_gis**. If the slim left workspace sidebar shows **Configure API Key**, select it and enter your key in the native OS password dialog. The native host saves it in the system credential store. The WebView shows credential status only and has no plaintext key field.
 2. On first use, with the system credential ready and exactly one verified release available, master_gis automatically saves the default policy with the offline `deepseek-flash` rates and a shared $3.00 API budget. If several releases are available or the default rates are missing, choose the release and save the policy in **Settings → Models & Policy**. Leave the budget blank for no cap. For an unlisted model, enter and confirm its rates and context limit. The first check and **Check key and rates** run offline. **Test connection (billable)** sends a billable request.
 3. Select a workspace in the sidebar or choose **New**. The topographic map shows the current scenario, with shortcuts under **Quick switch**. You can also choose a pack in the bottom launch bar. Select **Launch master_gis** there to save and verify the selection and open the Web workbench. If you leave a new workspace ID blank, the launcher names it from the selected pack. Keep inputs and outputs in the workspace.
+
+The desktop Launcher follows the system's light or dark appearance. In forced-colors mode (`forced-colors`), controls, keyboard focus indicators and status badges use the system palette.
 
 **Settings** opens a drawer with four tabs. Use **Packs** for custom combinations and pack switches, **Diagnostics** for environment checks, **Models & Policy** for release setup, rates, budget and usage, and **Workspaces** for the workspace ID before first launch, runtime mode, container engine and deletion. If the environment check fails, resolve the reported issue and select **Retry environment check**. Required capability failures block launch. Optional gaps such as missing Xpra appear as notices when the required checks pass. [Launcher guide](../../apps/gis-launcher-desktop/README.md#quick-start)
 

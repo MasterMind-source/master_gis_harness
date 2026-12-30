@@ -55,6 +55,8 @@ For GPU container staging, set `GIS_GPU_PYTHON_ROOT` to the canonical absolute r
 
 Doctor v2 reports `geoai_cpu` and `geoai_gpu` separately. A missing GPU still permits core-only startup when core requirements are met. In the Content center, the mounted GeoAI Lab entry shows the reported `blocked` or `degraded` CPU status and its reason. Check the `geoai_gpu` tier separately before planning GPU training.
 
+When the standard CUDA probe fails on Linux Docker, Doctor can retry without CDI using the same NVML-verified GPU mapping and read-only driver mounts as `approvedTrainer`. A passing probe reports readiness. Training still requires separate approval and an exclusive lease. [Environment checks](operations.md#choose-and-verify-packs)
+
 1. **Hardware inventory.** Record GPU model, device UUID, live free VRAM, and available system RAM. Planning readouts report generic OCI GPU probe status and approved direct-UUID trainer status separately. The readouts are advisory and report `executionAuthorized: false`. Size tiles and batches within both memory budgets.
 2. **Spatial grouping.** Define disjoint training, validation, and final test areas in projected metres with spatial buffers (e.g., west/center/east across the Minjiang corridor, or 800 m separation on 10 m bridge imagery).
 3. **Frozen split.** In data preparation, freeze the block size, buffer, seed, reference grid, and input digests before resampling or tiling. Keep holdout files out of training and model selection and exclude group IDs from predictors.

@@ -48,7 +48,8 @@ After readback, geometry, and schema checks pass for a native `vector.buffer` wo
 
 1. Count building footprints intersecting each parcel while keeping parcels with zero intersections (multi-parcel buildings count toward each intersected parcel).
 2. For coverage percentage, clip footprints to parcel boundaries, guard against overlapping polygons inflating totals, and divide clipped area by parcel area.
-3. Save the table and rendered map, then summarize the distribution from the legend.
+3. If a GDAL/OGR recipe needs a GeoPackage, convert eligible parcel GeoJSON with `gis_io_convert.batch` using `vector_geojson_to_gpkg`, or start with a prepared GeoPackage. Save the table and render the map with `map.produce_cartography`. [Conversion guidance](creation-mode.md#recover-from-common-errors)
+4. Summarize the distribution from the legend. To deliver the verified `layout.png` as a ZIP, use `gis.delivery.export` with `single-v1` in the same Session. [Layout delivery](creation-mode.md#honest-boundaries-and-advanced-tips)
 
 > Count buildings intersecting each parcel, including parcels with zero buildings. Save the counts and render a map by count.
 
@@ -123,6 +124,8 @@ Catalog refresh reads bounded headers or footers and can leave coordinate ranges
 Use an approved directed road graph in a projected metre CRS with static distance or time costs and a resolved facility node. The precipitation example uses 42 NOAA GHCN-Daily stations from 24 January 2024 in `EPSG:26918` and station polygons with `station_id` and `precipitation_mm`.
 
 ### Road network accessibility
+
+In OCI mode, use an image with a stable NetworkX release in the range `>=3.6.1, <4`. The accessibility receipt records the version used to compute the result.
 
 1. Supply the pinned road graph manifest, facility node, and positive cost thresholds in the graph's unit (metres or seconds).
 2. Choose outbound (from the facility) or inbound (toward the facility) traversal and verify counts at each threshold against saved minimum costs. [Network accessibility contract](../../packages/gis/network-access/README.md#deployment-and-contract)

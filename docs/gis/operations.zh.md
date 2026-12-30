@@ -63,6 +63,10 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 必需项通过后，即使缺少可选的 QGIS 或 GPU 支持，也可启动核心能力。OCI 模式下的探测、工作进程执行和清理绑定到同一个本地引擎。`docker/generate-lock.py` 根据本地 Docker 中已暂存的 CPU 镜像和固定依赖生成对应架构的构建锁。`docker/build.py` 接受 `--target-arch amd64|arm64`，缺少 `docker/build-locks/arm64.json` 时拒绝构建 ARM64 镜像。
 
+在 Linux Docker 中，标准 CUDA 探测失败时，Doctor 可对未启用 MIG 的 NVIDIA 物理 GPU 重试，且无需容器设备接口（CDI）。可信启动器随附的辅助程序通过 NVIDIA 管理库（NVML）验证 GPU UUID，映射选定的 GPU 及所需的控制设备，并以只读方式挂载驱动库。
+
+在 OCI 中，路网构建和可达性分析使用镜像内的系统 NetworkX 包。请使用 `>=3.6.1, <4` 范围内的稳定版本。[路网可达性](domain-recipes.zh.md#network-and-spatial-statistics)
+
 <a id="platform-maturity"></a>
 
 ### 平台验证矩阵
@@ -86,6 +90,8 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 按任务选用签名 `.dspack` 文件。GIS 工具默认未加载，由工作台从已授权组合中按需发现并挂载。每个 GIS 组合均包含基础整合包。场景、旗舰与别名整合包引用实体整合包。选用后工具可被发现，宿主还需单独授予文件访问权限并配置所需引擎。[整合包声明](../../packages/gis/bundle-manifest/packs/)
 
 `gis_set_active_tools` 接受完整的目标延迟加载工具名称列表，并原子替换当前选择。宿主在加载后、提交变更前重新核对每个所请求工具的路由授权。任一工具校验、准备或授权失败时，原选择继续生效。替换成功后，新选择从下一步起可用。传入空列表会撤销所有专题工具，并等待正在运行的调用完成。
+
+已获授权且可立即调用的 GIS 工具列在 `alreadyActive` 中。请求仅包含这类工具时，保留当前的延迟加载工具选择。重新打开会话后，先用 `gis_discover_capabilities` 核对当前可用的工具，再重新提交完整的目标延迟加载工具列表，之后即可使用这些工具。
 
 拒绝时返回 `UNAVAILABLE`，包含 `unavailableTools`、`suggestedPacks` 和 `guidance`。列出的工具附带原因，例如 `UNKNOWN_TOOL_NAME`、`NOT_DEFERRED_IN_PROFILE`、`ROUTE_DENIED` 或通用的 `UNAVAILABLE`。整合包建议指明官方库目录中的归属，安装和就绪状态须另行核实。用 `gis_discover_capabilities` 核对准确名称与当前可用性。仅在修正完整列表或可用性变更后重试。[工具选择](../../packages/preset/gis-context-bridge/README.zh.md)
 
@@ -123,6 +129,8 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 1. 打开 **master_gis**。如果左侧窄栏显示**待配置密钥**，点击后在操作系统原生密码对话框中输入密钥。原生宿主将密钥存入系统凭据库。WebView 只显示凭据状态，没有明文密钥输入框。
 2. 首次使用时，如果系统凭据已就绪且只有一个已验签的发行版，master_gis 会自动保存默认策略，采用 `deepseek-flash` 离线费率及 3.00 美元的共享 API 预算。如果有多个发行版或缺少默认费率，请在**设置 → 模型与策略**中选择发行版并保存策略。预算留空表示不设上限。使用未列出的模型时，须填写并确认费率和上下文上限。首次检查和**检查密钥与费率**都在离线状态下运行。**测试连接（计费）**会发送计费请求。
 3. 在左栏选择工作区或点击**新建**。地形图展示当前场景，可通过**快速切换**选择其他场景，也可在底部启动栏选择整合包。点击启动栏中的**启动 master_gis**，保存并核验所选配置，然后打开 Web 工作台。新工作区 ID 留空时，启动器会根据所选整合包命名。将输入与输出保存在工作区内。
+
+桌面启动器跟随系统的浅色或深色外观。在强制颜色模式（`forced-colors`）下，控件、键盘焦点指示和状态徽标使用系统配色。
 
 点击**设置**可打开含四个选项卡的抽屉面板。**整合包管理**用于自定义组合和切换整合包，**环境诊断**用于检查运行环境，**模型与策略**用于配置发行版、费率和预算并查看用量，**工作区**用于在首次启动前设置 ID，也可设置运行模式和容器引擎或删除工作区。环境体检失败时，处理所报问题后点击**重试环境体检**。必需能力检查失败会阻止启动。必需项通过时，缺少 Xpra 等可选能力只显示提示。[启动器指南](../../apps/gis-launcher-desktop/README.zh.md#quick-start)
 
