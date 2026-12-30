@@ -6,11 +6,12 @@ import type GisPluginCatalog from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { CapabilitySourceMetadata } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import type { RuntimeReader } from './model.ts'
 import {
-  classifyCapabilityGaps, projectRuntimeCapabilities, runtimeIssue,
-  type ApprovedExtension, type CapabilityGap, type Doctor, type ExtensionInventory, type RuntimeHint,
+  assessCapabilityGaps, projectRuntimeCapabilities, runtimeIssue,
+  type ApprovedExtension, type CapabilityGap, type CapabilityGuidance, type Doctor, type ExtensionInventory, type RuntimeHint,
 } from './capability-gaps.ts'
 import { readLibraryIndex } from './library-index.ts'
-export type { AvailableCapability, CapabilityGap } from './capability-gaps.ts'
+import { expandIntentTerms } from './intent-lexicon.ts'
+export type { AvailableCapability, CapabilityGap, CapabilityGuidance } from './capability-gaps.ts'
 export { discoveryToolId, discoveryToolName, installDiscoveryTool } from './model.ts'
 import schema from '@deepseek-ai/schemastery'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
@@ -186,6 +187,8 @@ export type RuntimeDiscoveryResult =
     runtimeCapabilities?: RuntimeCapabilities
     /** Present when exact capability requests were supplied, in request order. */
     capabilityGaps?: CapabilityGap[]
+    /** Independent advice for each exact selector, aligned with capabilityGaps including duplicates. */
+    capabilityGuidance?: CapabilityGuidance[]
   }
 
 type Code = 'INVALID_CONFIG' | 'INVALID_QUERY' | 'SCOPE_REQUIRED' | 'STEP_REQUIRED'
@@ -375,7 +378,7 @@ export default class GisAgentToolDiscovery extends Service {
    * Model discovery revalidates the directory across steps and reports step-local admission separately.
    * @param agent - Initiating agent.
    * @param toolSet - Resolved tools for this step.
-   * @param request - Card search and limit, plus optional exact capability requests.
+   * @param request - Literal or bilingual intent card search and limit, plus optional exact capability requests.
    * @param catalog - Installed GIS catalog service.
    * @param presetId - Selected agent preset.
    * @param readRuntime - Reads current host capabilities.
@@ -429,29 +432,40 @@ export default class GisAgentToolDiscovery extends Service {
     const { sources } = aggregate
     const doctor = sources.doctor.freshness === 'fresh' ? sources.doctor.value : null
     const runtimeCapabilities = projectDoctorCapabilities(doctor)
-    const capabilityGaps = requested?.length ? classifyCapabilityGaps({
+    const assessments = requested?.length ? assessCapabilityGaps({
       ctx: this.ctx, agent, presetId, toolSet, routeAllowed, library: index.value, extensions, sources,
-    }, requested).map((gap): CapabilityGap => {
+    }, requested) : requested && []
+    const capabilityGaps = assessments?.map(({ gap }): CapabilityGap => {
       if (gap.runtime && gap.capability === gap.runtime.tier && runtimeCapabilities?.[gap.runtime.tier].status === 'not-applicable') {
         return { capability: gap.capability, status: 'unknown', reason: 'runtime-tier' }
       }
       return gap
-    }) : requested && []
+    })
     this.assertScope(agent, toolSet, signal)
     const currentTools = toolSet.view(agent)
     const admitted = new Set((sources.tools.value ?? []).filter(name => currentTools.has(name) && routeAllowed(name)
       && toolSet.exposure?.(name) !== 'deferred'))
     const snapshotRef = createHmac('sha256', this.signingKey)
       .update(stableJson([this.identity(agent), this.identity(toolSet), catalogVersion, [...admitted].sort(compare)])).digest('hex')
-    const matches = (...values: string[]) => !text || values.some(value => value.toLowerCase().includes(text))
+    const expanded = expandIntentTerms(text)
+    const literal = (value: string) => value.toLowerCase().includes(text)
+    const matches = (value: string) => literal(value) || expanded.has(value.toLowerCase())
+    const byLiteralName = (a: string, b: string) => Number(literal(b)) - Number(literal(a)) || compare(a, b)
     const safeName = (value: string) => toolName.test(value)
-    const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(compare)
+    const admittedTools = [...admitted].filter(name => safeName(name) && matches(name)).sort(byLiteralName)
     const mcp = (sources.mcp.value ?? []).filter(name => safeName(name) && routeAllowed(name) && inventory.some(tool => tool.name === name)
       && (!admitted.has(name) || typeof inventoryPolicy?.revision(name) === 'number') && matches(name))
-    const candidates: CapabilityCard[] = (sources.catalog.value ?? [])
-      .filter(row => matches(row.id, row.name, row.category, ...row.tools)
-        && (!row.tools.length || row.tools.some(name => routeAllowed(name) && !admitted.has(name))))
-      .map((row) => {
+    const matched = (sources.catalog.value ?? [])
+      .flatMap((row) => {
+        const names = [row.id, row.name, row.category, ...row.tools]
+        const direct = names.some(literal)
+        if ((!direct && !names.some(matches))
+          || (row.tools.length && !row.tools.some(name => routeAllowed(name) && !admitted.has(name)))) return []
+        return [{ row, direct }]
+      })
+      .sort((a, b) => Number(b.direct) - Number(a.direct))
+    const candidates: CapabilityCard[] = matched
+      .map(({ row }) => {
         const tools = row.tools.filter(name => routeAllowed(name) && !admitted.has(name)).slice(0, 4)
         const runtime = row.source === 'cloud' ? undefined : runtimeIssue(doctor, row.id, tools)
         return { id: row.id, source: 'gis-plugin-catalog', tools, status: row.designStatus, ...(runtime && { runtime }) }
@@ -460,7 +474,7 @@ export default class GisAgentToolDiscovery extends Service {
       id: name, source: 'MCP', tools: [name],
       status: typeof inventoryPolicy?.revision(name) === 'number' ? 'POLICY_VALIDATED' : 'REGISTERED',
     })
-    const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(compare)
+    const skills = (sources.skills.value ?? []).filter(name => safeName(name) && matches(name)).sort(byLiteralName)
     const approvedExtensions = extensionCards(extensions, text, limit)
     return {
       status: 'OK', catalogVersion, snapshotRef,
@@ -473,7 +487,7 @@ export default class GisAgentToolDiscovery extends Service {
       backendReady: doctor?.ready ?? null,
       ...(doctor?.mode && { mode: doctor.mode }),
       ...(runtimeCapabilities && { runtimeCapabilities }),
-      ...(capabilityGaps && { capabilityGaps }),
+      ...(assessments && capabilityGaps && { capabilityGaps, capabilityGuidance: assessments.map(row => row.guidance) }),
     }
   }
 

@@ -5,6 +5,7 @@ import type { RuntimeAggregate } from '@deepseek-ai/dsh-gis-plugin-catalog'
 import { gisCatalogEntries, type GisCatalogEntry } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type { readLibraryIndex } from './library-index.ts'
+import { coreOwners, packMembers, presetPlugins } from './deployment.generated.ts'
 
 /** A current capability that can be used directly or activated in the current profile. */
 export type AvailableCapability = {
@@ -38,7 +39,11 @@ type Decision = (
   | { status: 'available'; mode: 'active'; target: AvailableCapability }
   | { status: 'available'; mode: 'activation'; target: AvailableCapability & { source: 'lib'; packId: string } }
   | { status: 'forbidden'; reason: 'policy' | 'separate-authorization'; canonicalId: string }
-  | { status: 'unknown'; reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured' | 'runtime-tier' }
+  | {
+    status: 'unknown'
+    reason: 'index-incomplete' | 'backend-unready' | 'ambiguous' | 'extensions-unconfigured'
+      | 'runtime-tier' | 'pack-selection' | 'preset-selection'
+  }
   | { status: 'unknown'; reason: 'scientific-image-unverified'; message: string }
   | { status: 'unavailable'; reason: 'backend-unready'; runtime: RuntimeHint }
   | { status: 'missing' }
@@ -46,6 +51,38 @@ type Decision = (
 
 /** Read-only assessment in the current Agent scope. A Doctor tier alone carries no tool admission. */
 export type CapabilityGap = Decision & { capability: string }
+
+const actions = {
+  active: 'use',
+  deferred: 'activate_next_step',
+  pack_inactive: 'switch_pack_and_restart',
+  preset_required: 'select_preset_before_first_turn',
+  selected: 'check_exact_tool',
+  policy_forbidden: 'respect_policy',
+  dev_authorization_required: 'request_separate_dev_authorization',
+  unobserved: 'refresh_discovery',
+  not_probed: 'run_doctor',
+  runtime_unavailable: 'check_runtime',
+  ambiguous: 'check_exact_tool',
+  missing: 'request_creation_mode',
+} as const
+
+/** Advice paired by request position with the legacy gap. Pack choices are alternatives, never grants. */
+export interface CapabilityGuidance {
+  capability: string
+  reasonCode: keyof typeof actions
+  nextAction: typeof actions[keyof typeof actions]
+  recommendedPacks: string[]
+  recommendedPresets?: string[]
+}
+
+type Advice = Omit<CapabilityGuidance, 'capability'>
+type Assessment = Decision & { advice?: Advice }
+
+function advise(reasonCode: Advice['reasonCode'], recommendedPacks: string[] = [], recommendedPresets?: string[]): Advice {
+  return { reasonCode, nextAction: actions[reasonCode], recommendedPacks,
+    ...(recommendedPresets?.length && { recommendedPresets }) }
+}
 
 /** Verified descriptor fields used by discovery. Manifest text is untrusted data. */
 export type ApprovedExtension = {
@@ -91,9 +128,39 @@ const authoringTool = 'gis_author_trial'
 const statisticsId = 'gis-map-statistics'
 const chartTool = 'map.statistics.chart'
 const geoaiPack = 'gis-pack-geoai-dev'
+const flagship = 'gis-pack-workbench-all'
 const geoaiEntries = gisCatalogEntries.filter(row => row.source === 'lib' && row.id.startsWith('gis-geoai-')
   && row.requiresSeparateAuthorization)
 const activationTool = 'gis_set_active_tools'
+
+function deploymentOptions(owner: string, developer: boolean) {
+  const alternatives = Object.entries(packMembers).filter(([id, members]) =>
+    members.length > 1 && members.includes(owner) && !(developer && id === flagship))
+  return [owner, ...alternatives.map(([id]) => id)]
+}
+
+function adviceFor(decision: Assessment, backendReady: boolean | undefined, developer: boolean): Advice {
+  if (decision.advice) return decision.advice
+  const { runtime } = decision
+  if (runtime?.reasonCode === 'DEV_AUTHORIZATION_REQUIRED'
+    || (decision.status === 'forbidden' && decision.reason === 'separate-authorization')) {
+    return advise('dev_authorization_required', [geoaiPack])
+  }
+  if (decision.status === 'forbidden') return advise('policy_forbidden')
+  if (decision.status === 'missing') return advise('missing')
+  if (runtime?.reasonCode === 'OCI_NOT_PROBED') return advise('not_probed')
+  if (runtime?.reasonCode === 'PACK_NOT_SELECTED') {
+    return advise('pack_inactive', runtime.affectedPacks.filter(id => Object.hasOwn(packMembers, id)
+      && !(developer && id === flagship)))
+  }
+  if (decision.status === 'available') return advise(decision.mode === 'activation' ? 'deferred' : 'active')
+  if (decision.status === 'unavailable' || runtime && runtime.status !== 'ready') return advise('runtime_unavailable')
+  if (decision.reason === 'runtime-tier') return advise('selected')
+  if (decision.reason === 'ambiguous') return advise('ambiguous')
+  if (decision.reason === 'backend-unready' && backendReady === false) return advise('runtime_unavailable')
+  return advise('unobserved')
+}
+
 const qgisEntries = new Set([
   'gis-qgis-studio', 'gis-qgis-layout-bridge', 'gis-ext-qgis-processing',
   'gis-map-atlas', 'gis-map-labeling', 'gis-map-layout', 'gis-map-production',
@@ -185,17 +252,21 @@ const scientificImageUnverified = {
 /**
  * Assess requests in order using all declarations, the current admission and the signed extension store.
  * @param view - Trusted profile and live step observations, with the full inventories for this pass.
- * @param requests - Exact canonical IDs, tool names, library pack or asset IDs, or signed extension tags.
+ * @param requests - Exact canonical IDs, tool names, pack, preset or asset IDs, or signed extension tags.
  * @returns One advisory result per request. Only complete, ready sources may report absence.
  */
-export function classifyCapabilityGaps(view: GapView, requests: readonly string[]): CapabilityGap[] {
+export function assessCapabilityGaps(view: GapView, requests: readonly string[]): {
+  gap: CapabilityGap
+  guidance: CapabilityGuidance
+}[] {
   const { ctx, agent, presetId, sources, toolSet, routeAllowed, library, extensions } = view
   const bridgeConfig = activeConfig(ctx, 'gis-context-bridge') as BridgeConfig | undefined
   const bridge = bridgeConfig?.profile === presetId ? bridgeConfig : undefined
   const activationConfig = activeConfig(ctx, 'gis-plugin-activation') as { entries: ActivationRow[] } | undefined
   const mapping = new Map(activationConfig?.entries.map(row => [row.id, row]))
   const deferred = new Set(bridge?.deferredTools)
-  const enabledPacks = new Set(bridge?.enabledPacks)
+  const enabledPacks = new Set(['gis-pack-foundation', ...bridge?.enabledPacks ?? []])
+  const developer = enabledPacks.has(geoaiPack)
   const admitted = (name: string) => routeAllowed(name) && !!ctx.tools.executable(name, agent, toolSet)
   const doctor: Doctor | null = sources.doctor.freshness === 'fresh' ? sources.doctor.value : null
   const backendReady = doctor?.ready
@@ -207,11 +278,13 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
       return row?.tools.length === entry.tools.length && entry.tools.every(name => row.tools.includes(name))
     })
 
+  function hasAuthoringGrant() {
+    const authorizedProfile = presetId === 'gis-dev-authoring' || developer
+    return authorizedProfile && admitted(authoringTool) && !!ctx.get('gisAgentPluginCreation')
+  }
+
   function hasSeparateGrant(entry: GisCatalogEntry) {
-    if (entry.id === authoringId) {
-      const authorizedProfile = presetId === 'gis-dev-authoring' || bridge?.enabledPacks?.includes('gis-pack-geoai-dev')
-      return authorizedProfile && admitted(authoringTool) && !!ctx.get('gisAgentPluginCreation')
-    }
+    if (entry.id === authoringId) return hasAuthoringGrant()
     return bridge?.thematicActivation?.hasSeparateAuthorization?.(agent, entry) === true
   }
 
@@ -221,15 +294,16 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
       !routeAllowed(name) || (ctx.tools.get(name) && !ctx.tools.get(name, agent)))) return forbidden(entry.id)
   }
 
-  function activationBlock(entry: GisCatalogEntry, tools: readonly string[], ancestors = new Set<string>()): Decision | undefined {
+  function activationBlock(entry: GisCatalogEntry, tools: readonly string[], ancestors = new Set<string>()): Assessment | undefined {
     const denied = policy(entry, tools)
     if (denied) return denied
     const runtime = runtimeIssue(doctor, entry.id, tools)
     if (runtime && !viewerOnly(runtime)) return { ...unready, runtime }
     const row = mapping.get(entry.id)
     if (!row || ancestors.has(entry.id)) return incomplete
-    if (row.readiness === 'unavailable' || (entry.source === 'core' && installations.get(entry.id)?.loader !== 'active'
-      && (!entry.tools.length || !entry.tools.every(admitted)))) return unready
+    if (row.readiness === 'unavailable') return { ...unready, advice: advise('runtime_unavailable') }
+    if (entry.source === 'core' && installations.get(entry.id)?.loader !== 'active'
+      && (!entry.tools.length || !entry.tools.every(admitted))) return unready
     const next = new Set([...ancestors, entry.id])
     for (const id of row.requires) {
       const dependency = catalog.get(id)
@@ -238,16 +312,27 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     }
   }
 
-  function catalogDecision(entry: GisCatalogEntry, tools: readonly string[]): Decision {
+  function catalogDecision(entry: GisCatalogEntry, tools: readonly string[]): Assessment {
     const denied = policy(entry, tools)
     if (denied) return denied
     if (entry.source === 'cloud') return forbidden(entry.id)
     const installation = installations.get(entry.id)
     if (installation?.loader === 'disabled') return forbidden(entry.id)
     const projected = library?.domains.get(entry.id)
-    if (entry.id === statisticsId) {
-      if (!projected || !bridge?.enabledPacks) return incomplete
-      if (!enabledPacks.has(projected.packId)) return forbidden(entry.id)
+    const active = tools.length ? tools.every(admitted) : installation?.loader === 'active'
+    if (entry.source === 'lib' && !projected) return incomplete
+    if (!active || entry.id === statisticsId) {
+      if (!active && entry.source === 'lib' && !routeAllowed(activationTool)) return forbidden(entry.id)
+      if (entry.source === 'lib' && !bridge?.enabledPacks) return incomplete
+      const owner = projected?.packId ?? coreOwners[entry.id]
+      if (owner && bridge?.enabledPacks && !enabledPacks.has(owner)) {
+        return { ...forbidden(entry.id), advice: advise('pack_inactive', deploymentOptions(owner, developer)) }
+      }
+      if (bridge && presetPlugins[presetId]?.includes(entry.id) === false
+        && installation?.loader === 'unconfigured' && !tools.some(name => deferred.has(name))) {
+        const presets = Object.keys(presetPlugins).filter(id => presetPlugins[id]?.includes(entry.id))
+        if (presets.length) return { ...forbidden(entry.id), advice: advise('preset_required', [], presets) }
+      }
     }
     const chart = tools.includes(chartTool)
     const chartOnOci = chart && doctor?.mode === 'oci'
@@ -259,12 +344,11 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     if (chart && (backendReady !== true || !doctor.mode || !core)) return unready
     const evidence = chart && core ? runtimeHint('core_vector_table', core) : runtime
     const advice = evidence && { runtime: evidence }
-    if (entry.source === 'lib' && !library) return incomplete
     const target: AvailableCapability = {
       canonicalId: entry.id, source: entry.source, packId: projected?.packId ?? null,
       requiredTools: [...tools], requiredAssets: [], requiresSeparateAuthorization: entry.requiresSeparateAuthorization === true,
     }
-    if (tools.length ? tools.every(admitted) : installation?.loader === 'active') {
+    if (active) {
       if (entry.source === 'lib' && mapping.has(entry.id)) {
         const blocked = activationBlock(entry, tools)
         if (blocked) return blocked
@@ -278,11 +362,8 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
         ctx.tools.get(name) && !ctx.tools.get(name, agent))) return forbidden(entry.id)
       return unready
     }
-    if (!bridge) return incomplete
     if (tools.some(name => !deferred.has(name))) return forbidden(entry.id)
     if (!projected || !tools.length) return incomplete
-    if (!enabledPacks.has(projected.packId)) return forbidden(entry.id)
-    if (!routeAllowed(activationTool)) return forbidden(entry.id)
     const blocked = activationBlock(entry, tools)
     if (blocked) return blocked
     if (backendReady !== true || !admitted(activationTool)) return unready
@@ -315,7 +396,7 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     } }
   }
 
-  function classify(request: string): Decision {
+  function classify(request: string): Assessment {
     const tier = tierIds.find(id => id === request)
     if (tier) {
       const capability = doctor?.capabilities?.[tier]
@@ -327,25 +408,19 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     if (exact) return catalogDecision(exact, exact.id === authoringId ? [authoringTool] : exact.tools)
     const toolOwner = gisCatalogEntries.find(row => row.tools.includes(request))
     if (toolOwner) return catalogDecision(toolOwner, [request])
-    if (extensions.status === 'verified') {
-      const byId = extensions.rows.find(row => row.extension_id === request)
-      if (byId) return extensionDecision(byId)
-      const [first, second] = extensions.rows.filter(row => row.capability_tags.includes(request))
-      if (second) return { status: 'unknown', reason: 'ambiguous' }
-      if (first) return extensionDecision(first)
-    }
     const pack = [...library?.domains.values() ?? []].filter(row => row.packId === request)
     if (request === geoaiPack) {
       if (geoaiEntries.some(entry => !hasSeparateGrant(entry))) return forbidden(request, 'separate-authorization')
       if (!library || geoaiEntries.some(entry => !pack.some(row => row.id === entry.id))) return incomplete
     }
     if (pack.length) {
-      const decisions = pack.map((row) => {
+      const decisions = pack.map((row): Assessment => {
         const entry = catalog.get(row.id)
         return entry ? catalogDecision(entry, entry.tools) : forbidden(row.id)
       })
-      const denied = decisions.find(decision => decision.status === 'forbidden')
-      if (denied) return forbidden(request, denied.reason)
+      const denied = decisions.find(decision => decision.status === 'forbidden' && !decision.advice)
+        ?? decisions.find(decision => decision.status === 'forbidden')
+      if (denied?.status === 'forbidden') return { ...denied, canonicalId: request }
       const blocked = decisions.find(decision => decision.status === 'unavailable')
       if (blocked) return blocked
       const uncertain = decisions.find(decision => decision.status === 'unknown')
@@ -356,6 +431,28 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
         ? { status: 'available', mode: 'activation', target }
         : { status: 'available', mode: 'active', target }
     }
+    const packId = request === 'workbench-all' ? flagship : request
+    if (Object.hasOwn(packMembers, packId)) {
+      if (!bridge?.enabledPacks) return incomplete
+      if (developer && packId === flagship) return forbidden(request)
+      const selected = packMembers[packId]?.every(id => enabledPacks.has(id))
+      return { status: 'unknown', reason: 'pack-selection',
+        advice: selected ? advise('selected') : advise('pack_inactive', [packId]) }
+    }
+    if (Object.hasOwn(presetPlugins, request)) {
+      if (request === 'gis-dev-authoring' && !hasAuthoringGrant()) {
+        return forbidden(request, 'separate-authorization')
+      }
+      return { status: 'unknown', reason: 'preset-selection',
+        advice: request === presetId ? advise('selected') : advise('preset_required', [], [request]) }
+    }
+    if (extensions.status === 'verified') {
+      const byId = extensions.rows.find(row => row.extension_id === request)
+      if (byId) return extensionDecision(byId)
+      const [first, second] = extensions.rows.filter(row => row.capability_tags.includes(request))
+      if (second) return { status: 'unknown', reason: 'ambiguous' }
+      if (first) return extensionDecision(first)
+    }
     const asset = library?.assets.get(request) ?? [...library?.assets.values() ?? []]
       .find(row => row.files.some(file => file.path === request))
     if (asset) return extensions.status === 'unknown' ? incomplete : forbidden(asset.id)
@@ -365,12 +462,26 @@ export function classifyCapabilityGaps(view: GapView, requests: readonly string[
     }
     if (!routeAllowed(request) || ctx.tools.get(request) && !ctx.tools.get(request, agent)) return forbidden(request)
     if (ctx.tools.get(request, agent) || backendReady !== true) return unready
-    if (!catalogComplete || !library || !bridge || !activationConfig || extensions.status === 'unknown'
+    if (!catalogComplete || !library || !bridge?.enabledPacks || !activationConfig || extensions.status === 'unknown'
       || ![...toolSet.view(agent).keys()].some(admitted) || installations.size !== catalog.size
       || sources.tools.freshness !== 'fresh'
       || sources.installation.freshness !== 'fresh' || sources.mcp.freshness !== 'fresh') return incomplete
     return extensions.status === 'unconfigured' ? { status: 'unknown', reason: 'extensions-unconfigured' } : { status: 'missing' }
   }
 
-  return requests.map(capability => ({ capability, ...classify(capability) }))
+  return requests.map((capability) => {
+    const decision = classify(capability)
+    const { advice: _advice, ...legacy } = decision
+    return { gap: { capability, ...legacy }, guidance: { capability, ...adviceFor(decision, backendReady, developer) } }
+  })
+}
+
+/**
+ * Read the legacy assessments without deployment advice.
+ * @param view - Trusted Agent scope and observed inventories.
+ * @param requests - Exact selectors in request order.
+ * @returns One admission or gap per selector.
+ */
+export function classifyCapabilityGaps(view: GapView, requests: readonly string[]): CapabilityGap[] {
+  return assessCapabilityGaps(view, requests).map(({ gap }) => gap)
 }

@@ -38,3 +38,68 @@ test('only confirmed absence can request the separately authorized authoring pro
       { capability, tier: null, action: 'refuse-creation-mode', status, reason })
   }
 })
+
+test('paired discovery advice explains activation, presets, packs and authorization', () => {
+  const cases = [
+    [{ status: 'available', mode: 'active', target: core }, 'active', 'use', 'use', /this step/u],
+    [{ status: 'available', mode: 'activation', target: library }, 'deferred', 'activate_next_step', 'activate', /next step/u],
+    [{ status: 'forbidden', reason: 'policy' }, 'preset_required', 'select_preset_before_first_turn',
+      'refuse-creation-mode', /gis-3d-survey before the first turn/u, { recommendedPresets: ['gis-3d-survey'] }],
+    [{ status: 'forbidden', reason: 'policy' }, 'pack_inactive', 'switch_pack_and_restart',
+      'refuse-creation-mode', /gis-pack-qgis or gis-pack-workbench-all in Launcher and restart/u,
+      { recommendedPacks: ['gis-pack-qgis', 'gis-pack-workbench-all'] }],
+    [{ status: 'forbidden', reason: 'policy' }, 'policy_forbidden', 'respect_policy',
+      'refuse-creation-mode', /Current policy blocks/u],
+    [{ status: 'forbidden', reason: 'separate-authorization' }, 'dev_authorization_required', 'request_separate_dev_authorization',
+      'refuse-creation-mode', /separate authorization.*single-use approval/u, { recommendedPacks: ['gis-pack-geoai-dev'] }],
+  ]
+  for (const [gap, reasonCode, nextAction, action, wording, selections] of cases) {
+    const capability = 'mapping-task'
+    const attribution = { capability, reasonCode, nextAction, recommendedPacks: [], ...selections }
+    const { guidance, ...legacy } = planCapabilityGap({ capability, ...gap }, attribution)
+    assert.deepEqual(legacy, planCapabilityGap({ capability, ...gap }))
+    assert.equal(legacy.action, action)
+    assert.match(guidance.message, wording)
+    const { capability: _capability, ...expected } = attribution
+    assert.deepEqual(guidance, { ...expected, message: guidance.message })
+  }
+})
+
+test('paired discovery advice distinguishes broken, unobserved and unprobed runtimes', () => {
+  const capability = 'geoai_gpu'
+  const cases = [
+    ['unavailable', 'backend-unready', 'runtime_unavailable', 'check_runtime', /UNAVAILABLE.*Verify CUDA passthrough/u, 'Verify CUDA passthrough.'],
+    ['unknown', 'index-incomplete', 'unobserved', 'refresh_discovery', /observations are incomplete.*Refresh discovery/u],
+    ['unknown', 'runtime-tier', 'not_probed', 'run_doctor', /Run Doctor.*Select OCI and rerun Doctor/u, 'Select OCI and rerun Doctor.'],
+    ['unknown', 'runtime-tier', 'selected', 'check_exact_tool', /Check the exact tool/u],
+    ['unknown', 'ambiguous', 'ambiguous', 'check_exact_tool', /Several capabilities match/u],
+  ]
+  for (const [status, reason, reasonCode, nextAction, wording, remediation] of cases) {
+    const plan = planCapabilityGap({ capability, status, reason, runtime: { remediation } },
+      { capability, reasonCode, nextAction, recommendedPacks: [] })
+    assert.equal(plan.action, 'refuse-creation-mode')
+    assert.equal(plan.status, status)
+    assert.equal(plan.reason, reason)
+    assert.equal(plan.guidance.reasonCode, reasonCode)
+    assert.equal(plan.guidance.nextAction, nextAction)
+    assert.match(plan.guidance.message, wording)
+  }
+})
+
+test('paired creation advice requires matching confirmed absence', () => {
+  const capability = 'gis-new-analysis'
+  const missing = { capability, status: 'missing' }
+  const attribution = { capability, reasonCode: 'missing', nextAction: 'request_creation_mode', recommendedPacks: [] }
+  const plan = planCapabilityGap(missing, attribution)
+  assert.equal(plan.action, 'request-creation-mode')
+  assert.match(plan.guidance.message, /confirmed this capability is missing.*separate authorization/u)
+  for (const [gap, row] of [
+    [{ capability, status: 'unknown', reason: 'index-incomplete' }, attribution],
+    [missing, { ...attribution, capability: 'other-capability' }],
+    [missing, { ...attribution, reasonCode: 'unobserved', nextAction: 'refresh_discovery' }],
+    [missing, { ...attribution, nextAction: 'refresh_discovery' }],
+  ]) {
+    assert.deepEqual(planCapabilityGap(gap, row),
+      { capability, tier: null, action: 'refuse-creation-mode', status: 'unknown', reason: 'discovery-guidance-mismatch' })
+  }
+})

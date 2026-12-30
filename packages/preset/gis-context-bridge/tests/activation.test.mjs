@@ -412,7 +412,7 @@ function degradedSnapshot() {
   return { ...v1, ...matrix, privateValue }
 }
 
-async function doctorFixture(t, maxBytes = 4096) {
+async function doctorFixture(t, maxBytes = 4096, list = async () => ({ entries: [] })) {
   const cwd = await mkdtemp(join(await realpath(tmpdir()), 'gis-doctor-consumer-'))
   const path = join(cwd, 'doctor.json')
   const ctx = new Context()
@@ -431,17 +431,24 @@ async function doctorFixture(t, maxBytes = 4096) {
   ctx.provide('loader', { entries: () => [] })
   ctx.provide('gisPluginActivation', {})
   ctx.provide('sandboxPolicy', { resolve: () => ({ workspaceRoot: cwd }) })
-  ctx.provide('systemPrompt', { tools() {}, section: () => () => {} })
+  const systemSections = new Map()
+  ctx.provide('systemPrompt', { tools() {}, section(section) {
+    systemSections.set(section.name, section)
+    return () => systemSections.delete(section.name)
+  } })
   ctx.provide('skills', { async snapshot() { return { complete: true, skills: [] } } })
-  ctx.provide('workspaceFiles', {})
+  ctx.provide('workspaceFiles', { list })
   ctx.provide('gisAgentContext', {
     limits: { maxReferences: 32, snapshotBytes: 32768 },
-    async select() { return { items: [], omitted: { byteBudget: 0, unauthorized: 0 } } },
+    async select(_session, { candidates }) {
+      return { items: candidates.map(item => ({ ...item, file: { version: '1' }, fields: [] })),
+        omitted: { byteBudget: 0, unauthorized: 0 } }
+    },
   })
   await ctx.plugin(Catalog)
   await ctx.plugin(Discovery, { labels: [] })
   await ctx.plugin(bridgePlugin, { profile, doctorSnapshot: path, workspaceRoot: cwd, maxBytes,
-    candidates: async () => [], modelSkillAllowlist: [] })
+    modelSkillAllowlist: [] })
   for (const name of [coreTool, qgisTool]) {
     ctx.effect(() => ctx.tools.register({ name, description: name, parameters: {},
       output: { schema: { type: 'string' }, render: () => [] },
@@ -455,14 +462,15 @@ async function doctorFixture(t, maxBytes = 4096) {
   const request = { agent, turn: 1, step: 1, signal }
   return {
     session,
+    systemSections,
     async publish(raw) {
       await writeFile(path, typeof raw === 'string' ? raw : JSON.stringify(raw))
       await utimes(path, checkedAt / 1000, checkedAt / 1000)
     },
     age(ms) { now = checkedAt + ms },
     discover(capabilities) { return tool.execute(capabilities ? { capabilities } : {}, { agent, toolSet, signal }) },
-    async prepare() {
-      const messages = [createUserMessage({ content: [{ type: 'text', text: 'Check available tools' }], source: { kind: 'user' } })]
+    async prepare(text = 'Check available tools') {
+      const messages = [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })]
       return ctx.waterfall('agent/pre-step', { ...request, messages }, async () => ({ kind: 'enter', messages }))
     },
     project() {
@@ -472,6 +480,61 @@ async function doctorFixture(t, maxBytes = 4096) {
     },
   }
 }
+
+test('workbench rules fit the UTF-8 context cap and describe the next action in plain language', async t => {
+  const f = await doctorFixture(t)
+  const rules = f.systemSections.get('gis-workbench-rules')
+  const { maxBytes } = bridgePlugin.gisContextBudgetSchema.parse({})
+  assert.equal(maxBytes, 4096)
+  assert.ok(Buffer.byteLength(JSON.stringify(rules), 'utf8') < maxBytes)
+  for (const wording of [
+    /omits filenames or steps, inspect the workspace and data\/ before asking/u,
+    /scope, time range, thresholds or deliverables.*one turn and never re-ask/u,
+    /skill-geodata-intake.*dataset\.schema_validate and dataset\.attributes\.clean.*preserve the originals.*Never guess a missing CRS/u,
+    /gis_set_active_tools and wait until the next step.*before the first turn.*switch it in Launcher and restart/u,
+    /separate GeoAI developer authorization.*single-use approval.*GeoAI or workflow run/u,
+    /host, OCI or GPU failure as UNAVAILABLE.*exact capability check returns missing/u,
+  ]) assert.match(rules.text, wording)
+})
+
+test('a vague request includes direct data files and never enumerates downloads or redirected directories', async t => {
+  const listed = []
+  const file = name => ({ type: 'file', name })
+  const directory = name => ({ type: 'directory', name })
+  const f = await doctorFixture(t, 4096, async (_scope, path) => {
+    listed.push(path)
+    if (path === '.') return { path, entries: [file('area.shp'), directory('downloads'), file('downloads/public/leak.csv'),
+      directory('data'), directory('assets'), directory('inputs')] }
+    if (path === 'data') return { path, entries: [file('河流.geojson'), file('影像.tif'), file('观测.csv'),
+      directory('nested'), file('note.txt'), file('../downloads/leak.csv'), file('bad\\leak.csv')] }
+    if (path === 'assets') return { path, entries: [file('grid.tiff')] }
+    return { path: 'downloads/public', entries: [file('redirected.csv')] }
+  })
+  const result = await f.prepare('帮我看看这里有什么数据可以做地图')
+  assert.deepEqual(listed, ['.', 'data', 'assets', 'inputs'])
+  const message = result.messages.at(-1)
+  assert.equal(message.source.kind, 'gis-agent-context')
+  const context = JSON.parse(message.content[0].text.split('\n')[1])
+  assert.deepEqual(context.files, [
+    { path: 'area.shp', kind: 'vector' }, { path: 'data/河流.geojson', kind: 'vector' },
+    { path: 'data/影像.tif', kind: 'raster' }, { path: 'data/观测.csv', kind: 'metadata' },
+    { path: 'assets/grid.tiff', kind: 'raster' },
+  ])
+  assert.ok(!f.project().text.includes('河流'))
+})
+
+test('workspace context accounts for UTF-8 data paths within the complete message budget', async t => {
+  const entries = Array.from({ length: 30 }, (_, i) => ({ type: 'file', name: '测'.repeat(80) + i + '.csv' }))
+  const f = await doctorFixture(t, 4096, async (_scope, path) => ({
+    path, entries: path === '.' ? [{ type: 'directory', name: 'data' }] : entries,
+  }))
+  const { content } = (await f.prepare()).messages.at(-1)
+  const { files, omitted } = JSON.parse(content[0].text.split('\n')[1])
+  assert.ok(files.length > 0 && files.length < 8)
+  assert.equal(files.length + omitted, entries.length)
+  assert.ok(Buffer.byteLength(JSON.stringify(content)) <= 4096)
+  assert.equal(bridgePlugin.gisContextBudgetSchema.safeParse({ maxBytes: 4097 }).success, false)
+})
 
 test('discovery reads both Doctor versions and reports optional gaps while core stays available', async t => {
   const f = await doctorFixture(t)
