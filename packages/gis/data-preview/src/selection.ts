@@ -8,7 +8,7 @@ import { datasetRevision } from './progressive.ts'
 import { withPreviewFile } from './preview.ts'
 import { selectionFailure } from './selection-errors.ts'
 import type {
-  DatasetFeatureRecord, DatasetPreviewRequest, DatasetPreviewResult, PreviewWindow, QgisSelectionIdentity,
+  DatasetFeatureRecord, DatasetPreview, DatasetPreviewRequest, DatasetPreviewResult, PreviewWindow, QgisSelectionIdentity,
   SelectionDetailReference, SelectionFailure, ViewerDeliveryResult,
 } from './types.ts'
 
@@ -194,25 +194,33 @@ export async function selectionReader(scope: Scope, input: unknown): Promise<() 
       return snapshot
     }
   }
-  const render = async (file: z.infer<typeof raster>, targetCrs?: string) => {
+  const render = async (file: z.infer<typeof raster>, primary?: Extract<DatasetPreview, { kind: 'raster' }>) => {
     const meta = await metadata(file)
     if (!meta.raster) denied('INVALID_GEOMETRY')
-    const { bands, stretch, noDataMask, window } = file
+    if (intent.kind === 'raster' && intent.right && (!meta.raster.comparable || !meta.raster.units)) denied('INVALID_GEOMETRY')
+    const { bands, stretch, noDataMask } = file
+    if (primary && !primary.bounds) denied('INVALID_GEOMETRY')
     const result = await scope.inspect(file.path, { kind: 'raster', revision: meta.revision, bands,
       stretch: { mode: stretch.mode, ...(stretch.low === undefined ? {} : { low: stretch.low }),
         ...(stretch.high === undefined ? {} : { high: stretch.high }) },
-      noDataMask, window, maxWidth: 640, maxHeight: 420, ...(targetCrs ? { targetCrs } : {}) })
+      noDataMask, ...(primary ? {
+        window: primary.bounds, targetCrs: primary.crs,
+        targetGrid: { width: primary.sampledWidth, height: primary.sampledHeight, validMask: primary.validMask },
+      } : { window: file.window, maxWidth: 640, maxHeight: 420 }) })
     if (!result.ok) denied(selectionFailure(result.code))
     if (result.value.kind !== 'raster') denied('UNAVAILABLE')
-    const { range, crs, bounds } = result.value
-    return { path: file.path, fileSha256: file.sha256, bands, cmap: bands.length === 3 ? 'rgb' : 'gray',
+    if (result.value.coverage !== 'valid') denied('INVALID_GEOMETRY')
+    const { range, crs, bounds, sampledWidth, sampledHeight } = result.value
+    const facts = { path: file.path, fileSha256: file.sha256, bands, sampledWidth, sampledHeight, cmap: bands.length === 3 ? 'rgb' : 'gray',
       stretch, min: range?.[0] ?? null, max: range?.[1] ?? null, noDataMask, bbox: bounds, crs: crs || 'unknown' }
+    return { view: result.value, facts }
   }
   const describe = async () => {
     if (intent.kind === 'raster') {
       if ((intent.mode === 'single') !== !intent.right) denied('INVALID_GEOMETRY')
-      const left = await render(intent.left)
-      const right = intent.right ? await render(intent.right, left.crs) : undefined
+      if (intent.right && intent.right.noDataMask !== intent.left.noDataMask) denied('INVALID_GEOMETRY')
+      const { view, facts: left } = await render(intent.left)
+      const right = intent.right ? (await render(intent.right, view)).facts : undefined
       return { kind: intent.kind, crs: left.crs, rasterParams: { left, right, mode: intent.mode, position: intent.position } }
     }
     const viewer = await scope.viewer(intent.path, intent.sha256)

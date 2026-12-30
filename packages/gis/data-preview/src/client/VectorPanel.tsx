@@ -1,10 +1,10 @@
 /** Vector map controls, overlay legend, and paginated attribute table. */
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { maxSelectionFeatures } from '../click-back.ts'
-import type { DatasetLayer, PreviewWindow } from '../types.ts'
+import { vectorPreviewBudget, type DatasetLayer, type MapFeature, type PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
-import { MapView, paletteSwatch, paletteSwatches, type LayerPalette } from './MapView.tsx'
+import { MapView, paletteSwatch, paletteSwatches, type LayerPalette, type MapLayerSpec } from './MapView.tsx'
 import { errorMessage, fmtNum, pageSize, type useDatasetReads } from './useDatasetReads.tsx'
 import type { useFeatureSelection } from './useFeatureSelection.tsx'
 import { useOrderedMapLayers, type useOverlays } from './useOverlays.tsx'
@@ -12,6 +12,70 @@ import type { CompareMode } from './view-state.ts'
 import css from './GisPreview.module.css'
 
 const maxOffset = 20000
+
+function composePreview(layers: MapLayerSpec[]) {
+  let features: number = vectorPreviewBudget.features
+  let vertices: number = vectorPreviewBudget.vertices
+  let limited = false
+  const visible = layers.filter(layer => layer.visible)
+    .map<{ layer: MapLayerSpec; drawn: MapFeature[] }>(layer => ({ layer, drawn: [] }))
+  const count = Math.max(0, ...visible.map(({ layer }) => layer.features.length))
+  // Take features in sample order, alternating visible layers when they compete for space.
+  for (let index = 0; index < count && features > 0 && vertices > 0; index++) {
+    for (const { layer, drawn } of visible) {
+      const feature = layer.features[index]
+      if (!feature) continue
+      const size = feature.shapes.reduce((sum, shape) => sum
+        + shape.paths.reduce((points, path) => points + path.length, 0), 0)
+      if (features === 0 || size > vertices) continue
+      drawn.push(feature)
+      features--
+      vertices -= size
+    }
+  }
+  const trimmed = new Map<MapLayerSpec, MapLayerSpec>()
+  for (const { layer, drawn } of visible) {
+    if (drawn.length !== layer.features.length) {
+      limited = true
+      trimmed.set(layer, { ...layer, features: drawn })
+    }
+  }
+  return {
+    layers: limited ? layers.map(layer => trimmed.get(layer) ?? layer) : layers,
+    features: vectorPreviewBudget.features - features,
+    vertices: vectorPreviewBudget.vertices - vertices,
+    limited,
+  }
+}
+
+function featureExtent(feature: MapFeature | null): PreviewWindow | null {
+  if (!feature) return null
+  let west = Infinity
+  let east = -Infinity
+  let south = Infinity
+  let north = -Infinity
+  for (const shape of feature.shapes) {
+    for (const path of shape.paths) {
+      for (const [x, y] of path) {
+        if (x === undefined || y === undefined) continue
+        west = Math.min(west, x)
+        east = Math.max(east, x)
+        south = Math.min(south, y)
+        north = Math.max(north, y)
+      }
+    }
+  }
+  return west === Infinity ? null : { west, east, south, north }
+}
+
+function legendFields(features: MapFeature[], t: VectorPanelProps['t']) {
+  const fields = new Set<string>()
+  for (const feature of features) {
+    const field = Object.entries(feature.properties).find(([, value]) => typeof value === 'number' && Number.isFinite(value))
+    fields.add(field?.[0] ?? t('fidColumn'))
+  }
+  return [...fields].join(', ')
+}
 
 function attributeScrollDirection({ scrollWidth, clientWidth, scrollLeft }: HTMLDivElement) {
   const end = scrollWidth - clientWidth
@@ -31,6 +95,9 @@ interface VectorPanelProps {
   setOffset: Dispatch<SetStateAction<number>>
   setWindowBounds: (bounds: PreviewWindow | null) => void
   totalRows: number | null
+  wholeLayer: boolean
+  comparable: boolean
+  onRetry: () => void
   overlayControls: ReactNode
   reads: Pick<ReturnType<typeof useDatasetReads>,
     'viewport' | 'viewportLoading' | 'viewportError' | 'attributes' | 'attributesLoading' | 'attributesError'>
@@ -39,7 +106,7 @@ interface VectorPanelProps {
     | 'focusNonce' | 'fidNotice' | 'locateFid' | 'selectMapFeature' | 'toggleTableFid'>
   comparison: Pick<ReturnType<typeof useOverlays>,
     'overlays' | 'primaryVisible' | 'primaryOpacity' | 'primaryPalette' | 'layerOrder' | 'moveLayer' | 'removeOverlay'
-    | 'updateLayerProp' | 'overlayError'
+    | 'updateLayerProp' | 'overlayError' | 'addOverlay' | 'canCompare'
     | 'compareMode' | 'setCompareMode' | 'swipePos' | 'setSwipePos'>
   t: (key: GisKey) => string
 }
@@ -51,7 +118,7 @@ interface VectorPanelProps {
  */
 export function VectorPanel({
   datasetName, layers, selectedLayer, layer, onLayerChange, offset, setOffset, setWindowBounds,
-  totalRows, reads, selection, comparison, overlayControls, t,
+  totalRows, wholeLayer, comparable, onRetry, reads, selection, comparison, overlayControls, t,
 }: VectorPanelProps) {
   const { viewport, viewportLoading, viewportError, attributes, attributesLoading, attributesError } = reads
   const {
@@ -63,6 +130,30 @@ export function VectorPanel({
     compareMode, setCompareMode, swipePos, setSwipePos,
   } = comparison
   const orderedMapLayers = useOrderedMapLayers(datasetName, selectedLayer, viewport, comparison)
+  const draw = useMemo(() => composePreview(orderedMapLayers), [orderedMapLayers])
+  const legend = useMemo(() => draw.layers
+    .filter(spec => spec.visible && spec.features.length > 0)
+    .map(spec => ({
+      spec,
+      fields: spec.palette === 'viridis' || spec.palette === 'categorical' ? legendFields(spec.features, t) : '',
+    })), [draw.layers, t])
+  const shownFeatures = draw.layers.find(item => item.id === 'primary' && item.visible)?.features.length ?? 0
+  const sampleRate = wholeLayer && totalRows !== null && totalRows > 0
+    ? t('featureSamplingRate').replace('{count}', fmtNum(totalRows))
+      .replace('{percent}', shownFeatures > 0 && shownFeatures / totalRows < 0.001 ? '<0.1' : fmtNum(shownFeatures / totalRows * 100, 1))
+    : ''
+  const units = selectedLayer.units
+  const linearUnit = units?.kind === 'projected' ? units.linearUnit : ''
+  const unit = units?.kind === 'geographic' ? '°' : linearUnit ? ` ${linearUnit}` : ''
+  const mapText = (key: GisKey) => key === 'projectedCoordinates'
+    ? t(key).replace('{unit}', unit)
+    : t(key)
+  const located = useMemo(() => highlightedFeature && (highlightedBounds ?? featureExtent(highlightedFeature)),
+    [highlightedFeature, highlightedBounds])
+  const axisRange = (low: number, high: number) => low === high ? `${fmtNum(low, 8)}${unit}`
+    : `${fmtNum(low, 8)}…${fmtNum(high, 8)}${unit}`
+  const emptyExtent = viewport && viewport.features.length === 0 && !viewportLoading && !viewportError
+  const stalePage = offset > 0 && attributes?.rows.length === 0
   const lastOffset = totalRows === null
     ? (attributes?.more ? offset + pageSize : offset)
     : Math.min(maxOffset, Math.floor(Math.max(0, totalRows - 1) / pageSize) * pageSize)
@@ -102,8 +193,8 @@ export function VectorPanel({
             </label>
             {viewport && (
               <span className={css.muted} data-testid="gis-map-sample">
-                {fmtNum(viewport.features.length)} {t('sampledFeatures')}
-                {viewport.sampleLimited ? ` · ${t('sampleLimited')}` : ''}
+                {fmtNum(shownFeatures)} {t('sampledFeatures')}{sampleRate && ` · ${sampleRate}`}
+                {viewport.bounds && viewport.sampleLimited ? ` · ${t('sampleLimited')}` : ''}
               </span>
             )}
           </div>
@@ -117,6 +208,7 @@ export function VectorPanel({
                   type="button"
                   data-testid={`gis-compare-mode-${mode}`}
                   className={`${css.btn} ${compareMode === mode ? css.btnActive : ''}`}
+                  aria-pressed={compareMode === mode}
                   onClick={() => { setCompareMode(mode) }}
                 >
                   {mode === 'overlay' ? t('modeOverlay') : mode === 'swipe' ? t('modeSwipe') : t('modeSideBySide')}
@@ -129,13 +221,16 @@ export function VectorPanel({
         {viewportLoading && <span role="status" className={css.muted}>{t('loading')}</span>}
         {viewportError && (
           <div className={css.alert} role="alert">
-            <span>{errorMessage(viewportError, t)} ({viewportError})</span>
+            <span>{errorMessage(viewportError, t)}{viewportError !== 'viewInterrupted' && ` (${viewportError})`}</span>
+            <button type="button" className={css.btn} onClick={onRetry}>{t('retry')}</button>
           </div>
         )}
 
+        {emptyExtent && <div className={css.notice} role="status" data-testid="gis-vector-empty">{t('emptyView')}</div>}
         <MapView
+          key={layer}
           crs={viewport?.crs || selectedLayer.crs}
-          layers={orderedMapLayers}
+          layers={draw.layers}
           baseBounds={viewport?.bounds ?? selectedLayer.bounds}
           selectedFid={selectedFid}
           highlightedFeature={highlightedFeature}
@@ -148,16 +243,33 @@ export function VectorPanel({
           onSelectFeature={selectMapFeature}
           onLoadWindow={(next) => { setWindowBounds(next) }}
           onResetExtent={() => { setWindowBounds(null) }}
-          t={t}
+          t={mapText}
         />
+        {located && (
+          <div className={css.muted} data-testid="gis-feature-coordinates">
+            {t(highlightedBounds ? 'featureCoordinates' : 'sampledFeatureCoordinates')}
+            {' · '}{t('axisX')} {axisRange(located.west, located.east)}
+            {' · '}{t('axisY')} {axisRange(located.south, located.north)}
+          </div>
+        )}
+        {orderedMapLayers.length > 1 && (
+          <div className={css.notice} data-testid="gis-overlay-draw-budget">
+            {t('overlayDrawBudget')
+              .replace('{features}', fmtNum(draw.features)).replace('{featureLimit}', fmtNum(vectorPreviewBudget.features))
+              .replace('{vertices}', fmtNum(draw.vertices)).replace('{vertexLimit}', fmtNum(vectorPreviewBudget.vertices))}
+            {draw.limited && ` · ${t('overlayDrawLimited')}`}
+          </div>
+        )}
 
         <div className={css.layerList} data-testid="gis-layer-panel">
           <div className={css.controlRow}>
             {overlayControls}
           </div>
           {overlayError && (
-            <div className={css.alert} role="alert" data-testid="gis-overlay-error">
-              <span>{errorMessage(overlayError, t)} ({overlayError})</span>
+            <div className={comparable ? css.alert : css.notice} role={comparable ? 'alert' : 'status'} data-testid="gis-overlay-error">
+              <span>{errorMessage(overlayError, t)}{comparable && ` (${overlayError})`}</span>
+              {comparison.canCompare && <button type="button" className={css.btn}
+                onClick={() => void comparison.addOverlay()}>{t('retry')}</button>}
             </div>
           )}
           {orderedMapLayers.map((spec, idx) => (
@@ -206,13 +318,24 @@ export function VectorPanel({
           ))}
           <div className={css.legendBar} data-testid="gis-legend">
             <strong>{t('legend')}</strong>
-            {orderedMapLayers.filter(l => l.visible).map(spec => (
-              <span key={spec.id} className={css.legendChip}>
-                {paletteSwatches(spec.palette).slice(0, spec.palette === 'teal' || spec.palette === 'coral' ? 1 : 5).map((hex, i) => (
-                  <span key={i} className={css.swatch} style={{ background: hex, opacity: spec.opacity }} />
-                ))}
-                <span>{spec.label}</span>
-              </span>
+            {legend.map(({ spec, fields }) => (
+              <div key={spec.id} className={css.legendGroup}>
+                <div className={css.controlRow}>
+                  {!fields && <span aria-hidden="true" className={css.swatch} style={{ background: paletteSwatch(spec.palette), opacity: spec.opacity }} />}
+                  <span>{spec.label}{fields && ` · ${fields}`}</span>
+                </div>
+                {fields && <>
+                  <div className={css.controlRow}>
+                    {paletteSwatches(spec.palette).map((hex, index) => (
+                      <span key={hex} className={css.legendChip}>
+                        <span aria-hidden="true" className={css.swatch} style={{ background: hex, opacity: spec.opacity }} />
+                        {t('legendClass').replace('{class}', String(index))}
+                      </span>
+                    ))}
+                  </div>
+                  <span className={css.muted}>{t('legendClassRule')}</span>
+                </>}
+              </div>
             ))}
           </div>
         </div>
@@ -225,6 +348,7 @@ export function VectorPanel({
           <div className={css.controlRow}>
             <span data-testid="gis-attribute-page" className={css.muted}>
               {t('page')} {fmtNum(shownPage)}{shownRange && <> · {t('recordsShown')} {shownRange}</>}
+              {' · '}{t('attributePageSize').replace('{count}', fmtNum(pageSize))}
             </span>
             <button
               type="button"
@@ -249,9 +373,15 @@ export function VectorPanel({
         {attributesLoading && <span role="status" className={css.muted}>{t('loading')}</span>}
         {attributesError && (
           <div className={css.alert} role="alert">
-            <span>{errorMessage(attributesError, t)} ({attributesError})</span>
+            <span>{errorMessage(attributesError, t)}{attributesError !== 'stalePage' && ` (${attributesError})`}</span>
+            <button type="button" className={css.btn} onClick={onRetry}>{t('retry')}</button>
           </div>
         )}
+        {stalePage && <div className={css.alert} role="status">
+          <span>{t('emptyStalePage')}</span>
+          <button type="button" className={css.btn} onClick={() => { setOffset(0) }}>{t('firstPage')}</button>
+        </div>}
+        {attributes?.rows.length === 0 && !stalePage && <div className={css.notice} role="status">{t('emptyTable')}</div>}
         {attributes && scrollDirection && (
           <span className={css.muted} data-testid="gis-attribute-scroll-hint">
             <span aria-hidden="true">{scrollDirection}</span> {t('attributeScrollHint')}

@@ -15,7 +15,7 @@ Above-map vector controls include layer controls that wrap in narrow panes. Attr
 
 Both comparison panes, raster histograms and QGIS status badges follow the theme. Layers keep their data palette. [Map styling details](../../../docs/gis/visualization-studio.md#map-selection-and-visual-review)
 
-Review 2D, 3D or QGIS selections and draft prompts from suggested questions. Choose **Attach selection** to add a selection and see when it expires.
+Review 2D, 3D or QGIS selections and draft prompts from suggested questions. Suggested questions use the selected vector layer’s source CRS, including when the map reprojects that layer for comparison. Choose **Attach selection** to add a selection and see when it expires. Switching datasets or vector layers clears FID focus.
 
 ## Table of Contents
 

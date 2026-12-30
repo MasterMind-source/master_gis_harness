@@ -6,7 +6,7 @@
     "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
   },
   "files": ["src/client/index.ts", "src/client/Pane.tsx", "src/client/locales.ts", "src/client/inventory.ts", "src/client/actions.ts",
-    "src/client/css.d.ts", "src/types.ts"],
+    "src/client/css.d.ts", "src/catalog.generated.ts", "src/types.ts"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../api/gateway/tsconfig.client.json" },

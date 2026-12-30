@@ -1,6 +1,9 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { atRuleBlock, parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
+import { packs, presets } from '../src/catalog.generated.ts'
 import { panelColors, workbenchTheme } from '../../data-preview/tests/panel-contrast.client.ts'
 
 const stylesheet = new URL('../src/client/Pane.module.css', import.meta.url)
@@ -25,6 +28,9 @@ it.each(['light', 'dark'])('keeps Content Center and header statuses legible in 
     ['hovered header pill', ['.pill', '.category'], '.pill:hover'],
     ['active category', ".category[aria-pressed='true']", ".category[aria-pressed='true']"],
     ['revision', '.revision', '.pane'],
+    ['catalog search', '.field > input', '.field > input'],
+    ['catalog filters', '.field > select', '.field > select'],
+    ['catalog field labels', '.field', '.pane'],
     ['card metadata', '.metadata dt', '.card'],
     ['detail metadata', '.metadata dt', '.detail'],
     ['notice', '.notice', '.notice'],
@@ -47,4 +53,11 @@ it('lays out category actions and metadata in the available space at 390px', () 
     .toContainEqual(['grid-template-columns', 'repeat(2, minmax(0, 1fr))'])
   expect(rules.find(rule => rule.selectors.includes('.metadata > div'))?.declarations)
     .toContainEqual(['grid-template-columns', 'minmax(0, 1fr)'])
+})
+
+it('projects all compiled Launcher packs and agent presets without metadata drift', () => {
+  const script = fileURLToPath(new URL('../scripts/project-catalog.mjs', import.meta.url))
+  execFileSync(process.execPath, [script, '--check'])
+  expect(new Set(packs.map(({ id }) => id)).size).toBe(20)
+  expect(new Set(presets.map(({ id }) => id)).size).toBe(5)
 })

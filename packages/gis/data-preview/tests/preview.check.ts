@@ -115,6 +115,9 @@ assert(tiff.ok && tiff.value.kind === 'metadata' && tiff.value.raster?.bands ===
 const band = await detail('float.tif', { kind: 'raster', revision: tiff.value.revision, band: 2 })
 assert(band.ok && band.value.kind === 'raster', JSON.stringify(band))
 assert.deepEqual(band.value.range, [250, 250])
+assert.deepEqual(band.value.bandStats[0], {
+  band: 2, range: [250, 250], validPixels: 4, counts: [4, ...Array.from({ length: 31 }, () => 0)], noData: null,
+})
 console.log('preview checks passed: real PNG/JPEG/GTiff/GPKG, safety refusals, private snapshot cleanup, cancellation, source identity')
 
 const projected = await detail('projected.gpkg', { kind: 'metadata' })
@@ -122,12 +125,15 @@ assert(projected.ok && projected.value.kind === 'metadata', JSON.stringify(proje
 assert.equal(projected.value.schemaVersion, 2)
 assert.equal(projected.value.scienceStatus, 'UNKNOWN')
 assert.equal(projected.value.layers[0]?.crs, 'EPSG:26918')
+assert.equal(projected.value.layers[0]?.comparable, true)
+assert.deepEqual(projected.value.layers[0]?.units, { kind: 'projected', linearUnit: 'metre', metersPerUnit: 1 })
 const layer = { revision: projected.value.revision, layer: 0 }
-const [viewport, attributes, exact] = await Promise.all([
-  detail('projected.gpkg', { ...layer, kind: 'vector-viewport', window: { west: -75.002, east: -74.998, south: 39.74, north: 39.76 }, targetCrs: 'EPSG:4326', requestId: 'map' }),
-  detail('projected.gpkg', { ...layer, kind: 'vector-attributes', offset: 225, limit: 100, requestId: 'table' }),
-  detail('projected.gpkg', { ...layer, kind: 'vector-feature', fid: '250', targetCrs: 'EPSG:4326', requestId: 'exact' }),
-])
+assert.deepEqual(await detail('projected.gpkg', { ...layer, kind: 'vector-attributes', offset: 0, limit: 26 }),
+  { ok: false, code: 'VIEW_REQUEST' })
+const viewport = await detail('projected.gpkg', { ...layer, kind: 'vector-viewport',
+  window: { west: -75.002, east: -74.998, south: 39.74, north: 39.76 }, targetCrs: 'EPSG:4326', requestId: 'map' })
+const attributes = await detail('projected.gpkg', { ...layer, kind: 'vector-attributes', offset: 225, limit: 25, requestId: 'table' })
+const exact = await detail('projected.gpkg', { ...layer, kind: 'vector-feature', fid: '250', targetCrs: 'EPSG:4326', requestId: 'exact' })
 assert(viewport.ok && viewport.value.kind === 'vector-viewport', JSON.stringify(viewport))
 assert.equal(viewport.value.crs, 'EPSG:4326')
 assert.equal(viewport.value.requestId, 'map')
@@ -157,12 +163,48 @@ for (const mode of ['minmax', 'percentile', 'histogram'] as const) {
   assert(crop.ok && crop.value.kind === 'raster', JSON.stringify(crop))
   assert.equal(crop.value.sampledWidth, 4)
   assert.equal(crop.value.histogram.length, crop.value.bands.length)
+  assert.deepEqual(crop.value.bandStats.map(stats => [stats.band, stats.range, stats.validPixels]),
+    crop.value.bands.map(band => [band, [band, 27 * band], 15]))
+  assert.deepEqual(crop.value.bandStats.map(stats => stats.counts), crop.value.histogram)
   assert.equal(crop.value.requestId, mode)
   const pixel: unknown = JSON.parse((await exec(python, ['-I', '-c',
     'from PIL import Image; import io,base64,json,sys; im=Image.open(io.BytesIO(base64.b64decode(sys.argv[1]))); print(json.dumps(im.getpixel((0,0))))',
     crop.value.image.split(',')[1]!,
   ])).stdout)
   assert.deepEqual(pixel, mode === 'histogram' ? [255, 0, 255, 255] : [0, 0, 0, 0])
+}
+
+const grid = { width: 2, height: 2, validMask: 'gA==' }
+const aligned = { kind: 'raster' as const, revision: rgb.value.revision, targetCrs: 'EPSG:26918',
+  window: { west: 500000, east: 500080, south: 4399920, north: 4400000 }, targetGrid: grid }
+const masked = await detail('rgb.tif', aligned)
+assert(masked.ok && masked.value.kind === 'raster', JSON.stringify(masked))
+assert.equal(masked.value.sampledWidth, 2)
+assert.equal(masked.value.sampledHeight, 2)
+assert.equal(masked.value.validMask, grid.validMask)
+assert.equal(masked.value.coverage, 'valid')
+assert.deepEqual(masked.value.bounds, aligned.window)
+const invalidMask = { run: async () => JSON.stringify({ ...masked.value, validMask: '8A==' }) }
+assert.deepEqual(await readDataset(invalidMask, root, root, 'rgb.tif', aligned, new AbortController().signal),
+  { ok: false, code: 'READ_FAILED' })
+assert.equal(masked.value.histogram[0]?.reduce((sum, count) => sum + count, 0), 1)
+assert.equal(masked.value.bandStats[0]?.validPixels, 1)
+const maskedRaster = masked.value
+const invalidHistogram = { run: async () => JSON.stringify({
+  ...maskedRaster, bandStats: maskedRaster.bandStats.map(stats => ({ ...stats, validPixels: 0 })),
+}) }
+assert.deepEqual(await readDataset(invalidHistogram, root, root, 'rgb.tif', aligned, new AbortController().signal),
+  { ok: false, code: 'READ_FAILED' })
+for (const [coverage, west] of [['no-overlap', 500100], ['all-nodata', 500000]] as const) {
+  const empty = await detail('rgb.tif', { ...aligned, window: { west, east: west + 10, south: 4399990, north: 4400000 } })
+  assert(empty.ok && empty.value.kind === 'raster', JSON.stringify(empty))
+  assert.equal(empty.value.coverage, coverage)
+  assert.equal(empty.value.validMask, 'AA==')
+  assert.equal(empty.value.bandStats[0]?.range, null)
+  assert.equal(empty.value.bandStats[0]?.validPixels, 0)
+}
+for (const targetGrid of [{ ...grid, validMask: 'AAAA' }, { ...grid, width: 641 }]) {
+  assert.deepEqual(await detail('rgb.tif', { ...aligned, targetGrid }), { ok: false, code: 'VIEW_REQUEST' })
 }
 
 const cache = new SnapshotCache(projected.value.bytes + 1, 1000)

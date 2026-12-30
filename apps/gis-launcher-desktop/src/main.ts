@@ -372,7 +372,7 @@ function renderCards(row: Instance, frozen: boolean) {
   el('scenario-task').textContent = active?.task ?? (starter ? copy('Set up your signed release to explore scenarios.', '配置已验签的发行版，解锁工作场景。') : summary)
   const tags = active?.tags ?? options.filter(option => row.packs.includes(option.id)).slice(0, 3)
     .map(option => scenarioCard(option, locale).title)
-  el('tags').replaceChildren(...tags.map(tag => part('span', tag)))
+  el('tags').replaceChildren(...tags.map(tag => part('li', tag, 'chip')))
   packSelect.options[0].text = starter ? copy('Waiting for setup', '等待配置') : summary
   packSelect.options[0].hidden = Boolean(active)
   packSelect.value = single ? single.id : ''
@@ -469,52 +469,56 @@ function controls() {
 function renderHealth() {
   if (diagnosis) {
     const card = doctorCard(diagnosis.report, diagnosis.selection.engine, locale)
+    const summary = part('div', '', 'health-summary')
+    summary.append(part('strong', card.statusLabel, 'badge ' + card.tone), part('p', card.detail))
     const capabilities = part('ul', '', 'capabilities')
     for (const tier of card.capabilities) {
       const item = part('li', '')
-      item.append(part('span', tier.label), part('span', tier.statusLabel,
-        'badge ' + (tier.status === 'ready' ? 'ok' : '')))
+      const heading = part('div', '', 'health-row')
+      heading.append(part('strong', tier.label), part('span', tier.statusLabel, 'badge ' + tier.tone))
+      item.append(heading)
       if (tier.remediation) item.append(part('p', tier.remediation))
       capabilities.append(item)
     }
     const checks = document.createElement('details')
     const results = part('ul', '', 'capabilities')
-    for (const check of diagnosis.report.checks) {
-      const item = part('li', check.name)
-      const label = check.ok ? copy('Passed', '通过') : check.required === false ? copy('Optional', '可选') : copy('Failed', '失败')
-      item.append(part('span', label, check.ok ? 'badge ok' : 'badge warn'))
+    for (const check of card.checks) {
+      const item = part('li', '', 'health-row')
+      item.append(part('span', check.name), part('span', check.label, 'badge ' + check.tone))
       results.append(item)
     }
     checks.append(part('summary', copy('All checks', '全部检查项')), results)
     checks.hidden = !results.childElementCount
-    el('health').replaceChildren(part('strong', card.statusLabel, card.ready ? card.degraded ? '' : 'ok' : 'warn'),
-      part('p', card.detail), ...card.issues.map((issue) => {
-        const entry = part('div', '', issue.required ? 'hint' : '')
-        entry.append(part('p', (issue.required ? copy('Required', '必需') : copy('Optional', '可选')) + ' · ' + issue.hint))
-        for (const { label, command } of issue.remediation) {
-          const line = part('div', '', 'row')
-          const code = part('code', command)
-          const copyButton = document.createElement('button')
-          copyButton.textContent = copy('Copy', '复制')
-          copyButton.setAttribute('aria-label', copy('Copy command · ', '复制命令 · ') + label)
-          copyButton.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(command)
-              copyButton.textContent = copy('Copied', '已复制')
-            } catch (_error) {
-              const selection = window.getSelection()
-              const range = document.createRange()
-              range.selectNodeContents(code)
-              selection?.removeAllRanges()
-              selection?.addRange(range)
-              copyButton.textContent = copy('Copy manually', '请手动复制')
-            }
+    capabilities.hidden = !capabilities.childElementCount
+    const issues = card.issues.map((issue) => {
+      const entry = part('div', '', 'health-issue')
+      entry.append(part('span', issue.required ? copy('Required', '必需') : copy('Optional', '可选'),
+        issue.required ? 'badge danger' : 'badge warn'), part('p', issue.hint))
+      for (const { label, command } of issue.remediation) {
+        const line = part('div', '', 'row')
+        const code = part('code', command)
+        const copyButton = document.createElement('button')
+        copyButton.textContent = copy('Copy', '复制')
+        copyButton.setAttribute('aria-label', copy('Copy command · ', '复制命令 · ') + label)
+        copyButton.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(command)
+            copyButton.textContent = copy('Copied', '已复制')
+          } catch (_error) {
+            const selection = window.getSelection()
+            const range = document.createRange()
+            range.selectNodeContents(code)
+            selection?.removeAllRanges()
+            selection?.addRange(range)
+            copyButton.textContent = copy('Copy manually', '请手动复制')
           }
-          line.append(part('small', label), code, copyButton)
-          entry.append(line)
         }
-        return entry
-      }), capabilities, checks)
+        line.append(part('small', label), code, copyButton)
+        entry.append(line)
+      }
+      return entry
+    })
+    el('health').replaceChildren(summary, ...issues, capabilities, checks)
   } else {
     el('health').textContent = diagnosisFailure ? message(diagnosisFailure.error)
       : copy('Waiting for the environment check', '等待体检结果')
@@ -827,12 +831,20 @@ async function save(row: Instance) {
 }
 
 function packLabel(option: PackOption & { label: string }) {
-  const details = packDetails(option, locale)
-  const description = document.createElement('span')
-  description.append(part('span', option.label))
-  for (const detail of [details.task, details.library, details.authorization]) {
-    if (detail) description.append(document.createElement('br'), part('small', detail, detail === details.authorization ? 'warn' : ''))
+  const { task, tags, dependencies, authorization } = packDetails(option, locale)
+  const description = part('span', '', 'pack-card-content')
+  const capabilities = part('span', '', 'chips')
+  capabilities.append(...tags.map(tag => part('span', tag, 'chip')))
+  description.append(part('strong', option.label), part('small', task), capabilities)
+  if (dependencies) {
+    const detail = part('span', '', 'pack-dependencies')
+    const packs = part('span', '', 'chips')
+    packs.append(...dependencies.packs.map(pack => part('span', pack.label, 'chip dependency')))
+    detail.append(part('small', dependencies.label), packs,
+      part('small', dependencies.examples + ' · ' + dependencies.domains.join(copy(', ', '、'))))
+    description.append(detail)
   }
+  if (authorization) description.append(part('small', authorization, 'pack-authorization'))
   return description
 }
 
@@ -858,8 +870,9 @@ const icons: Record<string, string> = {
 function renderPackOptions(options: readonly PackOption[], selected: readonly string[] = draft().packs) {
   cards.clear()
   for (const option of shortcuts(options)) {
-    const { title, theme } = scenarioCard(option, locale)
+    const { title, theme, tags } = scenarioCard(option, locale)
     const control = document.createElement('button')
+    control.setAttribute('aria-label', title)
     const icon = document.createElementNS(el('terrain').namespaceURI, 'svg')
     const path = document.createElementNS(icon.namespaceURI, 'path')
     icon.setAttribute('viewBox', '0 0 24 24')
@@ -867,7 +880,9 @@ function renderPackOptions(options: readonly PackOption[], selected: readonly st
     icon.setAttribute('aria-hidden', 'true')
     path.setAttribute('d', icons[theme])
     icon.append(path)
-    control.append(icon, part('strong', title))
+    const caption = part('span', '', 'shortcut-caption')
+    caption.append(part('strong', title), part('small', tags[0]))
+    control.append(icon, caption)
     control.onclick = () => { selectPack(option.id) }
     cards.set(option.id, control)
   }

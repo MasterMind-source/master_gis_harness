@@ -434,6 +434,46 @@ test('Chromium IPC mock', async t => {
     }
   })
 
+  const screenshotDirectory = process.env.GIS_SCREENSHOT_DIR
+  if (screenshotDirectory) await t.test('captures the launcher, pack dependencies and diagnostics in each system theme and viewport', async t => {
+    const { page } = await openMock(t, browser, packOptions, { saved: workspace, doctor: () => ({
+      capabilities: {
+        core_vector_table: { status: 'ready', reason: { code: 'READY' } },
+        qgis_cartography: { status: 'degraded', reason: { code: 'QGIS_VIEWER_UNAVAILABLE' } },
+        geoai_gpu: { status: 'blocked', reason: { code: 'GPU_WORKER_UNAVAILABLE' } },
+      },
+      checks: [{ name: 'bwrap', ok: true, required: true }, { name: 'xpra', ok: false, required: false }],
+    }) })
+    await page.waitForSelector('#start:enabled')
+    for (const locale of ['zh', 'en']) {
+      if (locale === 'en') await page.click('#language')
+      for (const [width, height] of [[1280, 800], [1200, 800], [960, 680], [620, 844]]) {
+        await page.setViewportSize({ width, height })
+        for (const theme of ['light', 'dark', 'forced-colors']) {
+          await page.emulateMedia({
+            colorScheme: theme === 'dark' ? 'dark' : 'light',
+            forcedColors: theme === 'forced-colors' ? 'active' : 'none',
+            reducedMotion: 'reduce',
+          })
+          const capture = async (suffix = '') => {
+            await page.mouse.move(0, 0)
+            const filename = `chromium-${locale}${suffix}-${width}x${height}-${theme}.png`
+            await assertNoOverflow(page, filename)
+            await page.screenshot({ path: join(screenshotDirectory, filename), animations: 'disabled' })
+          }
+          await capture()
+          await page.click('#settings-toggle')
+          await page.locator('#packs label:has(input:checked)').scrollIntoViewIfNeeded()
+          await capture('-settings')
+          await page.click('#diagnostics-tab')
+          await capture('-diagnostics')
+          await page.click('#settings-close')
+          await assertSettings(page, false)
+        }
+      }
+    }
+  })
+
   await t.test('empty budget and release fields have contrasting borders in both system themes', async t => {
     const alternate = { ...release, candidateId: 'release-2222222222222222-2', version: '2' }
     const { page } = await openMock(t, browser, packOptions, { configured: false, keyConfigured: true,
@@ -460,7 +500,7 @@ test('Chromium IPC mock', async t => {
         const fillRatio = contrast(borderTopColor, backgroundColor)
         const measurement = `${colorScheme} ${label} border vs panel ${panelRatio.toFixed(4)}:1, vs fill ${fillRatio.toFixed(4)}:1`
         t.diagnostic(measurement)
-        assert.ok(panelRatio >= 3 && fillRatio >= 3, measurement)
+        assert.ok(panelRatio >= 4.38 && fillRatio >= 4.38, measurement)
       }
     }
   })
@@ -476,6 +516,8 @@ test('Chromium IPC mock', async t => {
     const pills = [
       ['release', '.release .badge'],
       ['API ready', '#credential-init.ok'],
+      ['capability tag', '#tags .chip:first-child'],
+      ['limited functionality', '#health .health-summary .badge.warn'],
       ['passed', '#health details .badge.ok'],
       ['optional', '#health details .badge.warn'],
     ]

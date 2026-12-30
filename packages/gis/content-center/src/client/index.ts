@@ -15,6 +15,13 @@ import { inventoryAddress, tabKind } from './inventory.ts'
 import { Pane, StatusPill } from './Pane.tsx'
 import { en, namespace, zh } from './locales.ts'
 
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightTabParamsMap {
+    /** Exact Launcher pack ID to reveal in the selected Session's content center. */
+    'gis-content-center': { readonly packId?: string }
+  }
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface ResourceProtocolMap {
     /** One Session's read-only owner inventory, shared by the pane and header. */

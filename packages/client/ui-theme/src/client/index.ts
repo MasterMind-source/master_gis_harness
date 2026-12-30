@@ -27,19 +27,25 @@ import { createAppearanceRowStore, createFontRowStore } from './settings-store.t
 import { ICON_SYMBOLS, type IconSymbolId } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installIconSprite, type IconReplacements } from './icon-sprite.ts'
 import { installThemeStyles } from './styles.ts'
+import { installWorkbenchSettings } from './workbench-settings.tsx'
+import { WORKBENCH_PRESET_TOKENS } from './workbench-presets.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ThemeKey } from './locales.ts'
 import {
-  DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_FAMILY_FIELDS, FONT_ROLES, FONT_SIZE_SPECS,
+  DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, DEFAULT_THEME_PRESET, DEFAULT_WORKBENCH_DENSITY,
+  FONT_FAMILY_FIELDS, FONT_ROLES, FONT_SIZE_SPECS,
   fontFamilyVariable, isFontSize, isThemePreference, normalizeFontFamily, sectionFontSizes,
-  THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
-  type FontFamilies, type FontRole, type FontSizes, type ThemePreference, type ThemeSettings,
+  THEME_PREFERENCE_FIELD, THEME_PRESET_FIELD, THEME_SETTINGS_NAMESPACE, WORKBENCH_DENSITY_FIELD,
+  type FontFamilies, type FontRole, type FontSizes, type ThemePreference, type ThemePreset,
+  type ThemeSettings, type WorkbenchDensity,
 } from '../theme-settings.ts'
 
 export type { AppearanceRowComponentProps, AppearanceRowInjected } from './AppearanceRow.tsx'
 export type { FontSettingsGroupProps, FontSettingsInjected } from './FontSettingsGroup.tsx'
 export type { AppearanceRowState, FontRowState } from './settings-store.ts'
 export type { ThemeKey } from './locales.ts'
-export type { FontFamilies, FontRole, FontSizes, ThemePreference, ThemeSettings } from '../theme-settings.ts'
+export type {
+  FontFamilies, FontRole, FontSizes, ThemePreference, ThemePreset, ThemeSettings, WorkbenchDensity,
+} from '../theme-settings.ts'
 
 /** Namespace owning this feature's settings-row copy. */
 export const SETTINGS_NS = 'settings.theme'
@@ -106,14 +112,22 @@ export interface ThemeSnapshot {
   fontFamilies: FontFamilies
   /**
    * The resolved active theme (`system` resolved via prefers-color-scheme)
-   * with override layers folded into its tokens (seq order, later layers win
-   * per-token; each value picked for the active color scheme).
+   * with preset defaults and override layers folded into its tokens. Values
+   * follow the active color scheme, and later overrides win per token.
    */
   active: ThemeDefinition
   /** Registered themes in registration order. */
   themes: readonly ThemeDefinition[]
   /** Monotonic change counter (registry or active changes). */
   revision: number
+}
+
+/** Runtime snapshot including the workbench's persisted appearance choices. */
+export interface WorkbenchThemeSnapshot extends ThemeSnapshot {
+  /** Selected palette independent of the current color scheme. */
+  preset: ThemePreset
+  /** Selected spacing and typography density. */
+  density: WorkbenchDensity
 }
 
 /** One theme token exposed to pre-definition Cordis inspection. */
@@ -150,76 +164,6 @@ const BUILTIN_THEMES: readonly ThemeDefinition[] = Object.freeze([
   Object.freeze({ id: 'dark', colorScheme: 'dark' as const, tokens: Object.freeze({}) }),
 ])
 
-const workbenchAccent = { light: '#075744', dark: '#83ebbc' }
-const workbenchWarning = { light: '#865b1d', dark: '#f3c178' }
-const workbenchRadius = { light: 'var(--dsw-radius-workbench)', dark: 'var(--dsw-radius-workbench)' }
-
-/** Browser workbench palette with slate surfaces, mint controls, and paired status colors. */
-const WORKBENCH_TOKENS: ThemeTokenOverrides = {
-  '--dsw-alias-bg-base': { light: '#f4f7fa', dark: '#181f29' },
-  '--dsw-specific-sidebar-fill': { light: '#eaf0f5', dark: '#131a23' },
-  '--dsw-alias-bg-layer-1': { light: '#fcfdfe', dark: '#232e3a' },
-  '--dsw-alias-bg-layer-2': { light: '#f8fafc', dark: '#283541' },
-  '--dsw-alias-bg-layer-3': { light: '#e7edf3', dark: '#1d2732' },
-  '--dsw-alias-bg-overlay': { light: '#ffffff', dark: '#2e3b49' },
-  '--dsw-menu-surface-fill': {
-    light: 'color-mix(in srgb, var(--dsw-alias-bg-overlay) 94%, transparent)',
-    dark: 'color-mix(in srgb, var(--dsw-alias-bg-overlay) 94%, transparent)',
-  },
-  '--dsw-alias-menu-group-header-fill': {
-    light: 'color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, transparent)',
-    dark: 'color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, transparent)',
-  },
-  '--dsw-alias-border-l1': { light: '#d8e2eb', dark: '#364452' },
-  '--dsw-alias-border-l2': { light: '#c4d1dd', dark: '#455565' },
-  '--dsw-alias-border-l3': { light: '#aebfcd', dark: '#5b6d7e' },
-  '--dsw-alias-border-l4': { light: '#6c8191', dark: '#92a4b5' },
-  '--dsw-alias-label-primary': { light: '#14212d', dark: '#f5f8fb' },
-  '--dsw-alias-label-primary-foreground': { light: '#ffffff', dark: '#101820' },
-  '--dsw-alias-label-secondary': { light: '#2e4151', dark: '#d6e1eb' },
-  '--dsw-alias-label-tertiary': { light: '#3b4f60', dark: '#c7d5e1' },
-  '--dsw-alias-label-caption': { light: '#405464', dark: '#c0cfdb' },
-  '--dsw-alias-label-dimmed': { light: '#475b6b', dark: '#bccbd8' },
-  '--dsw-alias-brand-primary': workbenchAccent,
-  '--dsw-alias-button-primary-hover': { light: '#064737', dark: '#a5f5d0' },
-  '--dsw-alias-link': workbenchAccent,
-  '--dsw-alias-interactive-bg-hover': { light: 'rgba(42, 71, 95, 0.07)', dark: 'rgba(170, 200, 224, 0.10)' },
-  '--dsw-alias-interactive-bg-active': { light: 'rgba(42, 71, 95, 0.13)', dark: 'rgba(170, 200, 224, 0.16)' },
-  '--dsw-alias-interactive-bg-hover-solid': { light: '#e7eef4', dark: '#344553' },
-  '--dsw-alias-interactive-bg-hover-accent': { light: 'rgba(7, 87, 68, 0.12)', dark: 'rgba(131, 235, 188, 0.16)' },
-  '--dsw-alias-interactive-bg-hover-danger': { light: 'rgba(162, 31, 50, 0.08)', dark: 'rgba(255, 164, 168, 0.12)' },
-  '--dsw-specific-sidebar-nav-item-active': { light: '#dce6ef', dark: '#2d3e4d' },
-  '--dsw-specific-sidebar-nav-item-active-accent': {
-    light: 'var(--dsw-alias-state-business-tertiary)',
-    dark: 'var(--dsw-alias-state-business-tertiary)',
-  },
-  '--dsw-alias-state-business-primary': workbenchAccent,
-  '--dsw-alias-state-business-tertiary': { light: '#d8efe6', dark: '#20463e' },
-  '--dsw-alias-state-success-primary': { light: '#18734c', dark: '#83dba0' },
-  '--dsw-alias-state-success-tertiary': { light: '#e0f2e5', dark: '#203d2e' },
-  '--dsw-alias-state-warn-label': workbenchWarning,
-  '--dsw-alias-state-warn-primary': workbenchWarning,
-  '--dsw-alias-state-warn-tertiary': { light: '#fbefd9', dark: '#463421' },
-  '--dsw-alias-state-error-primary': { light: '#a21f32', dark: '#ffa4a8' },
-  '--dsw-alias-state-idle-primary': { light: '#495d6c', dark: '#acbac8' },
-  '--dsw-alias-state-done-primary': { light: '#6745a8', dark: '#c9b4ff' },
-  '--dsw-alias-toast-bg': { light: '#0c131c', dark: '#18212b' },
-  '--dsw-alias-markdown-code-block': { light: '#edf2f5', dark: '#192129' },
-  '--dsw-alias-markdown-code-block-banner': { light: '#e7eef2', dark: '#28333e' },
-  '--dsw-specific-bubble': { light: '#e6eef5', dark: '#293744' },
-  '--dsw-specific-bubble-highlight': { light: '#d9e6ef', dark: '#374958' },
-  '--dsw-specific-input-major': { light: '#ffffff', dark: '#222e3a' },
-  '--dsw-alias-cartographic-contour': {
-    light: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)',
-    dark: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent)',
-  },
-  '--dsw-radius-sm': workbenchRadius,
-  '--dsw-radius-md': workbenchRadius,
-  '--dsw-radius-lg': workbenchRadius,
-  '--dsw-radius-xl': workbenchRadius,
-  '--dsw-radius-panel': workbenchRadius,
-}
-
 const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
   { name: '--dsw-alias-bg-base', description: 'Application base background.', valueType: 'CSS color', requiresLightAndDark: true, cssVariable: '--dsw-alias-bg-base' },
   { name: '--dsw-alias-bg-layer-1', description: 'Primary raised surface background.', valueType: 'CSS color', requiresLightAndDark: true, cssVariable: '--dsw-alias-bg-layer-1' },
@@ -253,12 +197,15 @@ export class ThemeRuntime {
   private readonly host: ConfigForm<ThemeSettings>
   private themes: ThemeDefinition[] = [...BUILTIN_THEMES]
   private preference: ThemePreference
+  private preset: ThemePreset = DEFAULT_THEME_PRESET
+  private density: WorkbenchDensity = DEFAULT_WORKBENCH_DENSITY
+  private workbench: 'web' | 'desktop' | undefined
   private fontSizes: FontSizes = bootstrapFontSizes()
   private fontFamilies: FontFamilies = bootstrapFontFamilies()
   private revision = 0
   /** Own settings writes not yet settled; adoption waits for zero so a Host echo of an earlier write cannot revert a later local change. */
   private pendingWrites = 0
-  private snapshot: ThemeSnapshot
+  private snapshot: WorkbenchThemeSnapshot
   private readonly media: MediaQueryList | undefined
   /** Override layers by source; seq (monotonic) is the stacking order. */
   private readonly overrides = new Map<string, { seq: number; tokens: ThemeTokenOverrides }>()
@@ -268,11 +215,13 @@ export class ThemeRuntime {
    * @param ctx - owning context (change events are emitted on it; the
    * media-query and scope listeners are released through ctx.effect on dispose).
    * @param host - durable preference scope owned by the same plugin.
+   * @param workbench - palette target; desktop keeps its native palette for the default preset.
    */
-  constructor(ctx: ClientContext, host: ConfigForm<ThemeSettings>) {
+  constructor(ctx: ClientContext, host: ConfigForm<ThemeSettings>, workbench?: 'web' | 'desktop') {
     this.ctx = ctx
     this.host = host
     this.preference = DEFAULT_PREFERENCE
+    this.workbench = workbench
     // Non-browser runs (node e2e booting the client tree) have no matchMedia.
     this.media = typeof matchMedia === 'undefined' ? undefined : matchMedia('(prefers-color-scheme: dark)')
     this.snapshot = this.buildSnapshot()
@@ -288,6 +237,12 @@ export class ThemeRuntime {
       }, 'ui-theme: prefers-color-scheme listener')
     }
     ctx.effect(() => host.subscribe(() => { this.adopt() }), 'ui-theme: settings scope adoption')
+    if (workbench !== undefined) {
+      ctx.effect(() => () => {
+        this.workbench = undefined
+        this.publish()
+      }, 'ui-theme: workbench preset')
+    }
     this.adopt()
     installFontSizeShortcuts(ctx, (delta) => { this.adjustFontSizes(delta) })
   }
@@ -296,7 +251,7 @@ export class ThemeRuntime {
    * Read the current immutable theme snapshot.
    * @returns the current snapshot (stable reference until the next change).
    */
-  getTheme(): ThemeSnapshot {
+  getTheme(): WorkbenchThemeSnapshot {
     return this.snapshot
   }
 
@@ -310,6 +265,9 @@ export class ThemeRuntime {
       for (const name of Object.keys(theme.tokens)) {
         if (!tokens.has(name)) tokens.set(name, dynamicToken(name))
       }
+    }
+    for (const name of Object.keys(this.presetTokens() ?? {})) {
+      if (!tokens.has(name)) tokens.set(name, dynamicToken(name))
     }
     for (const layer of this.overrides.values()) {
       for (const name of Object.keys(layer.tokens)) {
@@ -332,6 +290,28 @@ export class ThemeRuntime {
     if (this.preference === id) return
     this.preference = id as ThemePreference
     if (isThemePreference(id)) this.write(() => this.host.set(THEME_PREFERENCE_FIELD, id))
+    this.publish()
+  }
+
+  /**
+   * Select and persist a GIS palette for both color schemes.
+   * @param preset - palette id to use.
+   */
+  setPreset(preset: ThemePreset): void {
+    if (this.preset === preset) return
+    this.preset = preset
+    this.write(() => this.host.set(THEME_PRESET_FIELD, preset))
+    this.publish()
+  }
+
+  /**
+   * Select and persist a workbench density.
+   * @param density - spacing and font scale choice.
+   */
+  setDensity(density: WorkbenchDensity): void {
+    if (this.density === density) return
+    this.density = density
+    this.write(() => this.host.set(WORKBENCH_DENSITY_FIELD, density))
     this.publish()
   }
 
@@ -403,9 +383,14 @@ export class ThemeRuntime {
     if (section === undefined) return
     const fontFamilies = durableFontFamilies(section)
     const fontSizes = sectionFontSizes(section)
+    const preset = section.preset ?? DEFAULT_THEME_PRESET
+    const density = section.density ?? DEFAULT_WORKBENCH_DENSITY
     if (this.preference === section.preference
+      && this.preset === preset && this.density === density
       && FONT_ROLES.every(role => this.fontSizes[role] === fontSizes[role] && this.fontFamilies[role] === fontFamilies[role])) return
     this.preference = section.preference
+    this.preset = preset
+    this.density = density
     this.fontSizes = fontSizes
     this.fontFamilies = fontFamilies
     this.publish()
@@ -466,7 +451,7 @@ export class ThemeRuntime {
     }
   }
 
-  private buildSnapshot(): ThemeSnapshot {
+  private buildSnapshot(): WorkbenchThemeSnapshot {
     const resolvedId = this.preference === 'system'
       ? (this.media?.matches === true ? 'dark' : 'light')
       : this.preference
@@ -477,6 +462,8 @@ export class ThemeRuntime {
     if (active === undefined) throw new Error(`theme registry lost "${resolvedId}"`)
     return Object.freeze({
       preference: this.preference,
+      preset: this.preset,
+      density: this.density,
       fontSizes: this.fontSizes,
       fontFamilies: this.fontFamilies,
       active: this.composeActive(active),
@@ -485,15 +472,18 @@ export class ThemeRuntime {
     })
   }
 
-  /**
-   * Fold the override layers into the active definition: seq order, later
-   * layers win per-token, each value picked for the active color scheme (the
-   * presenter consumes the composed snapshot and needs no override awareness).
-   * Without layers the registered definition passes through by identity.
-   */
+  private presetTokens(): ThemeTokenOverrides | undefined {
+    if (this.workbench === undefined || (this.workbench === 'desktop' && this.preset === DEFAULT_THEME_PRESET)) return
+    return WORKBENCH_PRESET_TOKENS[this.preset]
+  }
+
+  /** Resolve the preset, then registered theme tokens, then explicit overrides in sequence. */
   private composeActive(active: ThemeDefinition): ThemeDefinition {
-    if (this.overrides.size === 0) return active
-    const tokens: ThemeTokens = { ...active.tokens }
+    const preset = this.presetTokens()
+    if (preset === undefined && this.overrides.size === 0) return active
+    const tokens: ThemeTokens = {}
+    for (const [name, modes] of Object.entries(preset ?? {})) tokens[name] = modes[active.colorScheme]
+    Object.assign(tokens, active.tokens)
     for (const layer of [...this.overrides.values()].sort((a, b) => a.seq - b.seq)) {
       for (const [name, modes] of Object.entries(layer.tokens)) {
         tokens[name] = modes[active.colorScheme]
@@ -658,8 +648,8 @@ export const inject = ['slots', 'locale', 'remote', 'configForms']
 
 /**
  * Client plugin body: provide the theme service and register the
- * feature-owned Appearance and font settings rows into the General section's item
- * slot. Browser workbenches get a disposable cartographic token layer.
+ * feature-owned appearance and font settings rows into the General section's item
+ * slot. GIS palettes supply default workbench tokens below explicit overrides.
  * Desktop font-size shortcuts adjust all three settings when the keyboard service is available.
  * @param ctx - client cordis context.
  */
@@ -667,12 +657,12 @@ export function apply(ctx: ClientContext): void {
   installThemeStyles(ctx)
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-theme: settings row dictionaries')
   const host = ctx.configForms.get<ThemeSettings>(THEME_SETTINGS_NAMESPACE)
-  const theme = new ThemeRuntime(ctx, host)
-  if (typeof document !== 'undefined' && !document.documentElement.hasAttribute('data-platform')) {
-    ctx.effect(() => theme.overrideTokens('cartographic-workbench', WORKBENCH_TOKENS), 'ui-theme: cartographic workbench tokens')
-  }
+  const workbench = typeof document === 'undefined' ? undefined
+    : document.documentElement.hasAttribute('data-platform') ? 'desktop' : 'web'
+  const theme = new ThemeRuntime(ctx, host, workbench)
   ctx.provide('theme', theme)
   installIconSprite(ctx, theme.getTheme().active.icons)
+  installWorkbenchSettings(ctx, theme)
 
   const store = createAppearanceRowStore()
   let bound: BoundActions<typeof store> | undefined

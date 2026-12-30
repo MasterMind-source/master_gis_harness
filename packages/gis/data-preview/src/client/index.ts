@@ -1,7 +1,7 @@
 /** Native Sidebar contribution for the GIS workbench preview & authorized 3D sandbox Host service. */
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
@@ -108,7 +108,7 @@ function ModeAConnection({ sessionId, readDesktop, runDesktop, signal, t }: {
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** GIS workbench preview copy. */
-    gisPreview: GisKey
+    gisPreview: GisKey | 'selectionDraftChanged'
   }
 }
 
@@ -127,12 +127,6 @@ export async function apply(ctx: Context): Promise<void> {
       const reply = await ctx.remote.gisDataPreview.inspect(...args)
       return reply.ok ? reply.value : { ok: false as const, code: 'READ_FAILED' }
     }
-    const attach = selectionAttacher((...args) => ctx.remote.gisDataPreview.mintSelection(...args), () => {
-      const conversation = ctx.get('conversation') as {
-        attachSelection?(id: string, label: string, nonce: string): boolean
-      } | undefined
-      return conversation?.attachSelection?.bind(conversation)
-    })
     const qgis = async (...args: Parameters<typeof ctx.remote.gisDataPreview.qgisFrame>) => {
       const reply = await ctx.remote.gisDataPreview.qgisFrame(...args)
       return reply.ok ? reply.value : { ok: false as const }
@@ -180,17 +174,37 @@ export async function apply(ctx: Context): Promise<void> {
       return reply?.ok ? reply.value : null
     }
     ctx.effect(() => ctx.sidebarRightTabs.register(gisDefinition()))
-    ctx.effect(() => ctx.locale.register('gisPreview', { zh, en }))
+    ctx.effect(() => ctx.locale.register('gisPreview', {
+      zh: { ...zh, selectionDraftChanged: '请先处理输入框中的草稿或其他附件，再添加问题' },
+      en: { ...en, selectionDraftChanged: 'Finish editing the current draft or remove other attachments before adding a question.' },
+    }))
     ctx.inject(['remote.gisComputerUse'], (ctx) => {
       ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
         name: 'conversation.session.header.utilities', id: 'gis.companion', locale: 'gisPreview',
         inject: () => ({ request: requestCompanion }),
       }, CompanionOverlay)))
     })
+    const selectionActions = (sessionId: SessionId) => {
+      const binding = ctx.get('sessions')?.binding(sessionId)
+      const input = binding && ctx.get('conversation')?.input.for(binding.ctx)
+      return {
+        bindSelection: (actions: InputActions, conflict: string) => selectionAttacher(
+          sessionId, (...args) => ctx.remote.gisDataPreview.mintSelection(...args),
+          () => {
+            const current = ctx.get('conversation')
+            if (!binding || !input || !current || ctx.get('sessions')?.binding(sessionId) !== binding
+              || current.input.for(binding.ctx) !== input) return
+            return current.attachSelection?.bind(current)
+          },
+          input && { actions, conflict, read: () => input.state.getSnapshot() },
+        ),
+      }
+    }
     ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-      { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview' },
+      { name: 'sidebar.right.pane.tab', key: GIS_ID, locale: 'gisPreview', inject: selectionActions },
       props => createElement(WorkbenchPane, {
-        ...props, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, attach, runDesktop,
+        ...props, read, inspect, viewer3d, qgis, qgisInteract, qgisProject, runDesktop,
+        attach: props.bindSelection(props.inputActions, props.t('selectionDraftChanged')),
         readDesktop: computerUse() ? readDesktop : undefined,
         listWorkspace: workspaceFiles()?.list ? listWorkspace : undefined,
       }),

@@ -103,11 +103,11 @@
         <div id="scenario-kind"></div>
         <h2 id="scenario-title" aria-live="polite">master_gis</h2>
         <p id="scenario-task"></p>
-        <div id="tags"></div>
+        <ul id="tags" class="chips"></ul>
         <p id="launch-note" role="status"></p>
       </div>
       <div id="switcher" class="switcher">
-        <div class="strip-heading"><h3>快速切换</h3><span aria-hidden="true">0 ├───┴───┤ 2 km</span></div>
+        <div class="strip-heading"><h3>快速切换</h3></div>
         <div class="strip">
           <div id="scenario-cards"></div>
           <button id="more-packs" disabled><span aria-hidden="true">•••</span>更多</button>
@@ -173,7 +173,7 @@
           <span id="custom-selection" role="status"></span>
         </div>
         <p id="verification" role="status"></p>
-        <fieldset id="packs" disabled></fieldset>
+        <fieldset id="packs" aria-labelledby="custom-packs-title" disabled></fieldset>
       </section>
       <section id="diagnostics-panel" role="tabpanel" aria-labelledby="diagnostics-tab" hidden>
         <div class="row"><h3 id="health-title" tabindex="-1">环境体检</h3><button id="doctor" type="button">重新检查</button></div>

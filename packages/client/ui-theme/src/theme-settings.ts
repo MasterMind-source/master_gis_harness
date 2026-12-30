@@ -11,6 +11,42 @@ export const THEME_SETTINGS_NAMESPACE = 'ui-theme'
 /** Field carrying the selected built-in theme preference. */
 export const THEME_PREFERENCE_FIELD = 'preference'
 
+/** GIS palette ids shared by the persisted settings and the preset selector. */
+export const THEME_PRESETS = ['cartographic-classic', 'warm-survey', 'high-contrast-field'] as const
+
+/** Workbench spacing and typography choices. */
+export const WORKBENCH_DENSITIES = ['compact', 'default', 'comfortable'] as const
+
+/** GIS palette id, independent of the resolved light or dark scheme. */
+export type ThemePreset = typeof THEME_PRESETS[number]
+
+/** Workbench density id, independent of the palette and scheme. */
+export type WorkbenchDensity = typeof WORKBENCH_DENSITIES[number]
+
+/** Palette selected when the settings document has no preset. */
+export const DEFAULT_THEME_PRESET: ThemePreset = 'cartographic-classic'
+
+/** Density selected when the settings document has no density. */
+export const DEFAULT_WORKBENCH_DENSITY: WorkbenchDensity = 'default'
+
+/** Settings field for the palette id. */
+export const THEME_PRESET_FIELD = 'preset'
+
+/** Settings field for the workbench density id. */
+export const WORKBENCH_DENSITY_FIELD = 'density'
+
+/** Root attribute exposing the selected preset id. */
+export const THEME_PRESET_ATTRIBUTE = 'data-ds-theme-preset'
+
+/** Root attribute exposing the selected density id. */
+export const WORKBENCH_DENSITY_ATTRIBUTE = 'data-ds-density'
+
+/** Root CSS variables exposing unitless multipliers for opt-in workbench styles. */
+export const WORKBENCH_DENSITY_VARIABLES = {
+  spacing: '--dsw-density-spacing-scale',
+  font: '--dsw-density-font-scale',
+} as const
+
 /** Field carrying the conversation content font size. */
 export const FONT_SIZE_FIELD = 'fontSize'
 
@@ -92,6 +128,10 @@ export type FontFamilies = Readonly<Record<FontRole, string>>
 export interface ThemeSettings {
   /** Selected built-in preference. */
   preference: ThemePreference
+  /** Selected GIS palette. Older sections may omit it and use Cartographic Classic. */
+  preset?: ThemePreset
+  /** Selected spacing and typography density. Older sections may omit it and use default density. */
+  density?: WorkbenchDensity
   /** Conversation content font size in px (integer within {@link FONT_SIZE_MIN}..{@link FONT_SIZE_MAX}). */
   fontSize: number
   /** Code-block font size in px (integer within the {@link FONT_SIZE_SPECS} `code` range). */
@@ -138,6 +178,8 @@ export function isFontSize(role: FontRole, px: number): boolean {
 /** Durable theme schema; also the wire envelope the browser scope validates against. */
 export const ThemeSettingsSchema: z<ThemeSettings> = z.object({
   [THEME_PREFERENCE_FIELD]: z.union([...THEME_PREFERENCES]).default(DEFAULT_PREFERENCE),
+  [THEME_PRESET_FIELD]: z.union([...THEME_PRESETS]).default(DEFAULT_THEME_PRESET),
+  [WORKBENCH_DENSITY_FIELD]: z.union([...WORKBENCH_DENSITIES]).default(DEFAULT_WORKBENCH_DENSITY),
   [FONT_SIZE_FIELD]: fontSizeSchema(FONT_SIZE_SPECS.text),
   [FONT_SIZE_SPECS.code.field]: fontSizeSchema(FONT_SIZE_SPECS.code),
   [FONT_SIZE_SPECS.terminal.field]: fontSizeSchema(FONT_SIZE_SPECS.terminal),

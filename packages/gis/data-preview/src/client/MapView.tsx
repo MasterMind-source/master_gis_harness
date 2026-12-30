@@ -1,6 +1,6 @@
 /** Adaptive offline Canvas 2D GIS map with metric graticule, dynamic scale bar, multi-layer compositing, swipe, and FID zoom. */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
-import type { MapFeature, PreviewWindow } from '../types.ts'
+import type { MapFeature, MapUnits, PreviewWindow } from '../types.ts'
 import type { GisKey } from './locales.ts'
 import type { CompareMode } from './view-state.ts'
 import { SwipeDivider } from './SwipeDivider.tsx'
@@ -11,6 +11,7 @@ export type LayerPalette = 'teal' | 'coral' | 'viridis' | 'categorical'
 export interface MapLayerSpec {
   id: string
   label: string
+  units?: MapUnits | null
   features: MapFeature[]
   visible: boolean
   opacity: number
@@ -31,11 +32,6 @@ export function paletteSwatch(palette: LayerPalette): string {
 
 export function paletteSwatches(palette: LayerPalette): string[] {
   return PALETTES[palette]
-}
-
-function isGeographicCrs(crs: string): boolean {
-  const upper = crs.toUpperCase()
-  return upper === 'EPSG:4326' || upper === 'EPSG:4269' || upper === 'OGC:CRS84' || upper.includes('CRS84') || upper.includes('WGS 84') && !upper.includes('UTM')
 }
 
 function niceStep(raw: number): number {
@@ -79,7 +75,12 @@ function hexAlpha(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${clamped.toFixed(3)})`
 }
 
+type ClipRect = { x: number; w: number }
 type Drawing = { path: Path2D; polygon: boolean; feature: MapFeature }
+type PaintedLayer = { drawings: Drawing[]; clipRect: ClipRect | undefined }
+type PaintedCanvas = { canvas: HTMLCanvasElement; dpr: number; layers: PaintedLayer[] }
+type LayerBuffer = { canvas: HTMLCanvasElement; drawings: Drawing[] }
+type Viewport = { scale: number; offset: [number, number] }
 type Drag = { x: number; y: number; moved: boolean }
 
 function mergeBounds(layers: MapLayerSpec[], fallback: PreviewWindow | null, highlight: PreviewWindow | null): PreviewWindow {
@@ -150,6 +151,28 @@ function readMapChrome(canvas: HTMLCanvasElement) {
 }
 
 type MapChrome = ReturnType<typeof readMapChrome>
+
+type SwipeBuffers = {
+  canvas: HTMLCanvasElement
+  width: number
+  height: number
+  dpr: number
+  bounds: PreviewWindow
+  viewport: Viewport
+  layers: MapLayerSpec[]
+  chrome: MapChrome
+  left: LayerBuffer | undefined
+  right: LayerBuffer | undefined
+}
+
+function prepareCanvas(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, width: number, height: number, dpr: number) {
+  const pixelsWide = Math.ceil(width * dpr)
+  const pixelsHigh = Math.ceil(height * dpr)
+  if (canvas.width !== pixelsWide) canvas.width = pixelsWide
+  if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, pixelsWide / dpr, pixelsHigh / dpr)
+}
 
 /** Draws the grid and places labels in the canvas space clear of the map controls. */
 function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geographic: boolean, chrome: MapChrome) {
@@ -237,20 +260,8 @@ function buildFeaturePath(feature: MapFeature, tf: ViewportTransform): { path: P
   return out
 }
 
-function drawLayer(
-  ctx: CanvasRenderingContext2D,
-  layer: MapLayerSpec,
-  tf: ViewportTransform,
-  drawings: Drawing[] | null,
-  clipRect?: { x: number; w: number },
-) {
-  if (!layer.visible) return
-  ctx.save()
-  if (clipRect) {
-    ctx.beginPath()
-    ctx.rect(clipRect.x, 0, clipRect.w, tf.height)
-    ctx.clip()
-  }
+function drawLayerGeometry(ctx: CanvasRenderingContext2D, layer: MapLayerSpec, tf: ViewportTransform): Drawing[] {
+  const drawings: Drawing[] = []
   const alpha = Math.max(0.05, Math.min(1, layer.opacity))
   for (let i = 0; i < layer.features.length; i++) {
     const feature = layer.features[i]
@@ -264,9 +275,48 @@ function drawLayer(
         ctx.fill(item.path, 'evenodd')
       }
       ctx.stroke(item.path)
-      drawings?.push({ path: item.path, polygon: item.kind === 'polygon', feature })
+      drawings.push({ path: item.path, polygon: item.kind === 'polygon', feature })
     }
   }
+  return drawings
+}
+
+function paintLayerBuffer(
+  layer: MapLayerSpec | undefined, tf: ViewportTransform, dpr: number,
+  document: Document, previous: LayerBuffer | undefined,
+): LayerBuffer | undefined {
+  if (!layer?.visible) return undefined
+  const canvas = previous?.canvas ?? document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  prepareCanvas(canvas, ctx, tf.width, tf.height, dpr)
+  return { canvas, drawings: drawLayerGeometry(ctx, layer, tf) }
+}
+
+function drawLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: MapLayerSpec,
+  tf: ViewportTransform,
+  painted: PaintedCanvas,
+  highlight: MapFeature | null,
+  chrome: MapChrome,
+  clipRect?: ClipRect,
+  buffer?: LayerBuffer,
+) {
+  if (!layer.visible) return
+  ctx.save()
+  if (clipRect) {
+    ctx.beginPath()
+    ctx.rect(clipRect.x, 0, clipRect.w, tf.height)
+    ctx.clip()
+  }
+  if (buffer) {
+    const { canvas } = buffer
+    ctx.drawImage(canvas, 0, 0, canvas.width / painted.dpr, canvas.height / painted.dpr)
+  }
+  const drawings = buffer?.drawings ?? drawLayerGeometry(ctx, layer, tf)
+  painted.layers.push({ drawings, clipRect })
+  if (highlight) drawHighlightedFeature(ctx, highlight, tf, chrome)
   ctx.restore()
 }
 
@@ -308,7 +358,7 @@ export interface MapViewProps {
 }
 
 /**
- * Draw the map with the current workbench chrome and the layers' data palettes.
+ * Paint the latest viewport once per animation frame. Picking uses the paths and clips from that paint.
  * @param props - Layers, viewport controls and selected feature.
  * @returns An interactive map with optional comparison.
  */
@@ -332,34 +382,24 @@ export function MapView({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const secondaryCanvasRef = useRef<HTMLCanvasElement>(null)
   const dragRef = useRef<Drag | null>(null)
-  const drawingRef = useRef<Drawing[]>([])
+  const paintedPrimary = useRef<PaintedCanvas | null>(null)
+  const paintedSecondary = useRef<PaintedCanvas | null>(null)
+  const swipeBuffers = useRef<SwipeBuffers | null>(null)
+  const chromeRef = useRef<{ canvas: HTMLCanvasElement; chrome: MapChrome } | null>(null)
+  const drawRef = useRef<(() => void) | null>(null)
+  const frameRef = useRef<number | null>(null)
 
   const [size, setSize] = useState<[number, number]>([480, 360])
-  const [scale, setScale] = useState(1)
-  const [offset, setOffset] = useState<[number, number]>([0, 0])
+  const [viewport, setViewport] = useState<Viewport>({ scale: 1, offset: [0, 0] })
+  const { scale, offset } = viewport
   const [cursor, setCursor] = useState<[number, number] | null>(null)
 
-  const geographic = isGeographicCrs(crs)
+  const units = layers.find(layer => layer.id === 'primary')?.units
+  const geographic = units?.kind === 'geographic'
   const worldBounds = useMemo(() => mergeBounds(layers, baseBounds, highlightedBounds), [layers, baseBounds, highlightedBounds])
 
   const effectiveCompareMode: CompareMode = layers.length >= 2 ? compareMode : 'overlay'
   const sideBySide = effectiveCompareMode === 'side-by-side'
-
-  // The primary canvas is replaced when entering or leaving side-by-side mode.
-  useEffect(() => {
-    const el = canvasRef.current
-    if (!el) return
-    const update = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        setSize([Math.round(rect.width), Math.round(rect.height)])
-      }
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    update()
-    return () => { observer.disconnect() }
-  }, [sideBySide])
 
   // Zoom & center smoothly onto a specific FID's bounds when focusNonce increments
   useEffect(() => {
@@ -373,91 +413,147 @@ export function MapView({
     const actualZoom = tfBase.baseZoom * nextScale
     const fx = (focusBounds.west + focusBounds.east) / 2
     const fy = (focusBounds.south + focusBounds.north) / 2
-    setScale(nextScale)
-    setOffset([-(fx - tfBase.centerX) * actualZoom, (fy - tfBase.centerY) * actualZoom])
+    setViewport({ scale: nextScale, offset: [-(fx - tfBase.centerX) * actualZoom, (fy - tfBase.centerY) * actualZoom] })
   }, [focusBounds, focusNonce, size, worldBounds])
 
   const activeHighlight = useMemo(() => {
     if (highlightedFeature) return highlightedFeature
     if (!selectedFid) return null
-    for (const layer of layers) {
-      const found = layer.features.find(f => f.id === selectedFid)
-      if (found) return found
-    }
-    return null
+    const primary = layers.find(layer => layer.id === 'primary') ?? layers[0]
+    return primary?.features.find(feature => feature.id === selectedFid) ?? null
   }, [highlightedFeature, selectedFid, layers])
 
   const draw = useCallback(() => {
     const primary = canvasRef.current
     const ctx = primary?.getContext('2d')
     if (!primary || !ctx) return
-    const chrome = readMapChrome(primary)
+    if (chromeRef.current?.canvas !== primary) chromeRef.current = { canvas: primary, chrome: readMapChrome(primary) }
+    const { chrome } = chromeRef.current
     const dpr = window.devicePixelRatio || 1
     const drawWidth = Math.max(1, primary.clientWidth || size[0])
     const drawHeight = Math.max(1, primary.clientHeight || size[1])
-    primary.width = Math.ceil(drawWidth * dpr)
-    primary.height = Math.ceil(drawHeight * dpr)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    prepareCanvas(primary, ctx, drawWidth, drawHeight, dpr)
     ctx.fillStyle = chrome.background
     ctx.fillRect(0, 0, drawWidth, drawHeight)
 
-    const tf = computeTransform(drawWidth, drawHeight, worldBounds, scale, offset)
+    const tf = computeTransform(drawWidth, drawHeight, worldBounds, viewport.scale, viewport.offset)
     drawGraticule(ctx, tf, geographic, chrome)
-    drawingRef.current = []
+    const painted: PaintedCanvas = { canvas: primary, dpr, layers: [] }
+    paintedPrimary.current = painted
+    paintedSecondary.current = null
+    if (effectiveCompareMode !== 'swipe') swipeBuffers.current = null
 
+    const highlightFor = (layer: MapLayerSpec) => activeHighlight && (
+      layer.features.includes(activeHighlight) || (highlightedBounds && layer.id === 'primary')
+    ) ? activeHighlight : null
     if (effectiveCompareMode === 'swipe' && layers.length >= 2) {
       const splitX = Math.round((drawWidth * swipePos) / 100)
       const [first, second, ...rest] = layers
-      if (first) drawLayer(ctx, first, tf, drawingRef.current, { x: 0, w: splitX })
-      if (second) drawLayer(ctx, second, tf, drawingRef.current, { x: splitX, w: drawWidth - splitX })
-      for (const extra of rest) drawLayer(ctx, extra, tf, drawingRef.current)
+      let buffers = swipeBuffers.current
+      if (buffers?.canvas !== primary || buffers.width !== drawWidth || buffers.height !== drawHeight
+          || buffers.dpr !== dpr || buffers.bounds !== worldBounds || buffers.viewport !== viewport
+          || buffers.layers !== layers || buffers.chrome !== chrome) {
+        buffers = {
+          canvas: primary, width: drawWidth, height: drawHeight, dpr, bounds: worldBounds, viewport, layers, chrome,
+          left: paintLayerBuffer(first, tf, dpr, primary.ownerDocument, buffers?.left),
+          right: paintLayerBuffer(second, tf, dpr, primary.ownerDocument, buffers?.right),
+        }
+        swipeBuffers.current = buffers
+      }
+      if (first) drawLayer(ctx, first, tf, painted, highlightFor(first), chrome, { x: 0, w: splitX }, buffers.left)
+      if (second) drawLayer(ctx, second, tf, painted, highlightFor(second), chrome, { x: splitX, w: drawWidth - splitX }, buffers.right)
+      for (const extra of rest) drawLayer(ctx, extra, tf, painted, highlightFor(extra), chrome)
     } else if (effectiveCompareMode === 'side-by-side' && layers.length >= 2) {
       const first = layers[0]
-      if (first) drawLayer(ctx, first, tf, drawingRef.current)
+      if (first) drawLayer(ctx, first, tf, painted, highlightFor(first), chrome)
       const secondary = secondaryCanvasRef.current
       const sctx = secondary?.getContext('2d')
       if (secondary && sctx) {
-        const sw = Math.max(1, secondary.clientWidth || Math.floor(size[0] / 2))
+        const sw = Math.max(1, secondary.clientWidth || size[0])
         const sh = Math.max(1, secondary.clientHeight || size[1])
-        secondary.width = Math.ceil(sw * dpr)
-        secondary.height = Math.ceil(sh * dpr)
-        sctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        prepareCanvas(secondary, sctx, sw, sh, dpr)
         sctx.fillStyle = chrome.background
         sctx.fillRect(0, 0, sw, sh)
-        const stf = computeTransform(sw, sh, worldBounds, scale, offset)
+        const stf = computeTransform(sw, sh, worldBounds, viewport.scale, viewport.offset)
         drawGraticule(sctx, stf, geographic, chrome)
+        const secondaryPaint: PaintedCanvas = { canvas: secondary, dpr, layers: [] }
+        paintedSecondary.current = secondaryPaint
         for (let i = 1; i < layers.length; i++) {
           const layer = layers[i]
-          if (layer) drawLayer(sctx, layer, stf, null)
+          if (layer) drawLayer(sctx, layer, stf, secondaryPaint, highlightFor(layer), chrome)
         }
-        if (activeHighlight) drawHighlightedFeature(sctx, activeHighlight, stf, chrome)
       }
     } else {
-      for (const layer of layers) drawLayer(ctx, layer, tf, drawingRef.current)
+      for (const layer of layers) drawLayer(ctx, layer, tf, painted, highlightFor(layer), chrome)
     }
+  }, [layers, worldBounds, viewport, size, geographic, activeHighlight, highlightedBounds, effectiveCompareMode, swipePos])
 
-    if (activeHighlight) drawHighlightedFeature(ctx, activeHighlight, tf, chrome)
-  }, [layers, worldBounds, scale, offset, size, geographic, activeHighlight, effectiveCompareMode, swipePos])
+  const scheduleDraw = useCallback(() => {
+    if (frameRef.current !== null) return
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null
+      drawRef.current?.()
+    })
+  }, [])
 
   useEffect(() => {
-    draw()
+    drawRef.current = draw
+    scheduleDraw()
+  }, [draw, scheduleDraw])
+
+  // The primary canvas is replaced when entering or leaving side-by-side mode.
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      const width = Math.round(rect.width)
+      const height = Math.round(rect.height)
+      if (width > 0 && height > 0) {
+        setSize(previous => previous[0] === width && previous[1] === height ? previous : [width, height])
+      }
+      scheduleDraw()
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(el)
+    if (secondaryCanvasRef.current) resize.observe(secondaryCanvasRef.current)
+    update()
+
     // ThemePresenter writes the palette and token overrides to body.
-    const observer = new MutationObserver(draw)
-    const body = canvasRef.current?.ownerDocument.body
-    if (body) observer.observe(body, { attributeFilter: ['data-ds-dark-theme', 'style'] })
-    return () => { observer.disconnect() }
-  }, [draw])
+    const theme = new MutationObserver(() => {
+      chromeRef.current = null
+      scheduleDraw()
+    })
+    theme.observe(el.ownerDocument.body, { attributeFilter: ['data-ds-dark-theme', 'style'] })
+
+    let resolution: MediaQueryList | undefined
+    const watchResolution = () => {
+      resolution?.removeEventListener('change', watchResolution)
+      resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      resolution.addEventListener('change', watchResolution)
+      scheduleDraw()
+    }
+    if (typeof window.matchMedia === 'function') watchResolution()
+    return () => {
+      resize.disconnect()
+      theme.disconnect()
+      resolution?.removeEventListener('change', watchResolution)
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+  }, [sideBySide, scheduleDraw])
 
   // Dynamic scale bar metric calculation
   const scaleBar = useMemo(() => {
     const tf = computeTransform(size[0], size[1], worldBounds, scale, offset)
+    if (!units) return null
     const targetPx = 92
-    const rawUnits = targetPx / tf.zoom
-    const nice = niceStep(rawUnits)
-    const px = Math.max(28, Math.min(140, Math.round(nice * tf.zoom)))
+    const factor = units.kind === 'projected' ? units.metersPerUnit : 1
+    const nice = niceStep(targetPx * factor / tf.zoom)
+    const px = Math.round(nice * tf.zoom / factor)
     const label = geographic ? `${nice < 0.01 ? nice.toFixed(4) : nice.toFixed(2)}°` : formatMetricDistance(nice)
     return { px, label }
-  }, [size, worldBounds, scale, offset, geographic])
+  }, [size, worldBounds, scale, offset, geographic, units])
 
   const handlePointerMove = useCallback((event: PointerEvent<HTMLCanvasElement>) => {
     const node = event.currentTarget
@@ -473,7 +569,7 @@ export function MapView({
     const dy = event.clientY - current.y
     if (!current.moved && Math.hypot(dx, dy) < 4) return
     dragRef.current = { x: event.clientX, y: event.clientY, moved: true }
-    setOffset(([ox, oy]) => [ox + dx, oy + dy])
+    setViewport(previous => ({ ...previous, offset: [previous.offset[0] + dx, previous.offset[1] + dy] }))
   }, [size, worldBounds, scale, offset])
 
   const handlePointerUp = useCallback((event: PointerEvent<HTMLCanvasElement>) => {
@@ -482,17 +578,25 @@ export function MapView({
     const ctx = event.currentTarget.getContext('2d')
     if (!current || current.moved || !ctx) return
     const rect = event.currentTarget.getBoundingClientRect()
-    const dpr = window.devicePixelRatio || 1
-    const px = (event.clientX - rect.left) * dpr
-    const py = (event.clientY - rect.top) * dpr
+    const painted = event.currentTarget === secondaryCanvasRef.current ? paintedSecondary.current : paintedPrimary.current
+    if (painted?.canvas !== event.currentTarget) return
+    const x = event.clientX - rect.left
+    const px = x * painted.dpr
+    const py = (event.clientY - rect.top) * painted.dpr
     ctx.save()
     ctx.lineWidth = 12
     let hit: MapFeature | null = null
-    for (let i = drawingRef.current.length - 1; i >= 0; i--) {
-      const row = drawingRef.current[i]
-      if (row && (ctx.isPointInStroke(row.path, px, py) || (row.polygon && ctx.isPointInPath(row.path, px, py, 'evenodd')))) {
-        hit = row.feature
-        break
+    hitLayers: for (let i = painted.layers.length - 1; i >= 0; i--) {
+      const layer = painted.layers[i]
+      if (!layer) continue
+      const { clipRect: clip, drawings } = layer
+      if (clip && (x < clip.x || x >= clip.x + clip.w)) continue
+      for (let j = drawings.length - 1; j >= 0; j--) {
+        const row = drawings[j]
+        if (row && (ctx.isPointInStroke(row.path, px, py) || (row.polygon && ctx.isPointInPath(row.path, px, py, 'evenodd')))) {
+          hit = row.feature
+          break hitLayers
+        }
       }
     }
     ctx.restore()
@@ -505,17 +609,15 @@ export function MapView({
     const rect = event.currentTarget.getBoundingClientRect()
     const sx = event.clientX - rect.left - rect.width / 2
     const sy = event.clientY - rect.top - rect.height / 2
-    setScale((prev) => {
-      const next = Math.max(0.2, Math.min(64, prev * factor))
-      const ratio = next / prev
-      setOffset(([ox, oy]) => [sx - (sx - ox) * ratio, sy - (sy - oy) * ratio])
-      return next
+    setViewport(({ scale: previous, offset: [ox, oy] }) => {
+      const next = Math.max(0.2, Math.min(64, previous * factor))
+      const ratio = next / previous
+      return { scale: next, offset: [sx - (sx - ox) * ratio, sy - (sy - oy) * ratio] }
     })
   }, [])
 
   const resetView = useCallback(() => {
-    setScale(1)
-    setOffset([0, 0])
+    setViewport({ scale: 1, offset: [0, 0] })
     onResetExtent?.()
   }, [onResetExtent])
 
@@ -538,14 +640,34 @@ export function MapView({
       .replace('{x}', formatCoord(cursor[0], geographic)).replace('{y}', formatCoord(cursor[1], geographic))
     : crs || t('unknownCount')
 
+  const canvasProps = {
+    className: css.mapCanvas,
+    onPointerDown: (event: PointerEvent<HTMLCanvasElement>) => {
+      event.currentTarget.setPointerCapture(event.pointerId)
+      dragRef.current = { x: event.clientX, y: event.clientY, moved: false }
+    },
+    onPointerMove: handlePointerMove,
+    onPointerUp: handlePointerUp,
+    onPointerLeave: () => { setCursor(null) },
+    onPointerCancel: () => { dragRef.current = null },
+    onWheel: handleWheel,
+  }
+  const hud = <>
+    <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
+    {scaleBar && <div className={css.mapScaleBar} data-testid="gis-scale-bar">
+      <span>{scaleBar.label}</span>
+      <div className={css.scaleRule} style={{ width: scaleBar.px }} />
+    </div>}
+  </>
+
   return (
     <div data-testid="gis-map" className={css.body}>
       {!sideBySide && (
         <div className={css.mapToolbar}>
           <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomIn')} data-testid="gis-map-zoom-in"
-            onClick={() => { setScale(v => Math.min(64, v * 1.35)) }}>+</button>
+            onClick={() => { setViewport(v => ({ ...v, scale: Math.min(64, v.scale * 1.35) })) }}>+</button>
           <button type="button" className={`${css.btn} ${css.btnIcon}`} aria-label={t('zoomOut')} data-testid="gis-map-zoom-out"
-            onClick={() => { setScale(v => Math.max(0.2, v / 1.35)) }}>−</button>
+            onClick={() => { setViewport(v => ({ ...v, scale: Math.max(0.2, v.scale / 1.35) })) }}>−</button>
           <button type="button" className={css.btn} data-testid="gis-map-reset" onClick={resetView}>{t('resetView')}</button>
           {onLoadWindow && (
             <button type="button" className={css.btn} data-testid="gis-map-load-window" onClick={emitVisibleWindow}>{t('loadWindow')}</button>
@@ -557,64 +679,28 @@ export function MapView({
           <div className={css.sideBySidePanel}>
             <span className={css.sideBySideLabel}>{layers[0]?.label ?? t('mapA')}</span>
             <div className={css.mapStageWrap}>
-              <canvas
-                ref={canvasRef}
-                aria-label={t('map')}
-                className={css.mapCanvas}
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId)
-                  dragRef.current = { x: e.clientX, y: e.clientY, moved: false }
-                }}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerLeave={() => { setCursor(null) }}
-                onPointerCancel={() => { dragRef.current = null }}
-                onWheel={handleWheel}
-              />
-              <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
-              <div className={css.mapScaleBar} data-testid="gis-scale-bar">
-                <span>{scaleBar.label}</span>
-                <div className={css.scaleRule} style={{ width: scaleBar.px }} />
-              </div>
+              <canvas ref={canvasRef} aria-label={t('map')} {...canvasProps} />
+              {hud}
             </div>
           </div>
           <div className={css.sideBySidePanel}>
             <span className={css.sideBySideLabel}>{layers[1]?.label ?? t('mapB')}</span>
             <div className={css.mapStageWrap}>
-              <canvas ref={secondaryCanvasRef} aria-label={`${t('map')} (${t('mapB')})`} className={css.mapCanvas} />
+              <canvas ref={secondaryCanvasRef} aria-label={`${t('map')} (${t('mapB')})`} {...canvasProps} />
             </div>
           </div>
         </div>
       ) : (
         <div className={css.mapStageWrap} data-testid="gis-map-stage">
-          <canvas
-            ref={canvasRef}
-            aria-label={t('map')}
-            className={css.mapCanvas}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              dragRef.current = { x: e.clientX, y: e.clientY, moved: false }
-            }}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={() => { setCursor(null) }}
-            onPointerCancel={() => { dragRef.current = null }}
-            onWheel={handleWheel}
-          />
+          <canvas ref={canvasRef} aria-label={t('map')} {...canvasProps} />
           {effectiveCompareMode === 'swipe' && (
             <SwipeDivider
               position={swipePos}
               label={t('swipePosition')}
-              onPositionChange={onSwipePosChange && ((position) => {
-                onSwipePosChange(typeof position === 'number' ? position : position(swipePos))
-              })}
+              onPositionChange={onSwipePosChange}
             />
           )}
-          <div className={css.mapHudBottomLeft} data-testid="gis-cursor-coords">{coordText}</div>
-          <div className={css.mapScaleBar} data-testid="gis-scale-bar">
-            <span>{scaleBar.label}</span>
-            <div className={css.scaleRule} style={{ width: scaleBar.px }} />
-          </div>
+          {hud}
         </div>
       )}
 

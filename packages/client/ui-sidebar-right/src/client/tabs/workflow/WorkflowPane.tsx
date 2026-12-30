@@ -6,7 +6,7 @@ import type {
   WorkflowActionErrorCode, WorkflowArtifactView, WorkflowFailure, WorkflowHardwareStatusView,
   WorkflowJson, WorkflowNodeEvidencePageView, WorkflowNodeId, WorkflowNodeView, WorkflowRunId, WorkflowRunSnapshotView,
 } from '../../workflow-types.ts'
-import { approvalKeys, canSubmit, type createWorkflowPanel, type WorkflowCommand } from './panel.ts'
+import { approvalKeys, canSubmit, nodeDurationMs, type createWorkflowPanel, type WorkflowCommand } from './panel.ts'
 import { WorkflowCanvas } from './canvas/WorkflowCanvas.tsx'
 import { RunComparison } from './RunComparison.tsx'
 import css from './WorkflowPane.module.css'
@@ -74,6 +74,27 @@ function Counters({ run, t }: { run: WorkflowRunSnapshotView; t: Translate }) {
   </>
 }
 
+function RunStage({ run, t }: { run: WorkflowRunSnapshotView; t: Translate }) {
+  const completed = run.nodes.filter(node => !node.dirty && (node.state === 'completed' || node.state === 'succeeded'))
+  const active = run.nodes.filter(node => node.state === 'running')
+  const blockers = run.nodes.filter(node => node.state === 'blocked' || node.state === 'failed' || node.state === 'quarantined')
+  return <>
+    <div className={css.row}>
+      <span className={`${css.badge} ${run.state === 'quarantined' ? css.attention : ''}`}>{t(run.queued ? 'queued' : run.state)}</span>
+      <span>{t('nodes')} · {t('completed')} {completed.length} / {run.nodes.length}</span>
+      {run.state !== 'awaiting_approval' && <Counters run={run} t={t} />}
+    </div>
+    {active.map(node => <p key={node.nodeId}>
+      {nodeStatusLabel(node.state, t)} · {node.label ?? node.nodeId}
+      {node.fanOutProgress && <> · {t('samples', node.fanOutProgress)}</>}
+    </p>)}
+    {blockers.map(node => <p key={node.nodeId} className={css.warning}>
+      <strong>{nodeStatusLabel(node.state, t)} · {node.label ?? node.nodeId}</strong>
+      {node.diagnostic && <> · {t('evidenceDiagnostic')} <code>{node.diagnostic}</code></>}
+    </p>)}
+  </>
+}
+
 function Approval({ run, disabled, approve, t }: {
   run: WorkflowRunSnapshotView
   disabled: boolean
@@ -81,9 +102,11 @@ function Approval({ run, disabled, approve, t }: {
   t: Translate
 }) {
   const [copied, setCopied] = useState<boolean>()
+  const [question, ...impact] = run.displayReason ? t('approvalReason', run.displayReason).split('\n') : []
   return <section className={`${css.card} ${css.approval}`} aria-label={t('approval')}>
     <h3>{t('approval')}</h3>
-    {run.displayReason && <p className={css.reason}>{t('approvalReason', run.displayReason)}</p>}
+    {question && <strong>{question}</strong>}
+    {impact.length > 0 && <p className={css.reason}>{impact.join('\n')}</p>}
     <div className={css.row}><Counters run={run} t={t} /></div>
     <dl className={css.digests}>
       {approvalKeys.map(key => <div key={key} className={css.digest}>
@@ -322,6 +345,7 @@ function RunNodes({ run, runVersion, disabled, execute, inspectNode, openArtifac
           const command: WorkflowCommand = { kind: 'node', nodeId: node.nodeId }
           const label = node.label ?? node.nodeId
           const progress = node.fanOutProgress
+          const duration = nodeDurationMs(node)
           return <li key={node.nodeId} className={css.node}>
             <div className={css.row}>
               <Button size="sm" variant="ghost" className={css.nodeName} aria-pressed={selected === node}
@@ -335,6 +359,7 @@ function RunNodes({ run, runVersion, disabled, execute, inspectNode, openArtifac
               <span className={css.badge}>{t(node.verified ? 'verified' : 'unverified')}</span>
               {progress && <span className={css.muted}>{t('samples', { completed: progress.completed, total: progress.total })}</span>}
             </div>
+            {duration !== undefined && <p>{t('evidenceDuration')} · {t('evidenceMilliseconds', { value: duration })}</p>}
             {progress && <p>{t('sampleOutcomes', progress)}
               {progress.aborted > 0 && <> · {t('sampleAborted', progress)}</>}
               {(progress.running > 0 || progress.pending > 0) && <> · {t('sampleActive', progress)}</>}
@@ -393,6 +418,7 @@ export function WorkflowPane({
       {readFailure && <FailureNotice t={t} failure={readFailure} read />}
       {actionFailure && <FailureNotice t={t} failure={actionFailure} />}
       {navigationFailed && <p className={css.alert} role="alert">{t('navigationFailed')}</p>}
+      {active && <RunStage run={active} t={t} />}
       {active?.workflow && <WorkflowCanvas key={active.runId} run={active} workflow={active.workflow} t={t}
         disabled={disabled} validateDraft={validateDraft} saveDraft={saveDraft} refresh={refresh}
         execute={(command) => { void execute(active, command) }}
@@ -422,10 +448,7 @@ export function WorkflowPane({
         </select> : <h2>{run?.name ?? t('title')}</h2>}
         <Button size="sm" variant="outline" disabled={busy} onClick={refresh}>{t('refresh')}</Button>
       </div>
-      {run && <div className={css.row}>
-        <span className={`${css.badge} ${run.state === 'quarantined' ? css.attention : ''}`}>{t(run.queued ? 'queued' : run.state)}</span>
-        {run.state !== 'awaiting_approval' && <Counters run={run} t={t} />}
-      </div>}
+      {run && <RunStage run={run} t={t} />}
       {run && run.state !== 'awaiting_approval' && (run.approvedBy || run.approvedAt) && <p className={css.muted}>
         {run.approvedBy && t('approvedBy', { name: run.approvedBy })}
         {run.approvedAt && <> <time dateTime={run.approvedAt}>{run.approvedAt}</time></>}

@@ -1,9 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
+import { atRuleBlock, parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
 import { panelColors, workbenchTheme } from './panel-contrast.client.ts'
 
-const rules = parseRules(readFileSync(new URL('../src/client/GisPreview.module.css', import.meta.url), 'utf8'))
+const css = readFileSync(new URL('../src/client/GisPreview.module.css', import.meta.url), 'utf8')
+const rules = parseRules(css)
+
+it('pairs Highlight and HighlightText on selected buttons in forced colors', () => {
+  const media = atRuleBlock(css, '@media (forced-colors: active)')
+  if (!media) throw new Error('Expected forced-colors styles')
+  const selected = parseRules(css.slice(media.start + 1, media.end))
+    .find(rule => rule.selectors.includes('.root .btn.btnActive'))
+  expect(selected?.declarations).toEqual(expect.arrayContaining([
+    ['background-color', 'Highlight'], ['color', 'HighlightText'], ['border-color', 'Highlight'],
+    ['forced-color-adjust', 'none'],
+  ]))
+})
 
 it.each(['light', 'dark'])('keeps preview, QGIS and raster colors legible in %s mode', async (scheme) => {
   const theme = await workbenchTheme()

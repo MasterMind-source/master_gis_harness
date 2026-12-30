@@ -1,12 +1,12 @@
 /** GIS chat cards registered by wire tool name. */
-import { useId, useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import { resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import type { InjectFace, PropsLocale, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { isAbsoluteWorkspacePath, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ToolCallViewProps } from '../../contract/slots.ts'
 import { detailJson, detailRecord } from '../models/detail-model-shared.ts'
-import { capabilityReadback, gisReceiptSummary, visualQaReadback } from '../models/gis-receipt.ts'
+import { capabilityReadback, gisExecutionReadback, gisReceiptSummary, visualQaReadback } from '../models/gis-receipt.ts'
 import { toolRowModel } from '../models/tool-call-model.ts'
 import { en, GIS_NS, zh } from '../../locales.ts'
 import css from './gis-card.module.css'
@@ -37,7 +37,82 @@ for (const family of Object.keys(toolsByFamily) as Family[]) {
   for (const tool of toolsByFamily[family]) familyByTool.set(tool, family)
 }
 
-function CapabilityGuidance({ result, t }: { result: Record<string, unknown>; t: Translate }) {
+type SessionId = ToolCallViewProps['sessionId']
+type Navigation = {
+  openWorkflow: (workflowRunId: string) => boolean
+  inspectPack: (packId: string) => boolean
+}
+
+type Sidebar = {
+  openTabIn(id: SessionId, kind: 'workflow-canvas', options: { params: { workflowRunId: string } }): void
+  openTabIn(id: SessionId, kind: 'gis-content-center', options: { params: { packId: string } }): void
+}
+
+function previewPath(path: string): boolean {
+  if (isAbsoluteWorkspacePath(path) || /[\\:?#%\p{Cc}\p{Cf}]/u.test(path)
+    || path.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.') || part.trim() !== part)) return false
+  return /\.(?:qgz|gpkg|geojson|fgb|png|jpe?g|tiff?|svg|pdf)$/iu.test(path)
+    || /^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/viewer\.html$/u.test(path)
+}
+
+function workflowTarget(result: Record<string, unknown>) {
+  const readback = detailRecord(result.readback) ? result.readback : result
+  const runId = detailRecord(readback.run) ? readback.run.runId : readback.runId
+  return typeof runId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(runId)
+    ? runId : undefined
+}
+
+function CardAction({ label, perform, t, disabled }: {
+  label: string
+  perform: () => boolean | Promise<boolean>
+  t: Translate
+  disabled?: boolean
+}) {
+  const [failed, setFailed] = useState(false)
+  const activate = async () => {
+    try {
+      setFailed(!(await perform()))
+    } catch (_navigationError) {
+      setFailed(true)
+    }
+  }
+  return <>
+    <Button size="sm" className={css.chip} disabled={disabled} onClick={() => void activate()}>{label}</Button>
+    {failed && <span role="alert">{t('action.failed')}</span>}
+  </>
+}
+
+function DraftAction({ useInput, inputActions, label, text, t }: Pick<ToolCallViewProps, 'useInput' | 'inputActions'> & {
+  label: string
+  text: string
+  t: Translate
+}) {
+  const revision = useInput(input => input.phase === 'plain' && input.draft === '' && input.attachmentIds.length === 0
+    ? input.draftRev : undefined)
+  const insert = () => {
+    const span = inputActions.captureInsertion()
+    return revision !== undefined && span.draftRev === revision && span.start === 0 && span.end === 0
+      && inputActions.insertText(text, span)
+  }
+  return <CardAction label={label} perform={insert} disabled={revision === undefined} t={t} />
+}
+
+function PreviewAction({ path, openFile, cwd, t, qa }: Pick<ToolCallViewProps, 'openFile' | 'cwd'> & {
+  path: string
+  t: Translate
+  qa?: boolean
+}) {
+  if (!previewPath(path)) return <code>{path}</code>
+  const label = t(qa ? 'qa.openPng' : 'action.preview', { path })
+  const open: (file: string) => void | Promise<void> = openFile
+  return <CardAction label={label} t={t} perform={async () => {
+    await open(resolveWorkspacePath(cwd, path))
+    return true
+  }} />
+}
+
+function CapabilityGuidance({ result, t, inspectPack, useInput, inputActions }: Pick<GisToolViewProps,
+  'inspectPack' | 'useInput' | 'inputActions' | 't'> & { result: Record<string, unknown> }) {
   const { admitted, active, candidates, gaps } = capabilityReadback(result)
   return (
     <>
@@ -47,19 +122,29 @@ function CapabilityGuidance({ result, t }: { result: Record<string, unknown>; t:
         {candidates.length > 0 && <div><dt>{t('cap.candidates')}</dt><dd>{candidates.join(', ')}</dd></div>}
       </dl>
       {gaps.length > 0 && (
-        <div>
+        <div className={css.guidance}>
           <strong>{t('cap.gaps')}</strong>
-          <dl className={css.facts}>
-            {gaps.map(({ capability, label }) => (
-              <div key={capability}><dt><code>{capability}</code></dt><dd>{t(label)}</dd></div>
+          <ul className={css.gaps} role="list">
+            {gaps.map(({ capability, label, nextAction, recommendedPacks, recommendedPresets, blocker }) => (
+              <li key={capability}>
+                <strong><code>{capability}</code></strong>
+                <p>{t(label)}</p>
+                {nextAction && nextAction !== 'cap.use' && <p>{t(nextAction)}</p>}
+                {blocker && <p className={css.blocker}>{t('field.blocker')}{' · '}{blocker}</p>}
+                {recommendedPresets.length > 0 && <p>{t('cap.recommendedPresets', { presets: recommendedPresets.join(', ') })}</p>}
+                <div className={css.actions}>
+                  {recommendedPacks.map(packId => (
+                    <CardAction key={packId} label={t('action.pack', { packId })} perform={() => inspectPack(packId)} t={t} />
+                  ))}
+                  {nextAction && nextAction !== 'cap.use' && nextAction !== 'cap.policy' &&
+                    <DraftAction useInput={useInput} inputActions={inputActions} label={t('action.capabilityDraft', { capability })} t={t}
+                      text={[t('cap.draft', { capability }), t(nextAction), ...recommendedPacks, ...recommendedPresets].join('\n')} />}
+                </div>
+              </li>
             ))}
-          </dl>
+          </ul>
         </div>
       )}
-      <p>{t('cap.tools')}</p>
-      <p>{t('cap.presets')}</p>
-      <p>{t('cap.launcher')}</p>
-      <p>{t('cap.dev')}</p>
     </>
   )
 }
@@ -112,9 +197,7 @@ function VisualQaMetrics({ qa, t, openFile, cwd }: Pick<ToolCallViewProps, 'cwd'
           <dt>{t('qa.png')}</dt>
           <dd>{pngPath === undefined
             ? <code>{qa.file}</code>
-            : <Button size="sm" className={css.path} onClick={() => { openFile(resolveWorkspacePath(cwd, pngPath)) }}>
-              {t('qa.openPng', { path: pngPath })}
-            </Button>}
+            : <PreviewAction path={pngPath} t={t} openFile={openFile} cwd={cwd} qa />}
           </dd>
         </div>
       </dl>
@@ -122,27 +205,33 @@ function VisualQaMetrics({ qa, t, openFile, cwd }: Pick<ToolCallViewProps, 'cwd'
   )
 }
 
-type GisToolViewProps = ToolCallViewProps & PropsLocale<typeof GIS_NS>
+type GisToolViewProps = ToolCallViewProps & PropsLocale<typeof GIS_NS> & InjectFace<Navigation>
 
 /**
  * Keep GIS status and readback visible while deferring raw presentation to a disclosure.
  * @param props - Recorded call, session file opener, and locale from the keyed slot.
  * @returns The GIS card for the registered tool name.
  */
-export function GisToolCard({ block, toolName, useDisclosure, openFile, cwd, t }: GisToolViewProps) {
+export function GisToolCard({ block, toolName, useDisclosure, openFile, cwd, t, sessionId,
+  openWorkflow, inspectPack, useInput, inputActions }: GisToolViewProps) {
   const rawId = useId()
   const { expanded, toggle } = useDisclosure()
   const row = useMemo(() => toolRowModel(toolName, block), [toolName, block])
   const result = useMemo(() => {
     const parsed = row.state === 'ok' && row.output !== null ? detailJson(row.output) : undefined
-    return detailRecord(parsed) ? parsed : {}
-  }, [row.state, row.output])
+    return detailRecord(parsed) && (parsed.sessionId === undefined || parsed.sessionId === sessionId) ? parsed : {}
+  }, [row.state, row.output, sessionId])
   const summary = useMemo(() => gisReceiptSummary(result), [result])
-  const qa = useMemo(() => toolName === 'map.produce_cartography' && result.success !== false
-    ? visualQaReadback(result) : undefined, [toolName, result])
+  const execution = useMemo(() => gisExecutionReadback(result), [result])
+  const failed = summary.status === 'status.error'
+  const qa = useMemo(() => toolName === 'map.produce_cartography' && !failed
+    ? visualQaReadback(result) : undefined, [toolName, result, failed])
   const family = familyByTool.get(toolName)
   if (family === undefined) return null
 
+  const runId = family === 'workflow' ? workflowTarget(result) : undefined
+  const paths = failed ? [] : summary.paths.filter(previewPath)
+  if (qa?.pngPath && previewPath(qa.pngPath) && !paths.includes(qa.pngPath)) paths.push(qa.pngPath)
   const state = summary.status ?? `status.${row.state}`
   return (
     <section className={css.card} aria-label={t(`title.${family}`)} data-gis-tool={toolName}>
@@ -151,22 +240,49 @@ export function GisToolCard({ block, toolName, useDisclosure, openFile, cwd, t }
         <span className={css.status} data-state={state}>{t(state)}</span>
         <code>{toolName}</code>
       </div>
-      {family === 'capability' ? <CapabilityGuidance result={result} t={t} /> : (
+      {family === 'capability' ? <CapabilityGuidance result={result} t={t} inspectPack={inspectPack}
+        useInput={useInput} inputActions={inputActions} /> : (
         <>
-          {(summary.facts.length > 0 || summary.paths.length > 0) && (
+          {(summary.facts.length > 0 || summary.paths.length > 0
+            || execution.stage || execution.elapsedMs !== undefined || execution.blocker) && (
             <dl className={css.facts}>
+              {execution.stage && <div><dt>{t('field.stage')}</dt><dd>{execution.stage}</dd></div>}
+              {execution.elapsedMs !== undefined && (
+                <div><dt>{t('field.elapsed')}</dt><dd>{t('field.milliseconds', { value: execution.elapsedMs })}</dd></div>
+              )}
               {summary.facts.map(({ label, value }) => (
                 <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>
               ))}
+              {execution.blocker && <div className={css.blocker}><dt>{t('field.blocker')}</dt><dd>{execution.blocker}</dd></div>}
               {summary.paths.length > 0 && (
-                <div><dt>{t('field.output')}</dt><dd>{summary.paths.map(path => <code key={path}>{path}</code>)}</dd></div>
+                <div><dt>{t('field.output')}</dt><dd className={css.actions}>{summary.paths.map(path =>
+                  failed ? <code key={path}>{path}</code>
+                    : <PreviewAction key={path} path={path} t={t} openFile={openFile} cwd={cwd} />)}</dd></div>
               )}
             </dl>
           )}
+          {family === 'workflow' && execution.fanOut.map(({ nodeId, facts }) => (
+            <div key={nodeId ?? 'run'} className={css.guidance}>
+              <strong>{nodeId ? t('fanOut.node', { nodeId }) : t('fanOut.title')}</strong>
+              <dl className={css.facts}>
+                {facts.map(({ label, value }) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}
+              </dl>
+            </div>
+          ))}
+          {runId && <div className={css.actions}>
+            <CardAction label={t('action.workflow')} perform={() => openWorkflow(runId)} t={t} />
+          </div>}
           {qa && <VisualQaMetrics qa={qa} t={t} openFile={openFile} cwd={cwd} />}
           {row.state !== 'preparing' && row.state !== 'running' && (
-            <p>{t(state === 'status.error' || state === 'status.failed' || state === 'status.stopped'
-              ? 'next.error' : `next.${family}`)}</p>
+            state === 'status.error' || state === 'status.failed' || state === 'status.stopped'
+              ? <p>{t('next.error')}</p>
+              : <>
+                <p>{t(`next.${family}`)}</p>
+                {(paths.length > 0 || runId) && <div className={css.actions}>
+                  <DraftAction useInput={useInput} inputActions={inputActions} t={t} label={t('action.draft')}
+                    text={[t(`next.${family}`), toolName, ...paths, runId].filter(Boolean).join('\n')} />
+                </div>}
+              </>
           )}
         </>
       )}
@@ -191,9 +307,24 @@ export const gisToolview = {
   inject: ['slots', 'locale'],
   apply(ctx: Context): void {
     ctx.effect(() => ctx.locale.register(GIS_NS, { zh, en }))
+    const sidebar = () => ctx.get('sidebarRight') as Sidebar | undefined
+    const inject = (sessionId: SessionId): Navigation => ({
+      openWorkflow: (workflowRunId) => {
+        const target = sidebar()
+        if (!target) return false
+        target.openTabIn(sessionId, 'workflow-canvas', { params: { workflowRunId } })
+        return true
+      },
+      inspectPack: (packId) => {
+        const target = sidebar()
+        if (!target) return false
+        target.openTabIn(sessionId, 'gis-content-center', { params: { packId } })
+        return true
+      },
+    })
     ctx.slots.inject('tool.call.toolview', function* () {
       for (const key of familyByTool.keys()) {
-        yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: GIS_NS }, GisToolCard)
+        yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: GIS_NS, inject }, GisToolCard)
       }
     })
   },

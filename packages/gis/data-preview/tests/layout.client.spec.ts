@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
+import { atRuleBlock, parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
 
 const styles = readFileSync(new URL('../src/client/GisPreview.module.css', import.meta.url), 'utf8')
 
@@ -24,4 +25,21 @@ it('fills the sidebar and gives the active preview the spare vertical space', ()
   }
   expect(declarations('rasterImg')).toContain('object-fit: contain')
   expect(declarations('tableWrap')).toContain('overflow: auto')
+})
+
+it('uses workbench density and limits forced-color opt-outs to paint, swatches and selected buttons', () => {
+  expect(styles).toContain('var(--dsw-density-spacing-scale, 1)')
+  expect(styles).toContain('var(--dsw-density-font-scale, 1)')
+  const block = atRuleBlock(styles, '@media (forced-colors: active)')
+  if (!block) throw new Error('Expected forced-colors styles')
+  const forced = styles.slice(block.start + 1, block.end)
+  const adjustments = parseRules(forced).filter(rule =>
+    rule.declarations.some(([property]) => property === 'forced-color-adjust'))
+  expect(adjustments.map(rule => rule.selectors)).toEqual([['.root .btn.btnActive'], ['.mapCanvas', '.swatch']])
+  for (const { declarations } of adjustments) {
+    expect(declarations).toContainEqual(['forced-color-adjust', 'none'])
+  }
+  for (const color of ['Canvas', 'CanvasText', 'Highlight', 'HighlightText', 'ButtonBorder']) {
+    expect(forced).toContain(color)
+  }
 })

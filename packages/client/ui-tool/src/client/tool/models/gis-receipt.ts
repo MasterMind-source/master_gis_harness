@@ -18,14 +18,21 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function count(value: unknown): value is number {
+  return finite(value) && Number.isSafeInteger(value) && value >= 0
+}
+
 const receiptStatuses = {
   STAGED: 'status.STAGED',
   UNAVAILABLE: 'status.UNAVAILABLE',
   STALE_SNAPSHOT: 'status.STALE_SNAPSHOT',
   STEP_REQUIRED: 'status.STEP_REQUIRED',
+  draft: 'status.draft',
   awaiting_approval: 'status.awaiting_approval',
+  approved: 'status.ready',
   ready: 'status.ready',
   running: 'status.runningWorkflow',
+  queued: 'status.queued',
   paused: 'status.paused',
   cancelled: 'status.cancelled',
   completed: 'status.completed',
@@ -77,20 +84,79 @@ export function gisReceiptSummary(result: Receipt): {
   const facts = fields.flatMap((key) => {
     const value = key === 'crs' && typeof output.crsAuthority === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,15}:[0-9]{1,9}$/.test(output.crsAuthority)
       ? output.crsAuthority : values.get(key)
+    if ((key === 'completedNodes' || key === 'totalNodes') && !count(value)) return []
     return (key === 'crs' ? nonempty(value) : finite(value)) ? [{ label: `field.${key}` as const, value: String(value) }] : []
   }).slice(0, 10)
   const paths = [...new Set([
-    output.path, result.outputDir, result.path,
+    output.path, result.path,
     ...records(result.outputs).slice(0, 3).map(row => row.path),
     ...records(result.items).slice(0, 3).map(row => row.path),
+    result.outputDir,
   ].filter(nonempty))].slice(0, 3)
 
-  const state = result.status ?? readback.state
-  const status: GisKey | undefined = result.success === false ? 'status.error'
-    : readback.queued === true ? 'status.queued'
+  const run = record(readback.run)
+  const state = result.status ?? run.state ?? readback.state ?? result.state
+  const status: GisKey | undefined = result.success === false || result.ok === false ? 'status.error'
+    : (readback.queued === true || run.queued === true) ? 'status.queued'
       : typeof state === 'string' && Object.hasOwn(receiptStatuses, state)
         ? receiptStatuses[state as keyof typeof receiptStatuses] : undefined
   return { facts, paths, status }
+}
+
+const fanOutFields = ['total', 'completed', 'succeeded', 'reused', 'skipped', 'failed', 'aborted', 'running', 'pending'] as const
+
+function fanOutFacts(value: unknown) {
+  const progress = record(value)
+  const total = progress.total
+  return fanOutFields.flatMap((key) => {
+    const value = progress[key]
+    return count(value) && (!count(total) || value <= total) ? [{ label: `fanOut.${key}` as const, value }] : []
+  })
+}
+
+function recordedDuration(receipt: Receipt): unknown {
+  if (receipt.verified === false || receipt.dirty === true) return undefined
+  const verified = receipt.verifiedFacts
+  const facts = Array.isArray(verified) ? verified : record(verified).facts ?? verified
+  const entries = records(facts).filter(fact => fact.name === 'durationMs')
+  if (entries.length > 0) {
+    const [entry] = entries
+    return entries.length === 1 && (entry?.unit === undefined || entry.unit === 'ms') ? entry?.value : undefined
+  }
+  const sandbox = record(receipt.sandbox)
+  return record(facts).durationMs ?? receipt.elapsedMs ?? receipt.durationMs
+    ?? (sandbox.readback_verified === true ? sandbox.durationMs : undefined)
+}
+
+/**
+ * Read stage, recorded timing, and blockers from a settled receipt. Fan-out rows carry sample counts for their own node.
+ * @param result - Parsed recorded result.
+ * @returns Displayable evidence when the receipt contains it.
+ */
+export function gisExecutionReadback(result: Receipt) {
+  const readback = record(result.readback)
+  const run = record(readback.run)
+  const stage = readback.stage ?? result.stage
+  const duration = recordedDuration(readback) ?? recordedDuration(run) ?? recordedDuration(result)
+  const diagnostic = record(readback.diagnostic ?? result.diagnostic)
+  const error = readback.error ?? run.error ?? result.error
+  const blocker = [
+    readback.blockerReason, result.blockerReason,
+    diagnostic.summary, diagnostic.message, diagnostic.remediation, diagnostic.code,
+    record(error).message, record(error).code, error,
+  ].find(nonempty)
+  const summary = fanOutFacts(readback.fanOutProgress ?? result.fanOutProgress)
+  const fanOut = summary.length > 0 ? [{ nodeId: undefined, facts: summary }]
+    : records(readback.nodes ?? result.nodes).flatMap((node) => {
+      const facts = fanOutFacts(node.fanOutProgress)
+      return nonempty(node.nodeId) && facts.length > 0 ? [{ nodeId: node.nodeId, facts }] : []
+    })
+  return {
+    stage: nonempty(stage) ? stage : undefined,
+    elapsedMs: finite(duration) && duration >= 0 ? duration : undefined,
+    blocker,
+    fanOut,
+  }
 }
 
 const stopReasons = ['passed', 'no_improvement', 'max_rounds_reached', 'no_whitelisted_adjustment'] as const
@@ -162,30 +228,85 @@ export function visualQaReadback(result: Receipt): VisualQa | undefined {
   return { selectedRound, lastAttemptedRound, stopReason, rounds, file, pngPath }
 }
 
+const capabilityReasons = {
+  active: 'cap.active',
+  deferred: 'cap.activation',
+  pack_inactive: 'cap.packInactive',
+  preset_required: 'cap.presetRequired',
+  selected: 'cap.selectedPack',
+  policy_forbidden: 'cap.forbidden',
+  policy_denied: 'cap.forbidden',
+  dev_authorization_required: 'cap.authorization',
+  dev_auth_required: 'cap.authorization',
+  unobserved: 'cap.unknown',
+  not_probed: 'cap.notProbed',
+  runtime_unavailable: 'cap.unavailable',
+  unavailable: 'cap.unavailable',
+  ambiguous: 'cap.ambiguous',
+  missing: 'cap.missing',
+} as const satisfies Record<string, GisKey>
+
+const capabilityActions = {
+  use: 'cap.use',
+  activate_next_step: 'cap.tools',
+  switch_pack_and_restart: 'cap.launcher',
+  select_preset_before_first_turn: 'cap.presets',
+  check_exact_tool: 'cap.checkExact',
+  respect_policy: 'cap.policy',
+  request_separate_dev_authorization: 'cap.dev',
+  refresh_discovery: 'cap.refresh',
+  run_doctor: 'cap.doctor',
+  check_runtime: 'cap.runtime',
+  request_creation_mode: 'cap.creation',
+} as const satisfies Record<string, GisKey>
+
+function lookup<T extends GisKey>(labels: Record<string, T>, key: unknown): T | undefined {
+  return typeof key === 'string' && Object.hasOwn(labels, key) ? labels[key] : undefined
+}
+
+function legacyCapabilityLabel(row: Receipt): GisKey | undefined {
+  switch (row.status) {
+    case 'available': return row.mode === 'activation' ? 'cap.activation' : 'cap.active'
+    case 'forbidden': return row.reason === 'separate-authorization' ? 'cap.authorization' : 'cap.forbidden'
+    case 'unknown': return 'cap.unknown'
+    case 'unavailable': return 'cap.unavailable'
+    case 'missing': return 'cap.missing'
+    default: return undefined
+  }
+}
+
 /**
  * Summarize exact capability gaps and the two recorded tool lists.
  * @param result - Parsed discovery or thematic tool-selection result.
- * @returns Read-only guidance data from the recorded step.
+ * @returns Guidance paired by request position and capability, with status readback for older receipts.
  */
-export function capabilityReadback(result: Receipt): {
-  admitted: string[] | undefined
-  active: string[] | undefined
-  candidates: string[]
-  gaps: { capability: string; label: GisKey }[]
-} {
-  const list = (value: unknown) => Array.isArray(value) ? value.filter(nonempty) : undefined
+export function capabilityReadback(result: Receipt) {
+  const list = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter(nonempty) : undefined
   const candidates = records(result.candidateCapabilities).map(row => row.id).filter(nonempty)
-  const gaps = records(result.capabilityGaps).flatMap((row) => {
-    if (!nonempty(row.capability)) return []
-    let label: GisKey
-    switch (row.status) {
-      case 'available': label = row.mode === 'activation' ? 'cap.activation' : 'cap.active'; break
-      case 'forbidden': label = row.reason === 'separate-authorization' ? 'cap.authorization' : 'cap.forbidden'; break
-      case 'unknown': label = 'cap.unknown'; break
-      case 'missing': label = 'cap.missing'; break
-      default: return []
-    }
-    return [{ capability: row.capability, label }]
+  const guidance: unknown[] = Array.isArray(result.capabilityGuidance) ? result.capabilityGuidance : []
+  const requests: unknown[] = Array.isArray(result.capabilityGaps) ? result.capabilityGaps : []
+  const gaps = requests.flatMap((row, index) => {
+    if (!detailRecord(row) || !nonempty(row.capability)) return []
+    const legacyLabel = legacyCapabilityLabel(row)
+    if (!legacyLabel) return []
+    const advice = record(guidance[index])
+    const reason = lookup(capabilityReasons, advice.reasonCode)
+    const matched = advice.capability === row.capability && reason !== undefined
+      && (row.status === 'missing') === (advice.reasonCode === 'missing')
+      && (row.status === 'missing') === (advice.nextAction === 'request_creation_mode')
+    const runtime = record(row.runtime)
+    const label = matched ? reason : legacyLabel
+    return [{
+      capability: row.capability,
+      label,
+      nextAction: matched ? lookup(capabilityActions, advice.nextAction) : undefined,
+      recommendedPacks: matched
+        ? [...new Set((list(advice.recommendedPacks) ?? []).filter(id => /^gis-pack-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id)))]
+        : [],
+      recommendedPresets: matched ? [...new Set(list(advice.recommendedPresets))] : [],
+      blocker: label === 'cap.unavailable' || label === 'cap.notProbed'
+        ? [runtime.remediation, runtime.reasonCode].find(nonempty) : undefined,
+    }]
   })
   return {
     admitted: list(result.admittedTools),

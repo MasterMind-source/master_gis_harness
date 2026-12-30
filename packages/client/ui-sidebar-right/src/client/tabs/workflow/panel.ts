@@ -2,13 +2,34 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { WorkflowComparison } from '@deepseek-ai/dsh-schedule/workflow-types'
 import type {
-  WorkflowApprovalDigests, WorkflowFailure, WorkflowHardwareStatusView, WorkflowNodeEvidencePageView, WorkflowNodeEvidenceRequest,
-  WorkflowNodeId, WorkflowPanelController, WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView,
+  WorkflowApprovalDigests, WorkflowFailure, WorkflowHardwareStatusView, WorkflowJson,
+  WorkflowNodeEvidencePageView, WorkflowNodeEvidenceRequest,
+  WorkflowNodeId, WorkflowNodeView, WorkflowPanelController, WorkflowRemoteReply, WorkflowReply, WorkflowRunId, WorkflowRunSnapshotView,
   WorkflowRunState, WorkflowRunSummary,
 } from '../../workflow-types.ts'
 
 /** Digests displayed and submitted together for approval. */
 export const approvalKeys = ['graphDigest', 'paramsDigest', 'assetSnapshotDigest', 'budgetDigest'] as const
+
+/**
+ * Read the elapsed time of one verified checkpoint. Fan-out facts include sample timings.
+ * @param node - Current checkpoint from the Host snapshot.
+ * @returns Recorded milliseconds when the duration belongs to this node alone.
+ */
+export function nodeDurationMs(node: WorkflowNodeView): number | undefined {
+  const facts = node.verifiedFacts?.facts
+  if (node.dirty || !node.verified || node.kind === 'fan_out' || !facts || typeof facts !== 'object') return
+  let duration: unknown
+  if (Array.isArray(facts)) {
+    const entries: readonly WorkflowJson[] = facts
+    for (const fact of entries) {
+      if (!fact || typeof fact !== 'object' || !('name' in fact) || fact.name !== 'durationMs') continue
+      if (duration !== undefined || ('unit' in fact && fact.unit !== 'ms')) return
+      duration = fact.value
+    }
+  } else if ('durationMs' in facts) duration = facts.durationMs
+  return typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration : undefined
+}
 
 /**
  * Identify the compared revisions in baseline-first order.

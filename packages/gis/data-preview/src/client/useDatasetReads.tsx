@@ -65,6 +65,7 @@ export function fmtNum(value: number, digits = 0): string {
  * @returns Specific message when available, or the general read failure.
  */
 export function errorMessage(code: string, t: (key: GisKey) => string): string {
+  if (code === 'NO_OVERLAP') return t('emptyView')
   if (code === 'TOO_LARGE') return t('datasetCap')
   return t(Object.hasOwn(zh, code) ? code as GisKey : 'READ_FAILED')
 }
@@ -130,7 +131,8 @@ export function useDatasetReads({
   const [viewportLoading, setViewportLoading] = useState(false)
   const [viewportError, setViewportError] = useState('')
 
-  const [attributes, setAttributes] = useState<VectorAttributes | null>(null)
+  const [page, setPage] = useState<{ layer: number; offset: number; value: VectorAttributes } | null>(null)
+  const attributes = page?.layer === layer && page.offset === offset ? page.value : null
   const [attributesLoading, setAttributesLoading] = useState(false)
   const [attributesError, setAttributesError] = useState('')
 
@@ -173,6 +175,7 @@ export function useDatasetReads({
     const controller = new AbortController()
     const owned = AbortSignal.any([controller.signal, signal])
     const requestId = nextReqId(reqSeq, 'attr')
+    setPage(null)
     setAttributesLoading(true)
     setAttributesError('')
     void readWithBusyRetry(
@@ -194,7 +197,7 @@ export function useDatasetReads({
         setAttributesError(result.code)
         return
       }
-      if (result.value.kind === 'vector-attributes') setAttributes(result.value)
+      if (result.value.kind === 'vector-attributes') setPage({ layer, offset, value: result.value })
     })
     return () => { controller.abort() }
   }, [isVector, sessionId, path, revision, layer, offset, signal, inspect, refresh, reqSeq])
@@ -204,6 +207,7 @@ export function useDatasetReads({
     const controller = new AbortController()
     const owned = AbortSignal.any([controller.signal, signal])
     const requestId = nextReqId(reqSeq, 'rst')
+    setRaster(null)
     setRasterLoading(true)
     setRasterError('')
     const request: RasterRequest = {
@@ -238,7 +242,7 @@ export function useDatasetReads({
   ])
 
   const resetVectorReads = () => {
-    setAttributes(null)
+    setPage(null)
     setViewport(null)
   }
 

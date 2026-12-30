@@ -22,10 +22,23 @@ export interface PersistedGisViewState {
   noDataMask: NoDataMaskMode
   comparePath: string
   compareMode: CompareMode
+  /** Last released or keyboard-committed divider position. */
   swipePos: number
 }
 
 const KEY_PREFIX = 'gis-preview:v1:'
+
+/** Inclusive percentage bounds shared by the divider and view restoration. */
+export const swipePositionRange = { min: 5, max: 95 } as const
+
+/**
+ * Keep a swipe position within the slider range.
+ * @param position - Finite percentage from the stage or stored settings.
+ * @returns Percentage within the slider bounds.
+ */
+export function clampSwipePosition(position: number): number {
+  return Math.min(swipePositionRange.max, Math.max(swipePositionRange.min, position))
+}
 
 function storageKey(sessionId: string, path: string): string {
   return `${KEY_PREFIX}${sessionId}:${path}`
@@ -77,7 +90,7 @@ export function restoreGisViewState(sessionId: string, path: string, expectedRev
     const noDataMask: NoDataMaskMode = row.noDataMask === 'highlight' ? 'highlight' : 'transparent'
     const comparePath = typeof row.comparePath === 'string' && row.comparePath.length <= 512 ? row.comparePath : ''
     const compareMode: CompareMode = row.compareMode === 'swipe' || row.compareMode === 'side-by-side' ? row.compareMode : 'overlay'
-    const swipePos = typeof row.swipePos === 'number' && Number.isFinite(row.swipePos) ? Math.min(95, Math.max(5, row.swipePos)) : 50
+    const swipePos = typeof row.swipePos === 'number' && Number.isFinite(row.swipePos) ? clampSwipePosition(row.swipePos) : 50
     return {
       schemaVersion: 1, revision: expectedRevision, layer, offset, window: win,
       bands, stretchMode, stretchLow, stretchHigh, noDataMask, comparePath, compareMode, swipePos,

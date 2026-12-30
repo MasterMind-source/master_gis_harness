@@ -134,8 +134,15 @@
   display: block;
 }
 
-.dataset button:hover,
-.dataset summary:hover,
+@media (hover: hover) {
+  .dataset button:hover,
+  .dataset summary:hover {
+    color: var(--dsw-alias-label-primary);
+    text-decoration: underline;
+  }
+}
+
+
 .dataset [aria-current] {
   color: var(--dsw-alias-label-primary);
   text-decoration: underline;

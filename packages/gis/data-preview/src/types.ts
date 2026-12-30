@@ -73,6 +73,13 @@ interface VectorRequest {
   requestId?: string
 }
 
+/** North-up target dimensions and row-major validity bits (MSB first, base64). */
+export interface RasterGrid {
+  width: number
+  height: number
+  validMask: string
+}
+
 /** Raster display options for a bounded preview. */
 export interface RasterRequest {
   kind: 'raster'
@@ -80,6 +87,8 @@ export interface RasterRequest {
   band?: number
   window?: PreviewWindow | null
   targetCrs?: string | null
+  /** Requires a target CRS and a nonempty window. Overrides native sampling. */
+  targetGrid?: RasterGrid
   maxWidth?: number
   maxHeight?: number
   bands?: number[]
@@ -98,11 +107,31 @@ export type DatasetPreviewRequest =
   | (VectorRequest & { kind: 'vector-feature-batch'; fids: string[]; attributeLimit: number })
   | RasterRequest
 
+/** OSR horizontal units supported by the map scale. Geographic coordinates are in degrees. */
+export type MapUnits = { kind: 'geographic' } | { kind: 'projected'; linearUnit: string; metersPerUnit: number }
+
+/** Maximum features and vertices in a vector preview sample, shared by layer and composite views. */
+export const vectorPreviewBudget = { features: 144, vertices: 4300 } as const
+
+/** Raw values of one sampled band after masking, before stretching or combining channels. */
+export interface RasterBandStats {
+  band: number
+  /** Inclusive value limits. Null means no valid sample. */
+  range: [number, number] | null
+  /** Counts for 32 equal-width bins. Constant values are counted in the first bin. */
+  counts: number[]
+  validPixels: number
+  noData: string | null
+}
+
 /** Layer identity and extent reported by the data reader. */
 export interface DatasetLayer {
   name: string
   crs: string
   crsKnown: boolean
+  units: MapUnits | null
+  /** OSR can reconstruct the same spatial reference from its authority code. */
+  comparable: boolean
   geometry: string
   featureCount: number | null
   indexed: boolean
@@ -150,6 +179,8 @@ export type DatasetPreview =
       crs: string
       resolution: number[] | null
       crsKnown: boolean
+      units: MapUnits | null
+      comparable: boolean
       noData: string | null
       dataType: string
     } | null
@@ -192,11 +223,16 @@ export type DatasetPreview =
     crs: string
     bounds: PreviewWindow | null
     bands: number[]
+    /** One entry per rendered channel in band order, including repeated bands in RGB mode. */
+    bandStats: RasterBandStats[]
     histogram: number[][]
     scienceStatus: string
     requestId?: string | undefined
     band: number
     image: string
+    /** Packed like RasterGrid.validMask, independent of highlight styling. */
+    validMask: string
+    coverage: 'valid' | 'no-overlap' | 'all-nodata'
     sampledWidth: number
     sampledHeight: number
     dataType: string

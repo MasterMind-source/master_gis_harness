@@ -5,13 +5,14 @@ import type { ResourceSnapshot } from '@deepseek-ai/dsh-client-resources/client'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { DraftAttachmentId, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionInputShell } from '@deepseek-ai/dsh-client-ui-conversation/src/client/input/facade.ts'
+import type {} from '@deepseek-ai/dsh-gis-content-center/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindContentActions } from '../src/client/actions.ts'
 import { Pane, StatusPill, type PaneProps, type StatusPillProps } from '../src/client/Pane.tsx'
 import { en, zh } from '../src/client/locales.ts'
-import type { ContentId, GisContentInventory } from '../src/types.ts'
+import type { ContentId, GisContentInventory, PackContent } from '../src/types.ts'
 
 afterEach(cleanup)
 
@@ -93,7 +94,7 @@ function paneFixture(value: GisContentInventory = inventory) {
     useResource: vi.fn(() => ({ status: 'live' as const, value, failure: undefined })),
     refresh: vi.fn<PaneProps['refresh']>().mockResolvedValue(undefined),
     actions: bindContentActions(sessionId, remote, () => registry),
-    useTabInfo: () => ({ tab: { actions: { openTab } } }),
+    useTabInfo: () => ({ tab: { actions: { openTab }, navigation: { params: undefined, revision: 0 } } }),
     useInput: select => select(emptyInput),
     inputActions: { captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }), insertText: vi.fn(() => true) },
   } satisfies PaneProps
@@ -119,6 +120,9 @@ function devInventory(): GisContentInventory {
 describe('GIS content center', () => {
   it('shows all six categories with sources, trust, health, independent states and effect timing', () => {
     render(<Pane {...paneProps()} />)
+    const deployment = screen.getByText('Deployment information').closest('details')
+    expect(deployment?.open).toBe(false)
+    fireEvent.click(screen.getByText('Deployment information'))
     expect(screen.getByText(revision)).toBeTruthy()
     const categories = within(screen.getByRole('group', { name: 'Content categories' }))
     const cases = [
@@ -134,6 +138,7 @@ describe('GIS content center', () => {
       expect(categories.getByRole('button', { name: domain, pressed: true })).toBeTruthy()
       const section = within(screen.getByRole('region', { name: domain }))
       const card = within(section.getAllByRole('listitem')[0]!)
+      if (domain === 'Packs & built-in catalog') fireEvent.click(card.getByRole('button', { name: `Details for ${title}` }))
       for (const label of ['Source', 'Trust domain', 'Health', 'Diagnostic', 'Lifecycle', 'Takes effect']) {
         expect(card.getByText(label)).toBeTruthy()
       }
@@ -142,7 +147,6 @@ describe('GIS content center', () => {
         'Enabled · Yes', 'Mounted · No', 'Revoked · Yes']) {
         expect(card.getAllByText(badge).length).toBeGreaterThan(0)
       }
-      if (domain === 'Packs & built-in catalog') expect(section.getByText('Next turn')).toBeTruthy()
       if (domain === 'MCP connectors') {
         expect(section.getByText('QGIS Desktop MCP connector')).toBeTruthy()
         expect(section.getByText('qgis-desktop-mcp')).toBeTruthy()
@@ -181,12 +185,68 @@ describe('GIS content center', () => {
     expect(props.refresh).toHaveBeenCalledTimes(2)
   })
 
+  const scenario = 'gis-pack-scenario-accessibility'
+  const foundation = 'gis-pack-foundation'
+  const catalogPacks: PackContent[] = [
+    { ...metadata, domain: 'packs', kind: 'pack', id: id(foundation), label: foundation, toolNames: ['vector.buffer'],
+      source: 'pack', health: 'ready', degradedReason: null, effectTiming: 'instance-restart',
+      states: { ...states, mounted: true, ready: true } },
+    { ...metadata, domain: 'packs', kind: 'pack', id: id(scenario), label: scenario, toolNames: ['network.build'],
+      source: 'pack', health: 'unknown', degradedReason: null, effectTiming: 'launcher-restart',
+      deployment: { members: ['gis-pack-vector-data', 'gis-pack-spatial-analytics'], developerAuthorization: false, mcpConnectors: [] } },
+    { ...metadata, domain: 'packs', kind: 'preset', id: id('gis-core'), label: 'GIS core', health: 'unknown',
+      source: 'built-in', degradedReason: null, effectTiming: 'before-first-turn', toolNames: ['dataset.schema_validate'] },
+  ]
+
+  it('finds a task by localized copy and tool name and combines health and mount filters', () => {
+    render(<Pane {...paneProps({ ...inventory, packs: catalogPacks })} />)
+    const center = within(screen.getByRole('region', { name: 'Content center' }))
+    const section = within(center.getByRole('region', { name: 'Packs & built-in catalog' }))
+    expect(section.getByRole('heading', { name: foundation })).toBeTruthy()
+    expect(section.getAllByRole('listitem')).toHaveLength(3)
+    fireEvent.change(section.getByRole('searchbox'), { target: { value: 'road network.build' } })
+    fireEvent.change(section.getByLabelText('Health'), { target: { value: 'unknown' } })
+    fireEvent.change(section.getByLabelText('Mount status'), { target: { value: 'unmounted' } })
+    const card = within(section.getByRole('listitem'))
+    const toggle = card.getByRole('button', { name: `Details for ${scenario}`, expanded: false })
+    expect(card.getByRole('heading', { name: scenario })).toBeTruthy()
+    expect(card.queryByText('network.build')).toBeNull()
+    fireEvent.click(toggle)
+    const detail = within(card.getByRole('region', { name: `Details for ${scenario}` }))
+    expect(detail.getByText('network.build')).toBeTruthy()
+    expect(detail.getByText(/Accessibility .*Preview pack switch.*Confirm switch/)).toBeTruthy()
+    expect(detail.getByText(/gis-pack-vector-data, gis-pack-spatial-analytics/)).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(card.queryByRole('region')).toBeNull()
+    fireEvent.change(section.getByLabelText('Mount status'), { target: { value: 'mounted' } })
+    expect(section.getByRole('status').textContent).toBe('No catalog entries match these filters.')
+  })
+
+  it('opens an exact pack from another domain and distinguishes a preset from a Launcher switch', () => {
+    const props = paneProps({ ...inventory, packs: catalogPacks })
+    const view = render(<Pane {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Hot-swappable assets' }))
+    view.rerender(<Pane {...props} useTabInfo={() => ({ tab: { ...props.useTabInfo().tab,
+      navigation: { params: { packId: scenario }, revision: 1 },
+    } })} />)
+    const section = within(screen.getByRole('region', { name: 'Packs & built-in catalog' }))
+    const trigger = section.getByRole('button', { name: `Details for ${scenario}`, expanded: true })
+    expect(document.activeElement).toBe(trigger)
+    expect(section.getByRole('region', { name: `Details for ${scenario}` })).toBeTruthy()
+    fireEvent.change(section.getByLabelText('Content type'), { target: { value: 'agentPresets' } })
+    fireEvent.click(section.getByRole('button', { name: 'Details for GIS core' }))
+    const preset = within(section.getByRole('region', { name: 'Details for GIS core' }))
+    expect(preset.getByText(/agent preset picker before sending the first turn/)).toBeTruthy()
+    expect(preset.queryByText(/Confirm switch/)).toBeNull()
+  })
+
   it('opens the Content Center tab with a pill that counts only degraded or blocked Doctor capabilities', () => {
     const openTab = vi.fn<StatusPillProps['openTab']>()
     const props = paneProps()
     const view = render(<><StatusPill {...props} openTab={openTab} /><Pane {...props} /></>)
-    const pill = screen.getByRole('button', { name: /Open content center.*0fb123987abc.*2 degraded or blocked/ })
+    const pill = screen.getByRole('button', { name: /Open content center.*2 degraded or blocked/ })
     expect(within(pill).getByText('2 affected')).toBeTruthy()
+    expect(pill.textContent).not.toContain(revision.slice(0, 12))
     fireEvent.click(pill)
     expect(openTab).toHaveBeenCalledWith('gis-content-center')
     expect(props.useResource).toHaveBeenCalledWith('dsh-resource://gis-content/workbench%2Fone')
@@ -198,7 +258,7 @@ describe('GIS content center', () => {
 
     const masked = paneProps({ ...inventory, packRevision: privatePath, doctor: { ready: null, mode: null, capabilities: {} } })
     view.rerender(<StatusPill {...masked} openTab={openTab} />)
-    expect(screen.getByRole('button', { name: /Pack revision unavailable.*Capability status unavailable/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Open content center.*Capability status unavailable/ })).toBeTruthy()
     expect(view.container.innerHTML).not.toContain(privatePath)
   })
 
@@ -262,6 +322,7 @@ describe('GIS content center', () => {
     remote.setActiveTools.mockReturnValueOnce(submission.promise)
     props.refresh.mockReturnValueOnce(refresh.promise)
     const view = render(<Pane {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Details for Raster algebra' }))
     const button = screen.getByRole<HTMLButtonElement>('button', { name: `${rasterTool} · Next turn`, pressed: false })
     fireEvent.click(button)
     fireEvent.click(button)
@@ -290,6 +351,7 @@ describe('GIS content center', () => {
       error: new RemoteError('gis-content-center/invalid-selection', `${privatePath} ${secret}`, {}),
     })
     const view = render(<Pane {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Details for Raster algebra' }))
     fireEvent.click(screen.getByRole('button', { name: `${rasterTool} · Next turn` }))
     expect((await screen.findByRole('alert')).textContent).toContain('gis-content-center/invalid-selection')
     expect(screen.getByRole('heading', { name: 'Raster algebra' })).toBeTruthy()

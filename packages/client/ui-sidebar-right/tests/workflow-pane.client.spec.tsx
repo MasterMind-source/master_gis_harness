@@ -778,3 +778,51 @@ it('distinguishes disabled reductions, allowed empty output, and refusals withou
   expect(view.getByText(en.UNAPPROVED_REDUCE_SKIP)).toBeDefined()
   expect(view.queryByText(en.chartReady)).toBeNull()
 })
+
+it('shows the Host impact beside the unchanged approval identities without treating a budget as elapsed time', async () => {
+  const run = snapshot('awaiting_approval')
+  const reason = 'Approve survey?\nRead grid.tif · Write out.tif\nBudget limits 120 s\nOverwrite requested.'
+  const { view, remote, button } = mount(run.state, false, { ...run, displayReason: { ...displayReason, en: reason } })
+  const approval = within(await view.findByRole('region', { name: en.approval }))
+  expect(approval.getByText('Approve survey?')).toBeDefined()
+  expect(approval.getByText(/Read grid.tif · Write out.tif/u).textContent).toBe(reason.slice(reason.indexOf('\n') + 1))
+  expect(approval.getAllByTitle(/^[a-f0-9]{64}$/u)).toHaveLength(4)
+  expect(view.queryByText(/Duration/u)).toBeNull()
+  fireEvent.click(button(en.approve))
+  expect(remote.approveRun).toHaveBeenCalledExactlyOnceWith(runId, digests, observed)
+})
+
+it('shows the running batch, verified node duration and named blocker without a percentage estimate', async () => {
+  const run = snapshot('running')
+  const [batch, tool] = run.nodes
+  assert.isDefined(batch)
+  assert.isDefined(tool)
+  const { view } = mount(run.state, false, { ...run, nodes: [
+    { ...batch, state: 'running', dirty: false },
+    { ...tool, state: 'completed', verified: true, verifiedFacts: {
+      facts: [{ name: 'durationMs', value: 1250, unit: 'ms' }], sources: ['value'],
+    } },
+    { ...tool, nodeId: 'export' as WorkflowNodeId, label: 'Export', state: 'blocked', diagnostic: 'POLICY_DENIED' },
+  ] })
+  expect(await view.findByText('Nodes · Completed 1 / 3')).toBeDefined()
+  expect(view.getByText('Running · Terrain tiles · 2 / 5 samples')).toBeDefined()
+  expect(view.getByText('Duration · 1250 ms')).toBeDefined()
+  expect(view.getByText('Blocked · Export').parentElement?.textContent).toContain('POLICY_DENIED')
+  expect(view.queryByRole('progressbar')).toBeNull()
+})
+
+it('omits ambiguous, stale, unverified and sample-level durations', async () => {
+  const run = snapshot('failed')
+  const [node] = run.nodes
+  assert.isDefined(node)
+  const fact = { name: 'durationMs', value: 123 }
+  const base = { ...node, dirty: false, kind: 'tool', verifiedFacts: { facts: [fact], sources: ['value'] as const } }
+  const { view } = mount(run.state, false, { ...run, nodes: [
+    { ...base, dirty: true }, { ...base, verified: false }, { ...base, kind: 'fan_out' },
+    { ...base, verifiedFacts: { facts: [fact, fact], sources: ['value'] as const } },
+    { ...base, verifiedFacts: { facts: [{ ...fact, unit: 's' }], sources: ['value'] as const } },
+    { ...base, verifiedFacts: { facts: { durationMs: -1 }, sources: ['value'] as const } },
+  ].map((entry, index) => ({ ...entry, nodeId: String(index) as WorkflowNodeId })) })
+  await view.findByRole('region', { name: en.nodes })
+  expect(view.queryByText(/Duration/u)).toBeNull()
+})

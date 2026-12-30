@@ -26,7 +26,7 @@ interface FeatureSelectionOptions extends DatasetReadSource {
 }
 
 /**
- * Track selection within one layer and cancel exact FID lookups when superseded.
+ * Track selection and FID focus within one layer and cancel exact FID lookups when superseded.
  * @param options - Active layer, loaded overlays, and dataset reader.
  * @returns Map and table selection state, actions, and attachable vector intent.
  */
@@ -97,6 +97,7 @@ export function useFeatureSelection({
     setSelectedFid(null)
     setHighlightedFeature(null)
     setHighlightedBounds(null)
+    setFocusBounds(null)
     setFidNotice('')
   }
 

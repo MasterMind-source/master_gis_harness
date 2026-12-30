@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-mcp-client'
 import type { WorkspaceSkillDiagnostics, WorkspaceSkillPolicy } from '@deepseek-ai/dsh-skill-filesystem'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { doctorTools, packPlugins, packs as launcherPacks, presets } from './catalog.generated.ts'
 import type {
   AssetRow, ConnectorContent, ContentId, ContentItem, ContentStates, DoctorCapability, DoctorTier, ExtensionRow,
   GisContentInspection, GisContentInventory, GrantContent, LibSelection, PackContent, SkillContent, SkillRescanResult,
@@ -25,6 +26,8 @@ const mcpId = /^mcp:[a-zA-Z0-9_-]{1,32}$/u
 const sha256 = /^[a-f0-9]{64}$/u
 const version = /^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$/u
 const timestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u
+const entries = new Map(gisCatalogEntries.map(row => [row.id, row]))
+const packOwners = new Map(Object.entries(packPlugins).flatMap(([pack, plugins]) => plugins.map(plugin => [plugin, pack] as const)))
 const libTools = new Set(gisCatalogEntries.filter(row => row.source === 'lib').flatMap(row => row.tools))
 const tiers = [
   'core_vector_table', 'qgis_cartography', 'geoai_cpu', 'geoai_gpu', 'oci_sandbox', 'dev_authoring',
@@ -113,10 +116,31 @@ function doctorProjection(value: unknown): GisContentInventory['doctor'] {
     mode: mode === 'native' || mode === 'oci' ? mode : null, capabilities: observed }
 }
 
+type DoctorObservation = readonly [DoctorCapability, DoctorTier]
+
+function observedTiers(doctor: GisContentInventory['doctor'], matches: (id: DoctorCapability, tier: DoctorTier) => boolean) {
+  return tiers.flatMap((id): DoctorObservation[] => {
+    const tier = doctor.capabilities[id]
+    return tier && tier.status !== 'not-applicable' && matches(id, tier) ? [[id, tier]] : []
+  })
+}
+
+function doctorHealth(observations: readonly DoctorObservation[], ready: boolean) {
+  const issue = observations.find(([, tier]) => tier.status === 'blocked')
+    ?? observations.find(([, tier]) => tier.status === 'degraded')
+  const health = issue ? (issue[1].status === 'blocked' ? 'blocked' : 'degraded') : ready ? 'ready' : 'unknown'
+  return { health, degradedReason: issue?.[1].reasonCode ?? null, doctorTiers: observations.map(([id]) => id) } as const
+}
+
+function toolsFor(plugins: readonly string[]): string[] {
+  return [...new Set(plugins.flatMap(id => entries.get(id)?.tools ?? []))].sort()
+}
+
 async function readPacks(ctx: Context, { agent, signal, check }: Access) {
   const presetId = agent && ctx.get('agentPresets')?.composedPreset(agent.ctx)
   const bridge = activeConfig(ctx, 'gis-context-bridge')
   const config = presetId !== undefined && bridge?.profile === presetId ? bridge : undefined
+  const packMountObserved = Array.isArray(config?.enabledPacks)
   const profilePacks = names(config?.enabledPacks, name => /^gis-pack-[a-z0-9-]{1,80}$/u.test(name)).slice(0, 20)
   const catalog = ctx.get('gisPluginCatalog')
   const [runtime, discovery] = await Promise.allSettled([
@@ -133,34 +157,48 @@ async function readPacks(ctx: Context, { agent, signal, check }: Access) {
     admitted: names(activation?.admitted, name => libTools.has(name)),
   }
   const doctor = doctorProjection(discovery.status === 'fulfilled' ? discovery.value : undefined)
-  const packs: PackContent[] = profilePacks.map((id) => {
-    const observations = Object.values(doctor.capabilities).filter(row => row.affectedPacks.includes(id))
-    const blocked = observations.find(row => row.status === 'blocked')
-    const degraded = observations.find(row => row.status === 'degraded')
-    const issue = blocked ?? degraded
-    const health = blocked ? 'blocked' : degraded ? 'degraded' : doctor.ready === null ? 'unknown' : doctor.ready ? 'ready' : 'degraded'
+  const packs: PackContent[] = launcherPacks.map(({ id, members, developerAuthorization, mcpConnectors }) => {
+    const mounted = members.every(member => profilePacks.includes(member))
+    const observed = mounted ? observedTiers(doctor, (_id, tier) =>
+      tier.affectedPacks.includes(id) || members.some(member => tier.affectedPacks.includes(member))) : []
+    const ready = members.every(member => observed.some(([, tier]) =>
+      tier.status === 'ready' && tier.affectedPacks.includes(member)))
+    const status = doctorHealth(observed, ready)
     return { domain: 'packs', id: contentId(id), label: id, source: 'pack', trustDomain: 'release',
-      kind: 'pack', toolNames: [], health, degradedReason: issue?.reasonCode
-        ?? (health === 'unknown' ? 'DOCTOR_UNAVAILABLE' : health === 'degraded' ? 'BACKEND_NOT_READY' : null),
-      states: states(true, health === 'ready', true, true), effectTiming: 'instance-restart' }
+      kind: 'pack', toolNames: toolsFor(members.flatMap(member => packPlugins[member] ?? [])),
+      ...status, mountUnknown: !packMountObserved,
+      deployment: { members, developerAuthorization, mcpConnectors },
+      states: states(mounted, status.health === 'ready', mounted, mounted),
+      effectTiming: mounted ? 'instance-restart' : 'launcher-restart' }
   })
+  for (const { id, name, plugins } of presets) {
+    const current = presetId === id
+    packs.push({ domain: 'packs', id: contentId(id), label: name, source: 'built-in', trustDomain: null,
+      kind: 'preset', toolNames: toolsFor(plugins), health: 'unknown', degradedReason: null,
+      mountUnknown: presetId === undefined,
+      states: states(current, false, current, current), effectTiming: 'before-first-turn' })
+  }
   const selectable = new Set(names(config?.deferredTools, name => libTools.has(name)))
   for (const row of gisCatalogEntries) {
     const runtime = observations.get(row.id)
     const deferred = row.source === 'lib'
-    const mounted = deferred ? row.tools.some(name => selection.mounted.includes(name)) : runtime?.loader === 'active'
+    const loader = runtime?.loader ?? 'unknown'
+    const mounted = loader === 'active' || (deferred && row.tools.some(name => selection.mounted.includes(name)))
     const requested = row.tools.some(name => selection.requested.includes(name))
-    const tier = row.id === 'gis-geoai-lab' ? doctor.capabilities.geoai_cpu : undefined
-    const issue = mounted && (tier?.status === 'blocked' || tier?.status === 'degraded') ? tier : undefined
-    const ready = mounted && doctor.ready !== false && issue === undefined && tier?.status !== 'not-applicable'
-    const health = mounted && (tier?.status === 'degraded' || tier?.status === 'blocked') ? tier.status
-      : ready ? 'ready' : row.source === 'cloud' ? 'blocked' : 'unknown'
+    const observed = mounted ? observedTiers(doctor, id =>
+      doctorTools[id].some(tool => row.tools.includes(tool))) : []
+    const status = doctorHealth(observed, observed.some(([, tier]) => tier.status === 'ready'))
+    const ownerPack = packOwners.get(row.id)
+    const canStage = deferred && row.tools.some(name => selectable.has(name))
+    const enabled = canStage ? requested : mounted || loader === 'enabled'
+    const mountUnknown = !mounted && loader === 'unknown' && !(deferred && activation !== undefined) && row.source !== 'cloud'
     packs.push({ domain: 'packs', id: contentId(row.id), label: row.name, kind: row.source, toolNames: [...row.tools],
-      source: 'built-in', trustDomain: 'release', health,
-      degradedReason: issue?.reasonCode ?? (row.source === 'cloud' ? 'CLOUD_CAPABILITY_UNAVAILABLE' : null),
-      states: states(mounted || runtime?.packageResolution === 'resolvable', ready,
-        deferred ? requested : mounted || runtime?.loader === 'enabled', mounted),
-      effectTiming: deferred && row.tools.some(name => selectable.has(name)) ? 'next-turn' : 'instance-restart' })
+      category: row.category, mountUnknown, ...(ownerPack && { ownerPack }),
+      source: 'built-in', trustDomain: 'release', ...status,
+      degradedReason: status.degradedReason ?? (row.source === 'cloud' ? 'CLOUD_CAPABILITY_UNAVAILABLE' : null),
+      states: states(mounted || runtime?.packageResolution === 'resolvable', status.health === 'ready', enabled, mounted),
+      effectTiming: canStage ? 'next-turn' : ownerPack && packMountObserved && !profilePacks.includes(ownerPack)
+        ? 'launcher-restart' : 'instance-restart' })
   }
   return {
     packRevision: safe(config?.packRevision, sha256), bundleVersion: safe(config?.bundleVersion, version),

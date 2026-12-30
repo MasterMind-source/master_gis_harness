@@ -119,7 +119,11 @@ test('doctor displays copyable fixes for optional failures without blocking laun
   assert.equal(card.degraded, true)
   assert.equal(card.status, 'degraded')
   assert.equal(card.statusLabel, '功能受限')
-  assert.deepEqual(card.capabilities.map(({ statusLabel }) => statusLabel), ['功能受限', '未就绪', '就绪'])
+  assert.equal(card.tone, 'warn')
+  assert.deepEqual(card.capabilities.map(({ statusLabel, tone }) => [statusLabel, tone]), [
+    ['功能受限', 'warn'], ['未就绪', 'danger'], ['就绪', 'ok'],
+  ])
+  assert.deepEqual(card.checks, [{ name: 'gdal_translate', label: '可选', tone: 'warn' }])
   assert.match(card.capabilities[0].remediation, /安装 Xpra 和 HTML5 客户端/u)
   assert.match(card.capabilities[1].remediation, /OCI.*CUDA/u)
   assert.equal(card.capabilities[2].remediation, '')
@@ -170,9 +174,14 @@ test('required runtime fixes block readiness while optional Xpra loss permits wo
     assert.equal(limited.issues[0].required, false)
     assert.match(limited.issues[0].hint, optionalHint)
 
-    const blocked = doctorCard({ ...runtime, checks: [xpra, { name: 'bwrap', ok: false, required: true }] }, 'docker', locale)
+    const blocked = doctorCard({ ...runtime, checks: [xpra, { name: 'bwrap', ok: false, required: true },
+      { name: 'gdal', ok: true, required: true }] }, 'docker', locale)
     assert.equal(blocked.status, 'blocked')
+    assert.equal(blocked.tone, 'danger')
     assert.equal(blocked.ready, false)
+    assert.deepEqual(blocked.checks.slice(1).map(({ label, tone }) => [label, tone]), locale === 'en'
+      ? [['Failed', 'danger'], ['Passed', 'ok']]
+      : [['失败', 'danger'], ['通过', 'ok']])
     const required = blocked.issues.filter(issue => issue.required)
     assert.equal(required.length, 1)
     assert.match(required[0].hint, requiredHint)
@@ -239,6 +248,8 @@ test('signed shortcuts keep parcel mapping first and share the dock labels and t
   assert.deepEqual(list, [choices[3], choices[4], choices[1], choices[2]])
   assert.equal(scenarioCard(list[0]).title, '地块制图')
   assert.equal(scenarioCard(list[0], 'en').title, 'Parcel mapping')
+  assert.deepEqual(scenarioCard(list[0]).tags, ['矢量', '制图'])
+  assert.deepEqual(scenarioCard(list[0], 'en').tags, ['Vector', 'Cartography'])
   assert.equal(new Set(list.map(option => scenarioCard(option).theme)).size, list.length)
   assert.deepEqual(shortcuts(options.slice(0, 2)), options.slice(0, 2))
 })
@@ -430,13 +441,16 @@ test('all six signed scenarios describe their lib dependencies and keep develope
     const manifest = JSON.parse(readFileSync(new URL(id + '.pack.json', root), 'utf8'))
     const details = packDetails({ id, kind: 'scenario', requiresSeparateAuthorization: false })
     assert.ok(details.task)
-    assert.match(details.library, /lib\//u)
-    assert.deepEqual(details.packs, manifest.packs)
-    for (const domain of details.domains) assert.ok(domains.some(entry => entry.id === domain && manifest.packs.includes(entry.packId)))
+    assert.match(details.dependencies.label, /lib\//u)
+    assert.deepEqual(details.dependencies.packs.map(pack => pack.id), manifest.packs)
+    assert.ok(details.dependencies.packs.every(pack => pack.label && pack.label !== pack.id))
+    for (const domain of details.dependencies.domains) assert.ok(domains.some(entry => entry.id === domain && manifest.packs.includes(entry.packId)))
     assert.equal(details.authorization, undefined)
   }
   assert.match(developerNotice(), /GeoAI.*插件创建.*--include-dev.*单独授权.*dev-auth/u)
-  assert.equal(packDetails(options.find(option => option.id === developer)).authorization, developerNotice())
+  const devDetails = packDetails(options.find(option => option.id === developer))
+  assert.equal(devDetails.authorization, developerNotice())
+  assert.equal(devDetails.dependencies, undefined)
 })
 
 test('policy changes require a launcher restart distinct from restarting an instance', () => {

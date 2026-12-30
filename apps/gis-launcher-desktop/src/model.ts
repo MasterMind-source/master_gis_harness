@@ -553,7 +553,15 @@ const packTasks: Readonly<Record<string, Copy>> = {
   'gis-pack-workbench-all': ['Use a broad set of mapping and analysis tools.', '使用多领域制图与分析工具。'],
 }
 
-const artwork: Readonly<Record<string, readonly [string, string, string]>> = {
+const tagLabels = {
+  Vector: '矢量', Cartography: '制图', Terrain: '地形', Hydrology: '水文', Network: '路网', Routing: '路径规划',
+  'Remote Sensing': '遥感', Raster: '栅格', Survey: '测量', '3D': '三维', Photogrammetry: '摄影测量', CRS: '坐标系',
+  Statistics: '统计', 'Point Cloud': '点云', PyQGIS: 'PyQGIS', Processing: '处理', GDAL: 'GDAL', GeoAI: 'GeoAI',
+  Dev: '开发', Layout: '版式', GIS: 'GIS', Tools: '工具',
+} as const
+
+type CapabilityTag = keyof typeof tagLabels
+const artwork: Readonly<Record<string, readonly [string, CapabilityTag, CapabilityTag]>> = {
   'scenario-parcel-map': ['parcel', 'Vector', 'Cartography'],
   'scenario-watershed-map': ['water', 'Terrain', 'Hydrology'],
   'scenario-accessibility': ['network', 'Network', 'Routing'],
@@ -587,7 +595,7 @@ export function shortcuts(options: readonly PackOption[]) {
 
 /** @param option - Signed pack choice from the host.
  * @param locale - Renderer language.
- * @returns The card title and a short description of the work the pack supports.
+ * @returns Localized title, task and capability tags with the terrain theme.
  */
 export function scenarioCard(option: PackOption, locale: LauncherLocale = 'zh') {
   const title = option.id === 'gis-pack-geoai-dev' ? localize(locale, ['GeoAI development', 'GeoAI 开发'])
@@ -596,7 +604,7 @@ export function scenarioCard(option: PackOption, locale: LauncherLocale = 'zh') 
   const task = lookup(scenarios, option.id)?.task ?? lookup(packTasks, option.id)
     ?? ['Use the tools included in this release pack.', '使用此发行包提供的工具。']
   const [theme, ...tags] = lookup(artwork, option.id.replace(/^gis-pack-/u, '')) ?? ['parcel', 'GIS', 'Tools']
-  return { title, task: localize(locale, task), theme, tags }
+  return { title, task: localize(locale, task), theme, tags: tags.map(tag => locale === 'zh' ? tagLabels[tag] : tag) }
 }
 
 /** @param locale - Renderer language.
@@ -616,22 +624,24 @@ function packName(id: string, locale: LauncherLocale) {
 
 /** @param option - Signed pack choice from the host.
  * @param locale - Renderer language.
- * @returns Scenario task, domain dependencies, and separated developer requirements for display.
+ * @returns Card task and tags, signed scenario pack names and domain examples, and developer requirements.
  */
 export function packDetails(option: PackOption, locale: LauncherLocale = 'zh') {
   const scenario = option.kind === 'scenario' ? lookup(scenarios, option.id) : undefined
-  const library = scenario && [
-    localize(locale, ['lib/ domains · ', 'lib/ 领域依赖 · ']),
-    scenario.packs.map(id => packName('gis-pack-' + id, locale)).join(localize(locale, [', ', '、'])),
-    localize(locale, [' (for example, ', '（例如 ']),
-    scenario.domains.join(', '),
-    localize(locale, [')', '）']),
-  ].join('')
+  const { task, tags } = scenarioCard(option, locale)
+  const dependencies = scenario && {
+    label: localize(locale, ['lib/ dependencies', 'lib/ 领域依赖']),
+    packs: scenario.packs.map((suffix) => {
+      const id = 'gis-pack-' + suffix
+      return { id, label: packName(id, locale) }
+    }),
+    examples: localize(locale, ['Domain examples', '领域示例']),
+    domains: scenario.domains,
+  }
   return {
-    task: scenario && localize(locale, scenario.task),
-    library,
-    packs: scenario?.packs.map(id => 'gis-pack-' + id),
-    domains: scenario?.domains,
+    task,
+    tags,
+    dependencies,
     authorization: option.requiresSeparateAuthorization ? developerNotice(locale) : undefined,
   }
 }
@@ -685,8 +695,21 @@ const capabilityName = (id: string, locale: LauncherLocale) => localize(locale,
   lookup(capabilityNames, id) ?? ['Additional capability', '其他功能'])
 
 const readiness = {
-  ready: ['Ready', '就绪'], degraded: ['Limited functionality', '功能受限'], blocked: ['Not ready', '未就绪'],
-} satisfies Record<Readiness, Copy>
+  ready: { label: ['Ready', '就绪'], tone: 'ok' },
+  degraded: { label: ['Limited functionality', '功能受限'], tone: 'warn' },
+  blocked: { label: ['Not ready', '未就绪'], tone: 'danger' },
+} as const satisfies Record<Readiness, { label: Copy; tone: string }>
+
+function readinessBadge(status: Readiness, locale: LauncherLocale) {
+  const { label, tone } = readiness[status]
+  return { status, statusLabel: localize(locale, label), tone }
+}
+
+function checkBadge(check: Doctor['checks'][number], locale: LauncherLocale) {
+  if (check.ok) return { label: localize(locale, ['Passed', '通过']), tone: 'ok' }
+  if (check.required === false) return { label: localize(locale, ['Optional', '可选']), tone: 'warn' }
+  return { label: localize(locale, ['Failed', '失败']), tone: 'danger' }
+}
 
 export type SwitchPreview = {
   allowed: boolean
@@ -914,7 +937,7 @@ function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale) {
  * @param report - Live gis-doctor result.
  * @param engine - Selected OCI runtime.
  * @param locale - Renderer language.
- * @returns Localized readiness with host detail and specific remediation instructions.
+ * @returns Localized readiness, capability and check badges with host detail and remediation.
  */
 export function doctorCard(report: Doctor, engine: Instance['engine'], locale: LauncherLocale = 'zh') {
   const { checks, os, arch, mode, node, freeBytes, engines } = report
@@ -950,12 +973,13 @@ export function doctorCard(report: Doctor, engine: Instance['engine'], locale: L
   const degraded = report.degraded || issues.some(issue => !issue.required)
   const status: Readiness = ready ? degraded ? 'degraded' : 'ready' : 'blocked'
   return {
-    ready, degraded, status, statusLabel: localize(locale, readiness[status]),
+    ready, degraded, ...readinessBadge(status, locale),
     capabilities: Object.entries(report.capabilities).map(([id, { status, reason }]) => ({
-      id, label: capabilityName(id, locale), status, statusLabel: localize(locale, readiness[status]),
+      id, label: capabilityName(id, locale), ...readinessBadge(status, locale),
       remediation: status === 'ready' ? '' : localize(locale,
         lookup(capabilityHint, reason.code) ?? lookup(messages, reason.code) ?? doctorFallback),
     })),
+    checks: checks.map(check => ({ name: check.name, ...checkBadge(check, locale) })),
     detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch,
       mode === 'oci' ? 'OCI' : localize(locale, ['Native', '原生']), 'Node.js ' + node,
       (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用']),

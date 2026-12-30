@@ -4,6 +4,7 @@ import type { DatasetLayer, PreviewWindow, SelectionIntent } from '../types.ts'
 import { SelectionButton, type AttachSelection } from './AttachSelection.tsx'
 import type { GisKey } from './locales.ts'
 import { RasterPanel } from './RasterPanel.tsx'
+import { SwipePositionCommitContext } from './SwipeDivider.tsx'
 import { errorMessage, fmtNum, useDatasetMetadata, useDatasetReads, type DatasetReadSource, type Metadata } from './useDatasetReads.tsx'
 import { useFeatureSelection } from './useFeatureSelection.tsx'
 import { OverlayControls, useOverlays, type ListWorkspaceDirectory } from './useOverlays.tsx'
@@ -20,7 +21,7 @@ type DatasetProps = DatasetReadSource & {
 }
 
 /**
- * Read dataset metadata and mount the workbench for its reported revision.
+ * Read dataset metadata and scope workbench state to the dataset and its reported revision.
  * @param props - Dataset address, tab lifetime, localized messages, and preview, workspace and attachment callbacks.
  * @returns Dataset pane with loading, retry, or workbench content.
  */
@@ -32,7 +33,7 @@ export function DatasetPane({ sessionId, path, signal, inspect, listWorkspace, a
       {!metadata && <p role="status" className={css.muted}>{t('loading')}</p>}
       {metadata?.ok && metadata.value.kind === 'metadata' && (
         <DatasetWorkbench
-          key={metadata.value.revision}
+          key={JSON.stringify([sessionId, path, metadata.value.revision])}
           sessionId={sessionId}
           path={path}
           signal={signal}
@@ -88,7 +89,18 @@ function DatasetWorkbench({
   const [stretchLow, setStretchLow] = useState(() => restored?.stretchLow ?? 2)
   const [stretchHigh, setStretchHigh] = useState(() => restored?.stretchHigh ?? 98)
   const [noDataMask, setNoDataMask] = useState<NoDataMaskMode>(() => restored?.noDataMask ?? 'transparent')
+  const [committedSwipePos, commitSwipePosition] = useState(() => restored?.swipePos ?? 50)
   const [rasterSelectionCleared, setRasterSelectionCleared] = useState(false)
+  const [readAttempt, setReadAttempt] = useState(0)
+  const retryRead = () => { setReadAttempt(attempt => attempt + 1) }
+  // A new reader identity restarts the primary reads through their existing cancellation path.
+  const readPrimary = useMemo<DatasetReadSource['inspect']>(() => async (...args) => {
+    const result = await inspect(...args)
+    if (!result.ok && (result.code === 'STALE' || result.code === 'CANCELLED') && !args[3].aborted) {
+      return { ok: false, code: args[2].kind === 'vector-attributes' ? 'stalePage' : 'viewInterrupted' }
+    }
+    return result
+  }, [inspect, readAttempt])
 
   const selectedLayer = metadata.layers[layer]
   const isRaster = Boolean(metadata.raster)
@@ -96,8 +108,15 @@ function DatasetWorkbench({
   const primaryCrs = isRaster ? (metadata.raster?.crs ?? '') : (selectedLayer?.crs ?? '')
   const primaryCrsKnown = isRaster ? Boolean(metadata.raster?.crsKnown) : Boolean(selectedLayer?.crsKnown)
 
+  const reads = useDatasetReads({
+    sessionId, path, signal, inspect: readPrimary, reqSeq, refresh, revision: metadata.revision,
+    isVector, isRaster, layer, offset, windowBounds, bands, stretchMode, stretchLow, stretchHigh, noDataMask,
+  })
+  const { attributes, raster, rasterLoading, rasterError, resetVectorReads } = reads
+  const primary = metadata.raster ?? selectedLayer
+  const comparable = primaryCrsKnown && Boolean(primary?.comparable && primary.units)
   const comparison = useOverlays({
-    restored, reqSeq, sessionId, signal, inspect, isVector, isRaster, primaryCrs, primaryCrsKnown,
+    restored, reqSeq, sessionId, signal, inspect, isVector, isRaster, primaryCrs, comparable, raster,
     stretchMode, stretchLow, stretchHigh, noDataMask,
   })
   const { overlays, overlayInput, compareMode, swipePos, compareRaster } = comparison
@@ -121,21 +140,16 @@ function DatasetWorkbench({
       noDataMask,
       comparePath: overlayInput,
       compareMode,
-      swipePos,
+      swipePos: committedSwipePos,
     })
   }, [
     sessionId, path, metadata.revision, layer, offset, windowBounds, bands,
-    stretchMode, stretchLow, stretchHigh, noDataMask, overlayInput, compareMode, swipePos,
+    stretchMode, stretchLow, stretchHigh, noDataMask, overlayInput, compareMode, committedSwipePos,
   ])
 
-  const reads = useDatasetReads({
-    sessionId, path, signal, inspect, reqSeq, refresh, revision: metadata.revision,
-    isVector, isRaster, layer, offset, windowBounds, bands, stretchMode, stretchLow, stretchHigh, noDataMask,
-  })
-  const { attributes, raster, rasterLoading, rasterError, resetVectorReads } = reads
   const totalRows = attributes?.totalRows ?? selectedLayer?.featureCount ?? null
   const intent: SelectionIntent | undefined = vectorIntent ?? (
-    isRaster && raster && !rasterLoading && !rasterError
+    isRaster && raster?.coverage === 'valid' && !rasterLoading && !rasterError
       && raster.bands.length === bands.length && raster.bands.every((band, index) => band === bands[index])
       ? {
         kind: 'raster',
@@ -154,7 +168,7 @@ function DatasetWorkbench({
     t(selected.length === 1 ? 'selectionBand' : 'selectionBands').replace('{bands}', selected.join(', '))
 
   const changeLayer = (nextLayer: number) => {
-    comparison.cancelOverlay()
+    comparison.resetOverlays()
     clearVectorSelection()
     resetVectorReads()
     setLayer(nextLayer)
@@ -168,12 +182,13 @@ function DatasetWorkbench({
     kind={isRaster ? 'raster' : 'vector'}
     input={overlayInput}
     loading={comparison.overlayLoading}
+    disabled={!comparison.canCompare}
     onInput={comparison.setOverlayInput}
     onAdd={comparison.addOverlay}
   />
 
   return (
-    <>
+    <SwipePositionCommitContext.Provider value={commitSwipePosition}>
       {intent && (intent.kind === 'raster' && rasterSelectionCleared
         ? <button type="button" className={css.btn} onClick={() => { setRasterSelectionCleared(false) }}>
           {t('selectionCurrentRaster')}
@@ -181,7 +196,7 @@ function DatasetWorkbench({
         : <SelectionButton key={JSON.stringify([sessionId, intent])} {...{ sessionId, intent, attach, signal, t }}
           details={intent.kind === 'vector'
             ? { layer: selectedOverlay?.label ?? attachmentLayer?.name,
-              crs: selectedOverlay?.crs ?? (attachmentLayer?.crsKnown ? attachmentLayer.crs : undefined) }
+              crs: selectedOverlay?.sourceCrs ?? (attachmentLayer?.crsKnown ? attachmentLayer.crs : undefined) }
             : { bounds: raster?.bounds, crs: raster?.crs }}
           onReselect={() => {
             if (intent.kind === 'raster') {
@@ -207,17 +222,21 @@ function DatasetWorkbench({
           datasetName={metadata.name}
           layers={metadata.layers}
           onLayerChange={changeLayer}
+          wholeLayer={windowBounds === null}
+          onRetry={retryRead}
+          comparable={comparable}
           overlayControls={overlayControls}
           {...{ selectedLayer, layer, offset, setOffset, setWindowBounds, totalRows, reads, selection, comparison, t }}
         />
       )}
       {isRaster && metadata.raster && (
-        <RasterPanel datasetName={metadata.name} overlayControls={overlayControls} {...{
-          maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
-          stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, t,
-        }} />
+        <RasterPanel datasetName={metadata.name} overlayControls={overlayControls} source={metadata.raster}
+          onRetry={retryRead} {...{
+            maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
+            stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, t,
+          }} />
       )}
-    </>
+    </SwipePositionCommitContext.Provider>
   )
 }
 
@@ -261,9 +280,11 @@ function DatasetHeader({
               {selectedLayer.bounds && (
                 <>
                   {' · '}{t('axisX')}{' '}
-                  {fmtNum(selectedLayer.bounds.west, 2)}…{fmtNum(selectedLayer.bounds.east, 2)}
+                  {fmtNum(selectedLayer.bounds.west, 8)}…{fmtNum(selectedLayer.bounds.east, 8)}
                   {' · '}{t('axisY')}{' '}
-                  {fmtNum(selectedLayer.bounds.south, 2)}…{fmtNum(selectedLayer.bounds.north, 2)}
+                  {fmtNum(selectedLayer.bounds.south, 8)}…{fmtNum(selectedLayer.bounds.north, 8)}
+                  {selectedLayer.units?.kind === 'projected' && <> {selectedLayer.units.linearUnit}</>}
+                  {selectedLayer.units?.kind === 'geographic' && '°'}
                 </>
               )}
             </>
@@ -271,7 +292,10 @@ function DatasetHeader({
           {isRaster && metadata.raster && (
             <>
               {metadata.raster.width} × {metadata.raster.height} · {metadata.raster.bands} {t('band')} · {metadata.raster.dataType}
-              {metadata.raster.resolution && <> · {metadata.raster.resolution.map(v => Number(v.toPrecision(5))).join(' × ')}</>}
+              {metadata.raster.resolution && <> · {metadata.raster.resolution.map(v => Number(v.toPrecision(5))).join(' × ')}
+                {metadata.raster.units?.kind === 'projected' && <> {metadata.raster.units.linearUnit}</>}
+                {metadata.raster.units?.kind === 'geographic' && '°'}
+              </>}
             </>
           )}
         </div>

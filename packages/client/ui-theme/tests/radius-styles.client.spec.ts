@@ -8,6 +8,10 @@ import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { apply, inject, type ThemeSettings } from '../src/client/index.ts'
+import {
+  THEME_PRESETS, THEME_PRESET_ATTRIBUTE, WORKBENCH_DENSITY_ATTRIBUTE, WORKBENCH_DENSITY_VARIABLES,
+} from '../src/theme-settings.ts'
+import { ThemePresenter } from '../../ui-layout/src/client/theme-presenter.ts'
 import { packageStylesheets, parseRules, varReferences } from './stylesheet-scan.ts'
 
 const base = readFileSync(fileURLToPath(new URL('../src/styles/base.css', import.meta.url)), 'utf8')
@@ -71,11 +75,14 @@ describe('component radius scale', () => {
     expect(failures).toEqual(exceptions)
   })
 
-  it('applies the workbench radius and contrast pairs beneath external overrides in both themes', async () => {
+  it.each(THEME_PRESETS)('applies %s with workbench radii, readable contrast, and ordered surfaces in either scheme', async (preset) => {
     const { window } = new JSDOM()
     const ctx = new Context()
     vi.stubGlobal('document', window.document)
     vi.stubGlobal('DOMParser', window.DOMParser)
+    vi.stubGlobal('getComputedStyle', window.getComputedStyle.bind(window))
+    const media = Object.assign(new EventTarget(), { matches: false })
+    vi.stubGlobal('matchMedia', () => media)
     onTestFinished(async () => {
       await ctx.fiber.dispose()
       vi.unstubAllGlobals()
@@ -90,18 +97,53 @@ describe('component radius scale', () => {
     await fiber.await()
 
     const theme = ctx.theme
-    for (const scheme of ['light', 'dark']) {
+    const presenter = new ThemePresenter()
+    presenter.apply(theme.getTheme())
+    const unsubscribe = ctx.on('theme/change', (snapshot) => { presenter.apply(snapshot) })
+    onTestFinished(() => { unsubscribe() })
+    const root = window.document.documentElement
+    const body = window.document.body
+    const accent = '--dsw-alias-brand-primary'
+    const external = { light: '#213b7b', dark: '#adc6ff' }
+    const removeExternal = theme.overrideTokens('test-external', { [accent]: external })
+    theme.setPreset(preset)
+    for (const [density, spacing, font] of [
+      ['compact', '0.75', '0.95'], ['comfortable', '1.25', '1.05'], ['default', '1', '1'],
+    ] as const) {
+      theme.setDensity(density)
+      expect(root.getAttribute(WORKBENCH_DENSITY_ATTRIBUTE)).toBe(density)
+      expect(root.style.getPropertyValue(WORKBENCH_DENSITY_VARIABLES.spacing)).toBe(spacing)
+      expect(root.style.getPropertyValue(WORKBENCH_DENSITY_VARIABLES.font)).toBe(font)
+      expect(root.getAttribute(THEME_PRESET_ATTRIBUTE)).toBe(preset)
+      expect(theme.getTheme().preference).toBe('system')
+    }
+    for (const scheme of ['light', 'dark'] as const) {
+      media.matches = scheme === 'dark'
+      media.dispatchEvent(new Event('change'))
+      expect(body.hasAttribute('data-ds-dark-theme')).toBe(media.matches)
+      expect(body.style.getPropertyValue(accent)).toBe(external[scheme])
+    }
+    removeExternal()
+
+    const canvasColors = {
+      'cartographic-classic': { light: '#f4f7fa', dark: '#181f29' },
+      'warm-survey': { light: '#f5ebdc', dark: '#24251e' },
+      'high-contrast-field': { light: '#f0f5fa', dark: '#0d1420' },
+    }
+    for (const scheme of ['light', 'dark'] as const) {
       theme.setTheme(scheme)
       const { active } = theme.getTheme()
       expect(active.colorScheme).toBe(scheme)
+      expect(body.hasAttribute('data-ds-dark-theme')).toBe(scheme === 'dark')
       for (const size of ['sm', 'md', 'lg', 'xl', 'panel']) {
         const [radius] = varReferences(active.tokens[`--dsw-radius-${size}`] ?? '')
         expect(radii.get(radius!)).toBe('6px')
       }
 
       const token = (name: string): string => active.tokens[`--dsw-${name}`] ?? ''
+      expect(body.style.getPropertyValue('--dsw-alias-bg-base')).toBe(canvasColors[preset][scheme])
       const expectContrast = (foreground: string, background: string, minimum: number): void => {
-        expect(contrast(token(foreground), token(background)), `${scheme} ${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum)
+        expect(contrast(token(foreground), token(background)), `${preset} ${scheme} ${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum)
       }
       for (const surface of [
         'alias-bg-base', 'specific-sidebar-fill', 'alias-bg-layer-1', 'alias-bg-layer-2', 'alias-bg-layer-3',
@@ -133,15 +175,15 @@ describe('component radius scale', () => {
       expect(luminance(token('alias-bg-overlay'))).toBeGreaterThan(luminance(token('alias-bg-layer-1')))
       expect(luminance(token('alias-bg-layer-3'))).toBeLessThan(luminance(token('alias-bg-layer-2')))
 
-      const accent = '--dsw-alias-brand-primary'
-      const external = { light: '#213b7b', dark: '#adc6ff' }
-      const removeExternal = theme.overrideTokens('test-external', { [accent]: external })
-      expect(theme.getTheme().active.tokens).toEqual({ ...active.tokens, [accent]: external[active.colorScheme] })
-      removeExternal()
-      expect(theme.getTheme().active.tokens).toEqual(active.tokens)
+      expect(body.style.getPropertyValue(accent)).toBe(token('alias-brand-primary'))
     }
 
     await fiber.dispose()
     expect(theme.getTheme().active.tokens).toEqual({})
+    expect(root.hasAttribute(THEME_PRESET_ATTRIBUTE)).toBe(false)
+    expect(root.hasAttribute(WORKBENCH_DENSITY_ATTRIBUTE)).toBe(false)
+    expect(root.style.getPropertyValue(WORKBENCH_DENSITY_VARIABLES.spacing)).toBe('')
+    expect(root.style.getPropertyValue(WORKBENCH_DENSITY_VARIABLES.font)).toBe('')
+    presenter.dispose()
   })
 })

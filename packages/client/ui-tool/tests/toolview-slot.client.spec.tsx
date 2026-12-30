@@ -3,7 +3,7 @@ import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-cli
 
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import type { ISession } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
@@ -24,8 +24,11 @@ import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { toolSessionEvents } from './tool-fixtures.client.ts'
 
 const SID = 's1' as SessionId
+const WORKFLOW_RUN_ID = 'f09b7f99-6eb0-4bf5-91a7-04699c56d4aa'
 // jsdom omits font loading events used by the resident composer.
 const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+// Lexical measures a collapsed DOM range before publishing draft updates.
+const rangeRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 
 /** jsdom has no ResizeObserver; the composer seat publishes its height through one. */
 class ResizeObserverStub {
@@ -39,12 +42,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
   if (fonts === undefined) Reflect.deleteProperty(document, 'fonts')
   else Object.defineProperty(document, 'fonts', fonts)
+  if (rangeRect === undefined) Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+  else Object.defineProperty(Range.prototype, 'getBoundingClientRect', rangeRect)
 })
 // The chat store persists under its declared key; clear between cases.
 beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() })
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
 })
 
 const toolResult = (
@@ -88,7 +94,7 @@ async function bench(nodes: ToolResultNode[], language?: string) {
   const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
   runtime.ctx.provide('connection', { state: createSnapshotStore('connected') } as never)
   runtime.ctx.provide('layout', layout)
-  const sidebarRight = { openResource: vi.fn<(address: string) => void>() }
+  const sidebarRight = { openResource: vi.fn<(address: string) => void>(), openTabIn: vi.fn() }
   runtime.ctx.provide('sidebarRight', sidebarRight as never)
   runtime.ctx.provide('uiWorkspace', {
     openWorkspace: vi.fn(async (_workspaceId: WorkspaceId, beforeOpen: (id: SessionId) => void) => {
@@ -102,13 +108,14 @@ async function bench(nodes: ToolResultNode[], language?: string) {
   if (language !== undefined) locale.setLocale(language)
   runtime.ctx.provide('shortcuts', { catalog: createSnapshotStore([]) })
   await runtime.mount({ inject: [...injectMenus], apply: applyMenus })
+  const prompt = vi.fn<ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } }))
   await runtime.sessions.add({
     id: SID,
     summary: { title: 'S', displayTitle: 'S', cwd: '/w' },
     events: toolSessionEvents(nodes),
     session: {
       loadOlder: vi.fn<ISession['loadOlder']>(),
-      prompt: vi.fn<ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } })),
+      prompt,
     },
   })
   await runtime.sessions.retainFor(runtime.ctx, SID, { source: 'mainView' }).ready
@@ -116,7 +123,7 @@ async function bench(nodes: ToolResultNode[], language?: string) {
   await runtime.mount({ inject: [...injectConversation], apply: applyConversation })
   await runtime.mount({ inject: [...injectChat], apply: applyChat })
   await runtime.mount({ inject: [...injectTool], apply: applyTool })
-  return { runtime, slots: runtime.slots, layout, openWorkspacePath, sidebarRight }
+  return { runtime, slots: runtime.slots, layout, openWorkspacePath, sidebarRight, prompt }
 }
 
 describe('keyed toolview hole through the real machinery', () => {
@@ -186,7 +193,8 @@ describe('keyed toolview hole through the real machinery', () => {
       const card = within(view.getByRole('region', { name: '矢量处理与空间关联' }))
       expect(card.getByText('已返回结果')).toBeTruthy()
       expect(card.getByText('输出要素').nextElementSibling?.textContent).toBe('32')
-      expect(card.getByText('deliveries/intersection.gpkg')).toBeTruthy()
+      fireEvent.click(card.getByRole('button', { name: '预览 deliveries/intersection.gpkg' }))
+      expect(b.sidebarRight.openResource).toHaveBeenCalledWith('dsh-resource://file/session/s1/deliveries/intersection.gpkg')
       expect(card.getByText('在地图中抽查输出图层，并核对要素数和空间关系。')).toBeTruthy()
       const toggle = card.getByRole('button', { name: '原始参数与输出' })
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -240,7 +248,7 @@ describe('keyed toolview hole through the real machinery', () => {
     }
   })
 
-  it('explains capability gaps, scenario presets, and recorded tool selection with only a disclosure action', async () => {
+  it('preserves legacy capability gaps and staged tool selection with only a disclosure action', async () => {
     const discovery = JSON.stringify({
       status: 'OK',
       admittedTools: ['workspace.discover'],
@@ -258,9 +266,6 @@ describe('keyed toolview hole through the real machinery', () => {
       expect(discoveryCard!.getByText('workspace.discover')).toBeTruthy()
       expect(discoveryCard!.getByText('gis-hydro-watershed')).toBeTruthy()
       expect(discoveryCard!.getByText('需要独立授权')).toBeTruthy()
-      expect(discoveryCard!.getByText(/可达性分析、航测重建、变化检测、地块制图、测量建模、流域制图/)).toBeTruthy()
-      expect(discoveryCard!.getByText(/Launcher 主窗口/)).toBeTruthy()
-      expect(discoveryCard!.getByText(/--include-dev.*dev-auth/)).toBeTruthy()
       expect(activationCard!.getByText('选择已准备，下一步生效')).toBeTruthy()
       expect(activationCard!.getByText('hydro.watershed')).toBeTruthy()
       for (const card of [discoveryCard!, activationCard!]) {
@@ -271,6 +276,140 @@ describe('keyed toolview hole through the real machinery', () => {
         expect(card.queryAllByRole('link')).toHaveLength(0)
       }
       expect(b.openWorkspacePath).not.toHaveBeenCalled()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('opens raster and chart outputs, inserts an editable draft, and leaves another draft intact', async () => {
+    const outputs = [
+      { path: 'runs/elevation/slope.tif' }, { path: 'runs/plot/chart.svg' }, { path: 'runs/plot/chart.pdf' },
+    ]
+    const b = await bench([
+      toolResult(3, 'raster', 'terrain.derive', '{}', { content: [{ type: 'text', text: JSON.stringify({ output: outputs[0] }) }] }),
+      toolResult(4, 'chart', 'map.statistics.chart', '{}', { content: [{ type: 'text', text: JSON.stringify({
+        ok: true, outputDir: 'runs/plot', outputs: outputs.slice(1),
+      }) }] }),
+    ], 'en')
+    try {
+      const view = b.runtime.renderRoot()
+      const terrain = within(view.getByRole('region', { name: 'Terrain and hydrology' }))
+      const map = within(view.getByRole('region', { name: 'Map production' }))
+      fireEvent.click(terrain.getByRole('button', { name: 'Preview runs/elevation/slope.tif' }))
+      for (const { path } of outputs.slice(1)) fireEvent.click(map.getByRole('button', { name: `Preview ${path}` }))
+      expect(b.sidebarRight.openResource.mock.calls).toEqual(outputs.map(({ path }) => [`dsh-resource://file/session/s1/${path}`]))
+      const draft = view.getByRole('textbox')
+      const chartDraft = map.getByRole<HTMLButtonElement>('button', { name: 'Fill draft' })
+      await act(async () => { fireEvent.click(chartDraft) })
+      expect(draft.textContent).toContain('runs/plot/chart.svg')
+      const existing = draft.textContent
+      const input = b.runtime.ctx.conversation.input.for(b.runtime.sessions.scope(SID)!)
+      expect(input.state.getSnapshot().draft).toContain('runs/plot/chart.svg')
+      const terrainDraft = terrain.getByRole<HTMLButtonElement>('button', { name: 'Fill draft' })
+      expect(terrainDraft.disabled).toBe(true)
+      fireEvent.click(terrainDraft)
+      expect(view.getByRole('textbox').textContent).toBe(existing)
+      expect(b.prompt).not.toHaveBeenCalled()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('renders attributed pack, preset, activation and runtime guidance and routes chips in the current session', async () => {
+    const result = {
+      status: 'OK',
+      capabilityGaps: [
+        { capability: 'terrain.derive', status: 'unknown' },
+        { capability: 'map.produce', status: 'unknown' },
+        { capability: 'hydro.watershed', status: 'available', mode: 'activation' },
+        { capability: 'geoai.run_python', status: 'unavailable', runtime: { reasonCode: 'CUDA_UNAVAILABLE' } },
+      ],
+      capabilityGuidance: [
+        { capability: 'terrain.derive', reasonCode: 'pack_inactive', nextAction: 'switch_pack_and_restart',
+          recommendedPacks: ['gis-pack-terrain-hydro'] },
+        { capability: 'map.produce', reasonCode: 'preset_required', nextAction: 'select_preset_before_first_turn',
+          recommendedPacks: [], recommendedPresets: ['remote-sensing'] },
+        { capability: 'hydro.watershed', reasonCode: 'deferred', nextAction: 'activate_next_step', recommendedPacks: [] },
+        { capability: 'geoai.run_python', reasonCode: 'runtime_unavailable', nextAction: 'check_runtime', recommendedPacks: [] },
+      ],
+    }
+    const b = await bench([
+      toolResult(3, 'guidance', 'gis_discover_capabilities', '{}', { content: [{ type: 'text', text: JSON.stringify(result) }] }),
+    ], 'en')
+    try {
+      const view = b.runtime.renderRoot()
+      const card = within(view.getByRole('region', { name: 'GIS capability guidance' }))
+      const [pack, preset, deferred, runtime] = card.getAllByRole('listitem').map(element => within(element))
+      const inspect = pack!.getByRole('button', { name: 'Inspect pack gis-pack-terrain-hydro' })
+      expect(pack!.getByText(/Launcher, then restart/)).toBeTruthy()
+      expect(preset!.getByText(/before sending the first message/)).toBeTruthy()
+      expect(preset!.getByText(/Recommended presets.*remote-sensing/)).toBeTruthy()
+      expect(preset!.queryByRole('button', { name: /Inspect pack/ })).toBeNull()
+      expect(deferred!.getByText(/gis_set_active_tools.*next step/)).toBeTruthy()
+      expect(runtime!.getByText(/host runtime, OCI worker, or GPU is unavailable/)).toBeTruthy()
+      expect(runtime!.getByText(/Blocker.*CUDA_UNAVAILABLE/)).toBeTruthy()
+      expect(runtime!.getByText(/Check the affected component in Doctor/)).toBeTruthy()
+      fireEvent.click(inspect)
+      expect(b.sidebarRight.openTabIn).toHaveBeenCalledWith(SID, 'gis-content-center', { params: { packId: 'gis-pack-terrain-hydro' } })
+      fireEvent.click(deferred!.getByRole('button', { name: 'Fill draft for hydro.watershed' }))
+      expect(view.getByRole('textbox').textContent).toContain('Help me confirm the next step for hydro.watershed.')
+      expect(b.prompt).not.toHaveBeenCalled()
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('shows recorded workflow stage, verified time, node counts, sample counts and blocker in Chinese', async () => {
+    const result = { ok: true, readback: {
+      run: { runId: WORKFLOW_RUN_ID, state: 'paused', error: { code: 'BUDGET_EXCEEDED' } },
+      stage: 'tile-checkpoint',
+      verifiedFacts: [{ name: 'durationMs', value: 1250, unit: 'ms' }],
+      completedNodes: 2, totalNodes: 5,
+      nodes: [{ nodeId: 'tiles', fanOutProgress: { total: 12, completed: 4, reused: 1, failed: 2, pending: 6 } }],
+    } }
+    const b = await bench([
+      toolResult(3, 'status', 'gis.workflow.status', '{}', { content: [{ type: 'text', text: JSON.stringify(result) }] }),
+    ], 'zh')
+    try {
+      const card = within(b.runtime.renderRoot().getByRole('region', { name: 'GIS 工作流' }))
+      expect(card.getByText('已暂停')).toBeTruthy()
+      expect(card.getByText('记录的阶段').nextElementSibling?.textContent).toBe('tile-checkpoint')
+      expect(card.getByText('记录的耗时').nextElementSibling?.textContent).toBe('1250 毫秒')
+      expect(card.getByText('已完成节点').nextElementSibling?.textContent).toBe('2')
+      expect(card.getByText('节点总数').nextElementSibling?.textContent).toBe('5')
+      expect(card.getByText('tiles 的批次样本')).toBeTruthy()
+      expect(card.getByText('样本总数').nextElementSibling?.textContent).toBe('12')
+      expect(card.getByText('已复用').nextElementSibling?.textContent).toBe('1')
+      expect(card.getByText('待运行').nextElementSibling?.textContent).toBe('6')
+      expect(card.getByText('阻塞原因').nextElementSibling?.textContent).toBe('BUDGET_EXCEEDED')
+      expect(card.queryByRole('progressbar')).toBeNull()
+      expect(card.queryByText(/\d+%/)).toBeNull()
+      fireEvent.click(card.getByRole('button', { name: '打开工作流' }))
+      expect(b.sidebarRight.openTabIn).toHaveBeenCalledWith(SID, 'workflow-canvas', { params: { workflowRunId: WORKFLOW_RUN_ID } })
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('keeps cross-session, failed, and unsafe outputs from opening previews', async () => {
+    const b = await bench([
+      toolResult(3, 'other-session', 'vector.buffer', '{}', { content: [{ type: 'text', text: JSON.stringify({
+        sessionId: 'foreign-session', output: { path: 'private.gpkg' },
+      }) }] }),
+      toolResult(4, 'failed-output', 'terrain.derive', '{}', { content: [{ type: 'text', text: JSON.stringify({
+        success: false, output: { path: 'unfinished.tif' },
+      }) }] }),
+      toolResult(5, 'escaped-output', 'map.statistics.chart', '{}', { content: [{ type: 'text', text: JSON.stringify({
+        outputs: [{ path: '../other/chart.svg' }, { path: 'https://example.com/chart.svg' }],
+      }) }] }),
+    ], 'en')
+    try {
+      const view = b.runtime.renderRoot()
+      expect(view.queryByRole('button', { name: /Preview|Fill draft/ })).toBeNull()
+      expect(view.queryByText('private.gpkg')).toBeNull()
+      expect(view.getByText('unfinished.tif')).toBeTruthy()
+      expect(view.getByText('../other/chart.svg')).toBeTruthy()
+      expect(b.sidebarRight.openResource).not.toHaveBeenCalled()
     } finally {
       await b.runtime.dispose()
     }

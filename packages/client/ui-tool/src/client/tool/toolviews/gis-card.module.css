@@ -1,9 +1,16 @@
 .card {
-  padding: 10px 14px;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --gis-space: var(--dsw-density-spacing-scale, 1);
+  --gis-font: var(--dsw-density-font-scale, 1);
+
+  min-inline-size: 0;
+  padding: calc(10px * var(--gis-space)) calc(14px * var(--gis-space));
   border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-lg);
+  border-radius: var(--dsw-radius-workbench);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) * var(--gis-font));
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -12,8 +19,13 @@
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: calc(4px * var(--gis-space)) calc(16px * var(--gis-space));
   align-items: baseline;
+}
+
+.facts > div {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .card strong,
@@ -26,19 +38,17 @@
   font-weight: 500;
 }
 
-.heading code,
-.facts dt {
-  color: var(--dsw-alias-label-caption);
-}
-
+.status[data-state='status.UNAVAILABLE'],
 .status[data-state='status.error'],
-.status[data-state='status.failed'] {
+.status[data-state='status.failed'],
+.blocker {
+  font-weight: 500;
   color: var(--dsw-alias-state-error-primary);
 }
 
 .card p,
 .facts {
-  margin: 6px 0 0;
+  margin: calc(6px * var(--gis-space)) 0 0;
 }
 
 .facts dd {
@@ -49,14 +59,42 @@
   display: block;
 }
 
-.qa {
-  margin-block-start: 8px;
-  padding-block-start: 8px;
+.qa,
+.guidance {
+  margin-block-start: calc(8px * var(--gis-space));
+  padding-block-start: calc(8px * var(--gis-space));
   border-block-start: 0.5px solid var(--dsw-alias-border-l2);
 }
 
+.gaps {
+  display: grid;
+  gap: calc(6px * var(--gis-space));
+  margin: calc(6px * var(--gis-space)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gaps li {
+  min-inline-size: 0;
+  padding: calc(8px * var(--gis-space));
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-workbench);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4px * var(--gis-space)) calc(6px * var(--gis-space));
+  margin-block-start: calc(4px * var(--gis-space));
+}
+
+.actions:empty {
+  display: none;
+}
+
 .table {
-  margin-block: 6px;
+  margin-block: calc(6px * var(--gis-space));
   overflow-x: auto;
 }
 
@@ -68,34 +106,83 @@
 }
 
 .table :is(th, td) {
-  padding: 4px 8px;
+  padding: calc(4px * var(--gis-space)) calc(8px * var(--gis-space));
   text-align: start;
   border-block-end: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .selection {
-  margin-inline-start: 6px;
+  margin-inline-start: calc(6px * var(--gis-space));
 }
 
 .toggle {
-  margin-block-start: 6px;
+  margin-block-start: calc(6px * var(--gis-space));
 }
 
-.path {
+.card .chip {
   height: auto;
+  min-height: 28px;
   min-width: 0;
   max-width: 100%;
+  padding: calc(3px * var(--gis-space)) calc(8px * var(--gis-space));
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-workbench);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: calc(12px * var(--gis-font));
+  line-height: 1.5;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
+@media (hover: hover) {
+  .card .chip:hover:enabled {
+    background: var(--dsw-alias-interactive-bg-hover-solid);
+  }
+}
+
+.card .chip:focus-visible,
+.table:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.card .chip:disabled {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 1;
+}
+
 .card pre {
-  margin: 4px 0 8px;
-  padding: 8px;
-  border-radius: var(--dsw-radius-sm);
+  margin: calc(4px * var(--gis-space)) 0 calc(8px * var(--gis-space));
+  padding: calc(8px * var(--gis-space));
+  border-radius: var(--dsw-radius-workbench);
   background: var(--dsw-alias-markdown-code-block);
   max-height: 240px;
   overflow: auto;
   white-space: pre-wrap;
+}
+
+@media (forced-colors: active) {
+  .card,
+  .gaps li,
+  .guidance,
+  .qa,
+  .table :is(th, td) {
+    border-color: CanvasText;
+  }
+
+  .card .chip {
+    border-color: ButtonText;
+  }
+
+  .card .chip:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .card .chip:focus-visible,
+  .table:focus-visible {
+    outline-color: var(--dsw-focus-ring-color, Highlight);
+  }
 }

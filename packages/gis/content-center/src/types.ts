@@ -15,7 +15,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 export type ContentId = Branded<'GisContentId'>
 
 /** When a change takes effect. */
-export type ContentEffectTiming = 'instant-hot' | 'next-turn' | 'instance-restart' | 'launcher-restart'
+export type ContentEffectTiming = 'instant-hot' | 'next-turn' | 'before-first-turn' | 'instance-restart' | 'launcher-restart'
 
 /** Independent observations reported by the content owner. */
 export interface ContentStates {
@@ -39,11 +39,25 @@ interface ContentMetadata {
   readonly effectTiming: ContentEffectTiming
 }
 
-/** Deployment pack or a capability from the built-in GIS catalog. */
+/** Deployment choice, compiled agent preset, or built-in GIS capability. */
 export interface PackContent extends ContentMetadata {
   readonly domain: 'packs'
-  readonly kind: 'pack' | 'core' | 'lib' | 'cloud'
+  readonly kind: 'pack' | 'preset' | 'core' | 'lib' | 'cloud'
   readonly toolNames: readonly string[]
+  /** Doctor tiers observed for this item in the current deployment. */
+  readonly doctorTiers?: readonly DoctorCapability[]
+  /** True when the owner could not observe whether the item is mounted. */
+  readonly mountUnknown?: boolean
+  /** Searchable domain from the canonical capability catalog. */
+  readonly category?: string
+  /** Launcher choice providing a built-in capability, when one exists. */
+  readonly ownerPack?: string
+  /** Pack composition and launch prerequisites from the compiler. */
+  readonly deployment?: {
+    readonly members: readonly string[]
+    readonly developerAuthorization: boolean
+    readonly mcpConnectors: readonly string[]
+  }
 }
 
 /** Registry metadata for one asset pack version. */

@@ -68,7 +68,7 @@ const actions = {
 } as const
 
 /** Advice paired by request position with the legacy gap. Pack choices are alternatives, never grants. */
-export interface CapabilityGuidance {
+export type CapabilityGuidance = {
   capability: string
   reasonCode: keyof typeof actions
   nextAction: typeof actions[keyof typeof actions]

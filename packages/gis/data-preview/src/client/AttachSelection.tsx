@@ -1,7 +1,7 @@
 /** Present preview facts and add a selection only on explicit confirmation. */
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PreviewWindow, SelectionAttachResult, SelectionDetailReference, SelectionFailure, SelectionIntent } from '../types.ts'
+import type { PreviewWindow, SelectionDetailReference, SelectionFailure, SelectionIntent } from '../types.ts'
 import type { AttachSelection } from './attach-selection.ts'
 import type { GisKey } from './locales.ts'
 import css from './GisPreview.module.css'
@@ -12,6 +12,7 @@ type Translate = (key: GisKey) => string
 
 type SelectionDetails = {
   layer?: string | undefined
+  /** Coordinate reference system of the attachment facts. */
   crs?: string | undefined
   bounds?: PreviewWindow | null | undefined
 }
@@ -67,7 +68,8 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
   onReselect: () => void
   t: Translate
 }) {
-  const [result, setResult] = useState<SelectionAttachResult | null>(null)
+  const [result, setResult] = useState<Awaited<ReturnType<AttachSelection>> | null>(null)
+  const [conflict, setConflict] = useState<string>()
   const [nextPage, setNextPage] = useState<SelectionDetailReference>()
   const [busy, setBusy] = useState(false)
   const [seconds, setSeconds] = useState(0)
@@ -91,7 +93,7 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
     return () => { clearTimeout(timer) }
   }, [expiresAt])
 
-  const send = async (detail?: SelectionDetailReference) => {
+  const attachDraft = async (detail?: SelectionDetailReference, suggestion?: GisKey) => {
     if (operation.current || signal.aborted || (!detail && expired)) return
     if (!detail && expiresAt !== undefined && expiresAt <= Date.now()) {
       setSeconds(0)
@@ -99,13 +101,25 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
     }
     const controller = new AbortController()
     operation.current = controller
+    setConflict(undefined)
     setBusy(true)
     const owned = AbortSignal.any([signal, controller.signal])
     try {
       const request = detail && intent.kind === 'vector' ? { ...intent, detail } : intent
       const pageLabel = detail ? label + ' · ' + t('selectionDetailsFrom').replace('{start}', String(detail.offset + 1)) : label
-      const reply = await attach(sessionId, request, pageLabel, owned)
+      const text = suggestion && [
+        t(suggestion),
+        t(sources[intent.kind]) + ' · ' + describe(intent, details?.bounds, t),
+        details?.crs && t('selectionCrs').replace('{crs}', () => details.crs ?? ''),
+      ].filter(Boolean).join('\n')
+      const reply = text
+        ? await attach(sessionId, request, pageLabel, owned, { text, ...(result?.ok && { previous: result }) })
+        : await attach(sessionId, request, pageLabel, owned)
       if (owned.aborted) return
+      if (!reply.ok && reply.code === 'DRAFT_CHANGED') {
+        setConflict(reply.message)
+        return
+      }
       if (reply.ok) {
         setSeconds(secondsUntil(reply.expiresAt))
         setNextPage(reply.detailReference)
@@ -128,22 +142,26 @@ export function SelectionButton({ sessionId, intent, details, attach, label, sig
     {!expired && <details>
       <summary>{t('selectionSuggestions')}</summary>
       <ul className={css.selectionPrompts}>
-        {suggestions[intent.kind].map(key => <li key={key}>{t(key)}</li>)}
+        {suggestions[intent.kind].map(key => <li key={key}>
+          <button type="button" className={css.btn} disabled={busy}
+            onClick={() => void attachDraft(undefined, key)}>{t(key)}</button>
+        </li>)}
       </ul>
     </details>}
     <div className={css.controlRow}>
       {expired
         ? <button type="button" className={css.btn} onClick={onReselect}>{t('selectionReselect')}</button>
         : <button type="button" data-testid="gis-attach-selection" className={css.btn}
-          disabled={busy} onClick={() => void send()}>{t('attachSelection')}</button>}
+          disabled={busy} onClick={() => void attachDraft()}>{t('attachSelection')}</button>}
       {intent.kind === 'vector' && nextPage && <button type="button" className={css.btn} disabled={busy}
-        onClick={() => void send(nextPage)}>{t('selectionDetailsFrom').replace('{start}', String(nextPage.offset + 1))}</button>}
+        onClick={() => void attachDraft(nextPage)}>{t('selectionDetailsFrom').replace('{start}', String(nextPage.offset + 1))}</button>}
       {expired && <span role="alert">{t(result?.ok ? 'selectionDraftExpired' : 'selectionExpired')}</span>}
       {!expired && result?.ok && <>
         <span role="status">{t('attached')}</span>
         <span>{t('selectionExpiresIn').replace('{time}', remainingTime(seconds))}</span>
       </>}
-      {!expired && result && !result.ok && <span role="alert">{t(errorCopy[result.code])}</span>}
+      {!expired && conflict && <span role="alert">{conflict}</span>}
+      {!expired && !conflict && result && !result.ok && result.code !== 'DRAFT_CHANGED' && <span role="alert">{t(errorCopy[result.code])}</span>}
     </div>
   </section>
 }

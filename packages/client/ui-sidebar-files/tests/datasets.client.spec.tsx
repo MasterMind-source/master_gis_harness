@@ -14,6 +14,7 @@ const path = ROOT + '/city.gpkg'
 const names = ['roads.DBF', 'roads.shx', 'roads.PrJ', 'roads.cpg']
 const station: DatasetLayer = {
   name: 'Stations', crs: 'EPSG:4326', geometry: 'Point', crsKnown: true, featureCount: 0, indexed: true,
+  units: { kind: 'geographic' }, comparable: true,
   bounds: { west: 1, south: 2, east: 3, north: 4 },
 }
 const stream = { ...station, name: 'Streams', geometry: 'LineString', featureCount: null, bounds: null }

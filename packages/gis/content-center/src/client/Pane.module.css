@@ -1,13 +1,15 @@
 .pane {
+  --gis-content-space: var(--dsw-density-spacing-scale, 1);
+  --gis-content-font: var(--dsw-density-font-scale, 1);
   container-type: inline-size;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: calc(16px * var(--gis-content-space));
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 12px;
+  padding: calc(12px * var(--gis-content-space));
   overflow: auto;
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
@@ -15,7 +17,7 @@
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) * var(--dsw-density-font-scale, 1));
   line-height: 1.45;
 }
 
@@ -29,7 +31,7 @@
 }
 
 .pane h2 {
-  font-size: var(--dsh-content-font-size, 14px);
+  font-size: calc(var(--dsh-content-font-size, 14px) * var(--gis-content-font));
 }
 
 .toolbar,
@@ -38,10 +40,21 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: calc(8px * var(--gis-content-space));
 }
 
-.toolbar > div { min-width: 0; }
+.deploymentInfo {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.deploymentInfo summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.deploymentInfo[open] > :not(summary) {
+  margin-block-start: calc(8px * var(--gis-content-space));
+}
 
 .revision,
 .muted,
@@ -50,7 +63,6 @@
 }
 
 .revision code {
-  display: block;
   font-family: var(--ds-font-family-code);
   overflow-wrap: anywhere;
 }
@@ -59,12 +71,12 @@
 .badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: calc(4px * var(--gis-content-space));
   align-items: flex-start;
 }
 
 .categories {
-  padding-block-end: 10px;
+  padding-block-end: calc(10px * var(--gis-content-space));
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -80,7 +92,7 @@
 .category {
   min-width: 0;
   max-width: 100%;
-  padding: 4px 8px;
+  padding: calc(4px * var(--gis-content-space)) calc(8px * var(--gis-content-space));
   border-radius: var(--dsw-radius-sm);
   overflow-wrap: anywhere;
   text-align: start;
@@ -110,16 +122,16 @@
 .metadata {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: calc(8px * var(--gis-content-space));
 }
 
 .rows { list-style: none; padding: 0; }
 
 .card {
   display: grid;
-  gap: 8px;
+  gap: calc(8px * var(--gis-content-space));
   min-width: 0;
-  padding: 10px;
+  padding: calc(10px * var(--gis-content-space));
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
@@ -129,7 +141,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: calc(6px * var(--gis-content-space));
 }
 
 .actions > button {
@@ -149,11 +161,69 @@
 
 .detail {
   display: grid;
-  gap: 8px;
+  gap: calc(8px * var(--gis-content-space));
   padding: 8px 10px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-1);
+}
+
+.cardHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: calc(8px * var(--gis-content-space));
+}
+
+.cardHeading h4 { min-width: 0; }
+
+.cardHeading button { flex: none; }
+
+.packName {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr));
+  gap: calc(6px * var(--gis-content-space));
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  grid-template-rows: auto 1fr;
+  gap: calc(4px * var(--gis-content-space));
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.field > input,
+.field > select {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 32px;
+  padding-inline: calc(8px * var(--gis-content-space));
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-sm);
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.field :is(input, select):focus-visible,
+.deploymentInfo summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .field :is(input, select) {
+    font-size: max(16px, 1em);
+  }
 }
 
 .rowHeading > small { display: block; }
@@ -162,7 +232,7 @@
   display: grid;
   grid-template-columns: minmax(4.75rem, 28%) minmax(0, 1fr);
   align-items: baseline;
-  gap: 6px;
+  gap: calc(6px * var(--gis-content-space));
 }
 
 .badge,
@@ -223,10 +293,11 @@
   max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  padding: 2px 7px;
+  gap: calc(4px * var(--dsw-density-spacing-scale, 1));
+  padding: 3px calc(6px * var(--dsw-density-spacing-scale, 1));
+  min-height: 28px;
   border-radius: var(--dsw-radius-sm);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) * var(--dsw-density-font-scale, 1));
   line-height: 1.35;
   text-align: start;
   white-space: normal;
@@ -235,10 +306,6 @@
 
 .pill > svg { flex: none; }
 
-@container (max-width: 420px) {
-  .packLabel { display: none; }
-}
-
 @container (max-width: 390px) {
   .categories {
     display: grid;
@@ -246,8 +313,39 @@
     align-items: stretch;
   }
 
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .filters > :first-child { grid-column: 1 / -1; }
+
   .metadata > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .detail,
+  .notice,
+  .badge {
+    border-color: CanvasText;
+  }
+
+  .field :is(input, select),
+  .category,
+  .pill {
+    border-color: ButtonText;
+  }
+
+  .category[aria-pressed='true'] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+
+  .category:focus-visible,
+  .pill:focus-visible,
+  .field :is(input, select):focus-visible,
+  .deploymentInfo summary:focus-visible {
+    outline-color: Highlight;
   }
 }

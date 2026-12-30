@@ -1,5 +1,8 @@
 
 .root {
+  --composer-spacing: var(--dsw-density-spacing-scale, 1);
+  --composer-font: var(--dsw-density-font-scale, 1);
+  --composer-text-size: calc(var(--dsh-content-font-size, 14px) * var(--composer-font));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -7,16 +10,16 @@
      the sides narrow with the shared width axis); the bottom gradient mask
      is owned by the chat scroller. No top pad: the composer stack's gap owns
      the space above; the status strip still carries its own margin. */
-  padding: 0 var(--dsh-composer-side-clearance) 4px;
+  padding: 0 var(--dsh-composer-side-clearance) calc(4px * var(--composer-spacing));
 }
 
 .dock {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
   max-width: 100%;
-  padding-top: 4px;
+  padding-top: calc(4px * var(--composer-spacing));
 }
 
 /* The docked composer reserves one statistics row before its readings
@@ -43,11 +46,11 @@
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
   margin-bottom: 6px;
-  padding: 4px 8px;
+  padding: calc(4px * var(--composer-spacing)) calc(8px * var(--composer-spacing));
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--composer-font));
   line-height: 18px;
 }
 
@@ -58,10 +61,10 @@
   flex-direction: column;
   /* figma Input 75:8208: 12px between the text area and the button row; the
      card's top pad before .InputText tightened from the drawn 10 to 8. */
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
   width: 100%;
   max-width: var(--dsh-composer-card-max-width);
-  padding-top: 8px;
+  padding-top: calc(8px * var(--composer-spacing));
   /* The composer uses the stronger neutral stroke within the soft elevation
      shadow to keep its edge visible against the conversation surface. */
   border: 0;
@@ -73,7 +76,7 @@
      mirror, and backdrop all inherit from here, so the three layers stay in
      step); the line height keeps the default 10px leading via the shared px
      delta. */
-  font-size: var(--dsh-content-font-size, 14px);
+  font-size: var(--composer-text-size);
   line-height: calc(24px + var(--dsh-content-font-delta, 0px));
   /* Elevated surface in dark, same as the menus: the draft scrollport inside
      scrolls once the composer hits its height cap, so the thumb takes the l2
@@ -86,7 +89,7 @@
 
 @media (pointer: coarse) {
   .card {
-    font-size: max(16px, var(--dsh-content-font-size, 14px));
+    font-size: max(16px, var(--composer-text-size));
   }
 }
 
@@ -126,7 +129,7 @@
 .accessory {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(8px * var(--composer-spacing));
   padding: 10px 12px 0;
 }
 
@@ -211,7 +214,7 @@
    blank; without the variable the declaration is invalid and nothing shows. */
 .input p:last-child::after {
   content: var(--dsh-composer-hint);
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .input[data-composer-composing] p:last-child::after {
@@ -227,14 +230,13 @@
   visibility: hidden;
 }
 
-/* figma 34:10434: #ADB2B8 light / #81858C dark — the caption pair exactly.
-   Insets mirror .input's pads (the other right 4px sits on .scroll). One
+/* Insets mirror .input's pads (the other right 4px sits on .scroll). One
    ellipsized line: a wrapped second line would clip against the docked
    36px floor. */
 .placeholder {
   position: absolute;
   inset: 4px 8px auto 14px;
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -274,11 +276,11 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
   /* 2px moved from the bottom pad to the top: the whole control row sits 2px
      lower in the card (it read too high against the textarea) while the
      controls' own centering stays untouched. */
-  padding: 2px 8px 6px;
+  padding: 2px calc(8px * var(--composer-spacing)) calc(6px * var(--composer-spacing));
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -304,11 +306,11 @@
    Read-only; both gaps settled on 12 so the pill chips read as separate
    controls without drifting from the + control. */
 .tools {
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
 }
 
 .modes {
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
 }
 
 .trailing {
@@ -319,7 +321,7 @@
      model trigger (external:107). The auto margin re-anchors it right on the
      wrapped line; on a single line space-between already pins it right. */
   margin-left: auto;
-  gap: 12px;
+  gap: calc(12px * var(--composer-spacing));
 }
 
 /* Compact spacing preserves room for the fixed-width controls in narrow cards. */
@@ -327,7 +329,7 @@
   .tools,
   .modes,
   .trailing {
-    gap: 8px;
+    gap: calc(8px * var(--composer-spacing));
   }
 }
 
@@ -362,22 +364,17 @@
 .select {
   max-width: 220px;
   height: 28px;
-  padding: 0 20px 0 8px;
+  padding-inline: calc(8px * var(--composer-spacing));
   border: none;
   border-radius: var(--dsw-radius-sm);
   outline: none;
   background-color: transparent;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 4px center;
-  background-size: 12px 12px;
   color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
+  font-size: calc(13px * var(--composer-font));
   line-height: 20px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  appearance: none;
 }
 
 @media (hover: hover) {
@@ -449,13 +446,56 @@
   border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--composer-font));
   cursor: pointer;
 }
 
-.standardControls { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.standardControls { display: flex; align-items: center; gap: calc(12px * var(--composer-spacing)); min-width: 0; }
 .tools[hidden], .standardControls[hidden] { display: none; }
 .trailingActive { flex: 1; margin-left: 0; }
 .activity { display: flex; align-items: center; flex: none; }
 .activity:empty { display: none; }
 .activityExpanded { flex: 1; min-width: 0; }
+
+.card:focus-within {
+  --dsw-elevation-stroke-color: var(--dsw-alias-state-business-primary);
+}
+
+.select:focus-visible,
+.add:focus-visible,
+.primary:focus-visible,
+.retry:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .card,
+  .notice {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .card:focus-within,
+  .select:focus-visible,
+  .add:focus-visible,
+  .primary:focus-visible,
+  .retry:focus-visible {
+    outline: 2px solid var(--dsw-focus-ring-color, Highlight);
+  }
+
+  .cardWorkspaceTrigger::after { color: ButtonText; }
+
+  .add,
+  .select,
+  .primary {
+    border: 1px solid ButtonText;
+  }
+
+  .add:disabled,
+  .select:disabled,
+  .primary:disabled {
+    border-color: GrayText;
+    opacity: 1;
+  }
+}

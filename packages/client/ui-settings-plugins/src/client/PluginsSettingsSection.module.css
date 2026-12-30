@@ -3,29 +3,31 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(12px * var(--dsw-density-spacing-scale, 1));
   max-width: 760px;
   color: var(--dsw-alias-label-primary);
 }
 
 .heading {
   margin: 0;
-  font-size: 18px;
+  font-size: calc(18px * var(--dsw-density-font-scale, 1));
   line-height: 26px;
   font-weight: 500;
 }
 
 .intro {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--dsw-density-font-scale, 1));
   line-height: 20px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .tabs {
   display: flex;
   align-items: flex-end;
-  gap: 22px;
+  flex-wrap: wrap;
+  row-gap: calc(4px * var(--dsw-density-spacing-scale, 1));
+  gap: calc(22px * var(--dsw-density-spacing-scale, 1));
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   margin-top: 2px;
 }
@@ -33,11 +35,12 @@
 .tab {
   position: relative;
   border: 0;
-  padding: 7px 1px 9px;
+  min-height: 32px;
+  padding: calc(7px * var(--dsw-density-spacing-scale, 1)) 1px calc(9px * var(--dsw-density-spacing-scale, 1));
   background: transparent;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--dsw-density-font-scale, 1));
   line-height: 20px;
   cursor: pointer;
 }
@@ -68,7 +71,7 @@
 .tab:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--dsw-radius-sm);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -83,14 +86,14 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: calc(10px * var(--dsw-density-spacing-scale, 1));
 }
 
 .empty {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--dsw-density-font-scale, 1));
   line-height: 20px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* Configurable tab: the card list. */
@@ -98,7 +101,7 @@
 .configurable {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: calc(10px * var(--dsw-density-spacing-scale, 1));
 }
 
 /* Preset detail page: the settings section over the same cards. */
@@ -106,12 +109,20 @@
 .presetSettings {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: calc(8px * var(--dsw-density-spacing-scale, 1));
 }
 
 .presetSettingsTitle {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(15px * var(--dsw-density-font-scale, 1));
   line-height: 22px;
   font-weight: 500;
+}
+
+@media (forced-colors: active) {
+  .tabs { border-color: CanvasText; }
+
+  .tab[data-active='true']::after { background: Highlight; }
+
+  .tab:focus-visible { outline-color: var(--dsw-focus-ring-color, Highlight); }
 }

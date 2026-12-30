@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render } from '@testing-library/react'
+import type { DraftAttachmentId, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -24,6 +25,7 @@ it('re-signs details for the checked FIDs across table pages and clears them on 
   onTestFinished(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
   const revision = 'b'.repeat(64)
   const layer = { name: 'roads', crs: 'EPSG:4326', crsKnown: true, geometry: 'Line String',
+    comparable: true, units: { kind: 'geographic' as const },
     featureCount: 26, indexed: true, bounds: null }
   const inspect: InspectDataset = async (_sessionId, path, request) => {
     if (request.kind === 'metadata') return { ok: true, value: {
@@ -44,12 +46,12 @@ it('re-signs details for the checked FIDs across table pages and clears them on 
   const version = 'c'.repeat(64)
   const firstPage = { version, offset: 0 }
   const nextPage = { version, offset: 1 }
-  const mint = vi.fn<Parameters<typeof selectionAttacher>[0]>()
+  const mint = vi.fn<Parameters<typeof selectionAttacher>[1]>()
     .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'summary', expiresAt, detailReference: firstPage } })
     .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'page-one', expiresAt, detailReference: nextPage } })
     .mockResolvedValueOnce({ ok: true, value: { ok: true, nonce: 'page-two', expiresAt } })
   const add = vi.fn((_id: SessionId, _label: string, _nonce: string) => true)
-  const attach = vi.fn(selectionAttacher(mint, () => add))
+  const attach = vi.fn(selectionAttacher(sessionId, mint, () => add))
   const ui = render(<DatasetPane {...{ sessionId, signal, inspect, attach }} path={vector.path} t={key => en[key]} />)
   onTestFinished(() => { ui.unmount(); sessionStorage.clear() })
   const first = await ui.findByRole('checkbox', { name: 'FID 1' })
@@ -83,7 +85,7 @@ it('passes only the original nonce to the draft after confirmation and displays 
   const nonce = 'issued-selection-nonce'
   const mint = vi.fn(async (): Promise<RemoteResult<SelectionResult>> => ({ ok: true, value: { ok: true, nonce, expiresAt } }))
   const add = vi.fn(() => true)
-  const attach = vi.fn(selectionAttacher(mint, () => add))
+  const attach = vi.fn(selectionAttacher(sessionId, mint, () => add))
   const onReselect = vi.fn()
   const ui = render(<SelectionButton {...{ sessionId, attach, signal, onReselect }} intent={vector} label="roads" t={key => zh[key]} />)
   onTestFinished(() => { ui.unmount() })
@@ -109,7 +111,7 @@ it('refuses a receipt arriving at its deadline and lets the user clear it in one
     ok: true, value: { ok: true, expiresAt: Date.now(), nonce: 'expired-receipt' },
   })
   const add = vi.fn(() => true)
-  const attach = selectionAttacher(mint, () => add)
+  const attach = selectionAttacher(sessionId, mint, () => add)
   const onReselect = vi.fn()
   const ui = render(<SelectionButton {...{ sessionId, attach, signal, onReselect }} intent={vector} label="roads" t={key => en[key]} />)
   onTestFinished(() => { ui.unmount() })
@@ -126,7 +128,7 @@ it.each([
   { error: new RemoteError('gateway/internal', hostDetail, {}), message: 'attachFailed' },
 ] as const)('shows $message without exposing the Gateway diagnostic', async ({ error, message }) => {
   const add = vi.fn(() => true)
-  const attach = selectionAttacher(async () => ({ ok: false, error }), () => add)
+  const attach = selectionAttacher(sessionId, async () => ({ ok: false, error }), () => add)
   const ui = render(<SelectionButton {...{ sessionId, attach, signal }} intent={vector} onReselect={vi.fn()} label="roads" t={key => zh[key]} />)
   onTestFinished(() => { ui.unmount() })
   await act(async () => { fireEvent.click(ui.getByRole('button', { name: zh.attachSelection })) })
@@ -144,7 +146,7 @@ it('reports a stale selection and drops receipts for cancelled requests before t
       controller.abort()
       return { ok: true, value: { ok: true, nonce: 'obsolete', expiresAt: Date.now() + 1000 } }
     })
-  const attach = selectionAttacher(mint, () => add)
+  const attach = selectionAttacher(sessionId, mint, () => add)
   await expect(attach(sessionId, vector, 'roads', controller.signal)).resolves.toEqual({ ok: false, code: 'STALE' })
   await expect(attach(sessionId, vector, 'roads', controller.signal)).resolves.toEqual({ ok: false, code: 'STALE' })
   expect(add).not.toHaveBeenCalled()
@@ -178,4 +180,134 @@ it.each(summaryCases)('displays the Chinese $intent.kind summary and example pro
   fireEvent.click(ui.getByText(zh.selectionSuggestions))
   expect(ui.getAllByRole('listitem').map(item => item.textContent)).toEqual(prompts.map(key => zh[key]))
   expect(attach).not.toHaveBeenCalled()
+})
+
+function editableSelection(owner = sessionId) {
+  const input: { draft: string; draftRev: number; phase: InputState['phase']; attachmentIds: DraftAttachmentId[] } = {
+    draft: '', draftRev: 7, phase: 'plain', attachmentIds: [],
+  }
+  const actions = {
+    captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: input.draftRev })),
+    insertText: vi.fn((text: string) => {
+      input.draft = text
+      input.draftRev++
+      return true
+    }),
+    removeAttachment: vi.fn((id: DraftAttachmentId) => {
+      input.attachmentIds = input.attachmentIds.filter(item => item !== id)
+    }),
+    submit: vi.fn(),
+  }
+  const mint = vi.fn<Parameters<typeof selectionAttacher>[1]>(async () => ({
+    ok: true, value: { ok: true, nonce: 'private-receipt', expiresAt: Date.now() + 60_000 },
+  }))
+  const add = vi.fn((_id: SessionId, _label: string, _nonce: string) => {
+    input.attachmentIds.push('selection' as DraftAttachmentId)
+    return true
+  })
+  const attach = selectionAttacher(owner, mint, () => add, { actions, read: () => input, conflict: 'Draft occupied' })
+  const ui = render(<SelectionButton {...{ sessionId, attach, signal }} intent={vector} label="roads"
+    details={{ crs: 'EPSG:4326' }} onReselect={vi.fn()} t={key => en[key]} />)
+  onTestFinished(() => { ui.unmount() })
+  fireEvent.click(ui.getByText(en.selectionSuggestions))
+  const click = async (name: string) => { await act(async () => { fireEvent.click(ui.getByRole('button', { name })) }) }
+  return { ui, actions, input, mint, add, click }
+}
+
+it('adds a localized editable question with the selection and no automatic submission', async () => {
+  const { ui, actions, input, add, click } = editableSelection()
+  await click(en.selectionBuffer)
+  expect(add).toHaveBeenCalledExactlyOnceWith(sessionId, 'roads', 'private-receipt')
+  expect(actions.insertText).toHaveBeenCalledExactlyOnceWith(
+    [en.selectionBuffer, '2D map · 2 features selected', 'CRS: EPSG:4326'].join('\n'), { start: 0, end: 0, draftRev: 7 })
+  expect(input.attachmentIds).toEqual(['selection'])
+  expect(input.draft).not.toContain('private-receipt')
+  expect(ui.container.textContent).not.toContain('private-receipt')
+  expect(actions.submit).not.toHaveBeenCalled()
+})
+
+it('preserves unsent text even at offset zero, unrelated attachments, busy drafts and selected text', async () => {
+  const { ui, actions, input, mint, click } = editableSelection()
+  input.draft = 'unfinished'
+  await click(en.selectionNearby)
+  expect(input.draft).toBe('unfinished')
+  expect(ui.getByRole('alert').textContent).toBe('Draft occupied')
+  input.draft = ''
+  input.attachmentIds.push('photo' as DraftAttachmentId)
+  await click(en.selectionBuffer)
+  input.attachmentIds = []
+  input.phase = 'sending'
+  await click(en.selectionBuffer)
+  input.phase = 'plain'
+  actions.captureInsertion.mockReturnValueOnce({ draftRev: 7, start: 0, end: 3 })
+  await click(en.selectionNearby)
+  expect(mint).not.toHaveBeenCalled()
+  expect(actions.insertText).not.toHaveBeenCalled()
+})
+
+it('refuses a different Session before requesting or forwarding a nonce', async () => {
+  const { ui, mint, add, actions, click } = editableSelection('other' as SessionId)
+  await click(en.attachSelection)
+  await click(en.selectionNearby)
+  expect(ui.getByRole('alert').textContent).toBe(en.selectionSessionDenied)
+  expect(mint).not.toHaveBeenCalled()
+  expect(add).not.toHaveBeenCalled()
+  expect(actions.insertText).not.toHaveBeenCalled()
+})
+
+it('rejects a changed draft during mint and a refused same-session attachment before inserting text', async () => {
+  const { ui, input, mint, add, actions, click } = editableSelection()
+  mint.mockImplementationOnce(async () => {
+    input.draftRev++
+    return { ok: true, value: { ok: true, nonce: 'old', expiresAt: Date.now() + 60_000 } }
+  })
+  await click(en.selectionNearby)
+  expect(add).not.toHaveBeenCalled()
+  expect(ui.getByRole('alert').textContent).toBe('Draft occupied')
+  add.mockReturnValueOnce(false)
+  await click(en.selectionNearby)
+  expect(ui.getByRole('alert').textContent).toBe(en.selectionSessionDenied)
+  expect(actions.insertText).not.toHaveBeenCalled()
+})
+
+it('drops the nonce if the original composer binding disappears during the Host request', async () => {
+  const add = vi.fn(() => true)
+  let retained = true
+  const attach = selectionAttacher(sessionId, async () => {
+    retained = false
+    return { ok: true, value: { ok: true, nonce: 'stale-session', expiresAt: Date.now() + 60_000 } }
+  }, () => retained ? add : undefined)
+  await expect(attach(sessionId, vector, 'roads', signal)).resolves.toEqual({ ok: false, code: 'SESSION_DENIED' })
+  expect(add).not.toHaveBeenCalled()
+})
+
+it('continues with the attached selection and requests another receipt only after its removal', async () => {
+  const { actions, input, mint, add, click } = editableSelection()
+  await click(en.attachSelection)
+  expect(input.draft).toBe('')
+  await click(en.selectionNearby)
+  expect(input.draft).toContain(en.selectionNearby)
+  expect(mint).toHaveBeenCalledTimes(1)
+  expect(add).toHaveBeenCalledTimes(1)
+  await click(en.selectionBuffer)
+  expect(input.draft).toContain(en.selectionNearby)
+  input.draft = ''
+  input.draftRev++
+  input.attachmentIds = []
+  await click(en.selectionBuffer)
+  expect(mint).toHaveBeenCalledTimes(2)
+  expect(input.draft).toContain(en.selectionBuffer)
+  expect(actions.submit).not.toHaveBeenCalled()
+})
+
+it('removes only a newly attached selection if the editor refuses the question', async () => {
+  const { actions, input, ui, click } = editableSelection()
+  actions.insertText.mockReturnValue(false)
+  await click(en.selectionBuffer)
+  expect(input.attachmentIds).toEqual([])
+  expect(ui.getByRole('alert').textContent).toBe('Draft occupied')
+  await click(en.attachSelection)
+  await click(en.selectionBuffer)
+  expect(input.attachmentIds).toEqual(['selection'])
+  expect(actions.removeAttachment).toHaveBeenCalledTimes(1)
 })

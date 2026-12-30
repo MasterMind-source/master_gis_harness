@@ -311,6 +311,10 @@ describe('ui-theme apply', () => {
     const fontEntry = before.slots.entries(SLOT).find(e => e.component === FontSettingsGroup)!
     expect(fontEntry.options).toMatchObject({ id: 'font-size', order: 11 })
     expect(fontEntry.locale).toBe(SETTINGS_NS)
+    expect(before.slots.entries(SLOT).map(row => row.options.id)).toEqual([
+      'appearance', 'font-size', 'theme-preset', 'workbench-density',
+    ])
+    expect(before.locale.bind('settings.theme.workbench')('preset.warm-survey')).toBe('Warm Survey')
 
     const after = await bench()
     const fiber = after.ctx.plugin({ inject: [...inject], apply })
@@ -320,6 +324,39 @@ describe('ui-theme apply', () => {
     await Promise.resolve()
     expect(after.slots.entries(SLOT).some(e => e.component === AppearanceRow)).toBe(true)
     expect(after.slots.entries(SLOT).some(e => e.component === FontSettingsGroup)).toBe(true)
+    expect(after.slots.entries(SLOT).map(row => row.options.id)).toContain('theme-preset')
+    expect(after.slots.entries(SLOT).map(row => row.options.id)).toContain('workbench-density')
+  })
+
+  it('persists independent General settings selections and reloads them from the Host', async () => {
+    const b = await bench()
+    onTestFinished(() => b.ctx.fiber.dispose())
+    declareItems(b.slots)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const theme = b.ctx.theme
+    expect(theme.getTheme()).toMatchObject({ preference: 'system', preset: 'cartographic-classic', density: 'default' })
+    const presetRow = b.slots.entries(SLOT).find(e => e.options.id === 'theme-preset')!
+    const densityRow = b.slots.entries(SLOT).find(e => e.options.id === 'workbench-density')!
+    const presetFace = presetRow.inject!() as {
+      setPreset: ThemeRuntime['setPreset']
+    }
+    const densityFace = densityRow.inject!() as {
+      setDensity: ThemeRuntime['setDensity']
+    }
+    presetFace.setPreset('warm-survey')
+    densityFace.setDensity('comfortable')
+    theme.setTheme('dark')
+    await vi.waitFor(() => {
+      expect(b.mutate.mock.calls.map(([, ops]) => ops)).toEqual([
+        [{ op: 'set', path: ['preset'], value: 'warm-survey' }],
+        [{ op: 'set', path: ['density'], value: 'comfortable' }],
+        [{ op: 'set', path: ['preference'], value: 'dark' }],
+      ])
+    })
+    await fiber.dispose()
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    expect(b.ctx.theme.getTheme()).toMatchObject({ preference: 'dark', preset: 'warm-survey', density: 'comfortable' })
   })
 
   it('projects service snapshots into the row store and routes face writes back', async () => {
@@ -429,21 +466,21 @@ describe('ui-theme apply', () => {
     await fiber.dispose()
   })
 
-  it('ignores an invalid preference crossing the settings wire', async () => {
+  it('ignores invalid appearance choices crossing the settings wire', async () => {
     const b = await bench()
-    b.setHostSection({ preference: 'sepia' })
+    b.setHostSection({ preference: 'sepia', preset: 'unknown-palette', density: 'very-dense' })
     b.events.emit('settings/document-updated', [THEME_SETTINGS_NAMESPACE, 0])
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const theme = b.ctx.get('theme') as ThemeRuntime
     await vi.waitFor(() => { expect(b.describe).toHaveBeenCalledTimes(2) })
-    expect(theme.getTheme().preference).toBe('system')
+    expect(theme.getTheme()).toMatchObject({ preference: 'system', preset: 'cartographic-classic', density: 'default' })
   })
 
   it('recovers after an HMR collapse of the declaring entry (stale disposer must not block)', async () => {
     const b = await bench()
     const host = declareItems(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.entries(SLOT)).toHaveLength(2)
+    expect(b.slots.entries(SLOT)).toHaveLength(4)
 
     // Collapse: the declarer dies, the cascade removes our entries while the
     // apply closure still holds its (now stale) disposers.
@@ -454,6 +491,7 @@ describe('ui-theme apply', () => {
     await Promise.resolve()
     expect(b.slots.entries(SLOT).some(e => e.component === AppearanceRow)).toBe(true)
     expect(b.slots.entries(SLOT).some(e => e.component === FontSettingsGroup)).toBe(true)
+    expect(b.slots.entries(SLOT)).toHaveLength(4)
   })
 
   it('teardown removes the rows and the dictionaries; teardown without a declaration is quiet', async () => {
@@ -461,7 +499,7 @@ describe('ui-theme apply', () => {
     declareItems(b.slots)
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(b.slots.entries(SLOT)).toHaveLength(2)
+    expect(b.slots.entries(SLOT)).toHaveLength(4)
     await fiber.dispose()
     expect(b.slots.entries(SLOT)).toHaveLength(0)
     // Dictionary disposal: translation falls back to the bare key.

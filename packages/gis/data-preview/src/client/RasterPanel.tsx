@@ -1,14 +1,17 @@
 /** Raster studio controls, comparison views, and sample statistics. */
-import { useId, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useId, useMemo, useState, type Dispatch, type PointerEvent, type ReactNode, type SetStateAction } from 'react'
+import type { DatasetPreview, MapUnits } from '../types.ts'
 import type { GisKey } from './locales.ts'
 import { SwipeDivider } from './SwipeDivider.tsx'
-import { errorMessage, type RasterSettings, type useDatasetReads } from './useDatasetReads.tsx'
+import { errorMessage, fmtNum, type RasterSettings, type RasterView, type useDatasetReads } from './useDatasetReads.tsx'
 import type { useOverlays } from './useOverlays.tsx'
 import type { CompareMode, NoDataMaskMode, StretchMode } from './view-state.ts'
 import css from './GisPreview.module.css'
 
 interface RasterPanelProps extends RasterSettings {
   datasetName: string
+  source: NonNullable<Extract<DatasetPreview, { kind: 'metadata' }>['raster']>
+  onRetry: () => void
   maxBands: number
   bands: number[]
   setBands: Dispatch<SetStateAction<number[]>>
@@ -19,9 +22,98 @@ interface RasterPanelProps extends RasterSettings {
   overlayControls: ReactNode
   reads: Pick<ReturnType<typeof useDatasetReads>, 'raster' | 'rasterLoading' | 'rasterError'>
   comparison: Pick<ReturnType<typeof useOverlays>,
-    'overlayError'
+    'overlayError' | 'addOverlay' | 'canCompare'
     | 'compareRaster' | 'setCompareRaster' | 'compareMode' | 'setCompareMode' | 'swipePos' | 'setSwipePos'>
   t: (key: GisKey) => string
+}
+
+const rgbLabels = ['redBand', 'greenBand', 'blueBand'] as const
+
+function RasterImage({ view, units, testId, className, clip, t }: {
+  view: RasterView
+  units: MapUnits | null
+  testId: string
+  className: string | undefined
+  clip?: string | undefined
+  t: RasterPanelProps['t']
+}) {
+  const [cursor, setCursor] = useState<string | null>(null)
+  const track = (event: PointerEvent<HTMLImageElement>) => {
+    if (!view.bounds || !units || event.pointerType === 'touch') return
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
+    const scale = Math.min(width / view.sampledWidth, height / view.sampledHeight)
+    const imageWidth = scale * view.sampledWidth
+    const imageHeight = scale * view.sampledHeight
+    const x = (event.clientX - left - (width - imageWidth) / 2) / imageWidth
+    const y = (event.clientY - top - (height - imageHeight) / 2) / imageHeight
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+      setCursor(null)
+      return
+    }
+    const { west, east, south, north } = view.bounds
+    const unit = units.kind === 'geographic' ? '°' : ` ${units.linearUnit}`
+    const coords = t(units.kind === 'geographic' ? 'geoCoordinates' : 'projectedCoordinates')
+      .replace('{x}', fmtNum(west + x * (east - west), 8) + (units.kind === 'geographic' ? unit : ''))
+      .replace('{y}', fmtNum(north - y * (north - south), 8) + (units.kind === 'geographic' ? unit : ''))
+      .replace('{unit}', unit)
+    setCursor(coords)
+  }
+  return <>
+    <img data-testid={testId} src={view.image} alt={t('alt')} className={className}
+      style={clip ? { clipPath: clip } : undefined} onPointerMove={track} onPointerLeave={() => { setCursor(null) }} />
+    {cursor && <div className={css.mapHudBottomLeft} data-testid="gis-raster-cursor">{cursor}</div>}
+  </>
+}
+
+function RasterHistogram({ raster, t }: { raster: RasterView; t: RasterPanelProps['t'] }) {
+  const [channel, setChannel] = useState(0)
+  const labelId = useId()
+  const active = raster.bandStats[channel]
+  if (!active) return null
+  const peak = Math.max(1, ...active.counts)
+  const className = raster.bands.length === 3 ? t(rgbLabels[channel] ?? 'band') : t('band')
+  const label = `${className} ${active.band}`
+  return (
+    <div className={css.rasterHistogram}>
+      <div className={css.controlRow}>
+        <span className={css.muted} id={labelId}>{t('histogramTitle')}</span>
+        {raster.bands.length > 1 ? (
+          <label className={css.fieldLabel}>
+            {t('histogramBand')}
+            <select className={css.select} value={channel}
+              onChange={(event) => { setChannel(Number(event.target.value)) }}>
+              {raster.bandStats.map((stats, index) => (
+                <option key={index} value={index}>{t(rgbLabels[index] ?? 'band')} {stats.band}</option>
+              ))}
+            </select>
+          </label>
+        ) : <span className={css.muted}>{label}</span>}
+      </div>
+      {active.range ? (
+        <>
+          <svg className={css.histogramSvg} data-testid="gis-raster-histogram" role="img"
+            aria-labelledby={labelId} viewBox="0 0 324 42" preserveAspectRatio="none">
+            <path className={css.histogramAxis} d="M2 2 V40 H322" />
+            {active.counts.map((count, index) => {
+              if (count === 0) return null
+              const height = Math.max(1, Math.round(count / peak * 38))
+              return <rect key={index} x={index * 10 + 4} y={40 - height} width={8} height={height} className={css.histogramBar} />
+            })}
+          </svg>
+          <div className={css.histogramRange}>
+            <span>{String(active.range[0])}</span>
+            <span>{String(active.range[1])}</span>
+          </div>
+        </>
+      ) : <div className={css.muted}>{t('histogramEmpty')}</div>}
+      <div className={css.muted}>
+        {t('rasterValidPixels').replace('{count}', fmtNum(active.validPixels))
+          .replace('{total}', fmtNum(raster.sampledWidth * raster.sampledHeight))}
+        {active.noData !== null && ` · ${t('rasterNoData')} ${active.noData}`}
+        {active.range && ` · ${t('histogramMeaning')}`}
+      </div>
+    </div>
+  )
 }
 
 /**
@@ -30,7 +122,7 @@ interface RasterPanelProps extends RasterSettings {
  * @returns Raster studio section.
  */
 export function RasterPanel({
-  datasetName, maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
+  datasetName, source, onRetry, maxBands, bands, setBands, stretchMode, setStretchMode, stretchLow, setStretchLow,
   stretchHigh, setStretchHigh, noDataMask, setNoDataMask, reads, comparison, overlayControls, t,
 }: RasterPanelProps) {
   const { raster, rasterLoading, rasterError } = reads
@@ -38,9 +130,12 @@ export function RasterPanel({
     overlayError,
     compareRaster, setCompareRaster, compareMode, setCompareMode, swipePos, setSwipePos,
   } = comparison
-  const activeHistogram = raster?.histogram[0] ?? []
-  const maxHistBin = Math.max(1, ...activeHistogram)
-  const histogramLabel = useId()
+  const bandOptions = useMemo(() => Array.from({ length: Math.min(256, maxBands) }, (_, index) => (
+    <option key={index} value={index + 1}>{index + 1}</option>
+  )), [maxBands])
+  const sampleRatio = raster ? raster.sampledWidth * raster.sampledHeight / (source.width * source.height) : 1
+  const units = raster?.crs === source.crs ? source.units : null
+  const coverageMessage = (coverage: 'no-overlap' | 'all-nodata') => t(coverage === 'no-overlap' ? 'rasterNoOverlap' : 'rasterAllNoData')
 
   return (
     <section className={`${css.card} ${css.body}`} aria-label={t('raster')} data-testid="gis-raster-studio">
@@ -60,7 +155,7 @@ export function RasterPanel({
           </label>
         )}
 
-        {bands.length === 1 ? (
+        {maxBands > 1 && (bands.length === 1 ? (
           <label className={css.fieldLabel}>
             <span>{t('band')}</span>
             <select
@@ -69,16 +164,14 @@ export function RasterPanel({
               value={bands[0] ?? 1}
               onChange={(e) => { setBands([Number(e.target.value)]) }}
             >
-              {Array.from({ length: Math.min(256, maxBands) }, (_, i) => (
-                <option key={i} value={i + 1}>{i + 1}</option>
-              ))}
+              {bandOptions}
             </select>
           </label>
         ) : (
           <>
             {([0, 1, 2] as const).map(ch => (
               <label key={ch} className={css.fieldLabel}>
-                <span>{ch === 0 ? t('redBand') : ch === 1 ? t('greenBand') : t('blueBand')}</span>
+                <span>{t(rgbLabels[ch])}</span>
                 <select
                   className={css.select}
                   data-testid={`gis-raster-rgb-${ch}`}
@@ -89,14 +182,12 @@ export function RasterPanel({
                     return copy
                   }) }}
                 >
-                  {Array.from({ length: Math.min(256, maxBands) }, (_, i) => (
-                    <option key={i} value={i + 1}>{i + 1}</option>
-                  ))}
+                  {bandOptions}
                 </select>
               </label>
             ))}
           </>
-        )}
+        ))}
 
         <label className={css.fieldLabel}>
           <span>{t('stretchMode')}</span>
@@ -169,6 +260,7 @@ export function RasterPanel({
                 type="button"
                 data-testid={`gis-compare-mode-${mode}`}
                 className={`${css.btn} ${compareMode === mode ? css.btnActive : ''}`}
+                aria-pressed={compareMode === mode}
                 onClick={() => { setCompareMode(mode) }}
               >
                 {mode === 'swipe' ? t('modeSwipe') : t('modeSideBySide')}
@@ -180,17 +272,27 @@ export function RasterPanel({
       </div>
 
       {overlayError && (
-        <div className={css.alert} role="alert" data-testid="gis-overlay-error">
-          <span>{errorMessage(overlayError, t)} ({overlayError})</span>
+        <div className={source.comparable ? css.alert : css.notice} role={source.comparable ? 'alert' : 'status'} data-testid="gis-overlay-error">
+          <span>{overlayError === 'NO_OVERLAP' ? coverageMessage('no-overlap')
+            : overlayError === 'NO_VALID_DATA' ? coverageMessage('all-nodata') : errorMessage(overlayError, t)}
+          {source.comparable && ` (${overlayError})`}</span>
+          {comparison.canCompare && <button type="button" className={css.btn}
+            onClick={() => void comparison.addOverlay()}>{t('retry')}</button>}
         </div>
       )}
       {rasterLoading && <span role="status" className={css.muted}>{t('loading')}</span>}
       {rasterError && (
         <div className={css.alert} role="alert">
-          <span>{errorMessage(rasterError, t)} ({rasterError})</span>
+          <span>{errorMessage(rasterError, t)}{rasterError !== 'viewInterrupted' && ` (${rasterError})`}</span>
+          <button type="button" className={css.btn} onClick={onRetry}>{t('retry')}</button>
         </div>
       )}
 
+      {raster && raster.coverage !== 'valid' && (
+        <div className={css.notice} role="status" data-testid="gis-raster-empty" data-coverage={raster.coverage}>
+          {coverageMessage(raster.coverage)}
+        </div>
+      )}
       {raster && (
         <>
           {compareRaster && compareMode === 'side-by-side' ? (
@@ -198,13 +300,13 @@ export function RasterPanel({
               <div className={css.sideBySidePanel}>
                 <span className={css.sideBySideLabel}>{datasetName}</span>
                 <div className={css.rasterStage}>
-                  <img data-testid="gis-band-preview" src={raster.image} alt={t('alt')} className={css.rasterImg} />
+                  <RasterImage view={raster} units={units} testId="gis-band-preview" className={css.rasterImg} t={t} />
                 </div>
               </div>
               <div className={css.sideBySidePanel}>
                 <span className={css.sideBySideLabel}>{compareRaster.path}</span>
                 <div className={css.rasterStage}>
-                  <img data-testid="gis-compare-raster-preview" src={compareRaster.view.image} alt={t('alt')} className={css.rasterImg} />
+                  <RasterImage key={compareRaster.path} view={compareRaster.view} units={units} testId="gis-compare-raster-preview" className={css.rasterImg} t={t} />
                 </div>
               </div>
             </div>
@@ -215,16 +317,12 @@ export function RasterPanel({
                 style={{ aspectRatio: `${raster.sampledWidth} / ${raster.sampledHeight}` }}
                 data-testid="gis-raster-stage"
               >
-                <img data-testid="gis-band-preview" src={raster.image} alt={t('alt')} className={css.rasterImg} />
+                <RasterImage view={raster} units={units} testId="gis-band-preview" className={css.rasterImg}
+                  clip={compareRaster ? `inset(0 ${100 - swipePos}% 0 0)` : undefined} t={t} />
                 {compareRaster && (
                   <>
-                    <img
-                      data-testid="gis-compare-raster-preview"
-                      src={compareRaster.view.image}
-                      alt={t('alt')}
-                      className={css.rasterOverlayImg}
-                      style={{ clipPath: `inset(0 0 0 ${swipePos}%)` }}
-                    />
+                    <RasterImage view={compareRaster.view} units={units} testId="gis-compare-raster-preview"
+                      className={css.rasterOverlayImg} clip={`inset(0 0 0 ${swipePos}%)`} t={t} />
                     <SwipeDivider position={swipePos} onPositionChange={setSwipePos} label={t('swipePosition')} />
                   </>
                 )}
@@ -233,25 +331,14 @@ export function RasterPanel({
           )}
 
           <div className={css.muted} data-testid="gis-raster-stats">
-            {raster.sampledWidth} × {raster.sampledHeight} · {raster.dataType} · {t('rasterNoData')} {raster.noData ?? '—'}
-            {raster.range && <> · [{raster.range.map(v => Number(v.toPrecision(5))).join(' … ')}]</>}
+            {raster.sampledWidth} × {raster.sampledHeight} · {raster.dataType}
+            {sampleRatio < 1 && ` · ${t('rasterSamplingRate')
+              .replace('{source}', `${fmtNum(source.width)} × ${fmtNum(source.height)}`)
+              .replace('{percent}', sampleRatio < 0.001 ? '<0.1' : fmtNum(sampleRatio * 100, 1))}`}
             {' · '}{t('rasterOverviews')}: {raster.overviews}
           </div>
 
-          {activeHistogram.length > 0 && (
-            <div>
-              <div className={css.muted} id={histogramLabel}>{t('histogramTitle')}</div>
-              <svg className={css.histogramSvg} data-testid="gis-raster-histogram" role="img"
-                aria-labelledby={histogramLabel} viewBox="0 0 324 42" preserveAspectRatio="none">
-                <path className={css.histogramAxis} d="M2 2 V40 H322" />
-                {activeHistogram.map((count, i) => {
-                  if (count <= 0) return null
-                  const h = Math.max(1, Math.round((count / maxHistBin) * 38))
-                  return <rect key={i} x={i * 10 + 4} y={40 - h} width={8} height={h} className={css.histogramBar} />
-                })}
-              </svg>
-            </div>
-          )}
+          {raster.coverage !== 'no-overlap' && <RasterHistogram key={raster.bands.join(',')} raster={raster} t={t} />}
         </>
       )}
     </section>

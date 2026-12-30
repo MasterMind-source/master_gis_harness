@@ -20,6 +20,6 @@ try {
   const pending = runner.run(args, { ...options, signal: controller.signal })
   controller.abort()
   await assert.rejects(pending, { code: 'CANCELLED' })
-  await assert.rejects(runner.run(args, { ...options, maxBytes: 4 }), { code: 'RENDER_FAILED' })
+  await assert.rejects(runner.run(args, { ...options, maxBytes: 4 }), { code: 'OUTPUT_LIMIT' })
   console.log('Packaged preview, timeout, cancellation and stdout cap passed')
 } finally { await rm(root, { recursive: true, force: true }) }

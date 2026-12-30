@@ -2,7 +2,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceDirectoryListing } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { DatasetLayer, MapFeature, PreviewWindow, RasterSelection } from '../types.ts'
+import type { DatasetLayer, MapFeature, MapUnits, PreviewWindow, RasterSelection } from '../types.ts'
 import type { GisKey } from './locales.ts'
 import type { LayerPalette, MapLayerSpec } from './MapView.tsx'
 import { readWithBusyRetry } from './read-preview.ts'
@@ -110,6 +110,7 @@ interface OverlayControlsProps extends Omit<OverlayPickerProps, 'choose' | 'list
   listWorkspace: ListWorkspaceDirectory | undefined
   input: string
   loading: boolean
+  disabled: boolean
   onInput: (path: string) => void
   onAdd: () => Promise<void>
 }
@@ -119,11 +120,11 @@ interface OverlayControlsProps extends Omit<OverlayPickerProps, 'choose' | 'list
  * @param props - Path controls, workspace reader, and localized copy.
  * @returns Comparison controls for the vector and raster panels.
  */
-export function OverlayControls({ listWorkspace, input, loading, onInput, onAdd, ...picker }: OverlayControlsProps) {
+export function OverlayControls({ listWorkspace, input, loading, disabled, onInput, onAdd, ...picker }: OverlayControlsProps) {
   const [browsing, setBrowsing] = useState(false)
   const browseButton = useRef<HTMLButtonElement>(null)
   const { t } = picker
-  const canAdd = !loading && input.trim().length > 0
+  const canAdd = !disabled && !loading && input.trim().length > 0
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
     event.preventDefault()
@@ -162,14 +163,16 @@ export function OverlayControls({ listWorkspace, input, loading, onInput, onAdd,
   )
 }
 
-/** Loaded vector overlay with the identity needed to attach its selected features. */
+/** Loaded vector overlay with source metadata for attachments and geometry in the display CRS. */
 export interface OverlayLayerState {
   id: string
   path: string
   label: string
   revision: string
   sha256: string
-  crs: string
+  sourceCrs: string
+  sourceUnits: MapUnits
+  displayCrs: string
   visible: boolean
   opacity: number
   palette: LayerPalette
@@ -183,7 +186,8 @@ interface OverlayOptions extends Omit<DatasetReadSource, 'path'>, RasterSettings
   isVector: boolean
   isRaster: boolean
   primaryCrs: string
-  primaryCrsKnown: boolean
+  comparable: boolean
+  raster: RasterView | null
 }
 
 /**
@@ -192,7 +196,7 @@ interface OverlayOptions extends Omit<DatasetReadSource, 'path'>, RasterSettings
  * @returns Comparison controls, loaded overlays, and layer styling actions.
  */
 export function useOverlays({
-  restored, reqSeq, signal, inspect, sessionId, isVector, isRaster, primaryCrs, primaryCrsKnown,
+  restored, reqSeq, signal, inspect, sessionId, isVector, isRaster, primaryCrs, comparable, raster,
   stretchMode, stretchLow, stretchHigh, noDataMask,
 }: OverlayOptions) {
   const [primaryVisible, setPrimaryVisible] = useState(true)
@@ -208,6 +212,9 @@ export function useOverlays({
   const [swipePos, setSwipePos] = useState(() => restored?.swipePos ?? 50)
   const [compareRaster, setCompareRaster] = useState<{ path: string; view: RasterView; params: RasterSelection } | null>(null)
 
+  const canCompare = comparable && (isVector || Boolean(isRaster && raster?.bounds && raster.crs === primaryCrs
+    && raster.coverage === 'valid'))
+
   const cancelOverlay = useCallback(() => {
     const pending = overlayRequest.current
     overlayRequest.current = null
@@ -215,14 +222,21 @@ export function useOverlays({
     setOverlayLoading(false)
     setOverlayError('')
   }, [])
+  const resetOverlays = () => {
+    cancelOverlay()
+    setOverlays([])
+    setLayerOrder(['primary'])
+    setCompareRaster(null)
+  }
   useEffect(() => {
     cancelOverlay()
+    setCompareRaster(null)
     return () => {
       const pending = overlayRequest.current
       overlayRequest.current = null
       pending?.abort()
     }
-  }, [cancelOverlay, sessionId, signal, inspect, isVector, isRaster, primaryCrs, primaryCrsKnown,
+  }, [cancelOverlay, sessionId, signal, inspect, isVector, isRaster, primaryCrs, comparable, raster,
     stretchMode, stretchLow, stretchHigh, noDataMask])
 
   const setOverlayInput = (path: string) => {
@@ -233,7 +247,7 @@ export function useOverlays({
 
   const addOverlay = useCallback(async () => {
     const targetPath = overlayInput.trim()
-    if (!targetPath || signal.aborted || overlayRequest.current) return
+    if (!canCompare || !targetPath || signal.aborted || overlayRequest.current) return
     // The controller also identifies the generation allowed to publish a result.
     const request = new AbortController()
     overlayRequest.current = request
@@ -258,7 +272,7 @@ export function useOverlays({
       if (isVector) {
         const otherLayer = otherMeta.layers[0]
         if (!otherLayer) { setOverlayError('FORMAT'); return }
-        if (!primaryCrsKnown || !otherLayer.crsKnown) {
+        if (!otherLayer.crsKnown || !otherLayer.comparable || !otherLayer.units) {
           setOverlayError('UNKNOWN_CRS')
           return
         }
@@ -275,6 +289,7 @@ export function useOverlays({
           setOverlayError(vpRes.ok ? 'READ_FAILED' : vpRes.code)
           return
         }
+        if (vpRes.value.crs !== primaryCrs) { setOverlayError('CRS_MISMATCH'); return }
         const id = `overlay:${targetPath}`
         const nextOverlay: OverlayLayerState = {
           id,
@@ -282,18 +297,20 @@ export function useOverlays({
           sha256: otherMeta.sha256,
           label: `${otherMeta.name} / ${otherLayer.name}`,
           revision: otherMeta.revision,
-          crs: vpRes.value.crs,
+          sourceCrs: otherLayer.crs,
+          sourceUnits: otherLayer.units,
+          displayCrs: vpRes.value.crs,
           visible: true,
           opacity: 0.85,
           palette: overlays.length % 2 === 0 ? 'coral' : 'categorical',
           features: vpRes.value.features,
-          bounds: vpRes.value.bounds ?? otherLayer.bounds,
+          bounds: vpRes.value.bounds,
         }
         setOverlays(prev => [...prev.filter(item => item.id !== id), nextOverlay])
         setLayerOrder(prev => prev.includes(id) ? prev : [...prev, id])
-      } else if (isRaster) {
+      } else if (isRaster && raster?.bounds) {
         if (!otherMeta.raster) { setOverlayError('FORMAT'); return }
-        if (!primaryCrsKnown || !otherMeta.raster.crsKnown) {
+        if (!otherMeta.raster.crsKnown || !otherMeta.raster.comparable || !otherMeta.raster.units) {
           setOverlayError('UNKNOWN_CRS')
           return
         }
@@ -303,8 +320,8 @@ export function useOverlays({
           bands: [1],
           band: 1,
           targetCrs: primaryCrs,
-          maxWidth: 640,
-          maxHeight: 420,
+          window: raster.bounds,
+          targetGrid: { width: raster.sampledWidth, height: raster.sampledHeight, validMask: raster.validMask },
           stretch: stretchMode === 'percentile'
             ? { mode: 'percentile', low: stretchLow, high: stretchHigh }
             : { mode: stretchMode },
@@ -316,8 +333,13 @@ export function useOverlays({
           setOverlayError(rstRes.ok ? 'READ_FAILED' : rstRes.code)
           return
         }
+        if (rstRes.value.crs !== primaryCrs) { setOverlayError('CRS_MISMATCH'); return }
+        if (rstRes.value.coverage !== 'valid') {
+          setOverlayError(rstRes.value.coverage === 'no-overlap' ? 'NO_OVERLAP' : 'NO_VALID_DATA')
+          return
+        }
         setCompareRaster({ path: targetPath, view: rstRes.value, params: {
-          path: targetPath, sha256: otherMeta.sha256, bands: rstRes.value.bands, window: null, noDataMask,
+          path: targetPath, sha256: otherMeta.sha256, bands: rstRes.value.bands, window: raster.bounds, noDataMask,
           stretch: stretchMode === 'percentile' ? { mode: stretchMode, low: stretchLow, high: stretchHigh } : { mode: stretchMode },
         } })
         setCompareMode(mode => mode === 'overlay' ? 'swipe' : mode)
@@ -327,7 +349,7 @@ export function useOverlays({
       finish()
     }
   }, [
-    overlayInput, signal, inspect, sessionId, isVector, isRaster, primaryCrsKnown,
+    overlayInput, signal, inspect, sessionId, isVector, isRaster, canCompare, raster,
     primaryCrs, overlays.length, stretchMode, stretchLow, stretchHigh, noDataMask, reqSeq,
   ])
 
@@ -360,7 +382,9 @@ export function useOverlays({
 
   return {
     overlays, primaryVisible, primaryOpacity, primaryPalette, layerOrder, moveLayer, removeOverlay, updateLayerProp,
-    overlayInput, setOverlayInput, overlayError, overlayLoading, addOverlay, cancelOverlay,
+    overlayInput, setOverlayInput, overlayLoading, addOverlay, resetOverlays, canCompare,
+    overlayError: !comparable ? 'UNKNOWN_CRS' : isRaster && raster && (!raster.bounds || raster.crs !== primaryCrs)
+      ? 'CRS_MISMATCH' : overlayError,
     compareMode, setCompareMode, swipePos, setSwipePos, compareRaster, setCompareRaster,
   }
 }
@@ -384,6 +408,7 @@ export function useOrderedMapLayers(
   return useMemo<MapLayerSpec[]>(() => {
     const primarySpec: MapLayerSpec = {
       id: 'primary',
+      units: selectedLayer.units,
       label: `${datasetName} / ${selectedLayer.name}`,
       features: viewport?.features ?? [],
       visible: primaryVisible,
