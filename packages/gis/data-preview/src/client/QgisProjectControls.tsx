@@ -44,7 +44,9 @@ export function QgisProjectControls({ project, projects, listNotice, preferredPa
       {project && <div className={css.controlRow}>
         <strong className={css.qgisTableTitle}>{project.title || project.path}</strong>
         <span className={css.badge}>{t('qgisRevision')} {project.projectRevision}</span>
-        <span className={css.badge}>{t(project.dirty ? 'qgisUnsaved' : 'qgisSaved')}</span>
+        <span className={`${css.badge} ${project.dirty ? css.badgeUnknown : css.badgeVerified}`}>
+          {t(project.dirty ? 'qgisUnsaved' : 'qgisSaved')}
+        </span>
         {guard && <button type="button" className={css.btn} disabled={disabled || !project.dirty}
           onClick={() => { void change({ action: 'save', guard }) }}>{t('qgisSave')}</button>}
       </div>}

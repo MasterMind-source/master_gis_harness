@@ -38,7 +38,7 @@ kind: package-bundle
 
 SVG 点标记可以选择内置符号或 `pack-id:symbol`。导出工具将文件和哈希绑定到同一个 `assetSnapshotDigest`，并使用调用方或工作流指定的摘要。QML 内嵌核验过的 SVG 字节。SLD 引用同目录导出的 SVG 文件。v2 结果包含每个 QML 的路径和摘要，供版式工具使用。
 
-使用 `map.styling.inspect` 检查渲染器结构，并读取本地 SLD 的具名图层或 QML 的渲染器类型。QML 和 SLD 解析拒绝 DTD、实体声明、处理指令、脚本和外部链接。沙箱读回核验后发布样式目录，已有目标目录保持原样。
+使用 `map.styling.inspect` 检查渲染器结构，并读取本地 SLD 的具名图层或 QML 的渲染器类型。QML 和 SLD 解析拒绝 DTD、实体声明、处理指令、脚本和外部链接。沙箱读回核验后发布样式目录，已有目标目录保持原样。工作进程检查或导出失败时，宿主会报告固定的错误代码、阶段和原因。
 
 <a id="publication"></a>
 ## 发布

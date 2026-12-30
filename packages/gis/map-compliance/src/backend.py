@@ -10,6 +10,39 @@ from files import Refusal, Snapshot, identity, publish, relative, require, works
 
 TOOL = 'map.compliance_check'
 
+REFUSAL_DIAGNOSTICS = {
+    'INPUT': ('INVALID_INPUT', 'input', 'INVALID'),
+    'INPUT_SIZE': ('INVALID_INPUT', 'input', 'INVALID'),
+    'MAP_FORMAT': ('INVALID_INPUT', 'input', 'INVALID'),
+    'METADATA': ('SCHEMA_INVALID', 'input', 'INVALID'),
+    'RULESET': ('SCHEMA_INVALID', 'input', 'INVALID'),
+    'ASSET_SNAPSHOT_DRIFT': ('INVALID_INPUT', 'input', 'MISMATCH'),
+    'INPUT_CHANGED': ('INVALID_INPUT', 'input', 'MISMATCH'),
+    'PATH': ('INVALID_INPUT', 'input', 'INVALID'),
+    'SIDECAR': ('INVALID_INPUT', 'input', 'UNSUPPORTED'),
+    'SYMLINK': ('INVALID_INPUT', 'input', 'UNSUPPORTED'),
+    'WORKSPACE': ('INVALID_INPUT', 'input', 'INVALID'),
+    'OUTPUT_LIMIT': ('RESOURCE_LIMIT', 'export', 'LIMIT_EXCEEDED'),
+    'OUTPUT_CHANGED': ('OUTPUT_QC_FAILED', 'export', 'MISMATCH'),
+}
+
+
+def failure_diagnostic(error):
+    """Map a worker exception to the Host's closed diagnostic fields."""
+    fallback = ('COMPLIANCE_FAILED', 'execute', 'FAILED')
+    if isinstance(error, Refusal):
+        fields = REFUSAL_DIAGNOSTICS.get(error.code, fallback)
+    elif isinstance(error, (MemoryError, OverflowError)):
+        fields = ('RESOURCE_LIMIT', 'execute', 'LIMIT_EXCEEDED')
+    elif isinstance(error, FileNotFoundError):
+        fields = ('INVALID_INPUT', 'input', 'MISSING')
+    elif isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        fields = ('INVALID_INPUT', 'input', 'INVALID')
+    else:
+        fields = fallback
+    code, phase, reason = fields
+    return dict(code=code, phase=phase, reason=reason)
+
 
 def load_json(snapshot, code):
     def finite(value):
@@ -176,6 +209,7 @@ def run_pinned(job, inputs, output):
 
 
 def main():
+    """Write one success or closed failure reply for the current job."""
     try:
         if sys.argv[1:] == ['--pinned']:
             inputs = Path('/input')
@@ -183,11 +217,10 @@ def main():
         else:
             require(len(sys.argv) == 3 and sys.argv[1] == '--job', 'CONTRACT', 'Expected a private host job file')
             result = run(read_job(sys.argv[2]))
-    except Refusal as error: result = {'success': False, 'code': error.code, 'message': str(error)}
-    except (MemoryError, OverflowError): result = {'success': False, 'code': 'RESOURCE_LIMIT', 'message': 'Compliance worker resource limit exceeded'}
-    except FileNotFoundError: result = {'success': False, 'code': 'NOT_FOUND', 'message': 'Input or directory is missing'}
-    except (OSError, ValueError, RuntimeError): result = {'success': False, 'code': 'COMPLIANCE_FAILED', 'message': 'Compliance check failed'}
-    print(json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
+        reply = json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+    except Exception as error:
+        reply = json.dumps({'success': False, 'error': failure_diagnostic(error)}, separators=(',', ':'))
+    print(reply)
 
 
 if __name__ == '__main__': main()

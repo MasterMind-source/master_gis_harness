@@ -71,7 +71,8 @@
         "tool": "map.produce_cartography",
         "profile": "cartography-production",
         "version": "1.0.0",
-        "artifactKind": "json"
+        "artifactKind": "json",
+        "layoutDelivery": { "mode": "single-v1", "file": "layout.png" }
       }
     ],
     "receiptVersion": 2,

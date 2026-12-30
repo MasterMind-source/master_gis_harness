@@ -244,6 +244,7 @@ export default {
     profile: 'cartography-production',
     version: '1.0.0',
     artifactKind: 'json',
+    layoutDelivery: { mode: 'single-v1', file: 'layout.png' },
   },
   'map.statistics.area_legend': { id: 'gis-map-statistics', receiptVersion: 0, permissions: [] },
   'map.statistics.chart': {

@@ -246,12 +246,12 @@ function DesktopViewer({ desktop, request, signal, t, onFrame }: QgisModeAViewer
           onClick={() => { void run('mode_a_stop') }}>{t('modeAStop')}</button>
         <button type="button" className={css.btn} disabled={disabled || receiving}
           onClick={() => { void run('mode_a_ticket') }}>{t('modeAReconnect')}</button>
-        <span role="status">{t(connection)}</span>
+        <span role="status" className={css.qgisStatus}>{t(connection)}</span>
       </div>
       {notice && <p role="alert" className={css.alert}>{t(notice)}</p>}
       {display && (
         <>
-          <div className={css.badgeRow}>
+          <div className={`${css.badgeRow} ${css.muted}`}>
             <span>{t('modeAResolution')} {display.frame.width} × {display.frame.height}</span>
             <span>{t('modeAFrameSeq')} {display.frame.seq}</span>
             <code>{display.frame.frameDigest}</code>

@@ -364,13 +364,39 @@ export function verifiedNativeReceipt(value: Record<string, unknown>, identity?:
   return { verifiedFacts: checked.verifiedFacts, artifacts: checked.artifacts }
 }
 
+const productionReceipt = z.strictObject({
+  tool: z.literal('map.produce_cartography'), plugin: z.literal('gis-map-production'), pluginVersion: z.string(),
+  success: z.literal(true), sessionId: base.shape.sessionId, callId: base.shape.callId,
+  execution: z.strictObject({ state: z.literal('completed'), exitCode: z.literal(0) }),
+  qc: base.shape.qc.strict(),
+  output: artifact.extend({
+    path: z.string().regex(/^runs\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\/production\.json$/u),
+    mediaType: z.literal('application/json'),
+  }).strict(),
+  manifest: z.object({
+    schemaVersion: z.literal(1), frameCount: count,
+    files: z.array(z.object({ file: z.string(), bytes: positive, sha256: artifact.shape.sha256 })),
+    visualQa: z.object({ selectedArtifact: z.object({ file: z.string() }) }).optional(),
+  }),
+})
+
+function checkedProduction(value: Record<string, unknown>, readback?: Uint8Array) {
+  const { verifiedFacts, deliveryCard, receiptVersion, ...native } = value
+  const row = productionReceipt.safeParse(native)
+  if (!row.success || receiptVersion !== 'gis.receipt.v2'
+    || row.data.pluginVersion !== auditedProducer(row.data.tool)?.version) return
+  const checked = cartographyFacts(native, row.data.tool, readback)
+  if (checked && isDeepStrictEqual(checked.verifiedFacts, verifiedFacts) && checked.deliveryCard === deliveryCard) return row.data
+}
+
 /**
  * Recompute the measurements before trusting a persisted delivery card.
  * @param value - Parsed durable receipt.
- * @param readback - Bytes of any separate measurement readback required by the native format.
+ * @param readback - Separate native measurements or the actual production.json bytes for cartography.
  * @returns Whether all facts, hashes and card text match the bound readback.
  */
 export function matchesReceiptV2(value: Record<string, unknown>, readback?: Uint8Array): boolean {
+  if (value.tool === 'map.produce_cartography') return !!checkedProduction(value, readback)
   if (verifiedNativeReceipt(value, undefined, readback)) return true
   if (value.receiptVersion !== 'gis.receipt.v2') return false
   const { workbench, verifiedFacts, deliveryCard, receiptVersion: _version, ...native } = value
@@ -382,6 +408,41 @@ export function matchesReceiptV2(value: Record<string, unknown>, readback?: Uint
   }
   const expected = workbench === undefined ? pluginLifecycleFacts(native) ?? compute(value) : nativeFacts(native, workbench, true)
   return !!expected && isDeepStrictEqual(expected, verifiedFacts) && deliveryCard === renderVerifiedFacts(expected)
+}
+
+/** The only cartography member eligible for single-file delivery, pending PNG byte checks. */
+export interface CartographyLayout {
+  readonly path: string
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly mediaType: 'image/png'
+}
+
+/**
+ * Resolve the published print layout from an authenticated Session receipt and pinned manifest.
+ * @param receipt - Successful producerReceipt result from the invoking Session.
+ * @param request - Invoking Session, requested producer call, resolved delivery mode and exact workspace path.
+ * @param readback - Authorized bytes of receipt.output.path. Callers retain the pin through publication.
+ * @returns The PNG claim to check against the file, or undefined on any mismatch.
+ */
+export function verifiedCartographyLayout(receipt: Record<string, unknown>, request: {
+  sessionId: string
+  callId: string
+  mode: string
+  path: string
+}, readback: Uint8Array | undefined): CartographyLayout | undefined {
+  const grant = auditedProducer(receipt.tool)?.layoutDelivery
+  if (!grant || request.mode !== grant.mode || request.sessionId !== receipt.sessionId || request.callId !== receipt.callId
+    || !readback) return
+  const checked = checkedProduction(receipt, readback)
+  if (!checked) return
+  const { manifest, output } = checked
+  const path = output.path.slice(0, -'production.json'.length) + grant.file
+  if (request.path !== path || !manifest.frameCount || manifest.visualQa?.selectedArtifact.file !== grant.file
+    || !manifest.files.some(row => row.file === 'layout.qpt')) return
+  const member = manifest.files.find(row => row.file === grant.file)
+  if (!member) return
+  return { path, sha256: member.sha256, sizeBytes: member.bytes, mediaType: 'image/png' }
 }
 
 /** Artifact fields checked by the DAG receipt verifier. Unknown sizes remain null until measured. */

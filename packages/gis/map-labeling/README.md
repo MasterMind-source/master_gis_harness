@@ -23,7 +23,7 @@ Place labels across point, line and polygon layers in one PyQGIS render. Export 
 
 Enable the bundled entry in a trusted writable workspace. Configure `python`, `qgisPrefix`, `qgisVersion`, `trustedRoots`, `maxFileBytes`, `maxOutputBytes`, `memoryBytes` and `timeoutMs`. The runtime needs QGIS 3.44 or later with GDAL and fonts installed in the sandbox. Each invocation uses private Qt and QGIS directories.
 
-Call `map.labeling.render` with local vector layer bindings, an EPSG preview extent, pixel dimensions and DPI, and a new `runs/name`. On Linux, the Host creates `runs/` if needed. Bind renderer QML in `style` and labeling QML in `labelingQml`. The tool publishes the preview and verified QML files together.
+Call `map.labeling.render` with local vector layer bindings, an EPSG preview extent, pixel dimensions and DPI, and a new `runs/name`. On Linux, the Host creates `runs/` if needed. Bind renderer QML in `style` and labeling QML in `labelingQml`. The tool publishes the preview and verified QML files together. When the worker refuses a preview, the Host reports a fixed code, phase and reason.
 
 ## Label placement
 

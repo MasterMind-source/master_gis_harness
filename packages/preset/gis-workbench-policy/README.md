@@ -46,6 +46,8 @@ With `authoring` enabled, the preset binds an available Host `gisExtensionAuthor
 
 `producerReceiptV1` reads historical native formats. `producerReceipt` also accepts `gis.receipt.v2` and recomputes the facts and delivery card from the recorded readback. The reader checks invocation identity and status for each format. Callers supply authorized companion bytes for graph construction, access summaries with arc intervals and mesh summaries without invocation IDs. Unknown producers, ambiguous pairs and inconsistent cards fail verification. Consumers still verify current file bytes. `GisErrorTaxonomy` gives caller guidance and limits watchdog actions.
 
+For `map.produce_cartography`, `producerReceipt` accepts only the native v2 result. Pass authorized `production.json` bytes as the fifth argument to verify the current manifest. Receipt lookup alone grants no member access.
+
 ## Model Experience
 
 ### Session context

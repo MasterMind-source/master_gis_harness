@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
+import { cartographyReceipt } from '@deepseek-ai/dsh-gis-map-styling'
 import { expect, it } from 'vitest'
 import {
   auditedProducer, batchFailure, batchResultCode, batchStatus, gisCapability, gisRetryPolicyFor,
-  matchesReceiptV2, nativeFacts, watchdogCode,
+  matchesReceiptV2, nativeFacts, verifiedCartographyLayout, visualQaFacts, watchdogCode,
 } from '../src/contracts.ts'
 import catalog from '../src/catalog.generated.ts'
 import { cartographyFacts } from '../src/cartography-facts.ts'
@@ -266,16 +268,25 @@ it('continues to validate an existing workbench card over a nested producer card
     receiptVersion: 'gis.receipt.v2' })).toBe(true)
 })
 
+const component = { required: false, present: false, valid: false, clipped: false }
+const metrics = {
+  blankRatio: 0.5, edgeClipRatio: 0, clippedEdges: [], contrastRatio: 5, labelOverlapRate: 0,
+  placedLabelCount: 0, unplacedLabelCount: 0, labelRetentionRatio: 1, legend: component, scaleBar: component,
+  mapExtents: [[0, 0, 10, 10]], mapExtentClipped: false,
+}
+
 function atlasCartography(mode: 'smart' | 'even' | 'all', total: number, maxPages: number, indices: number[]) {
   const sha256 = 'b'.repeat(64)
-  const metrics = { blankRatio: 0.5, edgeClipRatio: 0, clippedEdges: [], contrastRatio: 5, labelOverlapRate: 0 }
   const layout = { file: 'layout.png', bytes: 8, sha256 }
   const pages = indices.map(pageIndex => ({
-    pageIndex, pageNumber: pageIndex + 1, metrics,
+    pageIndex, featureId: String(pageIndex), pageNumber: pageIndex + 1, metrics,
     artifact: { file: pageIndex === 0 ? 'atlas-preview.png' : `atlas-qa-${String(pageIndex + 1).padStart(3, '0')}.png`,
       bytes: 8, sha256: 'a'.repeat(64) },
   }))
   const atlas = { mode, maxPages, totalPageCount: total, pages, passed: true,
+    maxRounds: 1, selectedRound: 1, stopReason: 'passed',
+    rounds: [{ totalPageCount: total, pngSha256: 'a'.repeat(64),
+      pages: Array.from({ length: total }, (_, pageIndex) => ({ pageIndex, featureId: String(pageIndex), metrics })) }],
     coverage: { inspectedPageCount: indices.length, ratio: indices.length / total, complete: indices.length === total } }
   return {
     tool: 'map.produce_cartography', plugin: 'gis-map-production', pluginVersion: '1.0.0',
@@ -283,9 +294,11 @@ function atlasCartography(mode: 'smart' | 'even' | 'all', total: number, maxPage
     execution: { state: 'completed', exitCode: 0 }, qc: { status: 'PASSED', readbackPassed: true },
     output: { path: 'runs/map/production.json', sha256, sizeBytes: 700, mediaType: 'application/json' },
     manifest: {
-      assetSnapshotDigest: sha256, layerCount: 1, selectedFeatureCount: 0, frameCount: 1, placedLabelCount: 0,
+      schemaVersion: 1, assetSnapshotDigest: sha256, layerCount: 1, selectedFeatureCount: 0, frameCount: 1, placedLabelCount: 0,
       labeledLayerCount: 0, styledLayerCount: 0, files: [layout, ...pages.map(page => page.artifact)],
-      pages: Array.from({ length: total }, () => ({ files: [{ file: 'page.pdf', format: 'pdf', bytes: 8, sha256 }] })),
+      pages: Array.from({ length: total }, (_, i) => ({
+        pageIndex: i + 1, featureId: String(i), files: [{ file: 'page.pdf', format: 'pdf', bytes: 8, sha256 }],
+      })),
       visualQa: { maxRounds: 1, selectedRound: 1, selectedArtifact: layout, stopReason: 'passed',
         rounds: [{ round: 1, adjustments: {}, metrics, pngSha256: sha256 }], atlas },
     },
@@ -328,4 +341,112 @@ it('accepts all-page Atlas evidence only for complete coverage within both hard 
     atlasCartography('all', 25, 3, Array.from({ length: 25 }, (_, i) => i)),
     atlasCartography('all', 5, 3, [0, 2, 4]),
   ]) expect(cartographyFacts(invalid, invalid.tool)).toBeUndefined()
+})
+
+const invocation = { sessionId: 's', callId: 'c', tool: 'map.produce_cartography', plugin: 'gis-map-production' }
+const request = { sessionId: 's', callId: 'c', mode: 'single-v1', path: 'runs/map/layout.png' }
+
+function production(winner?: 'baseline' | 'candidate') {
+  const preview = { file: 'layout.png', bytes: 80, sha256: 'a'.repeat(64) }
+  const template = { file: 'layout.qpt', bytes: 93, sha256: 'b'.repeat(64) }
+  const candidate = { ...preview, bytes: 97, sha256: 'c'.repeat(64) }
+  const baselineEvidence = { preview, metrics, files: [preview, template] }
+  const candidateEvidence = { preview: candidate, metrics, files: [candidate, template] }
+  const files = winner === 'candidate' ? candidateEvidence.files : baselineEvidence.files
+  const visualQa = { maxRounds: 1, selectedRound: 1, selectedArtifact: preview, stopReason: 'passed' as const,
+    rounds: [{ round: 1, adjustments: {}, metrics, pngSha256: preview.sha256 }] }
+  const manifest = {
+    schemaVersion: 1, assetSnapshotDigest: 'd'.repeat(64), layerCount: 1, selectedFeatureCount: 0, selections: [],
+    frameCount: 1, placedLabelCount: 0, labeledLayerCount: 0, styledLayerCount: 0, files, pages: [], visualQa,
+    ...(winner && { selectedBundle: winner, baselineEvidence, requiredFiles: files.map(row => row.file), atlasFormats: [] }),
+    ...(winner === 'candidate' && { candidateEvidence, semanticCritiqueSha256: 'e'.repeat(64) }),
+  }
+  const json = JSON.stringify(manifest)
+  const bytes = Buffer.from(winner ? json : json.replace('"contrastRatio":5', '"contrastRatio":5.0') + '\n')
+  const receipt = (data: Buffer) => ({ manifest, ...cartographyReceipt(invocation, {
+    path: 'runs/map/production.json', mediaType: 'application/json', sizeBytes: data.length,
+    sha256: createHash('sha256').update(data).digest('hex'),
+  }, [
+    ['layerCount', 1, 'layers', 'Frozen layers in the production manifest'],
+    ['selectedFeatureCount', 0, 'features', 'Selection feature IDs verified against their frozen layers'],
+    ['layoutFrameCount', 1, 'frames', 'Read-back QPT map frames'],
+    ['layoutPlacedLabelCount', 0, 'labels', 'Checked label placements on the print layout'],
+    ['atlasPageCount', 0, 'pages', 'Coverage pages verified against the plan'],
+    ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
+    ...visualQaFacts(visualQa),
+  ]) })
+  return { bytes, receipt, expected: winner === 'candidate' ? candidate : preview }
+}
+
+it('reserves the immutable layout grant for cartography without granting JSON delivery', () => {
+  const producer = auditedProducer(invocation.tool)
+  expect(producer).toMatchObject({ artifactKind: 'json', receiptVersion: 2, permissions: [],
+    layoutDelivery: { mode: 'single-v1', file: 'layout.png' } })
+  expect(Object.isFrozen(producer?.layoutDelivery)).toBe(true)
+  const tools = catalog.entries.flatMap<string>(row => row.tools)
+  expect(tools.filter(tool => gisCapability(tool)?.layoutDelivery)).toEqual([invocation.tool])
+})
+
+it.each([undefined, 'baseline', 'candidate'] as const)('binds the published layout and manifest bytes for %s', (winner) => {
+  const { bytes, receipt, expected } = production(winner)
+  const value = receipt(bytes)
+  const record = readReceipt(invocation, value)
+  expect(record).toEqual(value)
+  expect(readReceipt(invocation, value, bytes)).toEqual(value)
+  expect(verifiedCartographyLayout(record, request, bytes)).toEqual({
+    path: request.path, sizeBytes: expected.bytes, sha256: expected.sha256, mediaType: 'image/png',
+  })
+  const changed = Buffer.from(bytes)
+  changed[0] = 32
+  for (const bad of [changed, bytes.subarray(1), Buffer.alloc(0)]) {
+    expect(verifiedCartographyLayout(record, request, bad)).toBeUndefined()
+    expect(() => readReceipt(invocation, value, bad)).toThrow('PRODUCER')
+  }
+  if (winner) {
+    const padded = Buffer.concat([bytes, Buffer.from('\n')])
+    expect(matchesReceiptV2(receipt(padded), padded)).toBe(false)
+    expect(matchesReceiptV2({ ...value, manifest: { ...value.manifest, selectedBundle: undefined } }, bytes)).toBe(false)
+  } else {
+    expect(matchesReceiptV2(value, Buffer.from(JSON.stringify(value.manifest)))).toBe(false)
+  }
+})
+
+it('refuses ambiguous or substituted raw manifests even with matching outer hashes and card counts', () => {
+  const { bytes, receipt } = production()
+  for (const raw of ['{', bytes.toString().replace('"schemaVersion":1', '"schemaVersion":2,"schemaVersion":1'),
+    bytes.toString().replace('layout.qpt', 'layout.qml'), bytes.toString().replace('"selections":[]', '"selections":[{}]')]) {
+    const bad = Buffer.from(raw)
+    expect(verifiedCartographyLayout(receipt(bad), request, bad)).toBeUndefined()
+  }
+})
+
+it.each(['layout.png', 'LAYOUT.PNG', '../layout.png'])('refuses an extra %s even with an intact QPT', (file) => {
+  const { bytes, receipt, expected } = production()
+  const { manifest } = receipt(bytes)
+  manifest.files.push({ ...expected, file })
+  const bad = Buffer.from(JSON.stringify(manifest))
+  expect(verifiedCartographyLayout(receipt(bad), request, bad)).toBeUndefined()
+})
+
+it('requires a print template beside the preview', () => {
+  const { bytes, receipt } = production()
+  const { manifest } = receipt(bytes)
+  manifest.files.splice(1)
+  const bad = Buffer.from(JSON.stringify(manifest))
+  expect(verifiedCartographyLayout(receipt(bad), request, bad)).toBeUndefined()
+})
+
+it('rejects other modes, identities, directories, members and untrusted cards', () => {
+  const { bytes, receipt } = production()
+  const value = receipt(bytes)
+  for (const patch of [{ mode: 'bundle-mixed-v1' }, { mode: 'png-multi-v1' }, { mode: 'bundle-typed-v2' },
+    { sessionId: 'other' }, { callId: 'other' }, { path: 'runs/other/layout.png' }, { path: 'runs/map/layout.qpt' },
+    { path: value.output.path }, { path: 'runs/map/../map/layout.png' }]) {
+    expect(verifiedCartographyLayout(value, { ...request, ...patch }, bytes)).toBeUndefined()
+  }
+  for (const patch of [{ tool: 'map.atlas.export' }, { plugin: 'foreign' }, { pluginVersion: '2' }, { workbench: invocation },
+    { receiptVersion: 1 }, { verifiedFacts: [] }, { deliveryCard: '' }, { output: { ...value.output, sizeBytes: 1 } },
+    { output: { ...value.output, path: 'runs/../production.json' } }]) {
+    expect(verifiedCartographyLayout({ ...value, ...patch }, request, bytes)).toBeUndefined()
+  }
 })

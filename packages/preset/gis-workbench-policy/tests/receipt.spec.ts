@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { cartographyReceipt } from '@deepseek-ai/dsh-gis-map-styling'
 import { expect, it } from 'vitest'
 import { nativeFacts, renderVerifiedFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { producerReceipt, producerReceiptV1 } from '../src/receipt.ts'
@@ -48,5 +50,34 @@ it('refuses chart receipts with a conflicting identity, invalid output claims or
     { qc: { status: 'PASSED' } }, { qc: { status: 'PASSED', readbackPassed: false } },
     { outputs: [{ ...chartFile, sha256: 'invalid' }] }, { output: chartFile }]) {
     expect(() => check({ ...chart, ...patch }, false, producerReceipt)).toThrow('PRODUCER')
+  }
+})
+
+it('keeps raw cartography v2 receipts bound to a single Session call and rejects v1 or wrapped substitutes', () => {
+  const identity = { ...context, tool: 'map.produce_cartography', plugin: 'gis-map-production' }
+  const manifest = {
+    schemaVersion: 1, assetSnapshotDigest: 'a'.repeat(64), layerCount: 1, selectedFeatureCount: 0, selections: [],
+    frameCount: 1, placedLabelCount: 0, labeledLayerCount: 0, styledLayerCount: 0, pages: [],
+    files: [{ file: 'layout.png', bytes: 80, sha256: 'b'.repeat(64) }, { file: 'layout.qpt', bytes: 90, sha256: 'c'.repeat(64) }],
+  }
+  const data = Buffer.from(JSON.stringify(manifest) + '\n')
+  const value = { manifest, ...cartographyReceipt(identity, {
+    path: 'runs/map/production.json', sha256: createHash('sha256').update(data).digest('hex'),
+    sizeBytes: data.length, mediaType: 'application/json',
+  }, [
+    ['layerCount', 1, 'layers', 'Frozen layers in the production manifest'],
+    ['selectedFeatureCount', 0, 'features', 'Selection feature IDs verified against their frozen layers'],
+    ['layoutFrameCount', 1, 'frames', 'Read-back QPT map frames'],
+    ['layoutPlacedLabelCount', 0, 'labels', 'Checked label placements on the print layout'],
+    ['atlasPageCount', 0, 'pages', 'Coverage pages verified against the plan'],
+    ['fileCount', 2, 'files', 'Checked cartography files in the production manifest'],
+  ]) }
+  expect(check(value, false, producerReceipt)).toEqual(value)
+  expect(() => check(value)).toThrow('PRODUCER')
+  expect(() => check(value, true, producerReceipt)).toThrow('RECEIPT')
+  for (const patch of [{ sessionId: 'foreign' }, { callId: 'foreign' }, { receiptVersion: 1 }, { workbench: identity },
+    { receiptVersion: undefined }, { deliveryCard: 'forged' }, { qc: { status: 'PASSED' } }, { outputs: [value.output] },
+    { manifest: { ...manifest, files: [manifest.files[0], manifest.files[0]] } }]) {
+    expect(() => check({ ...value, ...patch }, false, producerReceipt)).toThrow('PRODUCER')
   }
 })

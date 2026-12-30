@@ -1,18 +1,39 @@
 """Exercise native QGIS QML and multi-layer SLD on private fixture files."""
 
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
+import json
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from safe_xml import Refusal, read_xml, parse_xml
-from style_worker import inspect_style, run
+from style_worker import inspect_style, main, run
 
 
 class Styles(unittest.TestCase):
+    def test_worker_emits_only_closed_diagnostics(self):
+        private = "/host/private/style"
+        for error, code, phase, reason in (
+            (Refusal("UNSAFE_XML", private), "INVALID_STYLE", "input", "INVALID"),
+            (Refusal("ASSET_SNAPSHOT_DRIFT", private), "INVALID_INPUT", "input", "MISMATCH"),
+            (Refusal(private, private), "STYLE_FAILED", "execute", "FAILED"),
+            (ImportError(private), "BACKEND_UNAVAILABLE", "preflight", "UNAVAILABLE"),
+            (RuntimeError(private), "STYLE_FAILED", "execute", "FAILED"),
+        ):
+            stdout = StringIO()
+            with self.subTest(code=code), patch.object(Path, "read_bytes", return_value=b"{}"), \
+                    patch("style_worker.run", side_effect=error), redirect_stdout(stdout):
+                main()
+                self.assertEqual(json.loads(stdout.getvalue()), {
+                    "success": False, "error": {"code": code, "phase": phase, "reason": reason},
+                })
+
     def test_native_multi_layer_export_and_inspection(self):
         from qgis.core import Qgis
 

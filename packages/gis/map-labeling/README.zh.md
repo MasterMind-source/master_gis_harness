@@ -24,7 +24,7 @@ kind: package-bundle
 
 在受信任且可写的工作区启用随包提供的插件条目。配置 `python`、`qgisPrefix`、`qgisVersion`、`trustedRoots`、`maxFileBytes`、`maxOutputBytes`、`memoryBytes` 和 `timeoutMs`。沙箱需要 QGIS 3.44 或更新版本、GDAL 和字体。每次调用使用独立的 Qt 和 QGIS 目录。
 
-调用 `map.labeling.render`，传入本地矢量图层绑定、EPSG 预览范围、像素尺寸、DPI，以及新的 `runs/name`。在 Linux 上，宿主会按需创建 `runs/`。在 `style` 中绑定渲染器 QML，在 `labelingQml` 中绑定标注 QML。工具一并发布预览和核验后的 QML。
+调用 `map.labeling.render`，传入本地矢量图层绑定、EPSG 预览范围、像素尺寸、DPI，以及新的 `runs/name`。在 Linux 上，宿主会按需创建 `runs/`。在 `style` 中绑定渲染器 QML，在 `labelingQml` 中绑定标注 QML。工具一并发布预览和核验后的 QML。工作进程拒绝预览时，宿主会报告固定的错误代码、阶段和原因。
 
 <a id="label-placement"></a>
 ## 标注放置

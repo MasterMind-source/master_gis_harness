@@ -36,7 +36,7 @@ Call `map.styling.export` with ordered layer IDs, renderer specs and a new `runs
 
 SVG point markers accept a builtin or a `pack-id:symbol` selector. The exporter binds files and hashes to one `assetSnapshotDigest`, matching an explicit or workflow pin when supplied. QML embeds the verified SVG bytes. SLD references the exported SVG files in the same directory. The v2 result includes each QML path and digest for layout consumers.
 
-Use `map.styling.inspect` to check renderer structure and read the named layers or QML renderer type from a local style. QML and SLD parsing rejects DTDs, entity declarations, processing instructions, scripts and external links. The sandbox publishes the style directory after readback and preserves an existing destination.
+Use `map.styling.inspect` to check renderer structure and read the named layers or QML renderer type from a local style. QML and SLD parsing rejects DTDs, entity declarations, processing instructions, scripts and external links. The sandbox publishes the style directory after readback and preserves an existing destination. When inspection or export fails in the worker, the Host reports a fixed code, phase and reason.
 
 ## Publication
 

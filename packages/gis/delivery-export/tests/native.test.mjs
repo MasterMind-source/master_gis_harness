@@ -36,7 +36,10 @@ import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { WorkspaceFiles } from '@deepseek-ai/dsh-api-workspace-files'
 import { withWorkflowSandbox } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { cartographyReceipt } from '@deepseek-ai/dsh-gis-map-styling'
+import { visualQaFacts } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { createToolResultMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import '../../sandbox-runner/tests/isolated-broker.mjs'
 import { png as chartPng, svg as chartSvg } from './zip-fixture.mjs'
 
 const pkg = '@deepseek-ai/dsh-gis-delivery-export'
@@ -586,4 +589,203 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   } finally {
     t.after(() => rmSync(root, { recursive: true, force: true }))
   }
+})
+
+function productionReceipt(sessionId, callId, png, { extraFile, selected = false } = {}) {
+  const preview = { file: 'layout.png', sha256: hash(png), bytes: png.length }
+  const files = [preview, { file: 'layout.qpt', sha256: hash('template'), bytes: 8 }]
+  if (extraFile) files.push({ ...preview, file: extraFile })
+  const component = { required: false, present: false, valid: false, clipped: false }
+  const metrics = {
+    blankRatio: 0.5, edgeClipRatio: 0, clippedEdges: [], contrastRatio: 5, labelOverlapRate: 0,
+    placedLabelCount: 0, unplacedLabelCount: 0, labelRetentionRatio: 1, legend: component, scaleBar: component,
+    mapExtents: [[0, 0, 10, 10]], mapExtentClipped: false,
+  }
+  const visualQa = { maxRounds: 1, selectedRound: 1, selectedArtifact: preview, stopReason: 'passed',
+    rounds: [{ round: 1, adjustments: {}, metrics, pngSha256: preview.sha256 }] }
+  const manifest = {
+    schemaVersion: 1, assetSnapshotDigest: hash('assets'), layerCount: 1, selectedFeatureCount: 0, selections: [],
+    frameCount: 1, placedLabelCount: 0, labeledLayerCount: 0, styledLayerCount: 0, files, pages: [], visualQa,
+    ...(selected && { selectedBundle: 'baseline', baselineEvidence: { preview, metrics, files },
+      requiredFiles: files.map(row => row.file), atlasFormats: [] }),
+  }
+  // The native manifest retains Python number formatting and a final newline.
+  const json = JSON.stringify(manifest)
+  const bytes = Buffer.from(selected ? json : json.replace('"contrastRatio":5', '"contrastRatio":5.0') + '\n')
+  const receipt = cartographyReceipt({ sessionId, callId, plugin: 'gis-map-production', tool: 'map.produce_cartography' }, {
+    path: 'runs/map/production.json', sha256: hash(bytes), sizeBytes: bytes.length, mediaType: 'application/json',
+  }, [
+    ['layerCount', 1, 'layers', 'Frozen layers in the production manifest'],
+    ['selectedFeatureCount', 0, 'features', 'Selection feature IDs verified against their frozen layers'],
+    ['layoutFrameCount', 1, 'frames', 'Read-back QPT map frames'],
+    ['layoutPlacedLabelCount', 0, 'labels', 'Checked label placements on the print layout'],
+    ['atlasPageCount', 0, 'pages', 'Coverage pages verified against the plan'],
+    ['fileCount', files.length, 'files', 'Checked cartography files in the production manifest'],
+    ...visualQaFacts(visualQa),
+  ])
+  return { bytes, value: { ...receipt, manifest, schemaVersion: undefined, toolVersion: undefined } }
+}
+
+test('cartography delivery binds one Session layout to the published production manifest', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'layout-delivery-'))
+  const cwd = join(root, 'workspace')
+  const ctx = await deliveryHost(t, root, { ...config, workspaceRoot: cwd }, pkg)
+  const client = await deliveryClient(t, ctx, cwd)
+  const other = await deliveryClient(t, ctx, cwd)
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const base = { path: 'runs/map/layout.png', callId: 'production', output: 'reject.zip' }
+  const member = join(cwd, base.path)
+  const manifest = join(cwd, 'runs/map/production.json')
+  mkdirSync(join(cwd, 'runs/map'), { recursive: true })
+  const prepare = async (id, png = chartPng, options, patch) => {
+    const { bytes, value } = productionReceipt(client.session.id, id, png, options)
+    writeFileSync(manifest, bytes)
+    writeFileSync(member, png)
+    await client.record(id, value.output, { ...value, ...patch })
+    return { bytes, value }
+  }
+  const { bytes, value } = await prepare(base.callId)
+  const files = () => readdirSync(cwd, { recursive: true }).sort()
+  const reject = async (label, change, pattern, caller = client) => {
+    const before = files()
+    await caller.refuse(label, { ...base, ...change }, pattern)
+    assert.deepEqual(files(), before, label)
+  }
+
+  await t.test('single-v1 archives only the authenticated layout and the delivery manifest', async () => {
+    const result = await client.success({ ...base, mode: 'single-v1', output: 'layout.zip' })
+    assert.equal(result.version, 'single-v1')
+    assert.deepEqual(result.source, { path: base.path, sha256: hash(chartPng) })
+    assert.deepEqual(result.inputs, [{ ...result.source, sizeBytes: chartPng.length }])
+    assert.equal(result.members.length, 1)
+    const [entry] = result.members
+    assert.equal(entry.mediaType, 'image/png')
+    assert.equal(entry.role, 'map-image')
+    assert.equal(entry.source.sessionId, client.session.id)
+    assert.equal(entry.source.callId, base.callId)
+    assert.equal(entry.source.tool, value.tool)
+    assert.equal(entry.source.recordedPath, base.path)
+    const archived = execFileSync(config.python, ['-I', '-B', '-c', `
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.namelist() == ['map/map.png', 'manifest.json']
+    [member] = json.loads(archive.read('manifest.json'))['entries']
+    assert member == json.loads(sys.argv[2])
+    sys.stdout.buffer.write(archive.read(member['packagePath']))
+`, join(cwd, 'layout.zip'), JSON.stringify(entry)])
+    assert.deepEqual(archived, chartPng)
+  })
+
+  await t.test('rejects foreign history even with a project grant, companions and unrelated JSON', async () => {
+    await reject('missing receipt', {}, /PRODUCER/, other)
+    const sourceSessionId = client.session.id
+    const sourceRevision = hash((await ctx.sessionPersistence.stat(sourceSessionId)).revision)
+    const off = ctx.on('gis/authorize-receipt-v1', async () => value.output)
+    try {
+      await reject('foreign project layout', { sourceSessionId, sourceRevision, project: 'trusted', projectRevision: 1 },
+        /PRODUCER/, other)
+    } finally { off() }
+    await reject('thematic layout', { statisticsCallId: 'stats', styleCallId: 'style' }, /COMPANION/)
+    await reject('typed layout', { mode: 'bundle-typed-v2', additionalCallIds: ['extra'] }, /COMPANION/)
+    await reject('mixed layout', { mode: 'bundle-mixed-v1', mapCallId: 'map' }, /COMPANION/)
+    await reject('validation on layout', { validationCallId: 'qc' }, /COMPANION/)
+    await reject('manifest as primary', { path: value.output.path }, /PATH/)
+    await client.record('style', value.output, { tool: 'map.create_style', pluginVersion: '1.0.0',
+      schemaVersion: undefined, toolVersion: undefined, qc: { readbackPassed: true } })
+    await reject('unrelated JSON producer', { callId: 'style' }, /SOURCE_NOT_RECORDED/)
+    await reject('unrelated JSON file', { callId: 'style', path: value.output.path }, /PATH/)
+  })
+
+  await t.test('rejects wrong directories, traversal and linked files even with the right bytes', async () => {
+    mkdirSync(join(cwd, 'runs/other'))
+    const alternate = join(cwd, 'runs/other/layout.png')
+    writeFileSync(alternate, chartPng)
+    for (const path of ['runs/other/layout.png', 'runs/map/../map/layout.png', 'runs/map/other.png']) {
+      await reject(path, { path }, /SOURCE_NOT_RECORDED/)
+    }
+    for (const target of [member, manifest]) {
+      const original = join(root, 'saved')
+      renameSync(target, original)
+      try {
+        for (const link of [symlinkSync, linkSync]) {
+          link(original, target)
+          await reject(link.name + target, {}, /PATH/)
+          unlinkSync(target)
+        }
+      } finally { renameSync(original, target) }
+    }
+    const directory = join(cwd, 'runs/map')
+    const saved = join(root, 'saved-directory')
+    renameSync(directory, saved)
+    symlinkSync(saved, directory)
+    try {
+      await reject('linked production directory', {}, /PATH/)
+    } finally {
+      unlinkSync(directory)
+      renameSync(saved, directory)
+    }
+  })
+
+  await t.test('rejects size and digest changes, including a byte-only manifest edit', async () => {
+    writeFileSync(manifest, Buffer.concat([bytes.subarray(0, -1), Buffer.from(' ')]))
+    await reject('manifest digest', {}, /SOURCE_NOT_RECORDED/)
+    writeFileSync(manifest, bytes.subarray(1))
+    await reject('manifest size', {}, /SOURCE_CHANGED/)
+    writeFileSync(manifest, bytes)
+    writeFileSync(member, chartPng.subarray(1))
+    await reject('layout size', {}, /SOURCE_CHANGED/)
+    const changed = Buffer.from(chartPng)
+    changed[changed.length - 1] ^= 1
+    writeFileSync(member, changed)
+    await reject('layout digest', {}, /SOURCE_CHANGED/)
+    writeFileSync(member, chartPng)
+  })
+
+  await t.test('refuses a replacement after ZIP validation and removes all staging files', async () => {
+    for (const target of [member, manifest]) {
+      let swapped = false
+      const signal = new AbortController().signal
+      await withWorkflowSandbox({
+        budget: { maxCpuThreads: 1, maxRamMiB: 4096, maxWallClockSec: 120, allowGpu: false },
+        runId: 'layout-swap', signal,
+        beforeCommit([archive]) {
+          assert.ok(existsSync(archive.stagedPath))
+          const replacement = join(root, 'replacement')
+          copyFileSync(target, replacement)
+          renameSync(replacement, target)
+          swapped = true
+          return () => assert.fail('replacement committed')
+        },
+      }, () => reject('pre-publish swap ' + target, {}, /SOURCE_CHANGED/))
+      assert.ok(swapped)
+    }
+  })
+
+  await t.test('rejects forged identity, facts and ambiguous member lists', async () => {
+    for (const [callId, patch] of [
+      ['foreign', { sessionId: other.session.id }], ['wrong-call', { callId: 'other' }],
+      ['forged-card', { deliveryCard: 'forged' }], ['forged-facts', { verifiedFacts: [] }],
+    ]) {
+      await prepare(callId, chartPng, undefined, patch)
+      await reject(callId, { callId }, /PRODUCER/)
+    }
+    for (const [i, extraFile] of ['layout.png', 'LAYOUT.PNG', '../layout.png'].entries()) {
+      const callId = 'extra-' + i
+      await prepare(callId, chartPng, { extraFile })
+      await reject(extraFile, { callId }, /PRODUCER/)
+    }
+  })
+
+  await t.test('checks the PNG signature even when size, digest and receipt agree', async () => {
+    const corrupt = Buffer.from(chartPng)
+    corrupt[7] ^= 1
+    for (const [callId, data] of [['non-png', chartSvg], ['signature', corrupt]]) {
+      await prepare(callId, data)
+      await reject(callId, { callId }, /PNG_FORMAT/)
+    }
+    await prepare('selected', chartPng, { selected: true })
+    const retry = await client.success({ ...base, callId: 'selected', output: 'selected.zip' })
+    assert.equal(retry.usage.sessionBytes, 2 * chartPng.length)
+    assert.equal(retry.version, 'single-v1')
+  })
 })

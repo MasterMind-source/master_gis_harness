@@ -180,6 +180,15 @@ async function assertNoOverflow(page, context) {
   assert.ok(!dimensions.drawer && dimensions.vertical <= 0 && dimensions.content <= dimensions.viewport, `${context} ${JSON.stringify(dimensions)}`)
 }
 
+function contrast(first, second) {
+  const luminance = color => color.match(/\d+/g).map(channel => {
+    const srgb = Number(channel) / 255
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+  }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0)
+  const values = [luminance(first), luminance(second)]
+  return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)
+}
+
 test('Chromium IPC mock', async t => {
   const { chromium } = await import(process.env.GIS_PLAYWRIGHT ? pathToFileURL(process.env.GIS_PLAYWRIGHT) : 'playwright-core')
   const browser = await chromium.launch({ executablePath: process.env.GIS_CHROMIUM })
@@ -423,6 +432,59 @@ test('Chromium IPC mock', async t => {
         await assertFocus(page, 'settings-toggle')
       }
     }
+  })
+
+  await t.test('system themes keep status pills readable and forced colors show control borders and focus', async t => {
+    const { page } = await openMock(t, browser, packOptions, { saved: workspace, doctor: () => ({
+      checks: [{ name: 'bwrap', ok: true, required: true }, { name: 'xpra', ok: false, required: false }],
+    }) })
+    await page.waitForSelector('#start:enabled')
+    await page.click('#settings-toggle')
+    await page.click('#diagnostics-tab')
+    await page.locator('#health details summary').click()
+    const pills = [
+      ['release', '.release .badge'],
+      ['API ready', '#credential-init.ok'],
+      ['passed', '#health details .badge.ok'],
+      ['optional', '#health details .badge.warn'],
+    ]
+    const colors = selector => page.locator(selector).evaluate(node => {
+      const { color, backgroundColor, borderColor, outlineColor, outlineStyle, outlineWidth } = getComputedStyle(node)
+      return { color, backgroundColor, borderColor, outlineColor, outlineStyle, outlineWidth }
+    })
+    for (const [colorScheme, canvas] of [['light', 'rgb(244, 247, 250)'], ['dark', 'rgb(24, 31, 41)']]) {
+      await page.emulateMedia({ colorScheme })
+      assert.equal((await colors('html')).backgroundColor, canvas)
+      const ratios = []
+      for (const [label, selector] of pills) {
+        const { color, backgroundColor } = await colors(selector)
+        const ratio = contrast(color, backgroundColor)
+        assert.ok(ratio >= 4.5, `${colorScheme} ${label} ${ratio.toFixed(2)}:1`)
+        ratios.push(`${label} ${ratio.toFixed(2)}:1`)
+      }
+      t.diagnostic(`${colorScheme} ${ratios.join(', ')}`)
+    }
+
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
+    const warning = await colors('#health details .badge.warn')
+    assert.ok(contrast(warning.color, warning.backgroundColor) >= 4.5)
+    assert.ok(contrast(warning.borderColor, warning.backgroundColor) >= 3)
+    await page.focus('#settings-close')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Shift+Tab')
+    await assertFocus(page, 'settings-close')
+    const button = await colors('#settings-close')
+    const dialog = await colors('#advanced-settings')
+    assert.ok(contrast(button.borderColor, button.backgroundColor) >= 3)
+    assert.ok(contrast(dialog.borderColor, dialog.backgroundColor) >= 3)
+    assert.equal(button.outlineStyle, 'solid')
+    assert.equal(button.outlineWidth, '2px')
+    assert.ok(contrast(button.outlineColor, dialog.backgroundColor) >= 3)
+    t.diagnostic(`forced colors warning text ${contrast(warning.color, warning.backgroundColor).toFixed(2)}:1, ` +
+      `focus ring ${contrast(button.outlineColor, dialog.backgroundColor).toFixed(2)}:1`)
+    await page.click('#settings-close')
+    assert.equal(await page.locator('#terrain').isVisible(), false)
+    assert.equal(await page.locator('#start').evaluate(node => getComputedStyle(node).transitionDuration), '0s')
   })
 
   await t.test('the running workspace previews and independently confirms a GeoAI target before a polled rollback', async t => {

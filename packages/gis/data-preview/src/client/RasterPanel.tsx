@@ -1,5 +1,5 @@
 /** Raster studio controls, comparison views, and sample statistics. */
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { useId, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { GisKey } from './locales.ts'
 import { SwipeDivider } from './SwipeDivider.tsx'
 import { errorMessage, type RasterSettings, type useDatasetReads } from './useDatasetReads.tsx'
@@ -40,6 +40,7 @@ export function RasterPanel({
   } = comparison
   const activeHistogram = raster?.histogram[0] ?? []
   const maxHistBin = Math.max(1, ...activeHistogram)
+  const histogramLabel = useId()
 
   return (
     <section className={`${css.card} ${css.body}`} aria-label={t('raster')} data-testid="gis-raster-studio">
@@ -239,11 +240,14 @@ export function RasterPanel({
 
           {activeHistogram.length > 0 && (
             <div>
-              <div className={css.muted}>{t('histogramTitle')}</div>
-              <svg className={css.histogramSvg} data-testid="gis-raster-histogram" viewBox="0 0 320 42" preserveAspectRatio="none">
+              <div className={css.muted} id={histogramLabel}>{t('histogramTitle')}</div>
+              <svg className={css.histogramSvg} data-testid="gis-raster-histogram" role="img"
+                aria-labelledby={histogramLabel} viewBox="0 0 324 42" preserveAspectRatio="none">
+                <path className={css.histogramAxis} d="M2 2 V40 H322" />
                 {activeHistogram.map((count, i) => {
+                  if (count <= 0) return null
                   const h = Math.max(1, Math.round((count / maxHistBin) * 38))
-                  return <rect key={i} x={i * 10 + 1} y={40 - h} width={8} height={h} fill="#0f766e" opacity={0.82} />
+                  return <rect key={i} x={i * 10 + 4} y={40 - h} width={8} height={h} className={css.histogramBar} />
                 })}
               </svg>
             </div>

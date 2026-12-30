@@ -272,15 +272,43 @@ def run(request, inputs, output):
     return inspection
 
 
+REFUSAL_DIAGNOSTICS = {
+    "INVALID_STYLE": ("INVALID_STYLE", "input", "INVALID"),
+    "INVALID_XML": ("INVALID_STYLE", "input", "INVALID"),
+    "UNSAFE_XML": ("INVALID_STYLE", "input", "INVALID"),
+    "ASSET_SNAPSHOT_DRIFT": ("INVALID_INPUT", "input", "MISMATCH"),
+    "VERSION": ("BACKEND_UNAVAILABLE", "preflight", "UNAVAILABLE"),
+}
+
+
+def failure_diagnostic(error):
+    """Map a worker exception to the Host's closed diagnostic fields."""
+    fallback = ("STYLE_FAILED", "execute", "FAILED")
+    if isinstance(error, Refusal):
+        fields = REFUSAL_DIAGNOSTICS.get(error.code, fallback)
+    elif isinstance(error, ImportError):
+        fields = ("BACKEND_UNAVAILABLE", "preflight", "UNAVAILABLE")
+    elif isinstance(error, (MemoryError, OverflowError)):
+        fields = ("RESOURCE_LIMIT", "execute", "LIMIT_EXCEEDED")
+    elif isinstance(error, FileNotFoundError):
+        fields = ("INVALID_INPUT", "input", "MISSING")
+    elif isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        fields = ("INVALID_INPUT", "input", "INVALID")
+    else:
+        fields = fallback
+    code, phase, reason = fields
+    return dict(code=code, phase=phase, reason=reason)
+
+
 def main():
+    """Write one success or closed failure reply for the current job."""
     try:
         inputs = Path("/input")
         result = run(json.loads((inputs / "request.json").read_bytes()), inputs, Path("/output"))
-    except Refusal as error:
-        result = {"error": error.code, "message": str(error)}
-    except (ImportError, OSError, RuntimeError, ValueError, OverflowError):
-        result = {"error": "STYLE_FAILED", "message": "Check the configured PyQGIS runtime and the style specification."}
-    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+        reply = json.dumps(result, ensure_ascii=True, allow_nan=False)
+    except Exception as error:
+        reply = json.dumps({"success": False, "error": failure_diagnostic(error)})
+    print(reply)
 
 
 if __name__ == "__main__":

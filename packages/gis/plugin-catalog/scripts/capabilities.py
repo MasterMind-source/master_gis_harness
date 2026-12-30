@@ -106,7 +106,7 @@ def audit(package, tools, rows, *, extension=None):
     kinds, versions = set(), set()
     for cap in caps:
         tool = cap['tool']
-        if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch', 'composite'}:
+        if tool in rows or set(cap) - {'tool', 'profile', 'version', 'artifactKind', 'batch', 'composite', 'layoutDelivery'}:
             raise ValueError(f'duplicate or invalid tool: {tool}')
         if tool.startswith('geoai.') and tool != 'geoai.run_python' and (
             planner_tools is None or tool not in planner_tools
@@ -119,6 +119,11 @@ def audit(package, tools, rows, *, extension=None):
         ):
             raise ValueError('GeoAI requires separate approval without static grants')
         grants = sorted(name for name, names in permissions.items() if tool in names)
+        if tool == 'map.produce_cartography':
+            if grants or cap.get('layoutDelivery') != {'mode': 'single-v1', 'file': 'layout.png'}:
+                raise ValueError(f'invalid layout delivery grant: {tool}')
+        elif 'layoutDelivery' in cap:
+            raise ValueError(f'unreviewed layout delivery grant: {tool}')
         if 'batchRead' in grants and 'readOnly' not in grants:
             raise ValueError(f'batch read requires read-only operation: {tool}')
         if 'batch' in cap:

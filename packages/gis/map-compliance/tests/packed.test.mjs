@@ -103,14 +103,27 @@ test('packed compliance checks in Cordis', { timeout: 60000 }, async t => {
     'FAIL', [['UNKNOWN', unknown], ['FAIL', absent], ['UNKNOWN', review]])
   await check('64 rules', { rules: many(64) }, 'PASS', many(64).map(() => ['PASS', declared]))
 
-  async function refuse(name, fixture, code) {
+  const invalidInput = ['INVALID_INPUT', 'input', 'INVALID']
+  const invalidSchema = ['SCHEMA_INVALID', 'input', 'INVALID']
+  const reportLimit = ['RESOURCE_LIMIT', 'export', 'LIMIT_EXCEEDED']
+  async function refuse(name, fixture, code, fields) {
     await t.test(name, async () => {
       const { result, output } = await invoke(fixture)
       assert.equal(result.isError, true)
-      assert.match(result.error.message, new RegExp('^' + code + '(?: — |:)'))
+      if (fields) {
+        const [phase, reason] = fields
+        const action = code === 'RESOURCE_LIMIT' ? 'Inspect the failure before retrying. Do not retry automatically.'
+          : 'Correct the input before retrying.'
+        assert.equal(result.error.message, `${code} — phase=${phase} reason=${reason}. ${action}`)
+      } else {
+        assert.match(result.error.message, new RegExp('^' + code + '(?: — |:)'))
+      }
       if (code === 'OUTPUT_EXISTS') assert.equal(readFileSync(output, 'utf8'), 'existing')
       else assert.equal(existsSync(output), false)
     })
+  }
+  function refuseWorker(name, fixture, [code, ...fields]) {
+    return refuse(name, fixture, code, fields)
   }
   for (const key of Object.keys(files)) {
     await refuse('missing ' + key, { args: { [key]: 'missing.' + files[key].split('.')[1] } }, 'PATH_DENIED')
@@ -124,10 +137,10 @@ test('packed compliance checks in Cordis', { timeout: 60000 }, async t => {
     rules: [size], setup: cwd => writeFileSync(join(cwd, files.map + '.aux.xml'), 'untrusted'),
   }, 'PASS', [['PASS', passSize]])
   await refuse('existing report', { setup: cwd => writeFileSync(join(cwd, report), 'existing') }, 'OUTPUT_EXISTS')
-  await refuse('aliased JSON inputs', { args: { metadata: files.rules } }, 'INPUT')
+  await refuseWorker('aliased JSON inputs', { args: { metadata: files.rules } }, invalidInput)
   await refuse('empty map', { map: '' }, 'INPUT_SIZE')
   await refuse('file above limit', { meta: ' '.repeat(host.config.maxFileBytes + 1) }, 'BUDGET_EXCEEDED')
-  await refuse('oversized report', { rules: [{ ...size, id: '圖'.repeat(2650) }] }, 'OUTPUT_LIMIT')
+  await refuseWorker('oversized report', { rules: [{ ...size, id: '圖'.repeat(2650) }] }, reportLimit)
   await refuse('oversized job', { args: { rules: 'x'.repeat(65536) } }, 'INPUT')
 
   const corrupt = Buffer.from(png)
@@ -136,7 +149,7 @@ test('packed compliance checks in Cordis', { timeout: 60000 }, async t => {
     ['bad signature', 'not a map'], ['truncated dimensions', png.subarray(0, 18)],
     ['header without image', png.subarray(0, 24)], ['corrupt image', corrupt],
     ['zero width', invalidWidth(0)], ['extreme width', invalidWidth(10001)],
-  ]) await refuse(name, { map }, 'MAP_FORMAT')
+  ]) await refuseWorker(name, { map }, invalidInput)
 
   function invalidWidth(width) {
     const header = Buffer.from(png.subarray(16, 29))
@@ -144,19 +157,19 @@ test('packed compliance checks in Cordis', { timeout: 60000 }, async t => {
     return Buffer.concat([png.subarray(0, 8), chunk('IHDR', header), png.subarray(33)])
   }
   for (const meta of ['{', [], { schemaVersion: true }, { schemaVersion: 2 }, '{"schemaVersion":1,"title":NaN}']) {
-    await refuse('invalid metadata ' + JSON.stringify(meta), { meta }, 'METADATA')
+    await refuseWorker('invalid metadata ' + JSON.stringify(meta), { meta }, invalidSchema)
   }
   for (const set of ['{', [], {}, { ...ruleSet([size]), schemaVersion: true }, { ...ruleSet([title]), ruleSetId: '' }]) {
-    await refuse('invalid rule set ' + JSON.stringify(set), { set }, 'RULESET')
+    await refuseWorker('invalid rule set ' + JSON.stringify(set), { set }, invalidSchema)
   }
   for (const [name, rules] of [
     ['no rules', []], ['65 rules', many(65)], ['non-object', [null]], ['missing fields', [{}]],
     ['unknown category', [{ ...title, category: 'other' }]], ['empty id', [{ ...title, id: '' }]],
     ['bad field', [{ ...title, field: 'a.b' }]], ['long field', [{ ...title, field: 'x'.repeat(65) }]],
     ['missing dimensions', [{ ...size, expected: {} }]],
-  ]) await refuse(name, { rules }, 'RULESET')
+  ]) await refuseWorker(name, { rules }, invalidSchema)
   for (const width of [true, 0, -1, 1.5, 2 ** 50]) {
-    await refuse('invalid expected width ' + width, { rules: [{ ...size, expected: { width, height: 1 } }] }, 'RULESET')
+    await refuseWorker('invalid expected width ' + width, { rules: [{ ...size, expected: { width, height: 1 } }] }, invalidSchema)
   }
   await t.test('tool schema rejects missing and non-string arguments', async () => {
     for (const args of [{}, { ...files, metadata: 7 }]) {

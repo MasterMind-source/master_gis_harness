@@ -140,6 +140,10 @@ it('attaches only the displayed raster bands, with the comparison bands and swip
   const ui = render(<Pane {...slot} read={vi.fn()} t={key => en[key]} />)
   try {
     await ui.findByTestId('gis-attach-selection')
+    const histogram = ui.getByRole('img', { name: en.histogramTitle })
+    expect(histogram).toBe(ui.getByTestId('gis-raster-histogram'))
+    expect(histogram.querySelector('path')).toBeTruthy()
+    expect(histogram.querySelectorAll('rect')).toHaveLength(1)
     expect(ui.queryByRole('button', { name: en.overlayBrowseWorkspace })).toBeNull()
     fireEvent.change(ui.getByTestId('gis-raster-band-mode'), { target: { value: 'rgb' } })
     expect(ui.queryByTestId('gis-attach-selection')).toBeNull()

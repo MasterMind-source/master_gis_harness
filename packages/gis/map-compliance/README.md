@@ -26,7 +26,7 @@ A packed file declares `schemaVersion: 1`, `ruleSetId`, optional `ruleSetVersion
 
 Every report and tool result explicitly sets `summary.legalStatus` to `UNKNOWN` and `summary.reviewRequired` to `true`, including when every technical check passes. Statutory decisions and map review approval require separate action by an authorized human reviewer.
 
-Configure host `trustedRoots`, the Linux worker paths and the native resource limits. The writable Session receives a new `compliance-report.json` after readback. The `gis.receipt.v2` result identifies the producer and version and binds technical counts to the checked report SHA-256. A pin or rule validation error leaves the destination untouched.
+Configure host `trustedRoots`, the Linux worker paths and the native resource limits. The writable Session receives a new `compliance-report.json` after readback. The `gis.receipt.v2` result identifies the producer and version and binds technical counts to the checked report SHA-256. A pin or rule validation error leaves the destination untouched. A worker failure supplies a fixed code, phase and reason for the Host to display.
 
 ## Dev Note
 

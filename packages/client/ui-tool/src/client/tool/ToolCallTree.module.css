@@ -5,8 +5,8 @@
 .subCalls {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin: 4px 0 2px 22px;
   padding-left: 8px;
-  border-left: 0.5px solid var(--dsw-alias-border-l2);
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
 }

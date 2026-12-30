@@ -1,11 +1,11 @@
 /** Export authorized recorded GIS artifacts with bounded lineage and QC. */
-import { emitReceiptV2 } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
+import { emitReceiptV2, verifiedCartographyLayout } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { SandboxError } from '@deepseek-ai/dsh-gis-sandbox-runner'
 import { auditedProducer } from '@deepseek-ai/dsh-gis-workbench-policy'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ExportError, fail, object, receipts } from './receipt.ts'
-import { deliver } from './delivery.ts'
+import { deliver, readProductionManifest } from './delivery.ts'
 import { artifacts, bundle, chartArtifact, checkLegacySources, typedMember, type Item } from './bundle.ts'
 
 import type {} from '@deepseek-ai/dsh-fs'
@@ -256,6 +256,7 @@ export function apply(ctx: Context, config: Config): void {
                     (revision !== undefined && revision !== history.revision)) fail('SESSION_CHANGED')
                   revision = history.revision
                   const value = history.get(callId)
+                  if (!value || (cross && value.tool === 'map.produce_cartography')) fail('PRODUCER')
                   if (grant) match(value.output, grant)
                   const raw = JSON.stringify(value)
                   if (original !== undefined && original !== raw) fail('SESSION_CHANGED')
@@ -269,15 +270,29 @@ export function apply(ctx: Context, config: Config): void {
               }
               const record = await read(primary, args.callId)
               const producer = auditedProducer(record.tool)
-              let chart: Item | undefined
-              if (producer?.profile === 'map-chart') {
+              let selected: Item | undefined
+              let production: Awaited<ReturnType<typeof readProductionManifest>> | undefined
+              if (record.tool === 'map.produce_cartography') {
+                const mode = args.mode ?? inferred
+                if (mode !== 'single-v1') fail('COMPANION')
+                if (kind !== 'png' || record.sessionId !== session.id || record.callId !== args.callId) fail('PRODUCER')
+                production = await readProductionManifest(ctx, scope, signal, link(record.output))
+                const layout = verifiedCartographyLayout(record, {
+                  sessionId: session.id, callId: args.callId, mode, path: args.path,
+                }, production.bytes)
+                if (!layout) fail('SOURCE_NOT_RECORDED')
+                selected = {
+                  ...link(layout), ...artifacts.png, role: 'map-image',
+                  source: { ...source(record), schema: record.receiptVersion },
+                }
+              } else if (producer?.profile === 'map-chart') {
                 if (typed || mixed || args.statisticsCallId !== undefined) fail('COMPANION')
                 if (producer.artifactKind !== kind || !producer.version) fail('PRODUCER')
-                chart = chartMember(record, args.path, producer.version)
+                selected = chartMember(record, args.path, producer.version)
               }
-              const recordedOutput = chart ?? link(record.output)
+              const recordedOutput = selected ?? link(record.output)
               if (recordedOutput.path !== args.path) fail('SOURCE_NOT_RECORDED')
-              const items = chart ? [chart] : typed ? [spatialMember(record, 0)] : members(
+              const items = selected ? [selected] : typed ? [spatialMember(record, 0)] : members(
                 record,
                 kind,
                 args.statisticsCallId === undefined ? undefined : await read(primary, args.statisticsCallId),
@@ -301,6 +316,7 @@ export function apply(ctx: Context, config: Config): void {
               }
               const result = await deliver(ctx, operation.config, {
                 ...attempt,
+                ...(production && { productionManifest: production.pin }),
                 current: async () => { for (const check of checks) await check() },
                 items,
                 output: args.output,

@@ -10,6 +10,22 @@ from capabilities import audit, audit_extensions
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_only_cartography_can_grant_single_layout_delivery(self):
+        package = json.loads((root.parent / 'map-production/package.json').read_text())
+        data = package['dshGis']
+        sibling, production = data['capabilities']
+        tools = [sibling['tool'], production['tool']]
+        for grant in [None, {'mode': 'bundle-typed-v2', 'file': 'layout.png'},
+                      {'mode': 'single-v1', 'file': 'production.json'}, {**production['layoutDelivery'], 'extra': True}]:
+            with self.subTest(grant=grant), self.assertRaisesRegex(ValueError, 'layout delivery'):
+                caps = [sibling, dict(production, layoutDelivery=grant)]
+                audit(dict(package, dshGis=dict(data, capabilities=caps)), tools, {})
+        with self.assertRaisesRegex(ValueError, 'layout delivery'):
+            audit(dict(package, dshGis=dict(data, permissions={'delivery': tools})), tools, {})
+        sibling['layoutDelivery'] = production['layoutDelivery']
+        with self.assertRaisesRegex(ValueError, 'layout delivery'):
+            audit(package, tools, {})
+
     def test_geoai_planners_and_reviewed_execution_have_distinct_grants(self):
         package = json.loads((root.parent / 'geoai-lab/package.json').read_text())
         owners = {'gis-geoai-vision-guide', 'gis-geoai-tabular-ml'}

@@ -27,7 +27,7 @@ kind: package-bundle
 
 即使所有技术检查通过，报告和工具结果也总是明确设置 `summary.legalStatus` 为 `UNKNOWN`、`summary.reviewRequired` 为 `true`。法定决定及审图批准须由具备权限的人员另行作出。
 
-配置宿主 `trustedRoots`、Linux 工作进程路径及原生资源限额。回读后，工具向可写会话发布新的 `compliance-report.json`。`gis.receipt.v2` 结果标明生产插件及版本，并将技术检查计数绑定到已核验的报告 SHA-256。快照或规则校验失败时，目标保持原样。
+配置宿主 `trustedRoots`、Linux 工作进程路径及原生资源限额。回读后，工具向可写会话发布新的 `compliance-report.json`。`gis.receipt.v2` 结果标明生产插件及版本，并将技术检查计数绑定到已核验的报告 SHA-256。快照或规则校验失败时，目标保持原样。工作进程失败时会提供固定的错误代码、阶段和原因，由宿主显示。
 
 <a id="dev-note"></a>
 ## 开发备注

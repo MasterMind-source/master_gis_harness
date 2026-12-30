@@ -1,17 +1,20 @@
 """Exercise native PAL placement, QML round trips and XML admission on local data."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 GIS = Path(__file__).resolve().parents[2]
 for directory in (GIS / "map-labeling/src", GIS / "map-layout/src", GIS / "map-styling/src"):
     sys.path.insert(0, str(directory))
 
 from labeling import literal_expression, read_label_xml, read_profile
-from label_worker import export_labels, measure_positions, render_preview, verify_positions
+from label_worker import LayerRefusal, export_labels, main, measure_positions, render_preview, verify_positions
 from print_worker import load_layers
 from safe_xml import Refusal, configure_qgis
 
@@ -28,6 +31,25 @@ def vector(layer, path, placement, **settings):
     labels = {"field": "label", "placement": placement, "priority": 7, "spacingMm": 1.2,
               "sizePt": 10, "color": "#121212", **settings}
     return {"id": layer, "title": layer, "alias": path, "obstacleWeight": 0.5, "labels": labels}
+
+
+class WorkerDiagnosticsTest(unittest.TestCase):
+    def test_worker_emits_only_closed_diagnostics(self):
+        private = "/host/private/layer"
+        for error, code, phase, reason in (
+            (Refusal("LABEL_COLLISION", private), "OUTPUT_QC_FAILED", "layout", "OVERLAP"),
+            (LayerRefusal("DRIVER", private), "INVALID_LAYER", "input", "INVALID"),
+            (Refusal("EXPORT_FAILED", private), "EXPORT_FAILED", "export", "WRITE_FAILED"),
+            (Refusal(private, private), "LABELING_FAILED", "execute", "FAILED"),
+            (OSError(private), "LABELING_FAILED", "execute", "FAILED"),
+        ):
+            stdout = StringIO()
+            with self.subTest(code=code), patch.object(Path, "read_bytes", return_value=b"{}"), \
+                    patch("label_worker.render", side_effect=error), redirect_stdout(stdout):
+                main()
+                self.assertEqual(json.loads(stdout.getvalue()), {
+                    "success": False, "error": {"code": code, "phase": phase, "reason": reason},
+                })
 
 
 class LabelingTest(unittest.TestCase):

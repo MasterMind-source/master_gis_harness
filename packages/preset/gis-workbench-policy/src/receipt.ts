@@ -119,7 +119,7 @@ function approvedChart(
  * @param id - expected call
  * @param session - source Session
  * @param fail - consumer refusal
- * @param readback - Authorized companion file bytes for native cards that omit measurements or invocation IDs.
+ * @param readback - Authorized companion bytes or production.json. A lookup without manifest bytes grants no layout access.
  * @returns Normalized identity with original receipt fields. Charts retain their published outputs array.
  */
 export function producerReceipt(
@@ -165,6 +165,8 @@ export function producerReceipt(
   const identity = { tool: call, plugin: producer.id, sessionId: session, callId: id }
   if (native) {
     if (!verifiedNativeReceipt(result, identity, readback)) fail('PRODUCER')
+  } else if (producer.profile === 'cartography-production') {
+    if (result.tool !== call || !matchesReceiptV2(result, readback)) fail('PRODUCER')
   } else if (producer.profile === 'map-chart') {
     if (!approvedChart(result, identity)) fail('PRODUCER')
   } else if (result.tool !== call || result.success !== true || !approved(result)) fail('PRODUCER')

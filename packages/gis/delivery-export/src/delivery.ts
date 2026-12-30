@@ -16,6 +16,8 @@ const ledger = new WeakMap<object, { used: number; reserved: number; unknown: bo
 /** Workspace source and its approved ZIP member name. */
 export type DeliveryInput = { path: string; size: unknown; sha256: string; packagePath: string }
 
+type ProductionManifest = { path: string; sha256: string; sizeBytes: number; version: string }
+
 /** Transaction requirements shared by Session and DAG archives. */
 export type DeliveryJob<I extends DeliveryInput, M extends Fingerprint> = {
   session: object
@@ -26,6 +28,7 @@ export type DeliveryJob<I extends DeliveryInput, M extends Fingerprint> = {
   deadline: number
   current(): void | Promise<void>
   beforePublish?: () => void
+  productionManifest?: ProductionManifest
   items: I[]
   output: string
   archiveLimits?: {
@@ -56,6 +59,47 @@ export function checkSourcePath(path: string): void {
   const parts = path.split('/')
   if (path.length > 1024 || /[\\:%|\x00-\x1f]/.test(path) || parts.length > 64 ||
     parts.some(part => !part || part.endsWith('.') || part !== part.trim())) fail('PATH')
+}
+
+async function sourceStat(ctx: Context, scope: WorkspaceFileScope, signal: AbortSignal, path: string, size: unknown) {
+  checkSourcePath(path)
+  const full = join(scope.workspaceRoot, path)
+  let parent = scope.workspaceRoot
+  for (const part of path.split('/')) {
+    parent = join(parent, part)
+    const info = await lstat(parent)
+    if (parent === full ? !info.isFile() || info.nlink !== 1 : !info.isDirectory()) fail('PATH')
+  }
+  const stat = await ctx.workspaceFiles.stat(scope, full, signal)
+  if (stat.absolutePath !== full || stat.bytes === undefined || (size !== undefined && size !== stat.bytes))
+    fail('SOURCE_CHANGED')
+  return { full, sizeBytes: stat.bytes, version: stat.version }
+}
+
+/** Read the producer's original JSON bytes without normalizing numbers or whitespace.
+ * @param ctx - Native workspace provider.
+ * @param scope - Invoking Session and authorized root.
+ * @param signal - Export deadline and cancellation.
+ * @param output - Authenticated cartography manifest reference.
+ * @returns Raw bytes and the file identity to retain through sandbox publication.
+ */
+export async function readProductionManifest(
+  ctx: Context, scope: WorkspaceFileScope, signal: AbortSignal, output: Pick<DeliveryInput, 'path' | 'sha256' | 'size'>,
+) {
+  const { path, sha256, size } = output
+  const { full, sizeBytes, version } = await sourceStat(ctx, scope, signal, path, size)
+  if (sizeBytes !== size || sizeBytes < 1 || sizeBytes > 128 * 1024) fail('MANIFEST_LIMIT')
+  const bytes = Buffer.alloc(sizeBytes)
+  for (let offset = 0; offset < sizeBytes; ) {
+    const length = Math.min(chunk, sizeBytes - offset)
+    const page = await ctx.workspaceFiles.readBytes(scope, full, { range: { offset, length } }, signal)
+    if (page.absolutePath !== full || page.version !== version || page.bytes !== sizeBytes ||
+      page.offset !== offset || page.data.byteLength !== length || page.eof !== (offset + length === sizeBytes))
+      fail('SOURCE_CHANGED')
+    bytes.set(page.data, offset)
+    offset += length
+  }
+  return { bytes, pin: { path, sha256, sizeBytes, version } }
 }
 
 /** @param ctx - local providers. @param config - validated policy. @param job - one authorized delivery.
@@ -93,40 +137,34 @@ export async function deliver<I extends DeliveryInput, M extends Fingerprint>(
   try {
     for (const item of items) {
       job.tick()
-      checkSourcePath(item.path)
-      const parts = item.path.split('/')
-      const full = join(scope.workspaceRoot, item.path)
-      let parent = scope.workspaceRoot
-      for (const part of parts) {
-        parent = join(parent, part)
-        const info = await lstat(parent)
-        if (parent === full ? !info.isFile() || info.nlink !== 1 : !info.isDirectory()) fail('PATH')
-      }
-      const stat = await ctx.workspaceFiles.stat(scope, full, signal)
-      const size = stat.bytes
-      if (size === undefined || stat.absolutePath !== full || (item.size !== undefined && item.size !== size))
-        fail('SOURCE_CHANGED')
+      const { full, sizeBytes: size, version } = await sourceStat(ctx, scope, signal, item.path, item.size)
       if (size < 1 || size > memberBytes) fail('FILE_LIMIT')
       total += size
       if (total > inputBytes) fail('OPERATION_LIMIT')
       if (/\.gpkg$/i.test(item.path)) await refuseSidecars(full)
-      entries.push({ ...item, sizeBytes: size, version: stat.version })
+      entries.push({ ...item, sizeBytes: size, version })
     }
     const used = account.used + account.reserved
     if (used + total > 2 ** 30) fail('SESSION_LIMIT')
     reserved = total
     account.reserved += total
     job.policy()
+    // The sandbox holds no-follow descriptors through commit. Only numbered inputs enter the ZIP.
+    const sources = job.productionManifest ? [...entries, job.productionManifest] : entries
+    if (total + (job.productionManifest?.sizeBytes ?? 0) > inputBytes) fail('OPERATION_LIMIT')
+    const inputs = sources.map(({ path, sha256, sizeBytes }, i) => ({
+      path, name: i < entries.length ? `member-${i}` : 'production.json',
+      maxBytes: memberBytes, sizeBytes, sha256, exactBytes: true, sameMount: true,
+    }))
     const outcome = await runSandbox({
-      governance: resourceBudget, root: scope.workspaceRoot, worker, inputs: entries.map((e, i) => ({
-        path: e.path, name: `member-${i}`, maxBytes: memberBytes, sha256: e.sha256, exactBytes: true, sameMount: true,
-      })), inputBytes, outputBytes: Math.min(total + overheadBytes, archiveLimits?.archiveBytes ?? Infinity), stdoutBytes: 32768,
+      governance: resourceBudget, root: scope.workspaceRoot, worker, inputs,
+      inputBytes, outputBytes: Math.min(total + overheadBytes, archiveLimits?.archiveBytes ?? Infinity), stdoutBytes: 32768,
       ...(job.beforePublish && { beforePublish: job.beforePublish }),
       destination: { path: output, directory: false, files: ['archive.zip'] },
     }, signal, async (task) => {
       job.policy()
-      for (const [i, entry] of entries.entries()) {
-        if (task.inputs[`member-${i}`]?.bytes !== entry.sizeBytes) fail('SOURCE_CHANGED')
+      for (const input of inputs) {
+        if (task.inputs[input.name]?.bytes !== input.sizeBytes) fail('SOURCE_CHANGED')
       }
       const plan = await job.plan(entries, task)
       const { version, documents, manifest } = plan
@@ -154,8 +192,8 @@ export async function deliver<I extends DeliveryInput, M extends Fingerprint>(
       const second = await task.run({ ...request, verify: true, seconds: (job.deadline - performance.now()) / 1000 })
       if (!matchesReadback(JSON.parse(second.stdout), plan, archive)) fail('READBACK')
       const hashes = await task.sourceHashes()
-      if (entries.some((entry, i) => hashes[`member-${i}`] !== entry.sha256)) fail('SOURCE_CHANGED')
-      for (const e of entries) {
+      if (inputs.some(input => hashes[input.name] !== input.sha256)) fail('SOURCE_CHANGED')
+      for (const e of sources) {
         const full = join(scope.workspaceRoot, e.path)
         const stat = await ctx.workspaceFiles.stat(scope, full, signal)
         if (stat.absolutePath !== full || stat.version !== e.version || stat.bytes !== e.sizeBytes)

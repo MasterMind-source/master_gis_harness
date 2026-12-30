@@ -274,7 +274,7 @@ export function QgisPane({ sessionId, path: filePath, signal, fetchFrame, intera
   return <div className={css.body}>
     {manage && <QgisProjectControls {...{ project, projects, disabled, t }} listNotice={projectListNotice} preferredPath={filePath}
       change={changeProject} reload={retry} />}
-    {(checkingProject || viewer === undefined) && <p role="status">{t('loading')}</p>}
+    {(checkingProject || viewer === undefined) && <p role="status" className={css.qgisStatus}>{t('loading')}</p>}
     {viewer === null && project === undefined && !notice && <div role="alert" className={css.alert}>
       {t('qgisUnavailable')}
       <button type="button" className={css.btn} onClick={retry}>{t('retry')}</button>

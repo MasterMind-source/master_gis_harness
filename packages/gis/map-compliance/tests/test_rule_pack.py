@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -96,6 +97,28 @@ class RulePackTests(unittest.TestCase):
                 verify_pack({**pin, **changed}, self.inputs, scratch)
             self.assertEqual(failure.exception.code, "ASSET_SNAPSHOT_DRIFT")
         self.assertFalse((self.workspace / "compliance-report.json").exists())
+
+    def test_worker_cli_emits_only_closed_diagnostics(self):
+        self.args["rules"] = "rules.json"
+        self.job["limits"]["memoryBytes"] = 2**30
+        job_path = self.root / "job.json"
+        job_path.write_bytes(encode(self.job))
+        for content, reason in ((None, "MISSING"), (b'"/host/private/path" {', "INVALID")):
+            with self.subTest(reason=reason):
+                if content is not None:
+                    (self.workspace / "rules.json").write_bytes(content)
+                scratch = self.scratch / reason
+                scratch.mkdir()
+                result = subprocess.run(
+                    [sys.executable, "-B", str(GIS / "map-compliance/src/backend.py"), "--job", str(job_path)],
+                    cwd=scratch, capture_output=True, check=True,
+                )
+                self.assertEqual(result.stderr, b"")
+                code = "INVALID_INPUT" if content is None else "SCHEMA_INVALID"
+                self.assertEqual(json.loads(result.stdout), {
+                    "success": False, "error": {"code": code, "phase": "input", "reason": reason},
+                })
+                self.assertFalse((self.workspace / "compliance-report.json").exists())
 
     def test_legacy_local_rules_still_publish_with_unknown_legal_status(self):
         self.args["rules"] = "rules.json"

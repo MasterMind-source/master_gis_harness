@@ -13,6 +13,8 @@ Both GIS profiles preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF
 
 Vector controls sit above the map. Layer controls wrap in narrow panes, and the attribute table indicates horizontal scroll direction.
 
+Map backgrounds, graticules and selection highlights update with the workbench theme in both comparison panes. Graticule labels appear where they fit inside the map and clear adjacent labels and bottom controls. Layer colors stay tied to the data palette. Raster histograms and QGIS status badges use the active theme colors.
+
 Review selections from the 2D map, 3D viewer or QGIS. Draft prompts with suggested questions. Choose **Attach selection** to add the selection and see its remaining lifetime.
 
 ## Table of Contents

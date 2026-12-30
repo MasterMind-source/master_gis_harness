@@ -48,6 +48,8 @@ v1 读取器继续接受原制图和栅格代数结果。复合调用必须具�
 
 `producerReceiptV1` 读取历史原生格式。`producerReceipt` 还支持 `gis.receipt.v2`，根据记录的读回数据重算事实和交付卡片。读取器按生产者格式核验调用身份和状态。网络构建、包含弧段区间的可达性分析及缺少调用标识的网格清理摘要需要调用方提供已授权读取的配套文件内容。未知生产者、配对不唯一或卡片不一致时拒绝认证。消费者仍需核验当前文件字节。`GisErrorTaxonomy` 提供重试指引并限制监控动作。
 
+对于 `map.produce_cartography`，`producerReceipt` 只接受原生 v2 结果。将获准读取的 `production.json` 字节作为第五个参数传入即可核验当前清单。仅查到回执不能授权访问成员。
+
 <a id="model-experience"></a>
 ## 模型体验
 

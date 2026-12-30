@@ -24,6 +24,8 @@ ZIP 收据的 `gis.receipt.v2` 卡片显示源文件和归档字节数。读回�
 
 主产物类型必须获得生产者能力表中的 `delivery` 授权。仅通过预览收据校验无法将文件加入 ZIP。
 
+导出 `map.produce_cartography` 的版面时，传入当前会话的调用 ID 和精确路径 `runs/<run>/layout.png`，使用 `single-v1` 模式且不附带其他调用。导出器用收据核验 `production.json` 的原始字节，并固定两个源文件直至发布。仅允许同目录的唯一版面，且须通过大小、SHA-256 和 PNG 文件头校验。ZIP 包含 `map/map.png` 和交付清单。生产清单计入输入限额，不写入 ZIP。
+
 单独导出图表 PNG 时，传入 `map.statistics.chart` 的调用 ID 和 `outputs` 中的精确路径。会话工具要求回读成功且 SHA-256 匹配。源文件摘要不符时返回 `GIS_DELIVERY_SOURCE_CHANGED`，GeoPackage 数据库或文件头无效时返回 `GIS_DELIVERY_GPKG_FORMAT`，其他写入者在发布前创建目标文件时返回 `GIS_DELIVERY_OUTPUT_EXISTS`。
 
 使用 `bundle-typed-v2` 时，提供主文件路径、调用 ID 和同一来源会话的 1 至 7 个不同的 `additionalCallIds`。每个 GeoPackage 或 PNG 的回执都必须声明 CRS。ZIP 按序包含空间数据或地图图片、`report.json` 和 `MANIFEST_SHA256.json`。发布前，独立的只读沙箱进程逐项核验成员及两份 JSON 文档。回执列出 `members` 和 `manifest`。已核验事实中的归档摘要覆盖清单和所有成员字节。

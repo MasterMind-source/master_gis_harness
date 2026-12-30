@@ -23,6 +23,8 @@ The ZIP receipt includes a `gis.receipt.v2` card for source and archive byte cou
 
 The audited producer entry must grant `delivery` for the primary artifact kind. A valid preview receipt alone cannot authorize a ZIP member.
 
+For `map.produce_cartography`, pass the invoking Session's call ID and the exact `runs/<run>/layout.png` path in `single-v1` mode without companions. The exporter checks the original `production.json` bytes against the receipt and pins both files through publication. Only the unique sibling layout qualifies. Its size, SHA-256 and PNG header must match. The ZIP contains `map/map.png` and the delivery manifest. The production JSON counts toward the input limit and stays out of the ZIP.
+
 For a single chart PNG, pass the `map.statistics.chart` call ID and the exact path from `outputs`. The Session tool requires successful readback and a matching SHA-256. It reports `GIS_DELIVERY_SOURCE_CHANGED` when the source digest differs, `GIS_DELIVERY_GPKG_FORMAT` for an invalid GeoPackage database or header, and `GIS_DELIVERY_OUTPUT_EXISTS` if another writer creates the destination before publication.
 
 For `bundle-typed-v2`, supply the primary path and call ID plus one to seven distinct `additionalCallIds` from the same source Session. Each recorded GeoPackage or PNG must declare its CRS. The ordered ZIP contains spatial data or map images, `report.json` and `MANIFEST_SHA256.json`. A separate read-only sandbox run verifies each member, including both JSON documents, before publication. The receipt lists `members` and `manifest`. The archive hash in the verified facts covers the complete manifest and all member bytes.

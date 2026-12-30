@@ -33,14 +33,16 @@ function unscaledRadii(css: string): string[] {
     .map(([property, value]) => `${rule.selectors.join(', ')}: ${property}: ${value}`))
 }
 
+function luminance(hex: string): number {
+  expect(hex).toMatch(/^#[0-9a-f]{6}$/i)
+  const channels = hex.slice(1).match(/../g)!.map((channel) => {
+    const srgb = Number.parseInt(channel, 16) / 255
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
+}
+
 function contrast(first: string, second: string): number {
-  const luminance = (hex: string): number => {
-    const channels = hex.slice(1).match(/../g)!.map((channel) => {
-      const srgb = Number.parseInt(channel, 16) / 255
-      return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
-  }
   const a = luminance(first)
   const b = luminance(second)
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
@@ -69,7 +71,7 @@ describe('component radius scale', () => {
     expect(failures).toEqual(exceptions)
   })
 
-  it('applies the workbench radius and contrast pairs through both themes and retracts the layer on unload', async () => {
+  it('applies the workbench radius and contrast pairs beneath external overrides in both themes', async () => {
     const { window } = new JSDOM()
     const ctx = new Context()
     vi.stubGlobal('document', window.document)
@@ -98,22 +100,45 @@ describe('component radius scale', () => {
       }
 
       const token = (name: string): string => active.tokens[`--dsw-${name}`] ?? ''
-      const primary = token('alias-label-primary')
-      const caption = token('alias-label-caption')
-      const accent = token('alias-state-business-primary')
-      const foreground = token('alias-label-primary-foreground')
-      for (const surface of ['alias-bg-base', 'specific-sidebar-fill', 'specific-input-major', 'specific-bubble', 'alias-markdown-code-block']) {
-        const background = token(surface)
-        expect(contrast(primary, background), surface).toBeGreaterThanOrEqual(7)
-        expect(contrast(caption, background), surface).toBeGreaterThanOrEqual(4.5)
-        expect(contrast(accent, background), surface).toBeGreaterThanOrEqual(4.5)
+      const expectContrast = (foreground: string, background: string, minimum: number): void => {
+        expect(contrast(token(foreground), token(background)), `${scheme} ${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum)
       }
-      expect(contrast(foreground, token('alias-brand-primary'))).toBeGreaterThanOrEqual(7)
-      expect(contrast(foreground, token('alias-button-primary-hover'))).toBeGreaterThanOrEqual(7)
-      expect(contrast(token('alias-border-l4'), token('specific-input-major'))).toBeGreaterThanOrEqual(3)
-      const error = token('alias-state-error-primary')
-      expect(contrast(error, token('alias-bg-layer-1')), `${scheme} changed-files delete count`).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(error, token('alias-bg-layer-2')), `${scheme} welcome dialog error`).toBeGreaterThanOrEqual(4.5)
+      for (const surface of [
+        'alias-bg-base', 'specific-sidebar-fill', 'alias-bg-layer-1', 'alias-bg-layer-2', 'alias-bg-layer-3',
+        'alias-bg-overlay', 'specific-input-major', 'specific-bubble', 'specific-bubble-highlight',
+        'alias-markdown-code-block', 'alias-interactive-bg-hover-solid', 'specific-sidebar-nav-item-active',
+      ]) {
+        expectContrast('alias-label-primary', surface, 7)
+        expectContrast('alias-label-secondary', surface, 7)
+        for (const role of ['tertiary', 'caption', 'dimmed']) expectContrast(`alias-label-${role}`, surface, 5.5)
+        expectContrast('alias-link', surface, 4.5)
+        expectContrast('alias-state-business-primary', surface, 4.5)
+      }
+      expectContrast('alias-label-primary-foreground', 'alias-brand-primary', 7)
+      expectContrast('alias-label-primary-foreground', 'alias-button-primary-hover', 7)
+      expectContrast('alias-border-l4', 'specific-input-major', 3)
+      expectContrast('alias-state-business-primary', 'alias-state-business-tertiary', 4.5)
+      expectContrast('alias-state-success-primary', 'alias-state-success-tertiary', 4.5)
+      expectContrast('alias-state-warn-label', 'alias-state-warn-tertiary', 4.5)
+      expectContrast('alias-state-success-primary', 'alias-toast-bg', 3)
+      expectContrast('alias-state-warn-label', 'alias-toast-bg', 3)
+      for (const surface of ['alias-bg-layer-1', 'alias-bg-layer-2', 'alias-bg-overlay']) {
+        for (const state of ['error', 'warn', 'success', 'idle', 'done']) {
+          expectContrast(`alias-state-${state}-primary`, surface, 4.5)
+        }
+      }
+      const canvas = luminance(token('alias-bg-base'))
+      expect(luminance(token('specific-sidebar-fill'))).toBeLessThan(canvas)
+      expect(luminance(token('alias-bg-layer-1'))).toBeGreaterThan(canvas)
+      expect(luminance(token('alias-bg-overlay'))).toBeGreaterThan(luminance(token('alias-bg-layer-1')))
+      expect(luminance(token('alias-bg-layer-3'))).toBeLessThan(luminance(token('alias-bg-layer-2')))
+
+      const accent = '--dsw-alias-brand-primary'
+      const external = { light: '#213b7b', dark: '#adc6ff' }
+      const removeExternal = theme.overrideTokens('test-external', { [accent]: external })
+      expect(theme.getTheme().active.tokens).toEqual({ ...active.tokens, [accent]: external[active.colorScheme] })
+      removeExternal()
+      expect(theme.getTheme().active.tokens).toEqual(active.tokens)
     }
 
     await fiber.dispose()

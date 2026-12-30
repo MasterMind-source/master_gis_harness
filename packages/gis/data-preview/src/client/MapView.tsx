@@ -137,7 +137,22 @@ function computeTransform(
   return { width, height, zoom, baseZoom, centerX, centerY, toScreenX, toScreenY, toWorldX, toWorldY }
 }
 
-function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geographic: boolean) {
+function readMapChrome(canvas: HTMLCanvasElement) {
+  const style = getComputedStyle(canvas)
+  const color = (token: string) => style.getPropertyValue(`--dsw-alias-${token}`).trim()
+  return {
+    background: color('bg-layer-3'),
+    grid: color('border-l2'),
+    gridLabel: color('label-secondary'),
+    selection: color('state-warn-label'),
+    selectionHalo: color('bg-overlay'),
+  }
+}
+
+type MapChrome = ReturnType<typeof readMapChrome>
+
+/** Draws the grid and places labels in the canvas space clear of the map controls. */
+function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geographic: boolean, chrome: MapChrome) {
   const worldLeft = tf.toWorldX(0)
   const worldRight = tf.toWorldX(tf.width)
   const worldTop = tf.toWorldY(0)
@@ -147,11 +162,17 @@ function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geo
   const startY = Math.ceil(worldBottom / step) * step
 
   ctx.save()
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.085)'
+  ctx.strokeStyle = chrome.grid
   ctx.lineWidth = 1
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.56)'
+  ctx.fillStyle = chrome.gridLabel
   ctx.font = '10px ui-monospace, SFMono-Regular, monospace'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
 
+  const labelInset = 6
+  const longitudeBaseline = 12
+  let nextLongitudeX = labelInset
+  let longitudeBandBottom = longitudeBaseline
   let guard = 0
   for (let gx = startX; gx <= worldRight && guard < 40; gx += step, guard++) {
     const sx = tf.toScreenX(gx)
@@ -160,8 +181,18 @@ function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geo
     ctx.lineTo(sx, tf.height)
     ctx.stroke()
     const label = geographic ? `${gx.toFixed(3)}°` : Math.round(gx).toLocaleString('en-US')
-    ctx.fillText(label, sx + 3, 12)
+    const x = sx + 3
+    const metrics = ctx.measureText(label)
+    const right = x + Math.max(metrics.width, metrics.actualBoundingBoxRight)
+    const bottom = longitudeBaseline + metrics.actualBoundingBoxDescent
+    if (x - metrics.actualBoundingBoxLeft < nextLongitudeX || right > tf.width - labelInset ||
+        longitudeBaseline - metrics.actualBoundingBoxAscent < 0 || bottom > tf.height) continue
+    ctx.fillText(label, x, longitudeBaseline)
+    nextLongitudeX = right + labelInset
+    longitudeBandBottom = Math.max(longitudeBandBottom, bottom)
   }
+  // The bottom band accommodates both the coordinate pill and the taller scale bar.
+  const bottomControlsTop = tf.height - 44
   guard = 0
   for (let gy = startY; gy <= worldTop && guard < 40; gy += step, guard++) {
     const sy = tf.toScreenY(gy)
@@ -170,7 +201,13 @@ function drawGraticule(ctx: CanvasRenderingContext2D, tf: ViewportTransform, geo
     ctx.lineTo(tf.width, sy)
     ctx.stroke()
     const label = geographic ? `${gy.toFixed(3)}°` : Math.round(gy).toLocaleString('en-US')
-    if (sy > 22 && sy < tf.height - 26) ctx.fillText(label, 6, sy - 3)
+    const y = sy - 3
+    const metrics = ctx.measureText(label)
+    if (labelInset - metrics.actualBoundingBoxLeft < 0 ||
+        labelInset + Math.max(metrics.width, metrics.actualBoundingBoxRight) > tf.width - labelInset ||
+        y - metrics.actualBoundingBoxAscent < longitudeBandBottom + 4 ||
+        y + metrics.actualBoundingBoxDescent > bottomControlsTop) continue
+    ctx.fillText(label, labelInset, y)
   }
   ctx.restore()
 }
@@ -233,17 +270,19 @@ function drawLayer(
   ctx.restore()
 }
 
-function drawHighlightedFeature(ctx: CanvasRenderingContext2D, feature: MapFeature, tf: ViewportTransform) {
+function drawHighlightedFeature(ctx: CanvasRenderingContext2D, feature: MapFeature, tf: ViewportTransform, chrome: MapChrome) {
   ctx.save()
   for (const item of buildFeaturePath(feature, tf)) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+    ctx.strokeStyle = chrome.selectionHalo
     ctx.lineWidth = item.kind === 'point' ? 6 : 6.5
     ctx.stroke(item.path)
-    ctx.strokeStyle = '#d97706'
+    ctx.strokeStyle = chrome.selection
     ctx.lineWidth = item.kind === 'point' ? 3 : 3.5
     if (item.kind !== 'line') {
-      ctx.fillStyle = item.kind === 'polygon' ? 'rgba(245, 158, 11, 0.38)' : '#f59e0b'
+      ctx.fillStyle = chrome.selection
+      ctx.globalAlpha = item.kind === 'polygon' ? 0.28 : 1
       ctx.fill(item.path, 'evenodd')
+      ctx.globalAlpha = 1
     }
     ctx.stroke(item.path)
   }
@@ -268,6 +307,11 @@ export interface MapViewProps {
   t: (key: GisKey) => string
 }
 
+/**
+ * Draw the map with the current workbench chrome and the layers' data palettes.
+ * @param props - Layers, viewport controls and selected feature.
+ * @returns An interactive map with optional comparison.
+ */
 export function MapView({
   crs,
   layers,
@@ -343,22 +387,22 @@ export function MapView({
     return null
   }, [highlightedFeature, selectedFid, layers])
 
-  // Draw primary canvas (and side-by-side secondary canvas when active)
-  useEffect(() => {
+  const draw = useCallback(() => {
     const primary = canvasRef.current
     const ctx = primary?.getContext('2d')
     if (!primary || !ctx) return
+    const chrome = readMapChrome(primary)
     const dpr = window.devicePixelRatio || 1
     const drawWidth = Math.max(1, primary.clientWidth || size[0])
     const drawHeight = Math.max(1, primary.clientHeight || size[1])
     primary.width = Math.ceil(drawWidth * dpr)
     primary.height = Math.ceil(drawHeight * dpr)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.fillStyle = '#eef4f7'
+    ctx.fillStyle = chrome.background
     ctx.fillRect(0, 0, drawWidth, drawHeight)
 
     const tf = computeTransform(drawWidth, drawHeight, worldBounds, scale, offset)
-    drawGraticule(ctx, tf, geographic)
+    drawGraticule(ctx, tf, geographic, chrome)
     drawingRef.current = []
 
     if (effectiveCompareMode === 'swipe' && layers.length >= 2) {
@@ -378,22 +422,31 @@ export function MapView({
         secondary.width = Math.ceil(sw * dpr)
         secondary.height = Math.ceil(sh * dpr)
         sctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        sctx.fillStyle = '#eef4f7'
+        sctx.fillStyle = chrome.background
         sctx.fillRect(0, 0, sw, sh)
         const stf = computeTransform(sw, sh, worldBounds, scale, offset)
-        drawGraticule(sctx, stf, geographic)
+        drawGraticule(sctx, stf, geographic, chrome)
         for (let i = 1; i < layers.length; i++) {
           const layer = layers[i]
           if (layer) drawLayer(sctx, layer, stf, null)
         }
-        if (activeHighlight) drawHighlightedFeature(sctx, activeHighlight, stf)
+        if (activeHighlight) drawHighlightedFeature(sctx, activeHighlight, stf, chrome)
       }
     } else {
       for (const layer of layers) drawLayer(ctx, layer, tf, drawingRef.current)
     }
 
-    if (activeHighlight) drawHighlightedFeature(ctx, activeHighlight, tf)
+    if (activeHighlight) drawHighlightedFeature(ctx, activeHighlight, tf, chrome)
   }, [layers, worldBounds, scale, offset, size, geographic, activeHighlight, effectiveCompareMode, swipePos])
+
+  useEffect(() => {
+    draw()
+    // ThemePresenter writes the palette and token overrides to body.
+    const observer = new MutationObserver(draw)
+    const body = canvasRef.current?.ownerDocument.body
+    if (body) observer.observe(body, { attributeFilter: ['data-ds-dark-theme', 'style'] })
+    return () => { observer.disconnect() }
+  }, [draw])
 
   // Dynamic scale bar metric calculation
   const scaleBar = useMemo(() => {

@@ -3,6 +3,7 @@ import table from './capabilities.generated.ts'
 
 for (const row of Object.values(table)) {
   Object.freeze(row.permissions)
+  if ('layoutDelivery' in row) Object.freeze(row.layoutDelivery)
   if ('batch' in row) {
     Object.freeze(row.batch.requiredFields)
     Object.freeze(row.batch)
@@ -21,6 +22,8 @@ export interface GisCapability {
   readonly composite?: Extract<Row, { composite: string }>['composite']
   readonly version?: string
   readonly artifactKind?: string
+  /** Same-Session print layout only. The production manifest remains ineligible for delivery. */
+  readonly layoutDelivery?: { readonly mode: 'single-v1'; readonly file: 'layout.png' }
   readonly batch?: {
     readonly requiredFields: readonly string[]
     readonly missing: string

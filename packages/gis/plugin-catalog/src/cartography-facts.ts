@@ -249,7 +249,10 @@ const bundleEvidence = z.strictObject({
 const productionReadback = z.object({ manifest: z.object({
   assetSnapshotDigest: digest, layerCount: positive, selectedFeatureCount: count,
   frameCount: count, placedLabelCount: count, labeledLayerCount: count, styledLayerCount: count,
-  files: z.array(manifestFile).min(1), pages: z.array(atlasPage.extend({
+  files: z.array(manifestFile.strict()).min(1).refine(files =>
+    new Set(files.map(row => row.file.toLowerCase())).size === files.length
+    && files.every(row => !/[/\\\x00-\x1f]/u.test(row.file) && row.file !== '.' && row.file !== '..')),
+  pages: z.array(atlasPage.extend({
     pageIndex: positive.max(24).optional(), featureId: featureId.optional(),
   })).max(24),
   visualQa: visualQaReadback.optional(),
@@ -383,7 +386,29 @@ const dimensions = (row: z.infer<typeof pixels>, subject: string): Metric[] => [
   ['height', row.height, 'px', subject === 'PNG' ? 'Height of the decoded PNG' : 'Decoded labeling preview height'],
 ]
 
-function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>): Metric[] | undefined {
+function matchesManifest(value: unknown, output: z.infer<typeof artifact>, audited: boolean, readback?: Uint8Array) {
+  if (!value || typeof value !== 'object' || !('manifest' in value) || output.sizeBytes > 128 * 1024) return false
+  const matches = (bytes: Uint8Array) => bytes.byteLength === output.sizeBytes
+    && createHash('sha256').update(bytes).digest('hex') === output.sha256
+  // Only the Host's semantic QA publication has a reproducible JavaScript serialization.
+  if (audited) {
+    const published = Buffer.from(JSON.stringify(value.manifest))
+    return matches(published) && (readback === undefined || published.equals(readback))
+  }
+  if (readback === undefined) return true
+  if (!matches(readback)) return false
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(readback)
+    const parsed: unknown = JSON.parse(raw)
+    // JSON.parse drops duplicate keys. Compare field counts outside string literals as well as all values.
+    const fields = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/gu, '').split(':').length
+    return isDeepStrictEqual(parsed, value.manifest) && fields(raw) === fields(JSON.stringify(value.manifest))
+  } catch (_invalidManifest) {
+    return false
+  }
+}
+
+function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>, readback?: Uint8Array): Metric[] | undefined {
   switch (tool) {
     case 'map.assets.resolve_symbols': {
       const row = symbolReadback.safeParse(value)
@@ -459,12 +484,7 @@ function metrics(tool: string, value: unknown, output: z.infer<typeof artifact>)
       const manifest = row.data.manifest
       const visualMetrics = visualQaMetrics(manifest)
       if (!visualMetrics) return
-      if (manifest.selectedBundle) {
-        // The Host serializes the complete audited manifest, including measurements absent from the card.
-        if (!value || typeof value !== 'object' || !('manifest' in value)) return
-        const bytes = Buffer.from(JSON.stringify(value.manifest))
-        if (output.sizeBytes !== bytes.length || output.sha256 !== createHash('sha256').update(bytes).digest('hex')) return
-      }
+      if (!matchesManifest(value, output, manifest.selectedBundle !== undefined, readback)) return
       const atlas = manifest.visualQa?.atlas
       if (atlas && (atlas.totalPageCount !== manifest.pages.length
         || manifest.visualQa?.selectedArtifact.file !== (manifest.frameCount > 0 ? 'layout.png' : 'atlas-preview.png')
@@ -504,9 +524,10 @@ const compliance = z.object({
  * Read an audited cartography producer's v2 facts and card text.
  * @param raw - Native receipt with the audited identity, excluding any workbench wrapper.
  * @param tool - Exact producer tool name.
+ * @param readback - Published production.json bytes when checking the file against the receipt.
  * @returns Recomputed metadata, absent for unsupported or invalid results.
  */
-export function cartographyFacts(raw: unknown, tool: string) {
+export function cartographyFacts(raw: unknown, tool: string, readback?: Uint8Array) {
   let facts: Metric[] | undefined
   let sha256: string
   if (tool === 'map.compliance_check') {
@@ -530,7 +551,7 @@ export function cartographyFacts(raw: unknown, tool: string) {
     }).safeParse(raw)
     if (!checked.success) return
     sha256 = checked.data.output.sha256
-    facts = metrics(tool, raw, checked.data.output)
+    facts = metrics(tool, raw, checked.data.output, readback)
   }
   if (facts === undefined) return
   const verifiedFacts = facts.map(([name, value, unit, definition, hash = sha256, sourceField = name]) => ({

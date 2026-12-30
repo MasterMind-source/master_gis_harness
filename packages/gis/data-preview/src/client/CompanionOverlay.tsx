@@ -53,12 +53,11 @@ const dock: CSSProperties = {
   color: 'var(--dsw-alias-label-primary)', fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
 }
 const surface: CSSProperties = {
-  pointerEvents: 'auto', boxSizing: 'border-box', maxWidth: '100%', boxShadow: 'var(--dsw-elevation-prominent)',
+  pointerEvents: 'auto', boxSizing: 'border-box', maxWidth: '100%',
 }
-const pill: CSSProperties = { ...surface, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', borderRadius: '1.25rem' }
+const pill: CSSProperties = { ...surface, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }
 const drawer: CSSProperties = { ...surface, width: '100%', maxHeight: '70dvh', overflow: 'auto', padding: '0.875rem', gap: '0.75rem' }
 const stopStyle: CSSProperties = { color: 'var(--dsw-alias-state-error-primary)', borderColor: 'currentColor' }
-const badgeStyle: CSSProperties = { fontWeight: 500 }
 
 const actionLabels: Record<NonNullable<ComputerUseAudit['actionCategory']>, GisKey> = {
   click: 'companionClick', type: 'companionType', hotkey: 'companionHotkey',
@@ -275,24 +274,25 @@ function SessionCompanion({ sessionId, request, t }: Props) {
   const formatTime = new Intl.DateTimeFormat(t('qgisDateLocale'), { dateStyle: 'short', timeStyle: 'medium' })
 
   return <div ref={content} style={dock}>
-    <div className={css.card} style={pill}>
-      <button ref={toggle} type="button" className={css.btn} style={{ borderRadius: '1rem' }}
+    <div className={`${css.card} ${css.companionSurface}`} style={pill}>
+      <button ref={toggle} type="button" className={`${css.btn} ${css.companionToggle}`}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? drawerId : undefined}
         onClick={() => { setOpen(value => !value) }}>
         <span>{t('companionTitle')}</span>
-        <span className={css.badge} style={badgeStyle}>{t('companionBeta')}</span>
-        <span className={css.badge} style={badgeStyle} role="status">{t(label)}</span>
-        {pending && <span className={css.badge} style={badgeStyle}>{t('companionOnePending')}</span>}
+        <span className={css.badge}>{t('companionBeta')}</span>
+        <span className={status?.emergencyStopped ? `${css.badge} ${css.badgeDanger}` : css.badge} role="status">{t(label)}</span>
+        {pending && <span className={`${css.badge} ${css.badgeUnknown}`}>{t('companionOnePending')}</span>}
       </button>
       <button type="button" className={css.btn} style={stopStyle} disabled={!stopDesktop} onClick={stop}>
         {t('companionStop')}
       </button>
     </div>
-    {error && <p className={css.card} style={{ ...surface, margin: 0 }} role="alert">{t(error)}</p>}
-    {open && <section id={drawerId} role="dialog" aria-labelledby={`${drawerId}-title`} className={css.card} style={drawer}>
+    {error && <p className={`${css.alert} ${css.companionSurface}`} style={{ ...surface, margin: 0 }} role="alert">{t(error)}</p>}
+    {open && <section id={drawerId} role="dialog" aria-labelledby={`${drawerId}-title`}
+      className={`${css.card} ${css.companionSurface}`} style={drawer}>
       <header className={css.headerTitleRow}>
         <h2 id={`${drawerId}-title`} style={{ margin: 0, fontSize: '1em', fontWeight: 500 }}>{t('companionDrawer')}</h2>
-        <span className={css.badge} style={badgeStyle}>{t('companionBeta')}</span>
+        <span className={css.badge}>{t('companionBeta')}</span>
         <button ref={close} type="button" className={css.btn} onClick={() => {
           setOpen(false)
           toggle.current?.focus()

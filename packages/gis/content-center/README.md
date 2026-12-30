@@ -25,6 +25,8 @@ The Web bundle mounts both entries when the profile includes a GIS workbench bun
 
 The Session header shows the active pack revision and the number of degraded or blocked capabilities reported by Doctor. Select it to open the content center in the right sidebar. Refresh the inventory after a deployment or lifecycle change. A mounted GeoAI Lab shows the status and diagnostic code when Doctor reports its CPU tier as degraded or blocked. The pane identifies unavailable categories and keeps the previous inventory visible if a refresh fails.
 
+The header and pane use workbench status colors in both themes. In narrow sidebars, category controls fit in two columns and metadata values wrap below their labels.
+
 Select Lib tools for the next turn, inspect asset packs, rescan workspace skills under the existing allowlists, and reconnect or disconnect MCP connectors. Open the Assets tab to change asset activation or installation. Session grants are read-only. Developer authoring is shown when the trial tool is available to the Session in its writable workspace, including when GeoAI Lab is absent.
 
 An extension action puts the target and current snapshot in an unsent chat draft. Review and send the draft to request `gis_extension_manage`, then decide whether to approve its tool call.

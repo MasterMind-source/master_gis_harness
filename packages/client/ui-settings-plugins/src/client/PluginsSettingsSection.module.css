@@ -11,12 +11,14 @@
 .heading {
   margin: 0;
   font-size: 18px;
-  font-weight: 600;
+  line-height: 26px;
+  font-weight: 500;
 }
 
 .intro {
   margin: 0;
   font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -42,6 +44,7 @@
 
 .tab[data-active='true'] {
   color: var(--dsw-alias-label-primary);
+  font-weight: 500;
 }
 
 @media (hover: hover) {
@@ -58,7 +61,7 @@
   left: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-state-business-primary);
   content: '';
 }
 
@@ -86,6 +89,7 @@
 .empty {
   margin: 0;
   font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -109,5 +113,5 @@
   margin: 0;
   font-size: 15px;
   line-height: 22px;
-  font-weight: 600;
+  font-weight: 500;
 }
