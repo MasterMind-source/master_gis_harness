@@ -51,7 +51,7 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 
 > 找到刚安装在工作台的本地 GIS 扩展，对 `data/sichuan-stations.csv` 运行。将汇总 JSON 保存到新的输出目录，并按站点类型报告数量。
 
-**预期结果。** 新会话自动发现已挂载快照，汇总结果与 OGR 独立统计一致，四川共 843 个站点，分为 5 类。
+**核对。** 在新会话中确认已挂载的快照自动出现，并使用独立的 OGR 读取器核对各站点类别计数。
 
 ![本地 Python 扩展试跑、发布状态与快照摘要](../assets/manual/extension-creation-publish.png)
 
@@ -61,7 +61,7 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 
 > 对原始岷江子流域运行已批准的 100 米缓冲脚本与中心点模型。分别保存成果并报告要素数。
 
-**预期结果。** 脚本产出 64 个有效缓冲面，模型产出 64 个质心点。
+核对缓冲面与质心点是否各自覆盖所有输入要素，并检查几何有效性。
 
 ![已批准的 QGIS 脚本和模型生成的岷江子流域成果](../assets/manual/qgis-custom-processing.png)
 
@@ -69,11 +69,11 @@ Windows 通过固定 NTFS 句柄核对私有存储的属主与 ACL。无法核�
 
 ## GIS 内容中心
 
-从右侧栏打开**内容中心**，也可点击会话顶部的状态按钮。按钮显示当前整合包修订号（`packRevision`）及环境体检中降级或阻断的能力层级数。会话清单涵盖整合包、资产、技能、扩展、连接器和授权。
+在 Web 工作台或由桌面启动器打开的工作台中，从右侧栏打开**内容中心**，也可点击会话顶部的状态按钮。顶部按钮显示当前整合包修订号和 Doctor 报告的降级或阻断能力层级数。
 
-每项内容分别标示已安装、已就绪、已启用、已挂载和已撤销五种独立状态。生效徽标标明变更时机，分别为**立即生效**（`instant-hot`）、**下一轮**（`next-turn`）、**重启实例**（`instance-restart`）和**重启启动器**（`launcher-restart`）。
+整合包目录可浏览全部 20 个 `.dspack` 和 5 个智能体预设，并查看内置能力。按任务、领域或工具搜索，再按挂载状态和健康状态筛选。打开详情查看组成包、工具、依赖、生效时机和启动器切换指引。目录按部署与会话显示实际状态。Doctor 未观测时，就绪状态显示为 `unknown`。预设选择、工具启用和整合包切换分别在各自的入口进行。[选择与生效时机](operations.zh.md#activate-domain-tools)
 
-针对活动会话，内容中心提供五个仅限宿主所有者（`owner-only`）的 RPC（`listContent`、`inspectContent`、`setActiveTools`、`rescanSkills` 和 `setConnectorState`）。LiveShare 禁止查看者访问 `gisContentCenter/` 前缀下的全部操作。[内容中心参考](../../packages/gis/content-center/README.zh.md)
+在会话清单中，查看资产、技能、扩展、连接器与隔离授权。已安装、已就绪、已启用、已挂载和已撤销是独立状态。LiveShare 仅允许会话所有者访问内容中心。[内容中心参考](../../packages/gis/content-center/README.zh.md)
 
 <a id="lifecycle-and-revocation"></a>
 

@@ -133,7 +133,12 @@ function recordedDuration(receipt: Receipt): unknown {
  * @param result - Parsed recorded result.
  * @returns Displayable evidence when the receipt contains it.
  */
-export function gisExecutionReadback(result: Receipt) {
+export function gisExecutionReadback(result: Receipt): {
+  stage: string | undefined
+  elapsedMs: number | undefined
+  blocker: string | undefined
+  fanOut: { nodeId: string | undefined; facts: ReturnType<typeof fanOutFacts> }[]
+} {
   const readback = record(result.readback)
   const run = record(readback.run)
   const stage = readback.stage ?? result.stage
@@ -280,7 +285,19 @@ function legacyCapabilityLabel(row: Receipt): GisKey | undefined {
  * @param result - Parsed discovery or thematic tool-selection result.
  * @returns Guidance paired by request position and capability, with status readback for older receipts.
  */
-export function capabilityReadback(result: Receipt) {
+export function capabilityReadback(result: Receipt): {
+  admitted: string[] | undefined
+  active: string[] | undefined
+  candidates: string[]
+  gaps: {
+    capability: string
+    label: GisKey
+    nextAction: (typeof capabilityActions)[keyof typeof capabilityActions] | undefined
+    recommendedPacks: string[]
+    recommendedPresets: string[]
+    blocker: string | undefined
+  }[]
+} {
   const list = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter(nonempty) : undefined
   const candidates = records(result.candidateCapabilities).map(row => row.id).filter(nonempty)
   const guidance: unknown[] = Array.isArray(result.capabilityGuidance) ? result.capabilityGuidance : []

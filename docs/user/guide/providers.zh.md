@@ -2,7 +2,7 @@
 
 [English](providers.md) | 中文
 
-本指南假定你已按照[根 README](../../../README.zh.md#run)启动 Web UI。模型变更会在下一次请求时生效，不需要重启服务器。
+在 Web UI 的**设置 → 模型**中配置 Harness 模型提供方。模型变更在下一次请求时生效，无需重启服务器。桌面启动器的系统凭据、模型费率和共享预算见 [GIS 启动器配置](../../gis/operations.zh.md#set-up-the-workbench)。
 
 ## 配置 DeepSeek
 

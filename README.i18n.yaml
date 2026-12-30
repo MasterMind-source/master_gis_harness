@@ -3,44 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 /master-gis:
-  en: d133e5018543112b
-  zh: 6a74411e44f39298
-/master-gis/core-capabilities:
-  en: 65e4df2ecf228369
-  zh: 0a52c0fff8f0034b
-/master-gis/core-capabilities/1-spatial-agent-loop-task-planning:
-  en: 79a0d67705c016d7
-  zh: 984684c180aa0eff
-/master-gis/core-capabilities/2-spatial-data-formats-core-operators-cartography:
-  en: 0298325ca90d9103
-  zh: 9f535be6d714b99a
-/master-gis/core-capabilities/3-node-workflows-batch-processing-reproducible-delivery:
-  en: 5ce5da23a62e679f
-  zh: 174751494f2a21f9
-/master-gis/core-capabilities/4-geoai-modeling-training-evaluation:
-  en: dfa0f12deed302d4
-  zh: deed33659858351e
-/master-gis/core-capabilities/5-qgis-studio-open-source-geospatial-ecosystem:
-  en: 4194b865faf5e6f7
-  zh: 18c19711b9a6e61e
-/master-gis/integrated-packs-and-manuals:
-  en: 0e595eac55c168c6
-  zh: b2b5e9da2784e5a9
+  en: f9d22e17dd727a69
+  zh: 6bdfab20924e99d5
 /master-gis/quick-start:
-  en: 87ad3e3f9f022a46
-  zh: f35911f5d67b2d46
-/master-gis/quick-start/source-launch-on-linux-x86-64:
-  en: 160cec9cf419b2e7
-  zh: c4043d540698d12e
-/master-gis/live-gis-showcase:
-  en: d74c097c5b248681
-  zh: adca3f699d23924b
+  en: 9dc802228cc7f8a0
+  zh: 287c15363239ded0
+/master-gis/gis-workflows-and-workbench-manuals:
+  en: cd1121b964b85031
+  zh: 458ab52948552131
+/master-gis/gis-workflows-and-workbench-manuals/example-gis-tasks:
+  en: 1d0b62c694f55b75
+  zh: 451e1957c53855ff
 /master-gis/safety-and-runtime-limits:
-  en: 9e4eec71568b2dc3
-  zh: 2c0f29f23bf55284
-/master-gis/workbench-components:
-  en: 2ffc4b6ac78faddb
-  zh: 86e9018d9d5c7509
+  en: b34220d4ef580853
+  zh: a9539832c296e183
+/master-gis/harness-developer-reference-and-upgrade-archive:
+  en: f14e5f969e68330e
+  zh: 32e1fe53099c464e
+/master-gis/harness-developer-reference-and-upgrade-archive/source-launch-on-linux-x86-64:
+  en: 485fc5028d027e55
+  zh: ffd3e72922f90cac
 /master-gis/license-and-notices:
   en: 1cb804546c357eef
   zh: 11c5139cd25c3826

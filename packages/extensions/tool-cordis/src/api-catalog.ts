@@ -1648,7 +1648,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async discoverCapabilities(agent: Agent, toolSet: ResolvedToolSet, request: DiscoveryRequest, catalog: GisPluginCatalog, presetId: string, readRuntime: RuntimeReader, signal: AbortSignal): Promise<RuntimeDiscoveryResult>',
         description: 'Model discovery revalidates the directory across steps and reports step-local admission separately.',
-        parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Card search and limit, plus optional exact capability requests.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery. Disposal cancels outstanding requests and waits for their readers to close.' }],
+        parameters: [{ name: 'agent', description: 'Initiating agent.' }, { name: 'toolSet', description: 'Resolved tools for this step.' }, { name: 'request', description: 'Literal or bilingual intent card search and limit, plus optional exact capability requests.' }, { name: 'catalog', description: 'Installed GIS catalog service.' }, { name: 'presetId', description: 'Selected agent preset.' }, { name: 'readRuntime', description: 'Reads current host capabilities.' }, { name: 'signal', description: 'Cancels discovery. Disposal cancels outstanding requests and waits for their readers to close.' }],
         returns: 'Bounded cards and, when requested, one gap assessment for each exact selector. Assessments grant no dispatch rights.',
       },
     ],
@@ -6759,6 +6759,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CapabilityGap = Decision & {\n    capability: string;\n};',
   },
   {
+    name: 'CapabilityGuidance',
+    declaration: 'export type CapabilityGuidance = {\n    capability: string;\n    reasonCode: keyof typeof actions;\n    nextAction: typeof actions[keyof typeof actions];\n    recommendedPacks: string[];\n    recommendedPresets?: string[];\n};',
+  },
+  {
     name: 'CapabilitySourceMetadata',
     declaration: 'export type CapabilitySourceMetadata = {\n    source: string;\n    freshness: \'fresh\' | \'expired\' | \'unknown\';\n    observedAt: number | null;\n    ttlMs: number | null;\n};',
   },
@@ -7279,20 +7283,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DailyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'daily\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
   },
   {
-    name: 'DatasetFeatureRecord',
-    declaration: 'export interface DatasetFeatureRecord {\n    fid: string;\n    bounds: PreviewWindow | null;\n    attributes: Record<string, string | number | boolean | null>;\n}',
-  },
-  {
     name: 'DatasetField',
     declaration: 'export interface DatasetField {\n    name: string;\n    type: string;\n}',
   },
   {
     name: 'DatasetLayer',
-    declaration: 'export interface DatasetLayer {\n    name: string;\n    crs: string;\n    crsKnown: boolean;\n    geometry: string;\n    featureCount: number | null;\n    indexed: boolean;\n    bounds: PreviewWindow | null;\n}',
+    declaration: 'export interface DatasetLayer {\n    name: string;\n    crs: string;\n    crsKnown: boolean;\n    units: MapUnits | null;\n    comparable: boolean;\n    geometry: string;\n    featureCount: number | null;\n    indexed: boolean;\n    bounds: PreviewWindow | null;\n}',
   },
   {
     name: 'DatasetPreview',
-    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        bounds?: PreviewWindow | null;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature-batch\';\n    features: DatasetFeatureRecord[];\n    requestId?: string | unde /* …truncated — full shape in source */',
+    declaration: 'export type DatasetPreview = {\n    kind: \'metadata\';\n    schemaVersion: 2;\n    sha256: string;\n    scienceStatus: string;\n    source: PreviewSource;\n    name: string;\n    bytes: number;\n    revision: string;\n    format: string;\n    layers: DatasetLayer[];\n    totalLayers: number;\n    raster: {\n        width: number;\n        height: number;\n        bands: number;\n        bounds?: PreviewWindow | null;\n        crs: string;\n        resolution: number[] | null;\n        crsKnown: boolean;\n        units: MapUnits | null;\n        comparable: boolean;\n        noData: string | null;\n        dataType: string;\n    } | null;\n} | {\n    kind: \'vector\';\n    layer: number;\n    offset: number;\n    more: boolean;\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    bounds: PreviewWindow | null;\n    features: MapFeature[];\n    sampleLimited: boolean;\n} | {\n    kind: \'vector-viewport\';\n    features: MapFeature[];\n    crs: string;\n    bounds: PreviewWindow | null;\n    renderedFeatures: number;\n    vertices: number;\n    sampleLimited: boolean;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-attributes\';\n    fields: DatasetField[];\n    totalFields: number;\n    rows: DatasetRow[];\n    more: boolean;\n    totalRows: number | null;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature\';\n    feature: MapFeature | null;\n    bounds: PreviewWindow | null;\n    crs: string;\n    requestId?: string | undefined;\n} | {\n    kind: \'vector-feature-batch\';\n    fe /* …truncated — full shape in source */',
   },
   {
     name: 'DatasetPreviewRequest',
@@ -7768,7 +7768,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GapPlanningGuidance',
-    declaration: 'export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTarget> = {\n    capability: string;\n} & ({\n    tier: \'core\';\n    action: \'use\';\n    target: Target;\n} | {\n    tier: \'lib\';\n    action: \'activate\';\n    target: Target & {\n        source: \'lib\';\n        packId: string;\n    };\n} | {\n    tier: \'creation\';\n    action: \'request-creation-mode\';\n    profile: \'gis-dev-authoring\';\n    requiresSeparateAuthorization: true;\n} | {\n    tier: null;\n    action: \'refuse-creation-mode\';\n    status: \'forbidden\' | \'unknown\' | \'unavailable\';\n    reason: string;\n});',
+    declaration: 'export type GapPlanningGuidance<Target extends GapPlanningTarget = GapPlanningTarget> = {\n    capability: string;\n    guidance?: Omit<DiscoveryAttribution, \'capability\'> & {\n        message: string;\n    };\n} & ({\n    tier: \'core\';\n    action: \'use\';\n    target: Target;\n} | {\n    tier: \'lib\';\n    action: \'activate\';\n    target: Target & {\n        source: \'lib\';\n        packId: string;\n    };\n} | {\n    tier: \'creation\';\n    action: \'request-creation-mode\';\n    profile: \'gis-dev-authoring\';\n    requiresSeparateAuthorization: true;\n} | {\n    tier: null;\n    action: \'refuse-creation-mode\';\n    status: \'forbidden\' | \'unknown\' | \'unavailable\';\n    reason: string;\n});',
   },
   {
     name: 'GapPlanningTarget',
@@ -8307,6 +8307,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MapFeature {\n    id: string;\n    shapes: {\n        kind: \'point\' | \'line\' | \'polygon\';\n        paths: number[][][];\n    }[];\n    properties: Record<string, string | number | boolean | null>;\n}',
   },
   {
+    name: 'MapUnits',
+    declaration: 'export type MapUnits = {\n    kind: \'geographic\';\n} | {\n    kind: \'projected\';\n    linearUnit: string;\n    metersPerUnit: number;\n};',
+  },
+  {
     name: 'MarketCompatibility',
     declaration: 'export type MarketCompatibility = {\n    readonly compatible: true;\n} | {\n    readonly compatible: false;\n    readonly runtimeVersion: string;\n    readonly requirements: Readonly<Record<string, string>>;\n    readonly exempted: boolean;\n};',
   },
@@ -8724,7 +8728,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PackContent',
-    declaration: 'export interface PackContent extends ContentMetadata {\n    readonly domain: \'packs\';\n    readonly kind: \'pack\' | \'core\' | \'lib\' | \'cloud\';\n    readonly toolNames: readonly string[];\n}',
+    declaration: 'export interface PackContent extends ContentMetadata {\n    readonly domain: \'packs\';\n    readonly kind: \'pack\' | \'preset\' | \'core\' | \'lib\' | \'cloud\';\n    readonly toolNames: readonly string[];\n    readonly doctorTiers?: readonly DoctorCapability[];\n    readonly mountUnknown?: boolean;\n    readonly category?: string;\n    readonly ownerPack?: string;\n    readonly deployment?: {\n        readonly members: readonly string[];\n        readonly developerAuthorization: boolean;\n        readonly mcpConnectors: readonly string[];\n    };\n}',
   },
   {
     name: 'PaidTranslationProvider',
@@ -9275,8 +9279,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type QueueAction = {\n    readonly kind: \'edit\';\n    readonly content: readonly TextBlock[];\n} | {\n    readonly kind: \'remove\';\n} | {\n    readonly kind: \'steer\';\n};',
   },
   {
+    name: 'RasterGrid',
+    declaration: 'export interface RasterGrid {\n    width: number;\n    height: number;\n    validMask: string;\n}',
+  },
+  {
     name: 'RasterRequest',
-    declaration: 'export interface RasterRequest {\n    kind: \'raster\';\n    revision: string;\n    band?: number;\n    window?: PreviewWindow | null;\n    targetCrs?: string | null;\n    maxWidth?: number;\n    maxHeight?: number;\n    bands?: number[];\n    stretch?: {\n        mode: \'minmax\' | \'percentile\' | \'histogram\';\n        low?: number;\n        high?: number;\n    };\n    noDataMask?: \'transparent\' | \'highlight\';\n    requestId?: string;\n}',
+    declaration: 'export interface RasterRequest {\n    kind: \'raster\';\n    revision: string;\n    band?: number;\n    window?: PreviewWindow | null;\n    targetCrs?: string | null;\n    targetGrid?: RasterGrid;\n    maxWidth?: number;\n    maxHeight?: number;\n    bands?: number[];\n    stretch?: {\n        mode: \'minmax\' | \'percentile\' | \'histogram\';\n        low?: number;\n        high?: number;\n    };\n    noDataMask?: \'transparent\' | \'highlight\';\n    requestId?: string;\n}',
   },
   {
     name: 'RasterSelection',
@@ -9540,7 +9548,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RuntimeDiscoveryResult',
-    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    mode?: \'native\' | \'oci\';\n    runtimeCapabilities?: RuntimeCapabilities;\n    capabilityGaps?: CapabilityGap[];\n};',
+    declaration: 'export type RuntimeDiscoveryResult = {\n    status: \'STALE_SNAPSHOT\';\n    catalogVersion: string;\n} | {\n    status: \'OK\';\n    catalogVersion: string;\n    snapshotRef: string;\n    admittedTools: string[];\n    candidateCapabilities: CapabilityCard[];\n    candidateSkills: string[];\n    qgisAlternative?: string;\n    approvedExtensions: ExtensionCards;\n    truncated: boolean;\n    sources: CapabilitySourceMetadata[];\n    backendReady: boolean | null;\n    mode?: \'native\' | \'oci\';\n    runtimeCapabilities?: RuntimeCapabilities;\n    capabilityGaps?: CapabilityGap[];\n    capabilityGuidance?: CapabilityGuidance[];\n};',
   },
   {
     name: 'RuntimeReader',

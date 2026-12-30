@@ -264,7 +264,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Theme registry and preference owner. `light`/`dark` are built in (the base stylesheets carry both palettes); third-party themes register alias-layer overrides. Reads go through getTheme; preference writes only through setTheme; continuous sync only through the `theme/change` event. overrideTokens stacks partial token layers over the active theme without touching the registry. The service holds the `prefers-color-scheme` media query (environment sensing, not presentation) and re-emits when the OS scheme flips while the preference is `system`.',
     methods: [
       {
-        signature: 'getTheme(): ThemeSnapshot',
+        signature: 'getTheme(): WorkbenchThemeSnapshot',
         description: 'Read the current immutable theme snapshot.',
         parameters: [],
         returns: 'the current snapshot (stable reference until the next change).',
@@ -1072,6 +1072,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ThemePreference = typeof THEME_PREFERENCES[number];',
   },
   {
+    name: 'ThemePreset',
+    declaration: 'export type ThemePreset = typeof THEME_PRESETS[number];',
+  },
+  {
     name: 'ThemeSnapshot',
     declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSizes: FontSizes;\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
   },
@@ -1094,6 +1098,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UseFactorySlot',
     declaration: 'export type UseFactorySlot<F extends keyof SlotFactoryMap & string> = <N extends FactoryLocalNameOf<F>>(name: N, fallback: FactoryLocalComponent<F, N>) => SlotComponent<FactoryLocalInputPropsOf<F, N>>;',
+  },
+  {
+    name: 'WorkbenchDensity',
+    declaration: 'export type WorkbenchDensity = typeof WORKBENCH_DENSITIES[number];',
+  },
+  {
+    name: 'WorkbenchThemeSnapshot',
+    declaration: 'export interface WorkbenchThemeSnapshot extends ThemeSnapshot {\n    preset: ThemePreset;\n    density: WorkbenchDensity;\n}',
   },
   {
     name: 'WorkspaceView',

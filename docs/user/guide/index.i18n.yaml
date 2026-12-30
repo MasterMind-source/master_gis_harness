@@ -3,17 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/index.md
 /use-the-web-ui:
-  en: 44ed0fa2b279b4a6
-  zh: 080b2e34a6d28266
+  en: a29bdcf664cee850
+  zh: 474f751d30066fc7
 /use-the-web-ui/configure-a-model:
   en: 35e993698b4587c7
   zh: b1c78392a5c495d6
 /use-the-web-ui/choose-a-workspace:
-  en: 1e81217b68584cc7
-  zh: 0f8d93b39b7dbe70
+  en: fe7134f89e23a126
+  zh: 0c6c1e88badfc85d
+/use-the-web-ui/find-and-enable-capabilities:
+  en: 52942b22f7c982f4
+  zh: 5ce79531b24a4915
+/use-the-web-ui/preview-data-and-attach-a-selection:
+  en: 1a9ebe1b1f0861ea
+  zh: 5bf85978f1130fe2
 /use-the-web-ui/run-a-task:
-  en: 6d58aee4ac6adc44
-  zh: 9507e2c71e285f45
+  en: accc8d320e99b78d
+  zh: 982d4f88e9bd5f68
 /use-the-web-ui/continue:
-  en: 3cc1cf0865144afe
-  zh: 1db80a6a6e2be4fe
+  en: 9e4d161975f5602f
+  zh: a9540277e8f144e9
+/use-the-web-ui/continue/gis-workflows-and-workbench-manuals:
+  en: 0701e0fb002220f0
+  zh: 665aeb8176951ade
+/use-the-web-ui/continue/harness-developer-reference-and-upgrade-archive:
+  en: de5fcddc2536d1cb
+  zh: e1913d13f87ee051

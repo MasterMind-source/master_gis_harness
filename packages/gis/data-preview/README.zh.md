@@ -9,13 +9,13 @@ kind: package-bundle
 
 ## 概述
 
-两个 GIS 配置档均可在会话侧栏预览 PNG、JPEG、GeoPackage、GeoJSON、FlatGeobuf 和 GeoTIFF。对于已声明 CRS 的小型 GeoPackage，可平移、缩放、切换图层显隐、查看属性，并对比 CRS 相同的文件。
+两个 GIS 配置档均可在会话侧栏预览 PNG、JPEG、GeoPackage、GeoJSON、FlatGeobuf 和 GeoTIFF。可平移、缩放、切换图层显隐、查看属性，并对比声明了相同 CRS 的小型 GeoPackage。
 
-矢量地图的控件位于地图上方，图层控件在窄面板中自动换行。属性表提供横向滚动提示。
+地图上方的图层控件在窄面板中换行。属性表提供横向滚动提示。
 
-两个对比面板、栅格直方图和 QGIS 状态徽章随工作台主题更新。图层颜色由数据色带决定。[地图样式详情](../../../docs/gis/visualization-studio.zh.md#map-selection-and-visual-review)
+对比面板、栅格直方图和 QGIS 徽章随主题更新。图层保留各自的色带。[地图样式详情](../../../docs/gis/visualization-studio.zh.md#map-selection-and-visual-review)
 
-可查看来自二维地图、三维查看器或 QGIS 的选区，参考建议问题撰写提示。即使地图为对比而重投影，建议问题也使用所选矢量图层的源坐标系。点击**添加选择到对话**将选区加入草稿，并查看剩余有效时间。切换数据集或矢量图层会清除 FID 定位范围。
+可查看二维地图、三维查看器或 QGIS 的选区。即使地图已重投影，建议问题仍使用矢量图层的源 CRS。点击**添加选择到对话**可加入选区并查看有效期。切换数据集或图层会清除 FID 定位范围。
 
 ## 目录
 

@@ -83,6 +83,8 @@ When the standard CUDA probe fails on Linux Docker, Doctor can retry without CDI
 
 ## Leased GPU vision training and monitoring
 
+GPU training runs through the trusted Host's fixed `approvedTrainer`. Use a release packaged with `--include-dev` and authorize verification and startup separately with `--authorize-geoai-dev` or the corresponding desktop confirmation. Each training run still needs its own approval for the fixed driver, inputs, and VRAM budget. Raw GPU scripts return `BLOCKED_NO_HW_VRAM_ISOLATION`. Use the per-call approved CPU route for custom preparation.
+
 1. **On-demand planning.** Use Web chat to request a vision experiment plan and CPU data preparation scripts. Verify image and label alignment, validity masks, the frozen geographic split, and fixed trainer selection before requesting training approval.
 2. **Exclusive GPU approval.** Check exact input digests, GPU UUID, the approved fixed driver, VRAM budget, and tile and batch sizes. Limit mounts to training and validation data. Training starts only after approval when the host calls `approvedTrainer` to launch one process on one GPU under an exclusive lease.
 3. **Live monitoring.** In Web GIS preview, open **Training monitor → Session run** to follow an authorized CPU or GPU training run in the current session. Automatic selection chooses the latest active run, then the most recent completed run if none are active. Pick checkpoints and thresholds on validation data.

@@ -6,14 +6,20 @@
   en: 7ae9870b02d37698
   zh: ba6cdc3abcaaa31f
 /data-visualization-interaction-and-cartography:
-  en: cc8f7eae1b73e7e0
-  zh: f404abdd39f80690
+  en: 5dbf9de605fbd16a
+  zh: aa91a311765df3c6
 /data-visualization-interaction-and-cartography/prerequisites-and-integrated-packs:
-  en: 2cd86e971efbf300
-  zh: 15883ff1328642c2
+  en: 8856e64637f5be60
+  zh: 26bd9151f6081ea6
+/data-visualization-interaction-and-cartography/data-preview-and-layer-comparison:
+  en: 51c0ae4743dd5050
+  zh: dffcab9522276d7f
+/data-visualization-interaction-and-cartography/data-preview-and-layer-comparison/appearance-and-workbench-density:
+  en: 0daca0af6f8aa5d6
+  zh: 5479f82e8c8afd81
 /data-visualization-interaction-and-cartography/2d-map-selections-and-visual-review:
-  en: 80681e814677ad76
-  zh: 762b8a782d7fcfda
+  en: 57fea27ebe563286
+  zh: 2a6e9b5949ed48e4
 /data-visualization-interaction-and-cartography/3d-terrain-picking-with-webgl2:
   en: 2b2aab54a5dcffa5
   zh: 819905ee823c5095
@@ -30,8 +36,8 @@
   en: 139d93494177ce30
   zh: b80019ca838418a6
 /data-visualization-interaction-and-cartography/optional-mode-a-desktop-streaming:
-  en: 411df69aaa55067c
-  zh: ad006225169cbfe2
+  en: f729e18fad53b387
+  zh: d71e20fb985f19ce
 /data-visualization-interaction-and-cartography/troubleshooting:
   en: 526770903105b68d
   zh: dcf1d4e31010918c

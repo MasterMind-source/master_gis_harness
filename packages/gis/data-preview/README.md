@@ -11,11 +11,11 @@ English | [中文](README.zh.md)
 
 Both GIS profiles preview PNG, JPEG, GeoPackage, GeoJSON, FlatGeobuf and GeoTIFF in the Session Sidebar. Pan, zoom, toggle layers, inspect attributes and compare small GeoPackages with matching declared CRS.
 
-Above-map vector controls include layer controls that wrap in narrow panes. Attribute tables show horizontal scroll cues.
+Above-map layer controls wrap in narrow panes. Attribute tables show horizontal scroll cues.
 
-Both comparison panes, raster histograms and QGIS status badges follow the theme. Layers keep their data palette. [Map styling details](../../../docs/gis/visualization-studio.md#map-selection-and-visual-review)
+Comparison panes, raster histograms and QGIS badges follow the theme. Layers retain their palettes. [Map styling details](../../../docs/gis/visualization-studio.md#map-selection-and-visual-review)
 
-Review 2D, 3D or QGIS selections and draft prompts from suggested questions. Suggested questions use the selected vector layer’s source CRS, including when the map reprojects that layer for comparison. Choose **Attach selection** to add a selection and see when it expires. Switching datasets or vector layers clears FID focus.
+Review 2D, 3D or QGIS selections. Suggested questions use the vector layer’s source CRS even after reprojection. Choose **Attach selection** to add it and check expiry. Changing datasets or layers clears FID focus.
 
 ## Table of Contents
 

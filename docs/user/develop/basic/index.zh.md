@@ -2,7 +2,7 @@
 
 [English](index.md) | 中文
 
-本教程会创建一个最小的 Harness 插件，并将其加载到 Web UI 中。请从已完成[从源码运行路径](../../../../README.zh.md#run-from-source)的仓库检出开始。
+本教程创建一个最小的 Harness 插件，并加载到标准 Web profile 中。请先在本地检出的仓库中安装工作区依赖并构建 Web 产物。[开发环境配置](../../../development.zh.md)
 
 ## 创建本地项目
 

@@ -8,11 +8,11 @@ English | [中文](operations.zh.md)
 
 <a id="what-problems-it-solves"></a>
 
-Install a signed master_gis release, configure an isolated workspace, inspect source data before writing, and verify approvals and results. Use the reading map to continue with a specific task.
+Open a signed release from the Desktop Launcher or use a deployed Web workbench. Select a workspace and describe the result you need. Use capability discovery to choose tools, inspect inputs before writing, and reopen outputs after execution.
 
-**Reading map**
+**GIS workflows and workbench manuals**
 
-- [Quick start and environment setup](#choose-and-verify-packs) for installation, pack selection, and recovery.
+- [Install and launch](#set-up-the-workbench), then [describe a task and inspect inputs](#data-preflight-and-reprojection).
 - [Data visualization, interaction and cartography](visualization-studio.md) for map attachments, terrain picking, and QGIS layouts.
 - [Creation Mode and extension management](creation-mode.md) for local authoring, signing, and revocation.
 - [Workflows, batches and delivery](workflows.md) for DAG approvals, CSV batches, and reproducible delivery.
@@ -26,13 +26,14 @@ Install a signed master_gis release, configure an isolated workspace, inspect so
 - [Integrated pack selection](#activate-domain-tools)
 - [Install and start the workbench](#set-up-the-workbench)
 - [Policy edits and guided pack switching](#policy-and-pack-switch)
-- [Stage and sign a publisher release](#sign-a-release)
-- [Spatial data preflight and reprojection](#data-preflight-and-reprojection)
+- [Natural-language tasks and data intake](#data-preflight-and-reprojection)
 - [Approval basics and deliverable checks](#use-the-workbench-and-review-approvals)
 - [Find and download public data](#find-and-download-public-data)
 - [Troubleshooting and data recovery](#recover-from-common-errors)
 - [Operator recovery playbook](#operator-recovery)
+- [Publisher signing](#sign-a-release)
 - [Runtime boundaries and next steps](#boundaries-and-advanced-tips)
+- [Harness reference and upgrade archive](#harness-reference)
 
 <a id="choose-and-verify-packs"></a>
 
@@ -87,13 +88,17 @@ Windows users with legacy DPAPI XML credentials must re-enter their key in Windo
 
 ### Integrated pack selection
 
-Select signed `.dspack` files by task. GIS tools start unloaded and are discovered and mounted on demand from the authorized composition. The foundation accompanies every GIS selection. Scenario, flagship, and alias packs reference physical packs. Selection grants eligibility for discovery. The host separately grants file access and configures the required engines. [Pack declarations](../../packages/gis/bundle-manifest/packs/)
+Select signed `.dspack` files by task. The foundation accompanies every GIS deployment. Scenario, flagship, and alias packs reference physical packs. Search `gis_discover_capabilities` with a short English or Chinese task phrase and review the exact tool IDs, pack suggestions, and readiness. [Pack declarations](../../packages/gis/bundle-manifest/packs/)
 
-`gis_set_active_tools` takes the complete desired list of deferred tool names and replaces the selection atomically. The host rechecks route authorization for every requested tool after loading and immediately before committing the change. If any tool fails validation, preparation or authorization, the previous selection stays in effect. A successful replacement is available from the next step. An empty list revokes all thematic tools and lets running calls finish.
+| Change | Action and timing |
+| --- | --- |
+| Deferred `lib` tools in the current session | Send the complete desired list to `gis_set_active_tools`. The host replaces the deferred selection atomically for the next step. A validation or authorization failure leaves the previous selection in place. |
+| Agent preset | Use the preset picker before the first turn of a new session to choose a preset available in this deployment. Start a new session if the conversation has already begun. |
+| Deployment packs | If a required pack is unmounted, preview and confirm the change for the workspace in the Launcher, then restart the GIS instance. [Pack switch procedure](#policy-and-pack-switch) |
 
-Permitted, callable GIS tools that are available immediately appear in `alreadyActive`. A request containing only those tools preserves the current deferred selection. After reopening a Session, use `gis_discover_capabilities` to confirm available tools, then send the complete desired deferred list again before using those tools.
+An empty list deactivates all deferred tools and lets running calls finish. A request containing only immediately callable tools in `alreadyActive` preserves the deferred selection. After reopening a session, discover the tools again and send the complete deferred selection. [Tool selection](../../packages/preset/gis-context-bridge/README.md)
 
-A refusal returns `UNAVAILABLE` with `unavailableTools`, `suggestedPacks` and `guidance`. Reported tools carry a reason such as `UNKNOWN_TOOL_NAME`, `NOT_DEFERRED_IN_PROFILE`, `ROUTE_DENIED` or the generic `UNAVAILABLE`. Pack suggestions identify owners in the official library catalog. Check installation and readiness separately. Use `gis_discover_capabilities` to check exact names and current availability. Retry only after correcting the full list or after availability changes. [Tool selection](../../packages/preset/gis-context-bridge/README.md)
+Discovery distinguishes unobserved status, unmounted packs, policy denials, and confirmed backend unavailability. Refresh an unobserved status or run Doctor. The host controls tool routes, file access, approvals, and developer authorization. Stop on a policy denial until an operator resolves it. For an unavailable host or OCI backend, follow the reported recovery step or choose a verified alternative.
 
 | Kind | Integrated pack | Use or composition |
 | --- | --- | --- |
@@ -130,6 +135,8 @@ Verify the platform archive SHA-256 against the publisher’s authenticated dige
 2. On first use, with the system credential ready and exactly one verified release available, master_gis automatically saves the default policy with the offline `deepseek-flash` rates and a shared $3.00 API budget. If several releases are available or the default rates are missing, choose the release and save the policy in **Settings → Models & Policy**. Leave the budget blank for no cap. For an unlisted model, enter and confirm its rates and context limit. The first check and **Check key and rates** run offline. **Test connection (billable)** sends a billable request.
 3. Select a workspace in the sidebar or choose **New**. The topographic map shows the current scenario, with shortcuts under **Quick switch**. You can also choose a pack in the bottom launch bar. Select **Launch master_gis** there to save and verify the selection and open the Web workbench. If you leave a new workspace ID blank, the launcher names it from the selected pack. Keep inputs and outputs in the workspace.
 
+Desktop Launcher scenario cards show the task and capability tags. In **Settings → Packs**, cards also show member packs, dependencies, and authorization requirements. Open **Diagnostics** to see the Doctor summary badge, each capability tier’s readiness, and remediation for degraded or blocked tiers.
+
 The desktop Launcher follows the system's light or dark appearance. In forced-colors mode (`forced-colors`), controls, keyboard focus indicators and status badges use the system palette.
 
 **Settings** opens a drawer with four tabs. Use **Packs** for custom combinations and pack switches, **Diagnostics** for environment checks, **Models & Policy** for release setup, rates, budget and usage, and **Workspaces** for the workspace ID before first launch, runtime mode, container engine and deletion. If the environment check fails, resolve the reported issue and select **Retry environment check**. Required capability failures block launch. Optional gaps such as missing Xpra appear as notices when the required checks pass. [Launcher guide](../../apps/gis-launcher-desktop/README.md#quick-start)
@@ -148,28 +155,21 @@ On a running instance, choose a scenario or edit its pack selection. In **Settin
 
 The Launcher verifies cleanup before starting the target. If startup fails and cleanup is verified, it attempts to restore the prior deployment. Uncertain cleanup, failed rollback, or the need for fresh developer authorization can lead to `manual-recovery-required`. Follow the recovery reason before retrying. After a successful switch or rollback, the desktop reloads the workbench through a native handoff using an HttpOnly cookie.
 
-<a id="sign-a-release"></a>
-
-### Stage and sign a publisher release
-
-Build the checkout and pack archives for the target platform and architecture with the same Node version and ABI used by the signer. Run `scripts/gis-pack/stage.mjs` with the checkout, balanced packs and a fresh output directory plus `--materialized`. It copies the balanced archives and produces a runtime with zero symlinks and a SHA-256 inventory in `gis-runtime-closure.json` (`gis-runtime-closure.v1`). Package manifests stay byte-for-byte intact.
-
-Use the independently distributed `sign.mjs` from `release-build` to run `stage --materialized --build-python` on that output and `sign --build-python` in the `release` trust domain. The signer checks the inventoried files and target binaries, compares archived runtime files with staged bytes without executing target code, and verifies that every required `release-spki.txt` matches the trusted publisher SPKI, including copies for hoisted sandbox runners. Use the same trusted tool to `verify` and `install` the signed release. [Release commands](../../scripts/gis-pack/README.md)
-
 <a id="ask-the-ai-directly"></a>
 
 <a id="data-preflight-and-reprojection"></a>
 
-## Spatial data preflight and reprojection
+<a id="spatial-data-preflight-and-reprojection"></a>
 
-1. Place source layers in the workspace and keep source files separate from output folders.
-2. Run read-only CRS and geometry preflight first. Confirm ambiguous CRS declarations with the data provider before writing.
-3. Send the conversion request and review any approval card before execution. [Approval basics](#use-the-workbench-and-review-approvals)
-4. Reopen outputs in an independent reader to confirm CRS, feature counts, geometry validity, and UTF-8 attributes. Close GeoPackages after edits and use a projected metre CRS for buffers and areas.
+## Start a task in natural language and inspect inputs
 
-> Check the CRS of the entrances, flood polygons, and DEM. Save separate `EPSG:4326` copies of the two vector layers and report their paths.
+1. Keep source files in the active workspace, preferably under `data/`, and write derived files to a separate output directory. Describe the result you need. When you omit filenames or steps, the agent first looks in the accessible workspace and `data/`.
+2. If the area, time range, threshold, or deliverable still needs a decision, the agent asks for the missing essentials together in one turn. Supply what you know and confirm the proposed plan.
+3. Start with read-only preflight. Check the coordinate reference system (CRS), axis order, horizontal units, vertical datum, geometry validity, and attribute encoding. If the CRS is missing or ambiguous, confirm it with the data provider before proceeding. Keep the originals and confirm the target CRS and calculation units before reprojecting.
+4. For dirty data, use `dataset.schema_validate` to check fields and geometry. For spatial GeoJSON or GeoPackage (GPKG) with a UTF-8 CSV, first validate the CSV with the `table` recipe. Confirm join keys, field mappings, and any blank-key repair, then use the `join` recipe of `dataset.attributes.clean` for a one-to-one join. Save cleaned outputs separately and check duplicate keys, unmatched records, feature counts, and attributes.
+5. For a UTF-8 CSV with confirmed `EPSG:4326` longitude and latitude columns or a WKT column, check the `composite` recipe of `gis_io_convert.batch`. An attribute-only table needs a spatial layer to produce geometries. After approving writes, reopen the outputs and check CRS, geometry, counts, and encoding. [Approval basics](#use-the-workbench-and-review-approvals)
 
-**Expected result.** Both `EPSG:4326` outputs open independently with 3 valid entrance points, 1 valid flood polygon, and preserved Chinese attributes.
+> Inspect the station layer and registry in this workspace and propose a one-to-one join. Keep the originals. Flag any key, encoding, or CRS decisions before saving the result as a separate GeoPackage.
 
 For GDAL/OGR path, format, layer or parameter errors, see [GDAL/OGR recipes](domain-recipes.md#gdal-ogr-error-guidance).
 
@@ -196,8 +196,6 @@ Handles carry `requiresReadBack=true` and `executionAuthorized=false`. Use `read
 1. Verify the four digests (workflow graph and dependencies, inputs and parameters, pinned assets, and resource budget) plus the run revision and execution lease generation. The same SQLite transaction binds the approval to the active deployment’s pack revision, bundle version, and release digest.
 2. Select **Allow** to proceed or **Reject** to halt. Request a fresh card after rejection and review the new digests before allowing. Reapprove if a bound value changes.
 3. Inspect the result card for status, paths, CRS, skipped checks, and errors. In Simplified Chinese, expand **原始参数与输出** to see the raw payloads.
-
-**Expected result.** Rejected runs write no output. Freshly approved runs produce reopenable outputs within the reviewed scope.
 
 See [DAG approvals](workflows.md#use-the-workbench-and-confirm-the-run), [batch approvals](workflows.md#run-a-table-driven-batch), and [extension signing approvals](creation-mode.md#approve-and-activate-extensions).
 
@@ -272,7 +270,7 @@ For a new cartography output, use a workspace-relative path such as `runs/overvi
 
 > Check the CRS of `backup.tif` and `original.gpkg`, then save the parcels in `EPSG:4326` as `runs/parcels_wgs84.gpkg`. Report the raster dimensions and parcel count.
 
-**Expected result.** `backup.tif` reads 241 × 244. `runs/parcels_wgs84.gpkg` contains 799 reprojected parcels with all attributes intact.
+Reopen the backup to check the expected raster dimensions. Verify that projected parcel counts and attributes match the originals.
 
 ![Terrain and parcel recovery beside the corrected map](../assets/manual/recovery.png)
 
@@ -369,6 +367,14 @@ pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" 
 
 Both writes use an exclusive ledger connection and compare the pending state and original quote inside the transaction. If a command reports a lock, quote mismatch or uncertain result, keep the Launcher stopped and inspect again before retrying. Inspect again for a fresh token when exact evidence becomes available after a successful `bound`.
 
+<a id="sign-a-release"></a>
+
+## Stage and sign a publisher release
+
+Build the checkout and pack archives for the target platform and architecture with the same Node version and ABI used by the signer. Run `scripts/gis-pack/stage.mjs` with the checkout, balanced packs and a fresh output directory plus `--materialized`. It copies the balanced archives and produces a runtime with zero symlinks and a SHA-256 inventory in `gis-runtime-closure.json` (`gis-runtime-closure.v1`). Package manifests stay byte-for-byte intact.
+
+Use the independently distributed `sign.mjs` from `release-build` to run `stage --materialized --build-python` on that output and `sign --build-python` in the `release` trust domain. The signer checks the inventoried files and target binaries, compares archived runtime files with staged bytes without executing target code, and verifies that every required `release-spki.txt` matches the trusted publisher SPKI, including copies for hoisted sandbox runners. Use the same trusted tool to `verify` and `install` the signed release. [Release commands](../../scripts/gis-pack/README.md)
+
 <a id="boundaries-and-advanced-tips"></a>
 
 ## Runtime boundaries and next steps
@@ -380,3 +386,11 @@ Both writes use an exclusive ledger connection and compare the pending state and
 - **Remote sensing and cloud connectors.** Deferred remote-sensing domains are outside the reviewed tool set. The two cloud connectors appear separately from the local integrated packs. Google Earth Engine is disabled. OGC requires separate authorization and service setup. Use synchronous Processes over loopback HTTPS.
 
 Continue with [visualization and cartography](visualization-studio.md), [Creation Mode](creation-mode.md), [workflows and delivery](workflows.md), [GeoAI](geoai.md), or [domain recipes](domain-recipes.md).
+
+<a id="harness-reference"></a>
+
+## Harness reference and upgrade archive
+
+- [Web UI, model configuration, and integrations](../user/guide/index.md)
+- [Harness architecture](../architecture.md) · [Plugin development](../user/develop/basic/index.md)
+- [Upgrade archive by release](../upgrade-guide/)

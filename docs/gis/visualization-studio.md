@@ -11,6 +11,7 @@ Attach a map or table selection to the conversation, review a rendered map, or p
 **Reading map**
 
 - [Prerequisites and integrated packs](#prerequisites-and-packs)
+- [Data preview and layer comparison](#data-preview-and-layer-comparison)
 - [2D map selections and visual review](#map-selection-and-visual-review)
 - [3D terrain picking with WebGL2](#webgl2-3d-terrain-picking)
 - [QGIS Mode B cartography and GeoPDF atlases](#qgis-mode-b-cartography)
@@ -32,25 +33,36 @@ Use an authorized, writable workspace and register inputs and output directories
 | Terrain preview | `gis-pack-3d-pointcloud.dspack`, compatible PDAL for point-cloud preparation, a projected metre DSM grid, and a WebGL2 browser. The New York example uses USGS 3DEP LAZ and an uncompressed LAS 1.2 point-format 1 subset. |
 | Minjiang watershed atlas | `gis-pack-scenario-watershed-map.dspack` brings terrain-hydro and cartography-pro. Add `gis-pack-qgis.dspack` for the QGIS backend. Prepare the clipped Copernicus GLO-30 DEM in `EPSG:32648` with north-up square metre pixels, declared NoData, and EGM2008 datum. Include aligned OSM main stem and towns, sub-basins, lightweight layout DEM, and two named atlas coverage features. |
 
-In the Content center, the host owner can inspect one asset pack by exact version or digest through `gisAssetRegistry/inspectPack`. The read-only summary is limited to 2 KiB of JSON and 12 file types. Use **Open Assets tab** for existing asset actions such as installation and rollback. LiveShare viewers are denied Content center access and pack inspection.
+In [Content center](creation-mode.md#gis-content-center), the host owner can inspect one asset pack by exact version or digest through `gisAssetRegistry/inspectPack`. The read-only summary is limited to 2 KiB of JSON and 12 file types. Use **Open Assets tab** for existing asset actions such as installation and rollback. LiveShare viewers are denied Content center access and pack inspection.
 
 The Content center uses the workbench's light or dark theme. In a narrow sidebar, category controls fit in two columns and metadata values wrap below their labels.
+
+<a id="data-preview-and-layer-comparison"></a>
+
+## Data preview and layer comparison
+
+In the Web workbench or the workbench opened by the Desktop Launcher, preview a workspace file or a GIS tool output. Choose **Browse workspace** or enter a relative path, then select **Add layer**. Check the coordinate reference system (CRS) and units for both the primary and overlay layers before comparing.
+
+- **Vector.** In Swipe mode, MapView picks features only where their layer is drawn on the visible side of the divider. Side-by-side mode uses two canvases and picks from the layers shown on the clicked canvas. The preview reads projected linear units and their conversion to metres from GDAL OSR. Geographic coordinates display in degrees. If CRS or units cannot be resolved reliably, view the layer on its own. Compatible overlays are reprojected to the primary CRS.
+- **Raster.** Comparison aligns the overlay to the primary preview extent and pixel grid. `no-overlap` means the overlay has no coverage in the current window. `all-nodata` means the coverage intersects but the aligned sample contains no valid pixels. Check the comparison window and source masks before interpreting the result.
+- **Histograms and sampling.** Each preview band has a 32-bin histogram, value range, and valid sample count. For RGB previews, use the band selector to inspect statistics for each channel. Check the sampling rates and feature and vertex draw-budget banners. Compute full-layer statistics separately.
+- **Rendering and accessibility.** MapView batches draws using `requestAnimationFrame` and reuses offscreen layer buffers while the swipe divider moves over the same view and layers. The workbench supports `forced-colors` for map controls, status indicators, and histograms through the system palette.
+
+### Appearance and workbench density
+
+In **Settings → General**, use **Theme preset** to choose **Cartographic Classic**, **Warm Survey**, or **High-Contrast Field**. The workbench text and background palettes meet WCAG AA contrast for light and dark schemes. Use **Workbench density** to choose **Compact** (`compact`), **Default** (`default`), or **Comfortable** (`comfortable`) to adjust spacing and text size independently of the palette.
 
 <a id="map-selection-and-visual-review"></a>
 
 ## 2D map selections and visual review
 
-1. Select features on the map preview or rows in the attribute table. `DatasetPane` accepts 1–1,000 unique feature IDs (FIDs) from one layer. Click **Attach selection (添加选择到对话)** and check the attachment label in the draft before sending.
-2. If the Dujiangyan selection has expired, remove its attachment, choose **Clear and select again**, pick Yingxiu, and attach the replacement. The host rechecks file digests and workspace revision on send. Verify the reply identifies Yingxiu Town and matches the current source record.
-3. For local counts, name the spatial subset, such as the Minjiang buffer or sub-basin join. The 1 km buffer example returns 13 settlements, and the join retains 312 named settlements with 0 unmatched. Cross-check names, types, and counts against the source. Review the four approval digests before starting a derived job. [Approval basics](operations.md#use-the-workbench-and-review-approvals)
+1. Select features on the map or rows in the attribute table, using 1–1,000 unique feature IDs (FIDs) from one layer. Click **Attach selection** to add the selection to the current draft.
+2. Choose a suggested question to add the selection and editable text. Suggestions require an unchanged empty draft and can reuse the same valid selection already attached to it. `AttachSelection` preserves existing text and other attachments, and the Host-issued attachment `nonce` is valid only in the originating session. Review, edit, and send the draft yourself.
+3. If the attachment expires, remove it, clear the selection, and pick again. On send, the host rechecks the session, identity, and selection snapshot. Verify the reported names, feature types, or counts against the current source. Review the four digests before starting a derived job. [Approval basics](operations.md#use-the-workbench-and-review-approvals)
 
 > Give me the name and feature type of the attached record.
 
 ![Sichuan settlement selected on the map and in the attribute table](../assets/manual/map-feature-selection.png)
-
-In the dataset preview, use **Browse workspace** to fill the overlay path with a compatible workspace file, then select **Add layer**. You can also enter a workspace-relative path.
-
-In GIS Data Preview, status and CRS badge text meets WCAG AA contrast in both themes. When the theme changes, both side-by-side map canvases redraw their backgrounds, graticules and selection highlights. Graticule labels appear only where they fit inside the map and clear other labels and the bottom controls. Raster histogram bars, axes and labels follow the active theme.
 
 **Detail pages.** `selectionPolicy.maxDetailFeatures` sets the number of features per detail page (1–32, default 8). `selectionPolicy.maxDetailAttributes` caps attributes per feature (1–24, default 6). When the selection exceeds the feature limit or its details exceed the snapshot size, the attachment contains `featureCount`, `bbox`, and `detailReference` with `version` and `offset`. Choose **Attach details from feature** to attach subsequent pages. A page may be shortened to fit, and a feature may report `omittedAttributes`.
 
@@ -60,13 +72,13 @@ In GIS Data Preview, status and CRS badge text meets WCAG AA contrast in both th
 
 The session controller allows 8,192 B per snapshot and up to 1,024 pending receipts per process. A turn that submits selection receipts can use 1–4 distinct nonces, each valid for 300 s (300,000 ms). The controller rechecks the session, authenticated principal, and snapshot on submit. Invalid or expired receipts raise `session/attachment-invalid` with `reason=SELECTION_INVALID`.
 
-Attach the rendered PNG inline and review it at the intended display size. Check the reply against the rendered image. The starter example flags missing glyphs near the scale bar or footer and an entrance label crossing the orange flood boundary.
+Attach the rendered PNG and check the title, legend, scale bar, and labels at the intended display size. Check the reply against the rendered image.
 
 > Review this preview for legible entrance names, missing glyphs, and overlaps. Check the title, legend, and colors at the intended display size.
 
 ![Review of the attached starter map](../assets/manual/map-vision-review.png)
 
-The Lower Manhattan map shades 799 parcels by the number of intersecting buildings. Keep the 16 parcels with zero intersections in the map and check that the legend reaches the observed maximum of 11. The count measures building contacts, and coverage uses the clipped footprint area divided by parcel area. [Parcel calculations](domain-recipes.md#vector-and-spatial-sql)
+When shading parcels by intersecting building count, retain zero-count parcels and check that the legend includes the maximum count in the output. Coverage uses clipped building area divided by parcel area. [Parcel calculations](domain-recipes.md#vector-and-spatial-sql)
 
 ![Lower Manhattan parcels shaded by building-intersection count](../assets/showcase/parcel-map.png)
 
@@ -134,6 +146,8 @@ The embedded QGIS pane follows the active workbench theme, including the badges 
 ## Optional Mode A desktop streaming
 
 Mode B provides headless PyQGIS preview and Processing. CLI, API, and MCP remain first-class ways to work. For Mode A, prepare a `.qgz` project with workspace-relative layer paths on Linux with QGIS, Xvfb, Xpra with HTML5 assets, and Bubblewrap. Save or discard Mode B edits before handover.
+
+If the host lacks `xpra` or its HTML5 client, desktop streaming is unavailable. On a configured QGIS host, use Mode B for preview and Processing.
 
 For desktop-launched instances, the launcher binds QGIS `trustedRoots` to the active instance's canonical workspace. Its asset registry uses the sibling `assets` directory. Use the active instance workspace for handover.
 

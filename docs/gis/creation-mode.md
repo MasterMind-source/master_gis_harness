@@ -51,7 +51,7 @@ Publisher releases, developer-test integrated packs, and locally signed extensio
 
 > Find the local GIS extension that was just installed in the workbench and run it on `data/sichuan-stations.csv`. Save the summary JSON to a new output directory and report the counts by station kind.
 
-**Expected result.** The fresh session auto-discovers the mounted snapshot. The summary matches independent OGR counts of 843 Sichuan stations across 5 classes.
+**Readback.** Confirm that the fresh session discovers the mounted snapshot. Compare the station counts per class with counts from an independent OGR reader.
 
 ![Local Python extension trial, publication status, and snapshot hashes](../assets/manual/extension-creation-publish.png)
 
@@ -61,7 +61,7 @@ After approval, signing, and mounting, pin the active script and `.model3` snaps
 
 > Run the approved 100 m buffer script and center-point model on the original Minjiang sub-basins. Save the two outputs separately and report their feature counts.
 
-**Expected result.** The script produces 64 valid buffer polygons and the model produces 64 centroid points.
+Check that each input produces a valid buffer polygon and a corresponding centroid point.
 
 ![Approved QGIS script and model outputs for Minjiang sub-basins](../assets/manual/qgis-custom-processing.png)
 
@@ -69,11 +69,11 @@ After approval, signing, and mounting, pin the active script and `.model3` snaps
 
 ## GIS content center
 
-Open **Content center** in the right sidebar or click the session topbar status pill. It shows the current pack revision (`packRevision`) and the count of Doctor tiers marked degraded or blocked. The session inventory covers packs, assets, skills, extensions, connectors, and grants.
+In the Web workbench or the workbench opened by the Desktop Launcher, open **Content center** in the right sidebar or select the session topbar status pill. The pill shows the pack revision and the count of capability tiers Doctor reports as degraded or blocked.
 
-Each entry reports installed, ready, enabled, mounted, and revoked as independent states. Effect badges show when changes take effect. They read **Immediately** (`instant-hot`), **Next turn** (`next-turn`), **Instance restart** (`instance-restart`), or **Launcher restart** (`launcher-restart`).
+Browse all 20 `.dspack` bundles and 5 agent presets alongside built-in capabilities. Search by task, domain, or tool, then filter by mount status and health. Open details for member packs, tools, prerequisites, effect timing, and Launcher switch guidance. The catalog shows deployment and session observations. Readiness remains `unknown` until Doctor has an observation. Use the corresponding control to choose a preset, activate tools, or switch a pack. [Selection and effect timing](operations.md#activate-domain-tools)
 
-The Content center exposes five `owner-only` RPCs for the active session (`listContent`, `inspectContent`, `setActiveTools`, `rescanSkills`, and `setConnectorState`). LiveShare denies viewers access to the entire `gisContentCenter/` prefix. [Content center reference](../../packages/gis/content-center/README.md)
+Use the session inventory to review assets, skills, extensions, connectors, and grants. Installed, ready, enabled, mounted, and revoked are separate states. In LiveShare, only the session owner can access Content center. [Content center reference](../../packages/gis/content-center/README.md)
 
 <a id="lifecycle-and-revocation"></a>
 

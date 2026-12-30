@@ -8,11 +8,11 @@ description: "安装 master_gis，选择整合包，配置工作区，并核验�
 
 <a id="what-problems-it-solves"></a>
 
-安装 master_gis 签名发行版并配置隔离工作区，写入前检查源数据，执行前核对审批，完成后核验成果。按下列导读查找具体任务。
+从桌面启动器打开签名发行版，或打开已部署的 Web 工作台。先选择工作区，再描述要交付的成果。根据能力发现结果启用工具，写入前检查输入，完成后回读输出。
 
-**阅读导引**
+**GIS 工作流程与工作台手册**
 
-- [快速开始与环境配置](#choose-and-verify-packs)涵盖安装、整合包选择与恢复。
+- [安装和启动](#set-up-the-workbench)，然后[描述任务并检查数据](#data-preflight-and-reprojection)。
 - [数据展示、交互与专业制图](visualization-studio.zh.md)涵盖地图选区附件、地形拾取与 QGIS 版式。
 - [创造模式与扩展管理](creation-mode.zh.md)涵盖本地编写、签名与撤销。
 - [工作流编排、批处理与交付](workflows.zh.md)涵盖 DAG 审批、CSV 批处理与可复现交付。
@@ -26,13 +26,14 @@ description: "安装 master_gis，选择整合包，配置工作区，并核验�
 - [整合包选择](#activate-domain-tools)
 - [安装并启动工作台](#set-up-the-workbench)
 - [策略编辑与整合包切换向导](#policy-and-pack-switch)
-- [暂存与签发发布者发行版](#sign-a-release)
-- [数据预检与坐标转换](#data-preflight-and-reprojection)
+- [用自然语言发起任务并检查源数据](#data-preflight-and-reprojection)
 - [审批基础与成果核验](#use-the-workbench-and-review-approvals)
 - [查找和下载公共数据](#find-and-download-public-data)
 - [故障排查与数据恢复](#recover-from-common-errors)
 - [操作员恢复手册](#operator-recovery)
+- [发布者签名](#sign-a-release)
 - [运行边界与进阶导读](#boundaries-and-advanced-tips)
+- [通用 Harness 参考及升级归档](#harness-reference)
 
 <a id="choose-and-verify-packs"></a>
 
@@ -87,13 +88,17 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 ### 整合包选择
 
-按任务选用签名 `.dspack` 文件。GIS 工具默认未加载，由工作台从已授权组合中按需发现并挂载。每个 GIS 组合均包含基础整合包。场景、旗舰与别名整合包引用实体整合包。选用后工具可被发现，宿主还需单独授予文件访问权限并配置所需引擎。[整合包声明](../../packages/gis/bundle-manifest/packs/)
+按任务选用签名 `.dspack` 文件。每个 GIS 部署都包含基础整合包。场景、旗舰与别名整合包引用实体整合包。用中文或英文任务短语搜索 `gis_discover_capabilities`，再核对准确的工具 ID、整合包建议与就绪状态。[整合包声明](../../packages/gis/bundle-manifest/packs/)
 
-`gis_set_active_tools` 接受完整的目标延迟加载工具名称列表，并原子替换当前选择。宿主在加载后、提交变更前重新核对每个所请求工具的路由授权。任一工具校验、准备或授权失败时，原选择继续生效。替换成功后，新选择从下一步起可用。传入空列表会撤销所有专题工具，并等待正在运行的调用完成。
+| 要变更的内容 | 操作与生效时机 |
+| --- | --- |
+| 当前会话的延迟加载 `lib` 工具 | 将完整的目标工具列表提交给 `gis_set_active_tools`。宿主原子替换已启用的延迟加载工具，下一步生效。若有工具校验或授权失败，保留原选择。 |
+| 智能体预设 | 在发送新会话的首轮消息前，用预设选择器选择当前部署提供的预设。对话已开始时，新建会话。 |
+| 部署整合包 | 若所需整合包未挂载，在启动器中为该工作区预览并确认切换，然后重启 GIS 实例。[切换步骤](#policy-and-pack-switch) |
 
-已获授权且可立即调用的 GIS 工具列在 `alreadyActive` 中。请求仅包含这类工具时，保留当前的延迟加载工具选择。重新打开会话后，先用 `gis_discover_capabilities` 核对当前可用的工具，再重新提交完整的目标延迟加载工具列表，之后即可使用这些工具。
+传入空列表会停用全部延迟加载工具，并允许运行中的调用完成。只传入 `alreadyActive` 中可立即调用的工具时，保留当前延迟加载选择。重新打开会话后重新发现工具，并重新提交完整的目标延迟加载列表。[工具选择](../../packages/preset/gis-context-bridge/README.zh.md)
 
-拒绝时返回 `UNAVAILABLE`，包含 `unavailableTools`、`suggestedPacks` 和 `guidance`。列出的工具附带原因，例如 `UNKNOWN_TOOL_NAME`、`NOT_DEFERRED_IN_PROFILE`、`ROUTE_DENIED` 或通用的 `UNAVAILABLE`。整合包建议指明官方库目录中的归属，安装和就绪状态须另行核实。用 `gis_discover_capabilities` 核对准确名称与当前可用性。仅在修正完整列表或可用性变更后重试。[工具选择](../../packages/preset/gis-context-bridge/README.zh.md)
+能力发现会区分尚未观测、整合包未挂载、策略禁止和经检查确认的后端不可用。尚未观测时刷新状态或运行 Doctor。宿主限制工具路由、文件访问、审批与开发授权。收到策略拒绝后应停止，并由操作员处理限制。若宿主或 OCI 后端不可用，则按诊断修复，或选用经过核实的替代方案。
 
 | 类型 | 整合包 | 用途或组成 |
 | --- | --- | --- |
@@ -130,6 +135,8 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 2. 首次使用时，如果系统凭据已就绪且只有一个已验签的发行版，master_gis 会自动保存默认策略，采用 `deepseek-flash` 离线费率及 3.00 美元的共享 API 预算。如果有多个发行版或缺少默认费率，请在**设置 → 模型与策略**中选择发行版并保存策略。预算留空表示不设上限。使用未列出的模型时，须填写并确认费率和上下文上限。首次检查和**检查密钥与费率**都在离线状态下运行。**测试连接（计费）**会发送计费请求。
 3. 在左栏选择工作区或点击**新建**。地形图展示当前场景，可通过**快速切换**选择其他场景，也可在底部启动栏选择整合包。点击启动栏中的**启动 master_gis**，保存并核验所选配置，然后打开 Web 工作台。新工作区 ID 留空时，启动器会根据所选整合包命名。将输入与输出保存在工作区内。
 
+桌面启动器的场景卡显示任务与能力标签，**设置 → 整合包**中的卡片还会列出组成包、依赖及授权要求。打开**环境诊断**查看 Doctor 的整体徽标、各能力层级的就绪、降级或阻断状态及修复步骤。
+
 桌面启动器跟随系统的浅色或深色外观。在强制颜色模式（`forced-colors`）下，控件、键盘焦点指示和状态徽标使用系统配色。
 
 点击**设置**可打开含四个选项卡的抽屉面板。**整合包管理**用于自定义组合和切换整合包，**环境诊断**用于检查运行环境，**模型与策略**用于配置发行版、费率和预算并查看用量，**工作区**用于在首次启动前设置 ID，也可设置运行模式和容器引擎或删除工作区。环境体检失败时，处理所报问题后点击**重试环境体检**。必需能力检查失败会阻止启动。必需项通过时，缺少 Xpra 等可选能力只显示提示。[启动器指南](../../apps/gis-launcher-desktop/README.zh.md#quick-start)
@@ -148,28 +155,21 @@ node scripts/gis-doctor/cli.mjs --profile all --human
 
 启动器确认清理完成后才启动目标部署。若启动失败且清理得到验证，则尝试恢复上一部署。清理结果不确定、回滚失败或需要新的开发授权时，可能进入 `manual-recovery-required`。重试前按报告原因处理。切换或回滚成功后，桌面端通过原生交接与 HttpOnly Cookie 重新加载工作台。
 
-<a id="sign-a-release"></a>
-
-### 暂存与签发发布者发行版
-
-按目标平台和架构构建检出目录及整合包归档，暂存和签名使用相同的 Node 版本与 ABI。将检出目录、balanced 整合包目录和新的输出目录传给 `scripts/gis-pack/stage.mjs`，并加上 `--materialized`。工具复制 balanced 归档，生成无符号链接的运行时，并将 SHA-256 清单写入 `gis-runtime-closure.json`（`gis-runtime-closure.v1`）。包清单逐字节保留。
-
-使用 `release-build` 生成并独立分发的 `sign.mjs`，先对上述输出执行 `stage --materialized --build-python`，再执行 `sign --build-python`，在 `release` 信任域签名。签名工具核验清单文件和目标二进制文件，在不执行目标代码的情况下比对归档与暂存的运行时文件，并核对所有必需的 `release-spki.txt` 是否与可信发布者的 SPKI 一致，包括依赖提升后各沙箱运行器位置的副本。用同一可信工具执行 `verify` 和 `install`。[发行版命令](../../scripts/gis-pack/README.zh.md)
-
 <a id="ask-the-ai-directly"></a>
 
 <a id="data-preflight-and-reprojection"></a>
 
-## 数据预检与坐标转换
+<a id="数据预检与坐标转换"></a>
 
-1. 将源文件放入工作区，与输出目录分开存放。
-2. 先执行只读 CRS 与几何预检。坐标系标注有疑问时，先向数据提供方核实再写入。
-3. 发送转换指令，执行前核对审批卡。[审批基础](#use-the-workbench-and-review-approvals)
-4. 使用独立读取工具重开成果，核对 CRS、要素数、几何有效性与 UTF-8 属性。编辑后关闭 GeoPackage，缓冲与面积计算使用米制投影 CRS。
+## 用自然语言发起任务并检查源数据
 
-> 检查入口点、洪水面和 DEM 的坐标参考系。将两个矢量图层分别另存为 `EPSG:4326`，并报告输出路径。
+1. 将源文件放入当前工作区，建议集中在 `data/`，派生结果写到单独的输出目录。描述所需成果即可。文件名或步骤省略时，智能体会先盘点可访问的工作区和 `data/`。
+2. 若空间范围、时间范围、阈值或交付物仍需决定，智能体会在一轮里询问缺少的关键条件。提供已知条件后，再确认处理计划。
+3. 先做只读预检，核对坐标参考系（CRS）、轴顺序、水平单位、垂直基准、几何有效性和属性编码。缺少或无法确认 CRS 时，向数据提供方核实后再继续。保留原件，重投影前确认目标 CRS 及运算单位。
+4. 脏数据接收时，用 `dataset.schema_validate` 检查字段和几何。处理空间 GeoJSON 或 GeoPackage（GPKG）与 UTF-8 CSV 时，先用 `table` 配方检查 CSV。确认连接键、字段映射及空键修复方案，再用 `dataset.attributes.clean` 的 `join` 配方进行一对一连接。将清洗后的成果另存，核对重复键、未匹配项、要素数和属性。
+5. 若 UTF-8 CSV 含已确认的 `EPSG:4326` 经纬度列或 WKT 列，可查看 `gis_io_convert.batch` 的 `composite` 配方。只有属性的表需配合空间图层，才能生成带几何的成果。审批写入后，重新打开输出并核对 CRS、几何、行数与字符编码。[审批基础](#use-the-workbench-and-review-approvals)
 
-**预期结果。** 两份 `EPSG:4326` 副本均可独立打开，包含 3 个有效入口点和 1 个有效洪水面，中文属性完整保留。
+> 检查工作区里的站点图层和登记表，提出一对一连接方案。保留原件，列出待确认的键、编码或 CRS 问题，再将成果另存为 GeoPackage。
 
 GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配方排障](domain-recipes.zh.md#gdal-ogr-error-guidance)。
 
@@ -196,8 +196,6 @@ GDAL/OGR 路径、格式、图层或参数报错的处理方法见 [GDAL/OGR 配
 1. 核对工作流图及依赖、输入与参数、锁定资产及资源预算四项摘要，以及运行修订号和执行租约代次。同一 SQLite 事务还将审批绑定到当前部署的整合包修订号、组合版本及发行版摘要。
 2. 点击**允许**执行，或点击**拒绝**停止。拒绝后如需继续，须重新发起审批卡并核对新摘要再批准。任一绑定项变更后均须重新审批。
 3. 在结果卡查看状态、路径、CRS、跳过的检查与错误。简体中文界面可展开**原始参数与输出**查看原始载荷。
-
-**预期结果。** 被拒绝的运行不写入成果。重新获批的成果可独立打开且符合审批范围。
 
 参见 [DAG 审批](workflows.zh.md#use-the-workbench-and-confirm-the-run)、[批处理审批](workflows.zh.md#run-a-table-driven-batch)和[扩展签名审批](creation-mode.zh.md#approve-and-activate-extensions)。
 
@@ -272,7 +270,7 @@ GIS 沙箱诊断使用固定的错误码、阶段和原因，附带信息也有�
 
 > 检查 `backup.tif` 与 `original.gpkg` 的 CRS，将地块重投影至 `EPSG:4326`，保存为 `runs/parcels_wgs84.gpkg`。报告栅格尺寸和地块数。
 
-**预期结果。** `backup.tif` 尺寸为 241 × 244。`runs/parcels_wgs84.gpkg` 包含 799 个重投影地块，属性完整。
+重新打开备份，核对预期栅格尺寸，并检查重投影后的地块数与属性是否与原件一致。
 
 ![地形与地块恢复及纠偏后的地图](../assets/manual/recovery.png)
 
@@ -369,6 +367,14 @@ pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" 
 
 两种写入均使用独占的账本连接，在事务中比对待结算状态和原始报价。遇到账本锁定、报价不符或结果不明确时，保持启动器停止，先重新检查，再决定是否重试。成功执行 `bound` 后，待精确账单可用时再次检查并获取新的令牌。
 
+<a id="sign-a-release"></a>
+
+## 暂存与签发发布者发行版
+
+按目标平台和架构构建检出目录及整合包归档，暂存和签名使用相同的 Node 版本与 ABI。将检出目录、balanced 整合包目录和新的输出目录传给 `scripts/gis-pack/stage.mjs`，并加上 `--materialized`。工具复制 balanced 归档，生成无符号链接的运行时，并将 SHA-256 清单写入 `gis-runtime-closure.json`（`gis-runtime-closure.v1`）。包清单逐字节保留。
+
+使用 `release-build` 生成并独立分发的 `sign.mjs`，先对上述输出执行 `stage --materialized --build-python`，再执行 `sign --build-python`，在 `release` 信任域签名。签名工具核验清单文件和目标二进制文件，在不执行目标代码的情况下比对归档与暂存的运行时文件，并核对所有必需的 `release-spki.txt` 是否与可信发布者的 SPKI 一致，包括依赖提升后各沙箱运行器位置的副本。用同一可信工具执行 `verify` 和 `install`。[发行版命令](../../scripts/gis-pack/README.zh.md)
+
 <a id="boundaries-and-advanced-tips"></a>
 
 ## 运行边界与进阶导读
@@ -380,3 +386,11 @@ pnpm --filter @deepseek-ai/dsh-gis-launcher-core run launcher "<LAUNCHER_ROOT>" 
 - **遥感与云连接器。** 暂缓开放的遥感领域不在已审核的工具集内。两个云连接器与本地整合包分列。Google Earth Engine 已禁用。OGC 需单独授权并配置服务，请通过回环 HTTPS 调用同步 Processes。
 
 继续参阅[数据展示与制图](visualization-studio.zh.md)、[创造模式](creation-mode.zh.md)、[工作流与交付](workflows.zh.md)、[GeoAI](geoai.zh.md)或[专业领域计算速查](domain-recipes.zh.md)。
+
+<a id="harness-reference"></a>
+
+## 通用 Harness 参考与升级归档
+
+- [Web 界面、模型配置与集成](../user/guide/index.zh.md)
+- [Harness 架构](../architecture.zh.md) · [插件开发](../user/develop/basic/index.zh.md)
+- [按发行版本查阅升级归档](../upgrade-guide/)

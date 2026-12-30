@@ -127,24 +127,24 @@ const homeAndGuide = pairedPages([
     route: 'guide/providers.md',
     label: { root: '配置模型', en: 'Configure models' },
     sidebar: { root: 'zh-guide', en: 'en-guide' },
-    section: { root: '入门', en: 'Guide' },
-    order: 2,
+    section: { root: '通用 Harness', en: 'General Harness' },
+    order: 1,
   },
   {
     source: 'docs/user/guide/network-proxy.md',
     route: 'guide/network-proxy.md',
     label: { root: '网络代理', en: 'Network proxy' },
     sidebar: { root: 'zh-guide', en: 'en-guide' },
-    section: { root: '入门', en: 'Guide' },
-    order: 3,
+    section: { root: '通用 Harness', en: 'General Harness' },
+    order: 2,
   },
   {
     source: 'docs/user/guide/public-deployments.md',
     route: 'guide/public-deployments.md',
     label: { root: '公开部署', en: 'Public deployments' },
     sidebar: { root: 'zh-guide', en: 'en-guide' },
-    section: { root: '入门', en: 'Guide' },
-    order: 4,
+    section: { root: '通用 Harness', en: 'General Harness' },
+    order: 3,
   },
   {
     source: 'docs/user/guide/python-sdk.md',
@@ -469,18 +469,18 @@ const reference = [
 ]
 
 const gisManuals = pairedPages(([
-  [1, 'docs/gis/operations.md', '快速开始与环境配置', 'GIS Quick Start and Environment Setup'],
-  [2, 'docs/gis/visualization-studio.md', '数据展示、交互与专业制图', 'Data Visualization, Interaction and Cartography'],
-  [3, 'docs/gis/creation-mode.md', '创造模式与扩展管理', 'Creation Mode and Extension Management'],
-  [4, 'docs/gis/workflows.md', '计算流程编排、批处理与交付', 'Computation Workflows, Batching and Reproducible Delivery'],
-  [5, 'docs/gis/geoai.md', 'GeoAI 空间建模与离线评测', 'GeoAI Spatial Modeling and Offline Evaluation'],
-  [6, 'docs/gis/domain-recipes.md', '专业领域计算速查', 'Domain Computation Recipes'],
+  [1, 'docs/gis/operations.md', '启动、数据接收与能力选择', 'Set up the GIS workbench'],
+  [2, 'docs/gis/visualization-studio.md', '数据预览与制图', 'Preview data and make maps'],
+  [3, 'docs/gis/workflows.md', '工作流、批处理与交付', 'Run workflows and deliver outputs'],
+  [4, 'docs/gis/domain-recipes.md', '领域计算速查', 'Choose GIS operators'],
+  [5, 'docs/gis/geoai.md', 'GeoAI 训练与离线评分', 'Train and score spatial models'],
+  [6, 'docs/gis/creation-mode.md', '创造模式与本地扩展', 'Author local GIS extensions'],
 ] as const).map(([order, source, rootLabel, enLabel]) => ({
   source,
   route: source.replace(/^docs\//, 'guide/'),
   label: { root: rootLabel, en: enLabel },
   sidebar: { root: 'zh-guide', en: 'en-guide' },
-  section: { root: 'GIS 手册', en: 'GIS manuals' },
+  section: { root: 'GIS 工作流程与工作台手册', en: 'GIS workflows and workbench manuals' },
   order,
 })))
 
@@ -510,7 +510,8 @@ export interface DocsSection {
  */
 const sections: Record<DocsLocale, readonly DocsSection[]> = {
   root: [
-    { label: '入门' }, { label: 'GIS 手册' }, { label: 'SDK' }, { label: '自动化' }, { label: '集成' },
+    { label: 'GIS 工作流程与工作台手册' }, { label: '入门' }, { label: '通用 Harness', collapsed: true },
+    { label: 'SDK', collapsed: true }, { label: '自动化', collapsed: true }, { label: '集成', collapsed: true },
     { label: '基础' }, { label: '框架能力' }, { label: '实战' }, { label: 'Cordis 框架教程' },
     { label: '概念' }, { label: '生成参考' }, { label: 'Cordis API' }, { label: '开发手册' },
     { label: '总览' },
@@ -522,7 +523,8 @@ const sections: Record<DocsLocale, readonly DocsSection[]> = {
     { label: '平台与接入', collapsed: true },
   ],
   en: [
-    { label: 'Guide' }, { label: 'GIS manuals' }, { label: 'SDK' }, { label: 'Automation' }, { label: 'Integrations' },
+    { label: 'GIS workflows and workbench manuals' }, { label: 'Guide' }, { label: 'General Harness', collapsed: true },
+    { label: 'SDK', collapsed: true }, { label: 'Automation', collapsed: true }, { label: 'Integrations', collapsed: true },
     { label: 'Basics' }, { label: 'Framework' }, { label: 'Practice' }, { label: 'Cordis framework tutorial' },
     { label: 'Concepts' }, { label: 'Generated reference' }, { label: 'Cordis Core API' }, { label: 'Cookbook' },
     { label: 'Overview' },

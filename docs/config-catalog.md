@@ -671,13 +671,17 @@ export interface Config {
 ## `@deepseek-ai/dsh-client-ui-theme`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/client/ui-theme/src/index.ts:20`](../packages/client/ui-theme/src/index.ts)
+- `source`: [`packages/client/ui-theme/src/index.ts:25`](../packages/client/ui-theme/src/index.ts)
 
 ```ts config-catalog
 /** Runtime preferences projected to the browser. */
 export interface Config {
   /** Browser palette preference. */
   preference: Volatile<ThemePreference>
+  /** GIS palette choice, resolved by the browser theme runtime. */
+  preset?: Volatile<ThemePreset>
+  /** Workbench density choice, resolved by the browser theme runtime. */
+  density?: Volatile<WorkbenchDensity>
   /** Browser font size in pixels. */
   fontSize: Volatile<number>
   /** Code-block font size in pixels. */
@@ -694,6 +698,12 @@ export interface Config {
 
 /** Theme preference persisted by the product Appearance row. */
 export type ThemePreference = typeof THEME_PREFERENCES[number]
+
+/** GIS palette id, independent of the resolved light or dark scheme. */
+export type ThemePreset = typeof THEME_PRESETS[number]
+
+/** Workbench density id, independent of the palette and scheme. */
+export type WorkbenchDensity = typeof WORKBENCH_DENSITIES[number]
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-theme -->
 
@@ -1783,7 +1793,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-agent-tool-discovery`
 
 - `inject`: `agents` · `tools`
-- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:42`](../packages/gis/agent-tool-discovery/src/index.ts)
+- `source`: [`packages/gis/agent-tool-discovery/src/index.ts:43`](../packages/gis/agent-tool-discovery/src/index.ts)
 
 ```ts config-catalog
 /** Host deployment settings for this plugin. */
@@ -2893,7 +2903,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gis-map-statistics`
 
 - `inject`: `tools` · `sessions` · `sandboxPolicy`
-- `source`: [`packages/gis/map-statistics/src/index.ts:86`](../packages/gis/map-statistics/src/index.ts)
+- `source`: [`packages/gis/map-statistics/src/index.ts:87`](../packages/gis/map-statistics/src/index.ts)
 
 ```ts config-catalog
 /** Workspace and optional SHA-256 approvals for Census and GeoJSON files. */

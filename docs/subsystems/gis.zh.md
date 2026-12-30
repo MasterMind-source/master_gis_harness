@@ -211,7 +211,7 @@ reverify(agent: Agent, toolSet: ResolvedToolSet, prior: DiscoveryCandidate, sign
  * Model discovery revalidates the directory across steps and reports step-local admission separately.
  * @param agent - Initiating agent.
  * @param toolSet - Resolved tools for this step.
- * @param request - Card search and limit, plus optional exact capability requests.
+ * @param request - Literal or bilingual intent card search and limit, plus optional exact capability requests.
  * @param catalog - Installed GIS catalog service.
  * @param presetId - Selected agent preset.
  * @param readRuntime - Reads current host capabilities.

@@ -2,7 +2,7 @@
 
 English | [中文](index.zh.md)
 
-This tutorial creates a minimal Harness plugin and loads it into the Web UI. Start from a repository checkout that has completed the [run-from-source path](../../../../README.md#run-from-source).
+This tutorial creates a minimal Harness plugin and loads it into the standard Web profile. Install the workspace dependencies and build the Web artifacts from the repository checkout. [Development setup](../../../development.md)
 
 ## Create a local project
 

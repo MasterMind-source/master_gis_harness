@@ -2,7 +2,7 @@
 
 English | [中文](providers.zh.md)
 
-This guide assumes you started the Web UI through the [root README](../../../README.md#run). Model changes take effect on the next request without restarting the server.
+Use **Settings → Models** in the Web UI to configure Harness providers. Model changes take effect on the next request without restarting the server. For the Desktop Launcher's system credential, model rates, and shared budget, see [GIS Launcher setup](../../gis/operations.md#set-up-the-workbench).
 
 ## Configure DeepSeek
 

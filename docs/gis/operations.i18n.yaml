@@ -6,8 +6,8 @@
   en: 4e4e6cc3a6ac8b43
   zh: 67e595106d122533
 /gis-quick-start-and-environment-setup:
-  en: 355a51c7424f42aa
-  zh: 71647edf3ba3f24c
+  en: 55f76c5d26c93fb5
+  zh: 002261abe76a35db
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs:
   en: cd073e64c4d6dea0
   zh: 87adcbc9841088be
@@ -15,26 +15,23 @@
   en: eaa71ef994ea4739
   zh: 88d51b000c62717e
 /gis-quick-start-and-environment-setup/prerequisites-and-integrated-packs/integrated-pack-selection:
-  en: d24b2ec355c5ba78
-  zh: 5a0f1fed269fa867
+  en: 5b4cd47eca2352cd
+  zh: cb48cd1ccdbacf3f
 /gis-quick-start-and-environment-setup/install-and-start-the-workbench:
-  en: 35b2bf796bfe1539
-  zh: 068f96740f824242
+  en: 2aad990f5dc409e3
+  zh: 09f9efdb45f60b77
 /gis-quick-start-and-environment-setup/install-and-start-the-workbench/policy-edits-and-guided-pack-switching:
-  en: aa4570ed96e81864
-  zh: 49ce0d4147c7e75d
-/gis-quick-start-and-environment-setup/install-and-start-the-workbench/stage-and-sign-a-publisher-release:
-  en: 851c6fe982b844de
-  zh: 710c5c02a392a2f8
-/gis-quick-start-and-environment-setup/spatial-data-preflight-and-reprojection:
-  en: c216d7d5ca86a5d6
-  zh: a0d0b54785a57f58
+  en: 49b1c5457c104d55
+  zh: f25f1b22b241a758
+/gis-quick-start-and-environment-setup/start-a-task-in-natural-language-and-inspect-inputs:
+  en: d76ceda11e2d7ac5
+  zh: f89374f43f5a87ce
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks:
   en: 029a170dcf3d763c
   zh: 25a3865d29def38d
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/approval-card-review:
-  en: 3ec41d185c6d323d
-  zh: 96b47f20b13f14d8
+  en: 15eb6a5ac1a640b8
+  zh: b0d57a92dbfb9fab
 /gis-quick-start-and-environment-setup/approval-basics-and-deliverable-checks/deliverable-checks:
   en: 00f3900ef34e56ff
   zh: 748ce51050e16e5c
@@ -45,8 +42,8 @@
   en: 91b8a3633e7f011a
   zh: 0bc7695ddefc914a
 /gis-quick-start-and-environment-setup/troubleshooting-and-data-recovery/new-york-terrain-and-parcel-recovery:
-  en: 98c761daf812f851
-  zh: e91783a18ef1a37d
+  en: df191109a66dcc7f
+  zh: e60c8b0ea71c94ec
 /gis-quick-start-and-environment-setup/operator-recovery-playbook:
   en: ebbd153f6098f482
   zh: 30ba942be053ce40
@@ -54,8 +51,14 @@
   en: 6198413946629c2e
   zh: 3376652ae49d10bf
 /gis-quick-start-and-environment-setup/operator-recovery-playbook/reconcile-search-usage:
-  en: f8aaf450afd704e3
-  zh: a952bdb1bcdf6232
+  en: 5e4c3b6f1f9e418c
+  zh: b2fd413c31f4b0b2
+/gis-quick-start-and-environment-setup/stage-and-sign-a-publisher-release:
+  en: 228d67478009d51e
+  zh: 6a54dc2f600550f5
 /gis-quick-start-and-environment-setup/runtime-boundaries-and-next-steps:
-  en: 747c387d515b1913
-  zh: 166248da77807d3c
+  en: a9d30951c70d25e3
+  zh: ff83e3abbad6ad7c
+/gis-quick-start-and-environment-setup/harness-reference-and-upgrade-archive:
+  en: 754d0964f4edcbf2
+  zh: 179fac1b6c29582a

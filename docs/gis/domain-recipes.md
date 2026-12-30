@@ -40,7 +40,7 @@ After readback, geometry, and schema checks pass for a native `vector.buffer` wo
 
 > Select the settlements within 1 km of the Minjiang main stem. Save the selected features and report the count.
 
-**Expected result.** The buffer selects 13 settlements. The sub-basin join retains all 312 named settlements with zero unmatched points.
+Check the settlements selected by the buffer. After the sub-basin join, verify the retained named settlements and report unmatched points.
 
 ![Sichuan vector outputs and feature counts](../assets/manual/sichuan-vector-processing.png)
 
@@ -53,7 +53,7 @@ After readback, geometry, and schema checks pass for a native `vector.buffer` wo
 
 > Count buildings intersecting each parcel, including parcels with zero buildings. Save the counts and render a map by count.
 
-**Expected result.** Across 799 Lower Manhattan parcels, 16 have zero intersections and the maximum is 11 buildings.
+Check the building count for each parcel, confirm that zero-intersection parcels are retained, and cover the maximum count in the legend.
 
 ![Lower Manhattan parcels shaded by building-intersection count](../assets/showcase/parcel-map.png)
 
@@ -65,7 +65,7 @@ After readback, geometry, and schema checks pass for a native `vector.buffer` wo
 
 > Using UTM 48N eastings 363,000–372,000 m and northings 3,427,000–3,435,000 m near Dujiangyan, run `bbox_intersects_v1` separately for the registered `stations` and `subbasins` layers. Count intersecting features, save both detail files, and report the template, bound parameters, and output paths.
 
-**Expected result.** Session-scoped native SQL queries return 37 stations and 6 sub-basins (`QC: PASS`), matching independent OGR and SQLite readback.
+Use independent OGR and SQLite readback to verify the selected stations and sub-basins, query bounds, and bound parameters.
 
 ![Spatial SQL queries and CRS verification for Dujiangyan stations and sub-basins](../assets/manual/sichuan-spatial-sql.png)
 
@@ -85,7 +85,9 @@ Use a trusted `.qgs` or `.qgz` project with readable local layers. For the Minji
 
 > Use the clipped Minjiang DEM to calculate slope, aspect, and hillshade. Save each result separately.
 
-**Expected result.** All three derivative rasters open independently and align with the source DEM. The separate 735 m water-level screening identifies 14,390 wet cells, with inundation extending to the DEM edge. [Screening limits](#honest-boundaries-and-advanced-tips)
+Open the three derivative rasters independently and check alignment with the source DEM. For water-level screening, check whether inundation extends to the DEM edge. [Screening limits](#honest-boundaries-and-advanced-tips)
+
+**SAGA OCI.** The SAGA image provides `grid_filter` for filtering. If the deployment lacks the approved `ta_morphometry` module, SAGA slope and aspect recipes return `BACKEND_UNAVAILABLE`. Check which GRASS GIS or GDAL operators the current host supports, then verify input CRS, grid, NoData, and slope and aspect units.
 
 ### Terrain viewshed
 
@@ -95,7 +97,7 @@ Use a trusted `.qgs` or `.qgz` project with readable local layers. For the Minji
 
 > Use `data/dem-utm48n.tif` to create a viewshed map near Dujiangyan at easting 367,700 m, northing 3,430,040 m, observer height 2 m, maximum distance 5,000 m. Save as `sichuan-viewshed.tif` and report the pixel counts.
 
-**Expected result.** The 5 km Dujiangyan viewshed produces a 335 × 335 `EPSG:32648` raster with 6,779 visible cells, 105,446 zeros, and 0 NoData cells, matching independent GDAL readback pixel for pixel. The zeros include cells outside the 5 km radius. For an in-radius occlusion count, apply a separate distance mask before counting zeros. The fixed GDAL backend uses a straight-line model with curvature disabled and zero refraction.
+Use GDAL readback to verify the viewshed CRS and counts for visible, zero, and NoData cells. Zeros include cells beyond the 5 km radius. To count obscured cells within the radius, apply a distance mask before counting zeros. The pinned GDAL backend uses straight line-of-sight with curvature disabled and zero refraction.
 
 ![Dujiangyan 5,000 m viewshed pixel counts and model notes](../assets/manual/sichuan-viewshed.png)
 
@@ -141,7 +143,7 @@ In OCI mode, use an image with a stable NetworkX release in the range `>=3.6.1, 
 
 > Calculate global Moran's I for `precipitation_mm` using shared-edge neighbors in `ghcn_moran_voronoi`. Save the permutation result.
 
-**Expected result.** Global Moran's I is approximately `0.318` with permutation `p = 0.001`.
+Record global Moran’s I, the permutation p-value, the spatial weights, and the number of permutations so the result can be checked.
 
 ### Precipitation interpolation and cross-validation
 
@@ -150,7 +152,7 @@ In OCI mode, use an image with a stable NetworkX release in the range `>=3.6.1, 
 
 > Interpolate `precipitation_mm` by inverse distance weighting on the configured grid. Save the raster and the spatial cross-validation report.
 
-**Expected result.** Predictions cover 31 of the 42 holdout stations at an RMSE of approximately `0.557 mm` for the 31 scored stations. The 11 unpredicted stations remain in the coverage denominator.
+Report holdout station coverage and RMSE for stations with valid predictions separately. Keep unpredicted stations in the coverage denominator.
 
 <a id="pointclouds-and-photogrammetry"></a>
 
@@ -218,7 +220,7 @@ Use the `EPSG:26918` NYC Open Data parcel layer. The installed recipe catalog ru
 
 > Run QGIS centroids on the New York parcel layer and save the points to a separate GeoPackage. Report the output path.
 
-**Expected result.** Centroids produce 799 points and convex hulls produce 799 polygons.
+Check centroid and convex-hull counts against the input parcel count and verify the output geometry types.
 
 The [parcel count map above](#vector-and-spatial-sql) shows the source parcels styled by building intersections. Reopen the Processing outputs separately to check their geometry types and counts.
 

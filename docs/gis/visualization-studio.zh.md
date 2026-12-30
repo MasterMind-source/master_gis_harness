@@ -11,6 +11,7 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 **阅读导引**
 
 - [前提与整合包](#prerequisites-and-packs)
+- [数据预览与图层对比](#data-preview-and-layer-comparison)
 - [2D 选区联动与附图审阅](#map-selection-and-visual-review)
 - [WebGL2 三维地形拾取](#webgl2-3d-terrain-picking)
 - [QGIS Mode B 制图与 GeoPDF 图册](#qgis-mode-b-cartography)
@@ -32,25 +33,36 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 | 地形预览 | `gis-pack-3d-pointcloud.dspack`、用于点云准备的兼容 PDAL、米制投影 DSM 格网及 WebGL2 浏览器。纽约示例使用 USGS 3DEP LAZ 与未压缩 LAS 1.2 点格式 1 子集。 |
 | 岷江流域图册 | `gis-pack-scenario-watershed-map.dspack` 引用地形水文与专业制图整合包。QGIS 后台需加装 `gis-pack-qgis.dspack`。准备裁切至 `EPSG:32648` 的 Copernicus GLO-30 DEM，确认北向上、方形米制像元、已声明的 NoData 与 EGM2008 基准，并准备对齐的 OSM 干流、城镇、子流域、制图轻量 DEM 与 2 个带页名的图册分幅。 |
 
-在内容中心，宿主所有者可以通过 `gisAssetRegistry/inspectPack` 按确切版本或摘要查看单个资产包。只读摘要的 JSON 上限为 2 KiB，最多列出 12 种文件类型。使用**打开资产标签页**执行安装、回滚等现有资产操作。LiveShare 查看者无权访问内容中心或查看资产包详情。
+在[内容中心](creation-mode.zh.md#gis-content-center)，宿主所有者可以通过 `gisAssetRegistry/inspectPack` 按确切版本或摘要查看单个资产包。只读摘要的 JSON 上限为 2 KiB，最多列出 12 种文件类型。使用**打开资产标签页**执行安装、回滚等现有资产操作。LiveShare 查看者无权访问内容中心或查看资产包详情。
 
 内容中心跟随工作台的浅色或深色主题。侧栏较窄时，类别控件排成两列，元数据值换行显示在标签下方。
+
+<a id="data-preview-and-layer-comparison"></a>
+
+## 数据预览与图层对比
+
+在 Web 工作台或桌面启动器打开的工作台中，预览工作区文件或 GIS 工具的成果。点击**浏览工作区**选取兼容文件，或输入相对工作区的路径，再点击**加载图层**。比较前，核对主图层、叠加图层的坐标参考系（CRS）及单位。
+
+- **矢量。** 卷帘模式下，MapView 只命中各图层在分隔线相应一侧绘出的要素。并排模式有两个画布，分别按各自可见的图层拾取。预览通过 GDAL OSR 读取投影线性单位及其与米的换算系数。经纬度坐标以度显示。无法可靠确认 CRS 或单位时，只可单独查看该图层。可对齐的叠加图层会转换至主图层 CRS。
+- **栅格。** 对比时将叠加栅格对齐到主预览的范围及像元格网。出现 `no-overlap` 时，叠加层在当前窗口没有覆盖。出现 `all-nodata` 时，两者覆盖相交，但对齐后的样本没有有效像元。检查对比窗口及源掩膜后再解读结果。
+- **直方图与采样。** 每个预览波段提供 32 箱直方图、数值范围与有效采样像元数。在 RGB 预览中，使用波段选择器查看各颜色通道的统计。查看采样比例与要素和顶点绘制预算提示。全图层统计应另行计算。
+- **交互与辅助显示。** MapView 使用 `requestAnimationFrame` 合并绘制。在视图和图层相同的卷帘位置变更期间，它复用离屏图层缓存。工作台的 `forced-colors` 支持覆盖地图控件、状态与直方图，并采用系统配色。
+
+### 外观与工作台密度
+
+在**设置 → 常规**中选择**主题预设**。经典制图（Cartographic Classic）、暖色测绘（Warm Survey）和高对比野外（High-Contrast Field）三套配色，在浅色及深色模式下的工作台文字与背景均达到 WCAG AA 对比度要求。通过**工作台密度**选择紧凑（`compact`）、默认（`default`）或宽松（`comfortable`），独立调整间距与文字大小。
 
 <a id="map-selection-and-visual-review"></a>
 
 ## 2D 选区联动与附图审阅
 
-1. 在地图预览中选择要素，或在属性表中选择对应行。`DatasetPane` 支持同一图层内 1–1,000 个去重后的要素 ID（FID）。点击**添加选择到对话**，发送前核对草稿附件名称。
-2. 若都江堰选区已过期，移除旧附件，点击**清除并重选**，再选择映秀并附加。发送时，宿主重新核对文件摘要与工作区修订号。核对回复是否准确识别映秀镇，且与当前源记录一致。
-3. 统计局部数量时，指明空间子集，例如岷江缓冲带或子流域连接成果。1 千米缓冲带示例筛出 13 个居民点，空间连接保留 312 个有名居民点，未匹配数为 0。对照源数据核验地名、要素类型与数量。派生任务执行前先核对四项审批摘要。[审批基础](operations.zh.md#use-the-workbench-and-review-approvals)
+1. 在地图或属性表选择同一图层内 1–1,000 个不同的要素 ID（FID）。点击**添加选择到对话**，将选区附加到当前草稿。
+2. 选择一个建议问题可将选区与可编辑文本一起插入输入框。建议文本只写入未改动的空白草稿，也可复用草稿里同一个仍有效的选区附件。`AttachSelection` 保留已有文本和其他附件，附件的宿主签发 `nonce` 只能由签发所在会话提交。核对、编辑并手动发送。
+3. 附件过期时移除旧附件，再清除并重新选择。发送时宿主会重新检查会话、身份和选区快照。按当前源记录核对回复中的地名、要素类型或数量。派生任务执行前先核对四项摘要。[审批基础](operations.zh.md#use-the-workbench-and-review-approvals)
 
 > 请告诉我附件记录的名称和要素类型。
 
 ![地图和属性表中选中的川西居民点](../assets/manual/map-feature-selection.png)
-
-在数据集预览中，点击**浏览工作区**选取兼容文件并填入叠加路径，再点击**加载图层**。也可直接输入相对工作区的路径。
-
-GIS 数据预览的状态和 CRS 徽标文字在两种主题下均达到 WCAG AA 对比度要求。切换主题时，并排对比的两幅地图会重绘背景、坐标网格和选区高亮。网格标注仅在能完整显示于地图内且避开其他标注和底部控件时绘制。栅格直方图的柱、坐标轴和标签也跟随当前主题。
 
 **详情分页。** `selectionPolicy.maxDetailFeatures` 限制每页详情的要素数（1–32，默认 8）。`selectionPolicy.maxDetailAttributes` 限制每个要素的属性数（1–24，默认 6）。当要素数超过上限或详情超出快照大小时，附件会包含 `featureCount`、`bbox` 和带 `version`、`offset` 的 `detailReference`。选择**从第…个要素起添加详情**可附加后续页。为容纳数据，每页可能减少要素数，单个要素可能报告 `omittedAttributes`。
 
@@ -60,13 +72,13 @@ GIS 数据预览的状态和 CRS 徽标文字在两种主题下均达到 WCAG AA
 
 会话控制器单份快照的上限为 8,192 B，每个进程最多保留 1,024 份待用回执。提交选区回执的单轮对话可使用 1–4 个不同 nonce，有效期均为 300 秒（300,000 毫秒）。提交时，控制器重新核对会话、已认证主体及快照。无效或过期的回执返回 `session/attachment-invalid`，其中 `reason=SELECTION_INVALID`。
 
-在对话中附上渲染的 PNG，并按预定显示尺寸审阅。对照实际图像核验回复。入门示例指出比例尺或页脚附近缺字，以及入口标注压在橙色洪水边界上。
+在对话中附上渲染的 PNG，并按预定显示尺寸核对标题、图例、比例尺和标注。结合实际图像核验回复。
 
 > 检查预览图中入口名称是否清晰，有无缺字或遮挡。按预定显示尺寸检查标题、图例和配色。
 
 ![入门地图附图的审阅结果](../assets/manual/map-vision-review.png)
 
-下曼哈顿地图按相交建筑数为 799 个地块着色。保留 16 个零相交地块，并核对图例涵盖最大值 11。计数衡量相交建筑数量，覆盖率使用裁切后的建筑面积除以地块面积。[地块计算](domain-recipes.zh.md#vector-and-spatial-sql)
+按相交建筑数为地块着色时，保留零相交地块，并核对图例涵盖成果的最大计数。覆盖率使用裁切后的建筑面积除以地块面积。[地块计算](domain-recipes.zh.md#vector-and-spatial-sql)
 
 ![按相交建筑数量着色的下曼哈顿地块](../assets/showcase/parcel-map.png)
 
@@ -134,6 +146,8 @@ GIS 数据预览的状态和 CRS 徽标文字在两种主题下均达到 WCAG AA
 ## 可选 Mode A 桌面串流
 
 Mode B 提供无界面 PyQGIS 预览与 Processing。CLI、API 和 MCP 仍是正式支持的主要使用方式。使用 Mode A 时，在 Linux 上准备图层路径相对工作区的 `.qgz` 工程，并配置 QGIS、Xvfb、带 HTML5 资源的 Xpra 和 Bubblewrap。交接前保存或放弃 Mode B 的待处理编辑。
+
+若当前宿主缺少 `xpra` 或其 HTML5 客户端，桌面串流不可用。在已配置的 QGIS 宿主上，可继续用 Mode B 预览和运行 Processing。
 
 桌面启动器将 QGIS 的 `trustedRoots` 绑定到当前实例工作区的规范路径。资产登记使用工作区的同级 `assets` 目录。请在当前实例工作区内进行交接。
 

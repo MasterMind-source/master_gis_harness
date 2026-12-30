@@ -45,6 +45,10 @@ Prepare the borough GeoParquet for the two-step example. For the four-basin batc
 2. **Four-digest approval.** Review the graph and dependencies (`graphDigest`), inputs and parameters (`paramsDigest`), pinned assets (`assetSnapshotDigest`), and resource budget (`budgetDigest`). Check the run revision and execution lease generation, then choose **Allow once**. Request fresh approval when any bound value changes. The run still requires approval when monitoring and receipts are available.
 3. **Execution and readback.** Track the run in **Workflow**, inspect individual node receipts and outputs for debugging, and compare both copies with the source.
 
+**Workflow panel.** When the host supplies `displayReason`, the workflow panel (`WorkflowPane`) presents the approval reason and the operation's impact in the current language. The card shows the run revision, the execution lease generation, and the four copyable digests as six review fields. During execution, check the queue state, running nodes, completed-node count, and host-reported blockers. Batch nodes show sample progress when available.
+
+**GIS cards in chat.** Depending on the result, `GisToolCard` chips can open a supported output preview, jump to its workflow, inspect a recommended pack, or insert an editable suggestion. Existing draft content is preserved. Stage, elapsed time, and blocker fields appear when the tool receipt supplies them. Use these states and node receipts to decide whether to wait, correct the request, or resolve a policy or host issue.
+
 **Deployment binding.** SQLite stores `deployment-v1:<sha256>:<uuid>` in the existing `approval_id TEXT` column (`SCHEMA_VERSION = 4`). Approval still binds the four workflow digests. The SHA-256 in the ID binds the pack revision, bundle version, and release digest. The source CLI derives its release digest deterministically from checkout files at startup. The host rejects stale or mismatched deployment bindings when recording approval, recovering a lease, carrying approval into a new revision, or executing a run.
 
 > Draft a two-step workflow that copies the borough GeoParquet and then reopens and copies the first output. Show me the saved workflow for approval before submitting it.
@@ -77,7 +81,7 @@ After changing an input, even a single DEM pixel, refresh the draft and approve 
 
 > Compare the four-basin runs at 900 m and 1,500 m. Report retained cells by basin and highlight any differences in row status.
 
-**Expected result.** The comparison matches runs by basin key and reports threshold-dependent retained-cell counts and row states. In the four-basin example, mean retained cells fell from 115,109.25 at 900 m to 91,062.50 at 1,500 m under the same quality filter.
+**Expected result.** The comparison matches runs by basin key and reports threshold-dependent retained-cell counts and row states.
 
 The draft preview keeps the first `N` CSV rows, including any anomalous rows among them. `N` can be 1–50 and defaults to 8 when unset or invalid. The preview also keeps any subsequent anomalous rows, rows with formula-like values, or rows identified by host diagnostics. `budget.maxFanOutItems` separately limits execution fan-out.
 
@@ -110,6 +114,8 @@ The batch normalizes composite `keyFields` by field type before matching. A dupl
 ## Standalone chart delivery
 
 Render a PNG with `map.statistics.chart`. In the same session, pass the completed call ID, the exact PNG path from `outputs`, and a new ZIP path to `gis.delivery.export` from [delivery-export](../../packages/gis/delivery-export/README.md#dev-note). The exporter checks successful readback and the current SHA-256 before packaging the PNG as a non-spatial artifact. The chart needs no CRS.
+
+Scientific charts check label glyphs inside the selected rendering runtime. If the OCI image lacks required CJK fonts, the renderer returns `CHART_FONT_REQUIRED` without publishing files. Use an approved renderer with the required fonts, or use supported equivalent labels and keep the original wording in the report.
 
 <a id="recover-from-common-errors"></a>
 
