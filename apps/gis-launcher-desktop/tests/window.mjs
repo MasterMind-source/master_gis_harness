@@ -434,6 +434,37 @@ test('Chromium IPC mock', async t => {
     }
   })
 
+  await t.test('empty budget and release fields have contrasting borders in both system themes', async t => {
+    const alternate = { ...release, candidateId: 'release-2222222222222222-2', version: '2' }
+    const { page } = await openMock(t, browser, packOptions, { configured: false, keyConfigured: true,
+      candidates: [release, alternate] })
+    await page.click('#blockers a')
+    await assertSettings(page, true)
+    const budget = page.getByLabel('共享预算上限（美元）', { exact: true })
+    const releaseField = page.getByRole('combobox', { name: '已验签的发行版', exact: true })
+    await budget.fill('')
+    assert.equal(await budget.inputValue(), '')
+
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      const panel = await page.locator('#panels').evaluate(node => getComputedStyle(node).backgroundColor)
+      for (const [label, field] of [['budget', budget], ['release', releaseField]]) {
+        await field.waitFor({ state: 'visible' })
+        const { backgroundColor, borderTopColor, borderTopStyle, borderTopWidth } = await field.evaluate(node => {
+          const { backgroundColor, borderTopColor, borderTopStyle, borderTopWidth } = getComputedStyle(node)
+          return { backgroundColor, borderTopColor, borderTopStyle, borderTopWidth }
+        })
+        assert.equal(borderTopStyle, 'solid')
+        assert.ok(parseFloat(borderTopWidth) > 0)
+        const panelRatio = contrast(borderTopColor, panel)
+        const fillRatio = contrast(borderTopColor, backgroundColor)
+        const measurement = `${colorScheme} ${label} border vs panel ${panelRatio.toFixed(4)}:1, vs fill ${fillRatio.toFixed(4)}:1`
+        t.diagnostic(measurement)
+        assert.ok(panelRatio >= 3 && fillRatio >= 3, measurement)
+      }
+    }
+  })
+
   await t.test('system themes keep status pills readable and forced colors show control borders and focus', async t => {
     const { page } = await openMock(t, browser, packOptions, { saved: workspace, doctor: () => ({
       checks: [{ name: 'bwrap', ok: true, required: true }, { name: 'xpra', ok: false, required: false }],

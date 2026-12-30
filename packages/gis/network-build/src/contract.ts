@@ -1,6 +1,7 @@
 import type { InferArgs, ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { receiptFields } from './v8.ts'
 import { z } from 'zod'
+import profile from './backend-profile.json' with { type: 'json' }
 
 const string = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
@@ -101,9 +102,13 @@ export const output = {
 
 const count = z.number().int().nonnegative()
 const checksum = z.string().regex(/^[a-f0-9]{64}$/u)
+const networkx = z.string().regex(new RegExp(`^${profile.networkxReleasePattern}$`, 'u'))
+
+/** Readiness reply identifies the exact NetworkX release loaded by the worker. */
+export const workerProbe = z.strictObject({ status: z.literal('ready'), networkx })
 export const workerReply = z.discriminatedUnion('status', [
   z.strictObject({
-    status: z.literal('ok'), graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+    status: z.literal('ok'), networkx, graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     qc: z.strictObject({
       structural: z.literal('PASS'), scientific: z.literal('UNVERIFIED'),
       weak_components: count, strong_components: count, dangling_nodes: count, disconnected: z.boolean(),

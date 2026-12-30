@@ -461,7 +461,7 @@ def build(job, backend):
     files = [identity(path) for path in (graph, qc, manifest)]
     if sum(entry["bytes"] for entry in files) > limits["maxOutputBytes"]:
         raise Refusal("LIMIT_EXCEEDED")
-    return dict(status="ok", graph_id=graph_id, qc=qc_summary,
+    return dict(status="ok", networkx=backend["graph"]["version"], graph_id=graph_id, qc=qc_summary,
                 artifacts=[dict(name=entry["path"],sha256=entry["sha256"],bytes=entry["bytes"]) for entry in files])
 
 
@@ -470,7 +470,10 @@ if __name__ == "__main__":
     app.initQgis()
     try:
         backend = version()
-        result = dict(status="ready") if sys.argv[1:] == ["--probe"] else build(json.loads(Path("job.json").read_text()), backend)
+        if sys.argv[1:] == ["--probe"]:
+            result = dict(status="ready", networkx=backend["graph"]["version"])
+        else:
+            result = build(json.loads(Path("job.json").read_text()), backend)
     except Refusal as error:
         result = dict(status="error", code=error.code, feature_ids=error.feature_ids)
     except Exception:

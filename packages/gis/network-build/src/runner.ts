@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { artifacts, parameters, schemaId, schemaVersion, toolName, workerReply, type BuildArgs } from './contract.ts'
+import { artifacts, parameters, schemaId, schemaVersion, toolName, workerProbe, workerReply, type BuildArgs } from './contract.ts'
 import type { Config, Dataset } from './index.ts'
 
 const app = dirname(fileURLToPath(import.meta.url))
@@ -109,6 +109,7 @@ export class NetworkRunner {
   private readonly datasets = new Map<string, Dataset>()
   private pending?: Promise<unknown>
   private unknownExit = false
+  private probedNetworkx?: string
 
   /** @param ctx - native Host services. @param config - approved datasets and budgets. */
   constructor(private readonly ctx: Context, private readonly config: Config) {
@@ -133,7 +134,7 @@ export class NetworkRunner {
     }
   }
 
-  /** Verify native execution and the backend version before registering the tool. */
+  /** Verify worker startup and bind builds to the exact NetworkX release before registering the tool. */
   async preflight(): Promise<void> {
     for (const path of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot, this.config.backendRoot]) {
       if (await realpath(path) !== path || !(await stat(path)).isDirectory()) fail('BACKEND_UNAVAILABLE')
@@ -141,8 +142,9 @@ export class NetworkRunner {
 
     const stage = await mkdtemp(join(tmpdir(), 'gis-network-build-'))
     try {
-      const probe = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
-      if (!z.strictObject({ status: z.literal('ready') }).safeParse(probe).success) fail('BACKEND_UNAVAILABLE')
+      const probe = workerProbe.safeParse(await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true))
+      if (!probe.success) fail('BACKEND_UNAVAILABLE')
+      this.probedNetworkx = probe.data.networkx
     } finally {
       if (!this.unknownExit) await rm(stage, { recursive: true, force: true })
     }
@@ -154,7 +156,12 @@ export class NetworkRunner {
     await this.pending?.catch(() => undefined)
   }
 
-  /** @param args - graph request. @param exec - current tool and Session context. @returns the published graph receipt. */
+  /**
+   * Reject a NetworkX version mismatch with `BACKEND_UNAVAILABLE` before publishing artifacts.
+   * @param args - graph request.
+   * @param exec - current tool and Session context.
+   * @returns The published graph receipt.
+   */
   async execute(args: BuildArgs, exec: ToolRunContext) {
     if (this.unknownExit) fail('PUBLISH_UNKNOWN')
     if (this.pending) fail('BUSY')
@@ -240,6 +247,7 @@ export class NetworkRunner {
       if (!response.success) fail('QC_FAILED')
       const result = response.data
       if (result.status === 'error') fail(result.code, result.feature_ids)
+      if (result.networkx !== this.probedNetworkx) fail('BACKEND_UNAVAILABLE')
       const files = await this.readOutputs(join(stage, 'out'), result.artifacts, signal)
       const outputDir = 'runs/' + args.outputDir
       const published = result.artifacts.map(item => ({
