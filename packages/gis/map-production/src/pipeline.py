@@ -18,7 +18,7 @@ from label_worker import export_labels, measure_positions
 from print_worker import (COMPONENTS, ITEM_PREFIX, SPEC_TAG, WORKER_FAILURES, DiagnosticRefusal, compose, export_qpt,
                           load_layers, parse_qpt, refusal_diagnostic, require_export_success, require_fitted_size,
                           validate_spec)
-from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
+from safe_xml import URI, Refusal, configure_qgis, parse_xml, read_xml, require
 from style_worker import inspect_style, make_symbol, qml, sld
 from symbol_worker import SymbolError, encode, prepare_symbols
 
@@ -210,6 +210,8 @@ def png_metrics(image, background):
     from qgis.PyQt.QtGui import QImage
 
     rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    if rgba.isNull():
+        raise DiagnosticRefusal(dict(code="RESOURCE_LIMIT", phase="export", reason="LIMIT_EXCEEDED"))
     width, height = rgba.width(), rgba.height()
     bits = rgba.constBits()
     bits.setsize(height * rgba.bytesPerLine())
@@ -345,7 +347,11 @@ def layout_png(layout, page, path, fitted=(), spec=None):
     settings.exportMetadata = False
     settings.generateWorldFile = False
     exporter = QgsLayoutExporter(layout)
-    require_export_success(exporter.exportToImage(str(path), settings))
+    try:
+        result = exporter.exportToImage(str(path), settings)
+    except RuntimeError as error:
+        raise DiagnosticRefusal(dict(code="RENDER_FAILED", phase="export", reason="FAILED", fieldRole="output")) from error
+    require_export_success(result)
     image = QImageReader(str(path), b"png").read()
     require(not image.isNull() and abs(image.width() - page["width"] * page["dpi"] / 25.4) <= 1
             and abs(image.height() - page["height"] * page["dpi"] / 25.4) <= 1,
@@ -438,6 +444,9 @@ def print_layout(project, layers, spec, output, inputs=None, template=None, revi
         validate_spec(spec, set(layers))
         require(all("[%" not in spec[key]["text"] for key in ("title", "metadata") if key in spec),
                 "INVALID_LAYOUT", "Use literal layout titles and metadata.")
+        # The portable QPT reader rejects URI schemes even in literal text.
+        if any(URI.search(re.sub(r"\s+", "", spec[key]["text"])) for key in ("title", "metadata") if key in spec):
+            raise DiagnosticRefusal(dict(code="INVALID_LAYOUT", phase="layout", reason="RULE_VIOLATION"))
         layout, fitted = compose(project, spec, layers)
         page = spec["page"]
         frame_count = len(spec["frames"])

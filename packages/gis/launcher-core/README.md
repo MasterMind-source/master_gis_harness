@@ -35,6 +35,8 @@ Use `gis-doctor` with `{"mode":"oci"}` or `{"mode":"native"}`. Native mode check
 
 Startup and `gis-doctor` use the same policy threshold, `minBytes`. A check through the running launcher also rechecks each live instance on its own volume and sandbox, including its selected OCI engine. It atomically replaces the private version 2 readiness report with the observation time, profile result and capability statuses for the selected packs and deployment. Discovery discards expired readiness until another check or launch.
 
+On Linux Docker, Doctor can retry a failed physical GPU probe with the reviewed trainer's NVML-verified device mapping. GPU readiness requires a successful CUDA computation in the pinned local GPU image with networking disabled.
+
 Interactive `gis-doctor` can return `hints` for `FAKE_IP_PROXY_DETECTED`, read-only capacity and stale lease counts under `RESOURCE_BROKER_CAPACITY`, or `RESOURCE_BROKER_INSPECTION_UNAVAILABLE`. The desktop appends localized hints to its `detail` text. Advisory hints leave `ready` and `degraded` unchanged.
 
 On Linux, `--authorize-memory` skips the desktop keyring prerequisite in both reports. Startup and forwarding still require a valid host credential for the model.

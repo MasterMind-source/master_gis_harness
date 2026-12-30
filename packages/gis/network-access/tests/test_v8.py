@@ -1,5 +1,7 @@
 """Exercise bounded network isochrones on a directed multigraph."""
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+import io
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -14,6 +16,26 @@ import backend
 
 
 class NetworkAccessTest(unittest.TestCase):
+    def probe(self):
+        with patch.object(sys, "argv", ["backend.py", "--probe"]), patch.object(sys, "path", sys.path.copy()), \
+                patch.object(backend.resource, "setrlimit"), redirect_stdout(io.StringIO()) as output:
+            backend.main()
+        return json.loads(output.getvalue())
+
+    def test_networkx_probe_reports_the_active_stable_release(self):
+        profile = json.loads(Path(backend.__file__).with_name("backend-profile.json").read_text())
+        with patch.object(backend.platform, "python_version", return_value=profile["python"]), \
+                patch.object(sqlite3, "sqlite_version", profile["sqlite"]):
+            for release in ("3.6.1", "3.6.2", "3.7", "3.7.2", "3.10"):
+                with self.subTest(release=release), patch.object(nx, "__version__", release):
+                    self.assertEqual(self.probe(), dict(status="ready", networkx=release,
+                                                        python=profile["python"], sqlite=profile["sqlite"]))
+            for release in ("3.5", "3.6", "3.6.0", "3.7rc1", "4.0", "3.7.x", None):
+                with self.subTest(release=release), patch.object(nx, "__version__", release):
+                    self.assertEqual(self.probe(), dict(status="error", code="BACKEND_UNAVAILABLE"))
+            with patch.dict(sys.modules, networkx=None):
+                self.assertEqual(self.probe(), dict(status="error", code="BACKEND_UNAVAILABLE"))
+
     def test_directed_arc_intervals_use_original_orientation(self):
         doc = dict(graph_id="graph", cost_model={"interpolation": "uniform_per_arc"}, counts={"arcs": 3, "weak_components": 1}, crs={"authority": "EPSG:32618"},
                    source={"sha256": "hash", "license_ref": "fixture", "source_url": "fixture"})

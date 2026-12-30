@@ -4,7 +4,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { ThemePresenter } from '../../../client/ui-layout/src/client/theme-presenter.ts'
 import { en } from '../src/client/locales.ts'
 import { MapView, type MapLayerSpec } from '../src/client/MapView.tsx'
-import { contrast, workbenchTheme } from './panel-contrast.ts'
+import { contrast, workbenchTheme } from './panel-contrast.client.ts'
 
 function measureLabel(text: string) {
   return { width: text.length * 7, actualBoundingBoxLeft: 0, actualBoundingBoxRight: text.length * 7,
@@ -59,7 +59,9 @@ it('repaints both comparison canvases when the presented theme changes', async (
   const ui = render(<MapView crs="EPSG:4326" layers={layers} baseBounds={bounds} selectedFid={feature.id}
     highlightedFeature={null} highlightedBounds={null} focusBounds={null} focusNonce={0}
     compareMode="side-by-side" swipePos={50} t={key => en[key]} />)
-  onTestFinished(() => ui.unmount())
+  onTestFinished(() => {
+    ui.unmount()
+  })
 
   const read = () => theme.getTheme().active.tokens
   const light = read()

@@ -45,6 +45,25 @@ type PipelineIO = {
   mkdtemp: (prefix: string) => Promise<string>
 }
 
+function workerFailure(error: unknown): never {
+  if (!(error instanceof SandboxError)) throw error
+  if (!error.diagnostic && error.code !== 'PROCESS_FAILED') throw error
+  const failure = new SandboxError(error.diagnostic ?? { code: 'PROCESS_FAILED', phase: 'execute', reason: 'FAILED' })
+  const diagnostic = failure.diagnostic
+  if (failure.code === 'PROCESS_FAILED' || failure.code === 'RESOURCE_LIMIT' || failure.code === 'RENDER_FAILED') {
+    failure.message += ' Check the QGIS runtime and memory grant. Reduce page dimensions or DPI for large exports.'
+  } else if (diagnostic?.code === 'INVALID_LAYOUT' && diagnostic.reason === 'RULE_VIOLATION') {
+    failure.message += ' Remove URI prefixes such as "data:" from title and metadata. Use plain text.'
+  } else if (diagnostic?.phase === 'layout' && diagnostic.fieldRole === 'crs') {
+    failure.message += ' Use a valid EPSG frame CRS and matching extent. A scale bar requires a projected metre CRS.'
+  } else if (diagnostic?.code === 'INVALID_LAYER') {
+    failure.message += ' Check the dataset format and exact GeoPackage layerName. Omit layerName for GeoJSON.'
+  } else if (diagnostic?.fieldRole === 'geometry') {
+    failure.message += ' Match the style geometry to the layer geometry family.'
+  }
+  throw failure
+}
+
 function identify(data: Buffer): FileIdentity {
   return { bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }
 }
@@ -302,12 +321,16 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           const selectedAliases = new Set(layers.filter(row => changes.some(change => change.target === row.id)).map(row => row.alias))
           // The export pins source bytes. Plan against the same bytes, including for SQLite layers.
           const inputs = staged.inputs.map(input => args.atlas || selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
-          const sandbox = { root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
-            python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes }
+          // PyQGIS maps native libraries in addition to its working set. Keep the configured physical grant.
+          const sandbox = {
+            root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
+            memoryTierGiB: runtime.memoryBytes <= 2 ** 30 ? 1 : runtime.memoryBytes <= 2 ** 31 ? 2 : 4,
+            python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes,
+          } satisfies Omit<SandboxSpec, 'stdoutBytes'>
           const planned = args.atlas ? await host.runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {
             if (Object.keys(outputs).length) return qc()
             return { pages: plan(value, atlasQaPolicy), frozen }
-          }) : undefined
+          }).catch(workerFailure) : undefined
           session.authorize(exec)
           const pages = planned?.pages ?? []
           const atlas = args.atlas
@@ -393,9 +416,9 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
               if (revision && error instanceof SandboxError && error.code === 'OUTPUT_LIMIT') {
                 throw new CartographyError('BUDGET_EXCEEDED', 'The candidate export exceeded its output limit.', { cause: error })
               }
-              throw error
+              return workerFailure(error)
             })
-            const { manifest, output, itemIds } = await checkedManifest(stdout, job, outputs)
+            const { manifest, output, itemIds } = await checkedManifest(stdout, job, outputs).catch(workerFailure)
             checkSize(manifest, output.bytes, 0)
             const expected = new Set(files)
             if (manifest.assetSnapshotDigest !== symbols.assetSnapshotDigest || manifest.layerCount !== layers.length

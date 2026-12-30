@@ -272,6 +272,7 @@ void test('map.produce discards legacy worker text in tool results', linuxOnly, 
   await applyProduction(ctx, config)
   const message = 'BenignCanary'
   for (const [reply, expected] of [
+    [{ code: 'PIXEL_LIMIT' }, 'PIXEL_LIMIT'],
     [{ code: 'OUTPUT_SIZE' }, 'OUTPUT_SIZE'],
     [{ code: 'UNTRUSTED' }, 'PROCESS_FAILED'],
     [{ error: legend }, 'LEGEND_OVERFLOW'],
@@ -359,11 +360,16 @@ async function pipelineFixture(t: TestContext, replaceParentBeforePublish = fals
   const checked = join(base, 'checked')
   mkdirSync(checked)
   await registerCartographyPipeline(ctx, config, () => undefined, {
-    async withSandbox(_spec, active, inspect) {
+    async withSandbox(spec, active, inspect) {
+      assert.equal(spec.memoryTierGiB, 1)
+      assert.equal(spec.memoryBytes, config.memoryBytes)
       assert.ok(lstatSync(join(root, 'runs')).isDirectory())
       return inspect({
         signal: active, input: root, output: checked, inputs: {},
-        async run() { return refusal ? { stdout: JSON.stringify(refusal), outputs: {} } : printReply(checked) },
+        async run() {
+          if (refusal instanceof Error) throw refusal
+          return refusal ? { stdout: JSON.stringify(refusal), outputs: {} } : printReply(checked)
+        },
         async prepare() {},
         async readback() { assert.equal(refusal, undefined) },
         async sourceHashes() { return {} },
@@ -426,7 +432,34 @@ void test('pipeline stops on closed worker refusals', linuxOnly, async (t) => {
   const { root, setRefusal, run } = await pipelineFixture(t)
   for (const [value, diagnostic] of cases) {
     setRefusal(value)
-    await assert.rejects(run(), expectRefusal(diagnostic))
+    if (diagnostic) await assert.rejects(run(), expectRefusal(diagnostic))
+    else await assert.rejects(run(), expectProcessFailure)
+  }
+  assert.equal(existsSync(join(root, 'runs/map')), false)
+})
+
+function expectProcessFailure(error: unknown) {
+  assert.ok(error instanceof SandboxError)
+  assert.deepEqual(error.diagnostic, { code: 'PROCESS_FAILED', phase: 'execute', reason: 'FAILED' })
+  assert.match(error.message, /phase=execute reason=FAILED.*Do not retry automatically.*DPI/u)
+  assert.doesNotMatch(error.message, /secret|Traceback|private/u)
+  assert.equal(error.cause, undefined)
+  return true
+}
+
+void test('cartography reports a closed failure for a worker that exits without a diagnostic', linuxOnly, async (t) => {
+  const { root, setRefusal, run } = await pipelineFixture(t)
+  setRefusal(new SandboxError('PROCESS_FAILED', undefined, new Error(secret)))
+  await assert.rejects(run(), expectProcessFailure)
+  for (const [error, hint] of [
+    [{ code: 'INVALID_LAYER', phase: 'input', reason: 'READ_FAILED' }, /layerName/u],
+    [{ code: 'INVALID_STYLE', phase: 'input', reason: 'TYPE_MISMATCH', fieldRole: 'geometry' }, /style geometry/u],
+    [{ code: 'INVALID_LAYOUT', phase: 'layout', reason: 'RULE_VIOLATION' }, /URI prefixes/u],
+    [{ code: 'CRS_GEOGRAPHIC_UNSUPPORTED', phase: 'layout', reason: 'MISMATCH', fieldRole: 'crs' }, /projected metre/u],
+    [{ code: 'RENDER_FAILED', phase: 'export', reason: 'FAILED' }, /DPI/u],
+  ] as const) {
+    setRefusal({ error, message: secret })
+    await assert.rejects(run(), { diagnostic: error, message: hint })
   }
   assert.equal(existsSync(join(root, 'runs/map')), false)
 })

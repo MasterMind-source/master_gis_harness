@@ -135,6 +135,16 @@ void test('tool diagnostics identify the invalid field and omit host and worker 
     await assert.rejects(runner.execute(args, root, signal, identity), diagnostic(code, message, root, privatePath))
   }
 
+  for (const operation of [translate, slope]) {
+    const input = 'downloads/public/private-parcels.geojson'
+    await assert.rejects(runner.execute({ ...operation, input }, root, signal, identity),
+      diagnostic('PATH_DENIED', 'GeoJSON is not a recipe input. Check gis_io_convert.batch availability with gis_discover_capabilities. '
+        + 'Use the exact layer. For unnamed WGS84 data, download as parcels.geojson (avoid hyphens) and pass '
+        + '{"items":[{"id":"parcels","profile":"vector_geojson_to_gpkg","input":"downloads/public/parcels.geojson",'
+        + '"layer":"parcels","outputStem":"parcels"}],"outputDir":"runs/import","lossPolicy":"reject","failurePolicy":"atomic_batch"}. '
+        + 'Use the verified Session-relative runs/import/parcels.gpkg. If unavailable, request a prepared GeoPackage.', input, root))
+  }
+
   const missingWorker = new GdalOgrRunner({}, config, join(root, 'private-worker', 'backend.py'))
   t.after(() => missingWorker.dispose())
   const legacyInfo = { algorithm_id: 'gdal.info.raster', input: 'data/input.tif' }

@@ -190,7 +190,8 @@ export function installActivation(ctx: Context, names: readonly string[], config
   }
   const control = defineTool({
     name: 'gis_set_active_tools',
-    description: 'Replace the active thematic GIS tools for the next step. Use exact deferred tool names. An empty list revokes all.',
+    description: 'Replace the thematic selection for the next step. After reopening a Session, reselect deferred tools before calling them. '
+      + 'Use exact names. Immediate GIS tools stay active. Only [] explicitly clears all thematic tools.',
     parameters: { names: { type: 'array', items: { type: 'string' }, required: true, description: 'Complete desired selection.' } },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -200,16 +201,28 @@ export function installActivation(ctx: Context, names: readonly string[], config
         || !ctx.tools.executable('gis_set_active_tools', agent, toolSet)) return unavailable()
       const mount = mounts.get(agent)
       if (!mount) return unavailable()
-      if (args.names.length > deferred.length) {
-        return unavailable([], [], `Send at most ${deferred.length} exact deferred tool names in the full list. ${guidance}`)
+      if (args.names.length > catalogOwners.size) {
+        return unavailable([], [], `Send at most ${catalogOwners.size} exact GIS tool names. ${guidance}`)
       }
       const requested = [...new Set(args.names)].sort()
+      const selection = requested.filter(name => selectable.has(name))
+      const alreadyActive: string[] = []
+      const immediate = (name: string) => {
+        const entry = catalogOwners.get(name)
+        return entry && toolSet.exposure?.(name) === 'immediate' && ctx.tools.executable(name, agent, toolSet)
+          && !config.isRevoked?.(agent, entry)
+          && (!entry.requiresSeparateAuthorization || config.hasSeparateAuthorization?.(agent, entry) === true)
+      }
       const refusals: ToolRefusal[] = []
       const packOwners = new Set<GisCatalogEntry>()
       for (const name of requested) {
         if (!routeAllowed(ctx, agent, name)) {
           refusals.push({ name, reason: 'ROUTE_DENIED' })
         } else if (!selectable.has(name)) {
+          if (immediate(name)) {
+            alreadyActive.push(name)
+            continue
+          }
           const owner = catalogOwners.get(name)
           const known = owner || ctx.tools.get(name, agent)
           refusals.push({ name, reason: known ? 'NOT_DEFERRED_IN_PROFILE' : 'UNKNOWN_TOOL_NAME' })
@@ -218,22 +231,24 @@ export function installActivation(ctx: Context, names: readonly string[], config
       }
       if (refusals.length) return unavailable(refusals, await readPackSuggestions(packOwners, signal))
       try {
-        if (requested.length) {
-          const active = await mount.stage(requested, signal, () => {
+        if (selection.length) {
+          const active = await mount.stage(selection, signal, () => {
             for (const name of requested) {
               if (!routeAllowed(ctx, agent, name)) refusals.push({ name, reason: 'ROUTE_DENIED' })
+              else if (!selectable.has(name) && !immediate(name)) refusals.push({ name, reason: 'UNAVAILABLE' })
             }
             return !refusals.length
           })
-          return { status: 'STAGED', active: [...active] }
+          return { status: 'STAGED', active: [...active], ...(alreadyActive.length && { alreadyActive }) }
         }
+        if (alreadyActive.length) return { status: 'STAGED', active: [...readSnapshot(agent, toolSet)?.admitted ?? []], alreadyActive }
         await ctx.serial('gis/revoke-thematic-tools', { agent })
         return { status: 'STAGED', active: [] }
       } catch (error) {
         signal.throwIfAborted()
         ctx.logger.warn('Could not change the GIS thematic tool selection.', error)
         if (refusals.length) return unavailable(refusals)
-        return unavailable(requested.map(name => ({ name, reason: 'UNAVAILABLE' })))
+        return unavailable(selection.map(name => ({ name, reason: 'UNAVAILABLE' })))
       }
     },
   })

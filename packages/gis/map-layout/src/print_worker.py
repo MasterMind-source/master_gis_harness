@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import re
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -271,19 +272,26 @@ def load_layers(bindings, inputs, project):
         driver = {".tif": "GTiff", ".tiff": "GTiff", ".gpkg": "GPKG", ".geojson": "GeoJSON"}[suffix]
         is_raster = driver == "GTiff"
         mode = gdal.OF_RASTER if is_raster else gdal.OF_VECTOR
-        dataset = gdal.OpenEx(str(path), mode | gdal.OF_READONLY, allowed_drivers=[driver], sibling_files=[])
-        require(dataset is not None, "INVALID_LAYER", "Use a dataset of the declared file type.")
-        with dataset:
-            require(dataset.GetFileList() == [str(path)], "INVALID_LAYER", "Use a self-contained dataset.")
-        if driver == "GPKG":
-            from files import verify_gpkg
-            verify_gpkg(path, row["layerName"])
+        try:
+            dataset = gdal.OpenEx(str(path), mode | gdal.OF_READONLY, allowed_drivers=[driver], sibling_files=[])
+            require(dataset is not None, "INVALID_LAYER", "Use a dataset of the declared file type.")
+            with dataset:
+                require(dataset.GetFileList() == [str(path)], "INVALID_LAYER", "Use a self-contained dataset.")
+            if driver == "GPKG":
+                from files import verify_gpkg
+                verify_gpkg(path, row["layerName"])
+        except (RuntimeError, sqlite3.Error) as error:
+            raise DiagnosticRefusal(dict(code="INVALID_LAYER", phase="input", reason="READ_FAILED",
+                                         fieldRole="layer")) from error
         uri = str(path)
         if driver == "GPKG":
             uri += "|layername=" + row["layerName"]
         layer = QgsRasterLayer(uri, row["title"], "gdal") if is_raster else QgsVectorLayer(uri, row["title"], "ogr")
-        require(layer.isValid() and layer.crs().isValid() and not layer.extent().isNull(),
-                "INVALID_LAYER", "QGIS could not open a georeferenced source layer.")
+        require(layer.isValid(), "INVALID_LAYER", "QGIS could not open the source layer.")
+        if not layer.crs().isValid():
+            raise DiagnosticRefusal(dict(code="CRS_MISSING", phase="input", reason="INVALID", fieldRole="crs"))
+        if layer.extent().isNull():
+            raise DiagnosticRefusal(dict(code="INVALID_LAYER", phase="input", reason="EMPTY", fieldRole="layer"))
         if "styleAlias" in row:
             doc, vector, raster = qml_document(inputs / row["styleAlias"])
             require(is_raster == (raster is not None), "INVALID_STYLE", "The QML renderer does not match the source layer kind.")
@@ -297,7 +305,11 @@ def load_layers(bindings, inputs, project):
                         "INVALID_STYLE", "QGIS refused the raster renderer.")
             else:
                 geom = doc.documentElement().firstChildElement("layerGeometryType")
-                require(geom.isNull() or geom.text() == str(int(layer.geometryType())), "INVALID_STYLE", "QML geometry differs from the layer.")
+                if not geom.isNull() and geom.text() != str(int(layer.geometryType())):
+                    families = {"0": "Point", "1": "LineString", "2": "Polygon"}
+                    raise DiagnosticRefusal(dict(code="INVALID_STYLE", phase="input", reason="TYPE_MISMATCH",
+                                                 fieldRole="geometry", expected=families.get(geom.text(), "Unknown"),
+                                                 actual=families.get(str(int(layer.geometryType())), "Unknown")))
                 renderer = QgsFeatureRenderer.load(doc.documentElement().firstChildElement("renderer-v2"), QgsReadWriteContext())
                 require(renderer is not None and vector is not None, "INVALID_STYLE", "QGIS refused the vector renderer.")
                 layer.setRenderer(renderer)
@@ -334,7 +346,8 @@ def compose(project, spec, layers):
     for frame in spec["frames"]:
         item = place(QgsLayoutItemMap(layout), "map-" + frame["id"], frame)
         crs = QgsCoordinateReferenceSystem(frame["crs"])
-        require(crs.isValid(), "INVALID_LAYOUT", "A frame EPSG code is unknown to QGIS.")
+        if not crs.isValid():
+            raise DiagnosticRefusal(dict(code="UNSUPPORTED_CRS", phase="layout", reason="INVALID", fieldRole="crs"))
         item.setCrs(crs)
         item.setLayers([layers[key] for key in frame["layers"]])
         item.setKeepLayerSet(True)
@@ -386,8 +399,11 @@ def compose(project, spec, layers):
         item.adjustBoxSize()
         fitted.append((item, row))
     if "scaleBar" in spec:
-        require(not primary.crs().isGeographic() and primary.crs().mapUnits() == Qgis.DistanceUnit.Meters,
-                "INVALID_LAYOUT", "Use a projected metre CRS for the primary map when adding a scale bar.")
+        if primary.crs().isGeographic():
+            raise DiagnosticRefusal(dict(code="CRS_GEOGRAPHIC_UNSUPPORTED", phase="layout", reason="MISMATCH",
+                                         fieldRole="crs", expected="Projected", actual="Geographic"))
+        if primary.crs().mapUnits() != Qgis.DistanceUnit.Meters:
+            raise DiagnosticRefusal(dict(code="UNSUPPORTED_CRS", phase="layout", reason="UNSUPPORTED", fieldRole="crs"))
         row = spec["scaleBar"]
         item = QgsLayoutItemScaleBar(layout)
         item.setStyle("Single Box")

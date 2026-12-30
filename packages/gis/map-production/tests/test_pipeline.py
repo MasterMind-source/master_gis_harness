@@ -152,6 +152,28 @@ pipeline.main(inputs, output)
             self.assertEqual(export, dict(success=False, error=dict(
                 code="EXPORT_FAILED", phase="export", reason="EXPORT_RESULT",
                 fieldRole="output", expected="Success", actual="FileError")))
+            geographic = dict(layout["frames"][0], crs="EPSG:4326", extent=[0, 0, 5, 1])
+            metadata = dict(x=4, y=96, width=135, height=10, text="Public data: SF", fontSize=8)
+            for name, spec, expected in (
+                ("scale-crs", dict(scale_spec, frames=[geographic]),
+                 dict(code="CRS_GEOGRAPHIC_UNSUPPORTED", phase="layout", reason="MISMATCH",
+                      fieldRole="crs", expected="Projected", actual="Geographic")),
+                ("metadata", dict(layout, metadata=metadata),
+                 dict(code="INVALID_LAYOUT", phase="layout", reason="RULE_VIOLATION")),
+            ):
+                refusal, folder = produce(name, spec)
+                self.assertEqual(refusal, dict(success=False, error=expected))
+                self.assertFalse((folder / "production.json").exists())
+
+            styles[0]["geometry"] = "point"
+            mismatch, _ = produce("mismatch", layout)
+            self.assertEqual(mismatch, dict(success=False, error=dict(
+                code="INVALID_STYLE", phase="input", reason="TYPE_MISMATCH", fieldRole="geometry",
+                expected="Point", actual="Polygon")))
+            repaired.write_bytes(b"Traceback: /home/private/layer.gpkg")
+            unreadable, _ = produce("unreadable", layout)
+            self.assertEqual(unreadable, dict(success=False, error=dict(
+                code="INVALID_LAYER", phase="input", reason="READ_FAILED", fieldRole="layer")))
             for refused in (overflow_output, scale_output, export_output):
                 self.assertFalse((refused / "production.json").exists())
 

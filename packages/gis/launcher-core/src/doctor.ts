@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { BlockList } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   probeHardwareProfile, probeHostResources, resourceBrokerReadPath, type HardwareProbeHost, type HardwareProfile,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
@@ -219,11 +220,26 @@ assert image.pixelColor(16, 16) != QColor('white')
 print('gis-pyqgis-render-ok')`) === 'gis-pyqgis-render-ok'
 }
 
+const directGpuCreate = `
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from gpu_device import GPU_IMAGE, Nvidia, device_uuid, devices
+
+cli, *args = sys.argv[2:]
+if GPU_IMAGE not in args:
+    sys.exit(1)
+position = next(i for i, arg in enumerate(args) if arg.startswith("--gpus=device=GPU-"))
+uuid = args[position].removeprefix("--gpus=device=")
+nvml = Nvidia(uuid, identify=lambda selected: device_uuid(selected, discover=lambda: ()))
+os.execv(cli, [cli, *args[:position], *devices(nvml), *args[position + 1:]])
+`
+
 /** Measure hardware within the selected deployment. The caller projects the reportable fields.
  * @param mode - Native Linux isolation or local OCI.
  * @param engine - Explicit OCI engine selection.
  * @param oci - CPU sandbox evidence for that engine.
- * @param probeGpu - Whether to check GPU passthrough after the CPU probe succeeds.
+ * @param probeGpu - Whether to check GPU passthrough after the CPU probe succeeds. On Linux Docker, retry a
+ * failed CUDA smoke test for physical GPUs using the reviewed trainer's NVML-verified device mapping.
  * @param host - Host command adapter.
  * @returns Host inventory and sandbox smoke-test results.
  */
@@ -231,12 +247,35 @@ export function doctorHardware(mode: Facts['mode'], engine: Engine, oci: OciProb
   host = local): HardwareProfile {
   const ociCommand = probeGpu && oci?.enginePath && oci.engineArgs?.length && matrix().ociReady(engine, oci)
     ? [oci.enginePath, ...oci.engineArgs] : null
-  return probeHardwareProfile({
+  const options = {
     mode: mode === 'native' ? 'L1_BWRAP' : 'L1_OCI', engine,
     ...!ociCommand ? { gpuLeases: { busyGpuUuids: [], quarantinedGpuUuids: [], exclusiveReadyGpuUuids: [] } } : {},
-  }, {
+  } satisfies Parameters<typeof probeHardwareProfile>[0]
+  const boundHost = {
     ...host, ociCommand,
     ...(ociCommand && process.platform === 'win32' ? { hostPython: trustedPython() } : {}),
+  }
+  const hardware = probeHardwareProfile(options, boundHost)
+  const cuda = hardware.backends.cuda
+  if (host.os !== 'linux' || engine !== 'docker' || !ociCommand || cuda.runnableInSandbox
+    || !cuda.devices.some(device => device.uuid.startsWith('GPU-') && !device.migEnabled)) return hardware
+
+  let python: string
+  try { python = host.python ? host.python() : trustedPython() }
+  catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    return hardware
+  }
+  const driverHelpers = fileURLToPath(new URL('../host/', import.meta.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware')))
+  return probeHardwareProfile(options, {
+    ...boundHost,
+    run(command, ...args) {
+      if (command === ociCommand[0] && args[ociCommand.length - 1] === 'create'
+        && args.some(arg => arg.startsWith('--gpus=device=GPU-'))) {
+        return host.run(python, '-I', '-B', '-c', directGpuCreate, driverHelpers, command, ...args)
+      }
+      return host.run(command, ...args)
+    },
   })
 }
 

@@ -205,6 +205,13 @@ function dataPath(value: unknown, field: 'input' | 'output' | 'cutline', format:
   }
   const extension = format === 'GTiff' ? /\.tiff?$/iu : /\.gpkg$/iu
   if (!extension.test(value)) {
+    if (field === 'input' && /\.geojson$/iu.test(value)) {
+      throw new Failure('PATH_DENIED', 'GeoJSON is not a recipe input. Check gis_io_convert.batch availability with gis_discover_capabilities. '
+        + 'Use the exact layer. For unnamed WGS84 data, download as parcels.geojson (avoid hyphens) and pass '
+        + '{"items":[{"id":"parcels","profile":"vector_geojson_to_gpkg","input":"downloads/public/parcels.geojson",'
+        + '"layer":"parcels","outputStem":"parcels"}],"outputDir":"runs/import","lossPolicy":"reject","failurePolicy":"atomic_batch"}. '
+        + 'Use the verified Session-relative runs/import/parcels.gpkg. If unavailable, request a prepared GeoPackage.')
+    }
     throw new Failure('PATH_DENIED', `Format: use ${format} for ${field} with a matching extension, such as \`${example}\`.`)
   }
   return value

@@ -84,6 +84,26 @@ describe('Messages tool names', () => {
     expect(() => restored.decode('dshx_gis_inspect')).toThrow(malformed)
   })
 
+  it('suggests an active selector for historical tools and names only public map tools', () => {
+    const selector = 'gis_set_active_tools'
+    const past = createAssistantMessage({ source: { provider: 'deepseek-official', model: MODEL }, content: [
+      { type: 'tool-call', id: ToolCallId('old'), name: 'private.token', arguments: '{}' },
+    ] })
+    const names = new ToolNames([tool(selector)], [past])
+    const wire = names.encode('private.token')
+    const inactive = 'DeepSeek Messages returned an unknown or inactive tool (inactive)'
+    expect(() => names.decode(wire)).toThrow(expect.objectContaining({
+      code: 'UNKNOWN_OR_INACTIVE_TOOL',
+      message: inactive + '. After reopening a Session, use gis_set_active_tools to reselect deferred GIS tools before the next step.',
+    }))
+    const map = 'map.produce_cartography'
+    const reopened = new ToolNames([tool(selector)], [change('tool-removal', map)])
+    expect(() => reopened.decode(reopened.encode(map))).toThrow(/gis_set_active_tools to reselect map\.produce_cartography/u)
+    expect(() => names.decode('forged')).toThrow(/\(unknown-wire-name\)$/u)
+    const removed = new ToolNames([tool(selector)], [past, change('tool-removal', selector)])
+    expect(() => removed.decode(wire)).toThrow(expect.objectContaining({ message: inactive }))
+  })
+
   it('reports fixed buckets for unencoded, inactive, forged, unknown and invalid wire names', () => {
     const names = new ToolNames([tool('private.canonical'), { ...tool('private.inactive'), deferLoading: true }], [])
     for (const [wire, bucket] of [

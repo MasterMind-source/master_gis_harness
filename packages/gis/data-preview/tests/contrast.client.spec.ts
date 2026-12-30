@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
-import { panelColors, workbenchTheme } from './panel-contrast.ts'
+import { panelColors, workbenchTheme } from './panel-contrast.client.ts'
 
 const rules = parseRules(readFileSync(new URL('../src/client/GisPreview.module.css', import.meta.url), 'utf8'))
 

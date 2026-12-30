@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { atRuleBlock, parseRules } from '../../../client/ui-theme/tests/stylesheet-scan.ts'
-import { panelColors, workbenchTheme } from '../../data-preview/tests/panel-contrast.ts'
+import { panelColors, workbenchTheme } from '../../data-preview/tests/panel-contrast.client.ts'
 
 const stylesheet = new URL('../src/client/Pane.module.css', import.meta.url)
 const css = readFileSync(stylesheet, 'utf8')

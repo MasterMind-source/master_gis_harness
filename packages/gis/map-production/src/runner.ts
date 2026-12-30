@@ -79,6 +79,7 @@ export class ProductionRunner {
         if ('error' in value) throw SandboxError.fromDiagnostic(value.error)
         if ('success' in value && value.success === false) {
           switch ('code' in value && value.code) {
+            case 'PIXEL_LIMIT': throw failure('PIXEL_LIMIT', 'Reduce the page size or DPI to fit 4800 pixels per side and 16 million pixels total.')
             case 'OUTPUT_SIZE': throw failure('OUTPUT_SIZE', 'Reduce the map DPI to fit maxOutputBytes.')
             case 'MISSING_GLYPH': throw failure('MISSING_GLYPH', 'Install a font covering the map title and legend.')
             case 'LAYOUT': throw failure('LAYOUT', 'Check the title length, legend and map scale.')

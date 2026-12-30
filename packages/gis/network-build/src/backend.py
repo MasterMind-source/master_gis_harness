@@ -14,6 +14,7 @@ import sys
 APP = Path(__file__).parent
 CONTRACT = json.loads((APP / "graph-contract.json").read_text(encoding="utf-8"))
 PROFILE = json.loads((APP / "backend-profile.json").read_text(encoding="utf-8"))
+NETWORKX_RELEASE = re.compile(PROFILE.pop("networkxReleasePattern"))
 SOURCE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
 MAX_COORDINATE = 100_000_000
 
@@ -46,7 +47,10 @@ def write_json(path, value):
     path.write_bytes(canonical(value) + b"\n")
 
 
-sys.path.extend(["/deps", "/usr/lib64/python3.14/site-packages", "/usr/lib/python3.14/site-packages"])
+DEPS = Path("/deps")
+SYSTEM_PACKAGES = ("/usr/lib64/python3.14/site-packages", "/usr/lib/python3.14/site-packages")
+sys.path.insert(0, str(DEPS))
+sys.path.extend(SYSTEM_PACKAGES)
 try:
     import networkx as nx
     from osgeo import gdal, ogr, osr
@@ -62,21 +66,39 @@ ogr.UseExceptions()
 osr.UseExceptions()
 
 
+def networkx_version():
+    """Check the dedicated native wheel or the distribution in the pinned OCI image."""
+    release = getattr(nx, "__version__", None)
+    if not isinstance(release, str) or not NETWORKX_RELEASE.fullmatch(release):
+        raise Refusal("BACKEND_UNAVAILABLE")
+    origin = Path(nx.__file__).resolve()
+    if DEPS.exists():
+        packages = list(distributions(path=[str(DEPS)]))
+        root = DEPS
+    else:
+        root = origin.parent.parent
+        if str(root) not in SYSTEM_PACKAGES:
+            raise Refusal("BACKEND_UNAVAILABLE")
+        packages = list(distributions(name="networkx", path=[str(root)]))
+    if (len(packages) != 1 or packages[0].metadata.get("Name", "").lower() != "networkx"
+            or packages[0].version != release or origin != root / "networkx/__init__.py"):
+        raise Refusal("BACKEND_UNAVAILABLE")
+    return release
+
+
 def version():
-    installed = {item.metadata["Name"].lower(): item.version for item in distributions(path=["/deps"])}
     if (platform.system() != "Linux" or platform.machine() != "x86_64"
-        or f"{sys.version_info.major}.{sys.version_info.minor}" != PROFILE["python"]
-        or installed != {"networkx": PROFILE["networkx"]}):
+        or f"{sys.version_info.major}.{sys.version_info.minor}" != PROFILE["python"]):
         raise Refusal("BACKEND_UNAVAILABLE")
     geos = ".".join(str(component()) for component in (ogr.GetGEOSVersionMajor, ogr.GetGEOSVersionMinor, ogr.GetGEOSVersionMicro))
     proj = ".".join(str(component()) for component in (osr.GetPROJVersionMajor, osr.GetPROJVersionMinor, osr.GetPROJVersionMicro))
     tested = dict(python=PROFILE["python"], qgis=Qgis.QGIS_VERSION, gdal=gdal.VersionInfo("RELEASE_NAME"),
-                  networkx=nx.__version__, geos=geos, proj=proj)
+                  geos=geos, proj=proj)
     if tested != PROFILE or not ogr.GetDriverByName("GPKG"):
         raise Refusal("BACKEND_UNAVAILABLE")
     return dict(
         geometry=dict(name="QGIS", version=tested["qgis"]),
-        graph=dict(name="NetworkX", version=tested["networkx"]),
+        graph=dict(name="NetworkX", version=networkx_version()),
         adapter_contract="network-build/v1",
         storage=dict(name="GDAL/OGR", version=tested["gdal"]),
         geos=geos, proj=proj, requirements_sha256=hash_file(APP / "requirements.lock"),

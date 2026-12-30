@@ -246,8 +246,15 @@ def access(nx, req, limits):
                 graph_nodes=len(nodes), graph_arcs=doc["counts"]["arcs"], unit=unit, **edges)
 
 
+def networkx_version(nx, profile):
+    release = getattr(nx, "__version__", None)
+    check(isinstance(release, str) and re.fullmatch(profile["networkxReleasePattern"], release),
+          "BACKEND_UNAVAILABLE")
+    return release
+
+
 def main():
-    profile = json.loads(Path("/app/backend-profile.json").read_text())
+    profile = json.loads(Path(__file__).with_name("backend-profile.json").read_text())
     limits = profile["limits"]
     _, as_hard = resource.getrlimit(resource.RLIMIT_AS)
     as_limit = limits["addressSpaceBytes"]
@@ -256,11 +263,14 @@ def main():
     for key, value in ((resource.RLIMIT_AS, as_limit), (resource.RLIMIT_CPU, limits["cpuSeconds"]),
                        (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0)):
         resource.setrlimit(key, (value, value))
-    sys.path.append("/runtime")
+    sys.path.insert(0, "/runtime")
     try:
         import networkx as nx
-        check(platform.python_version() == profile["python"] and nx.__version__ == profile["networkx"]
+        release = networkx_version(nx, profile)
+        check(platform.python_version() == profile["python"]
               and sqlite3.sqlite_version == profile["sqlite"], "BACKEND_UNAVAILABLE")
+        if Path("/runtime").exists():
+            check(Path(nx.__file__).resolve() == Path("/runtime/networkx/__init__.py"), "BACKEND_UNAVAILABLE")
         if sys.argv[1:] == ["--probe"]:
             graph = nx.DiGraph()
             graph.add_weighted_edges_from([("A", "B", 2), ("B", "C", 3), ("A", "C", 9)])
@@ -269,9 +279,10 @@ def main():
                   and cutoff(graph, "A", cutoff=5) == {"A": 0, "B": 2, "C": 5}
                   and cutoff(graph.reverse(copy=False), "C", cutoff=3) == {"C": 0, "B": 3},
                   "BACKEND_UNAVAILABLE")
-            reply = dict(status="ready", networkx=nx.__version__, python=platform.python_version(), sqlite=sqlite3.sqlite_version)
+            reply = dict(status="ready", python=platform.python_version(), sqlite=sqlite3.sqlite_version)
         else:
             reply = access(nx, read("request.json"), limits)
+        reply["networkx"] = release
     except Rejected as error:
         reply = dict(status="error", code=str(error))
     except ImportError:

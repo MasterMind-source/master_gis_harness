@@ -62,7 +62,7 @@ export class ToolNames {
   /** Admit a response only if the projected history leaves the tool active.
    * @param wire - name received in a tool_use block.
    * @returns the active canonical name.
-   * @throws UNKNOWN_OR_INACTIVE_TOOL with a fixed diagnostic bucket for a rejected name.
+   * @throws UNKNOWN_OR_INACTIVE_TOOL with a fixed bucket and optional recovery action. Only fixed public names may appear.
    */
   decode(wire: string): string {
     const name = this.reverse.get(wire)
@@ -73,6 +73,11 @@ export class ToolNames {
     else if (encodedWireName.test(wire)) bucket = 'unknown-encoded-name'
     else if (directWireName.test(wire) && !wire.startsWith('dshx_')) bucket = 'unknown-wire-name'
     else bucket = 'invalid-wire-name'
-    throw new LlmError(`DeepSeek Messages returned an unknown or inactive tool (${bucket})`, UNKNOWN_OR_INACTIVE_TOOL)
+    let recovery = ''
+    if (bucket === 'inactive' && this.active.has('gis_set_active_tools')) {
+      const target = name === 'map.produce_cartography' || name === 'map.compliance_check' ? name : 'deferred GIS tools'
+      recovery = `. After reopening a Session, use gis_set_active_tools to reselect ${target} before the next step.`
+    }
+    throw new LlmError(`DeepSeek Messages returned an unknown or inactive tool (${bucket})${recovery}`, UNKNOWN_OR_INACTIVE_TOOL)
   }
 }

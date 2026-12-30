@@ -139,6 +139,45 @@ test('the full selection mounts catalog tools for the next step of the selecting
   assert.deepEqual(snapshot(agent).admitted, [])
 })
 
+const delivery = 'gis.delivery.export'
+const immediateDelivery = {
+  name: delivery, description: delivery, parameters: {}, execute: assert.fail,
+  output: { schema: { type: 'string' }, render: assert.fail },
+}
+
+test('immediate delivery is idempotent and never enters the deferred mount', async t => {
+  const { ctx, agent, step, select, imports, routeDenied, revoked } = await fixture(t)
+  const before = await step()
+  const unregister = ctx.tools.register(immediateDelivery)
+  t.after(unregister)
+  assert.equal((await select([delivery, name], before)).status, 'UNAVAILABLE')
+  assert.deepEqual(imports, [])
+  const ready = await step()
+  const expected = { status: 'STAGED', active: [name], alreadyActive: [delivery] }
+  assert.deepEqual(await select([delivery, name, delivery], ready), expected)
+  const active = await step()
+  assert.deepEqual(await select([delivery], active), expected)
+  assert.equal(active.exposure(delivery), 'immediate')
+  assert.deepEqual(imports, [analysis.moduleSpecifier])
+  routeDenied.add(`${agent.id}:${delivery}`)
+  assert.deepEqual((await select([delivery, modeling.tools[0]], active)).unavailableTools,
+    [{ name: delivery, reason: 'ROUTE_DENIED' }])
+  routeDenied.clear()
+  revoked.add('gis-delivery-export')
+  assert.equal((await select([delivery, modeling.tools[0]], active)).status, 'UNAVAILABLE')
+  assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent).requested, [name])
+  assert.deepEqual(await select([], active), { status: 'STAGED', active: [] })
+})
+
+test('a withdrawn immediate registration prevents a mixed commit', async t => {
+  let withdraw
+  const { ctx, agent, step, select } = await fixture(t, { beforeLoad: () => withdraw() })
+  withdraw = ctx.tools.register(immediateDelivery)
+  const result = await select([delivery, name], await step())
+  assert.deepEqual(result.unavailableTools, [{ name: delivery, reason: 'UNAVAILABLE' }])
+  assert.deepEqual(ctx.gisThematicActivation.readSnapshot(agent).mounted, [])
+})
+
 test('a mixed refusal reports exact names and pack ownership while preserving the live selection', async t => {
   const { ctx, agent, imports, step, run } = await fixture(t)
   const { readSnapshot } = ctx.gisThematicActivation

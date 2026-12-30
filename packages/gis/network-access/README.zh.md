@@ -27,7 +27,7 @@ kind: package-bundle
 <a id="deployment-and-contract"></a>
 ## 部署与合同
 
-在受信任的 DSH profile 中启用组合包。设置可写 Session 的 `workspaceRoot`、独立只读的 `runtimeRoot`，可选设置 `timeoutMs`（500–15,000，默认 8,000）。在工作区创建 `runs/`。使用 Fedora Linux x86-64、CPython 3.14.5、SQLite 3.50.2、bubblewrap 和 GNU coreutils。以 pip 的 `--require-hashes --only-binary=:all: --target` 参数按包内 `lib/backend-requirements.txt` 安装运行时。worker 使用 NetworkX 3.6.1 和 Python SQLite。 [NetworkX 发行版](https://pypi.org/project/networkx/3.6.1/)
+在受信任的 DSH profile 中启用组合包。设置可写 Session 的 `workspaceRoot`、独立只读的 `runtimeRoot`，可选设置 `timeoutMs`（500–15,000，默认 8,000）。在工作区创建 `runs/`。原生部署使用 Fedora Linux x86-64、CPython 3.14.5、SQLite 3.50.2、bubblewrap 和 GNU coreutils。以 pip 的 `--require-hashes --only-binary=:all: --target` 参数按包内 `lib/backend-requirements.txt` 安装运行时。原生安装文件锁定 [NetworkX 3.6.1](https://pypi.org/project/networkx/3.6.1/)。OCI 使用镜像内的系统包。工作进程接受 3.6.1 起的 NetworkX 3.x 正式版。回执记录实际加载的版本，该版本须与 Dijkstra 探针结果一致。
 
 用 `graphManifest` 和 `graphManifestSha256` 引用常规文件 `assets/<graph>/manifest.json`。`gis-harness/network-graph@1.0` 图包声明同目录的 `graph.gpkg` 和 `qc.json`。worker 核对哈希、图身份、QC、米制投影元数据、节点与弧引用、弱连通分量和静态代价模型。图须声明 `EXPLICIT_NONE_DECLARED`，转向表为空且 `ALLOW` 掉头。
 

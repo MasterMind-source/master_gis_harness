@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { doctor } from '../../packages/gis/launcher-core/src/doctor.ts'
+import { doctor, doctorHardware } from '../../packages/gis/launcher-core/src/doctor.ts'
 import { diagnose, formatHuman, loadEnvSpec } from './index.mjs'
 import { boundedProjection, capabilityMatrix } from './matrix.mjs'
 
@@ -307,6 +307,81 @@ test('launch check keeps the core ready when QGIS and GPU are missing', () => {
   }
   assert.equal(vectorOnly.ready, true)
 })
+
+for (const [scenario, attempts, ready] of [
+  ['working Docker GPU runtime', ['runtime'], true],
+  ['Docker rejects the GPU request but direct UUID passthrough works', ['runtime', 'direct'], true],
+  ['missing GPU', [], false],
+  ['missing or untrusted image', ['runtime', 'direct'], false],
+  ['missing driver', ['runtime', 'direct'], false],
+  ['CUDA smoke test fails on both paths', ['runtime', 'direct'], false],
+]) {
+  test(`OCI Doctor reports GPU readiness with ${scenario}`, async t => {
+    const root = await fixture(t)
+    const previous = process.env.GIS_RESOURCE_BROKER_DB
+    process.env.GIS_RESOURCE_BROKER_DB = join(root, 'absent-broker.sqlite')
+    t.after(() => {
+      if (previous === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+      else process.env.GIS_RESOURCE_BROKER_DB = previous
+    })
+    const observation = oci('docker', { engineArgs: ['--context=fixture'] })
+    const uuid = 'GPU-12345678-1234-1234-1234-123456789abc'
+    const pin = 'sha256:e8ab97403b837b832909c288346683ab458e6dbfbc443724ade346129f28f2b8'
+    const cpuId = 'a'.repeat(64)
+    const gpuId = 'b'.repeat(64)
+    const seen = []
+    const host = launcherHost('linux')
+    const runHost = host.run
+    host.run = (command, ...args) => {
+      if (command === 'nvidia-smi') {
+        return scenario === 'missing GPU' ? null : `${uuid}, ${secret}, 8188, 7764, N/A, 8.9`
+      }
+      const direct = command === host.python() && args[2] === '-c'
+      if (!direct && command !== observation.enginePath) return runHost(command, ...args)
+      if (direct) {
+        assert.deepEqual(args.slice(0, 3), ['-I', '-B', '-c'])
+        assert.equal(args[5], observation.enginePath)
+        args = args.slice(6)
+      }
+      const [context, verb, ...flags] = args
+      assert.equal(context, observation.engineArgs[0])
+      switch (verb) {
+        case 'info': return 'linux'
+        case 'create':
+          if (flags.includes('gis-oci-cpu:v7')) return cpuId
+          seen.push(direct ? 'direct' : 'runtime')
+          for (const required of [pin, '--pull=never', '--network=none', '--read-only', `--gpus=device=${uuid}`]) {
+            assert.ok(flags.includes(required))
+          }
+          return scenario === 'missing or untrusted image' || (direct && scenario === 'missing driver') ? null : gpuId
+        case 'start':
+          if (flags.includes(cpuId)) return 'gis-hardware-ok'
+          return scenario === 'working Docker GPU runtime'
+            || (seen.at(-1) === 'direct' && scenario.startsWith('Docker rejects')) ? '[7764,8188]' : null
+        case 'rm': return 'removed'
+        default: assert.fail(`Unexpected OCI probe command: ${verb}`)
+      }
+    }
+
+    const config = { mode: 'oci', engine: 'docker', packs: [dev], authorizeGeoaiDev: true }
+    const launcher = doctor('oci', root, 1, host, true, {
+      ...config, probe: () => observation, authoringAuthorized: true,
+    })
+    const cli = await diagnose({ profile: 'gis-dev-authoring', config, probeOci: () => observation,
+      probeGpu: (engine, evidence) => doctorHardware('oci', engine, evidence, true, host).backends.cuda.runnableInSandbox })
+    assert.deepEqual(seen, [...attempts, ...attempts])
+    for (const report of [launcher, cli]) {
+      assert.equal(report.schemaVersion, 2)
+      assert.deepEqual(Object.keys(report.capabilities), tierIds)
+      assert.equal(report.capabilities.oci_sandbox.reason.code, 'READY')
+      assert.equal(report.capabilities.geoai_gpu.status, ready ? 'ready' : 'degraded')
+      assert.equal(report.capabilities.geoai_gpu.reason.code, ready ? 'READY' : 'GPU_WORKER_UNAVAILABLE')
+      const payload = JSON.stringify(report)
+      assert.ok(Buffer.byteLength(payload) + 1 <= 65536)
+      for (const hidden of [secret, secretPath, uuid]) assert.ok(!payload.includes(hidden))
+    }
+  })
+}
 
 for (const os of ['darwin', 'win32']) {
   test(`${os} launch requires an offline CPU probe on the selected OCI engine`, async () => {

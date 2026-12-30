@@ -73,7 +73,7 @@ kind: package-bundle
 
 鉴权失败、取消、候选回读失败或版式绑定与冻结基线不一致时，停止发布所有成果。修订目标被拒或候选导出超出预算时，保留已核验的基线。通过回读但指标退化的候选会保留基线。遇到 `OUTPUT_EXISTS` 时改用未占用的目标。最终发布开始前，资源代理带 `phase: admission` 的结构化 `RESOURCE_BUSY` 会原样返回，保留 `denial` 和 `retryable: false`。再次提交前先检查容量。提交或重命名失败、确认丢失和清理结果未知仍会锁定会话的发布操作。重新加载插件前先核查目标及清理状态。
 
-工作进程以退出码 0 报告拒绝时，使用 `error` 携带字段和值均受限的诊断对象，外层可选 `success: false`。宿主用经过校验的错误码、阶段、原因和允许的细节生成提示。对 `map.produce` 的旧格式错误，宿主为 `OUTPUT_SIZE`、`MISSING_GLYPH` 和 `LAYOUT` 提供固定提示。其他旧格式或无效诊断返回 `PROCESS_FAILED`。宿主丢弃工作进程的原始消息。
+工作进程以退出码 0 报告拒绝时，使用 `error` 携带字段和值均受限的诊断对象，外层可选 `success: false`。宿主用经过校验的错误码、阶段、原因和允许的细节生成提示。对 `map.produce` 的旧格式错误，宿主为 `PIXEL_LIMIT`、`OUTPUT_SIZE`、`MISSING_GLYPH` 和 `LAYOUT` 提供固定提示。其他旧格式或无效诊断返回 `PROCESS_FAILED`。宿主丢弃工作进程的原始消息。`map.produce_cartography` 的沙箱在配置的物理内存额度之外为原生库预留虚拟地址空间。工作进程失败且无有效诊断时，宿主报告 `PROCESS_FAILED`、阶段 `execute` 和原因 `FAILED`。重试前检查运行环境内存和页面分辨率。标题和元数据中避免使用 `data:` 等 URI 前缀。
 
 <a id="dev-note"></a>
 ## 开发备注

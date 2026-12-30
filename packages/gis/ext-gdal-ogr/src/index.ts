@@ -46,7 +46,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stop = ctx.tools.register(defineTool({
       name: providerTool,
-      description: 'Run a bounded GDAL or OGR recipe. No arbitrary command, SQL, URL, VFS path, or overwrite is allowed.',
+      description: 'Run a bounded GDAL or OGR recipe. Vector recipes require .gpkg. For .geojson use gis_io_convert.batch '
+        + 'with vector_geojson_to_gpkg first if available. No arbitrary command, SQL, URL, VFS path, or overwrite is allowed.',
       parameters,
       output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {

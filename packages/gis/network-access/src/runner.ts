@@ -74,12 +74,13 @@ const edgeIntervals = z.array(z.strictObject({
   value: z.number().positive(), arcs: z.array(interval).max(limits.nodes),
 })).max(limits.thresholds)
 const reachableNode = z.strictObject({ node_id: nodeId, cost })
+const networkx = z.string().regex(new RegExp(`^${profile.networkxReleasePattern}$`, 'u'))
 const results = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('ready'), networkx: z.literal(profile.networkx),
+  z.strictObject({ status: z.literal('ready'), networkx,
     python: z.literal(profile.python), sqlite: z.literal(profile.sqlite) }),
   z.strictObject({ status: z.literal('error'), code: z.enum(Object.keys(codeText) as [Code, ...Code[]]) }),
   z.strictObject({
-    status: z.literal('ok'), graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+    status: z.literal('ok'), networkx, graph_id: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     source_sha256: digest, source_license: z.string().min(1).max(512), source_url: z.string().min(1).max(512),
     crs: z.string().regex(/^EPSG:[1-9][0-9]{1,7}$/u),
     nodes: z.array(reachableNode).min(1).max(limits.nodes), edge_intervals: edgeIntervals.optional(),
@@ -154,6 +155,7 @@ export class AccessRunner {
   private pending?: Promise<unknown>
   private unknownExit = false
   private workerSha256 = ''
+  private probedNetworkx?: string
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
     const { workspaceRoot, runtimeRoot, timeoutMs } = config
@@ -163,6 +165,7 @@ export class AccessRunner {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) fail('INVALID_SCHEMA')
   }
 
+  /** Bind subsequent reachability results to the runtime that passed the Dijkstra probe. */
   async preflight() {
     for (const root of usesOci() ? [this.config.workspaceRoot] : [this.config.workspaceRoot, this.config.runtimeRoot]) {
       if (await safeRealpath(root) !== root || !(await statEntry(root))?.isDirectory()) fail('PATH_DENIED')
@@ -173,6 +176,7 @@ export class AccessRunner {
     try {
       const reply = await this.worker(stage, AbortSignal.timeout(this.config.timeoutMs), true)
       if (reply.status !== 'ready') fail('BACKEND_UNAVAILABLE')
+      this.probedNetworkx = reply.networkx
     } finally {
       if (!this.unknownExit) await this.remove(stage)
     }
@@ -248,6 +252,7 @@ export class AccessRunner {
       })) await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o400, signal })
       const reply = await this.worker(stage, signal)
       if (reply.status !== 'ok' || reply.graph_nodes > args.limits.maxVisitedNodes) fail('QC_FAILED')
+      if (reply.networkx !== this.probedNetworkx) fail('BACKEND_UNAVAILABLE')
       const cutoff = Math.max(...thresholdValues)
       const { nodes } = reply
       if (nodes.length > args.limits.maxOutputNodes || nodes.length > reply.graph_nodes
@@ -320,7 +325,7 @@ export class AccessRunner {
         direction: args.direction, thresholds, semantics,
         inputs: { manifest: manifest.ref, graph: graph.ref, qc: qc.ref, source_sha256: reply.source_sha256,
           source_url: reply.source_url, source_license: reply.source_license },
-        backend: { name: 'NetworkX', version: profile.networkx, python: profile.python, sqlite: profile.sqlite,
+        backend: { name: 'NetworkX', version: reply.networkx, python: profile.python, sqlite: profile.sqlite,
           method: 'single_source_dijkstra_path_length_with_cutoff', worker_sha256: this.workerSha256,
           profile_sha256: sha(await readFile(join(app, 'backend-profile.json'))) },
         returned: nodes.length, truncated: false, limitations,

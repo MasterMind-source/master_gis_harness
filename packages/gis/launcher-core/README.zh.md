@@ -36,6 +36,8 @@ node "$GIS_LAUNCHER_TRUSTED_DIR/packages/gis/launcher-core/src/cli.ts" "$root" l
 
 启动检查与 `gis-doctor` 共用策略中的磁盘阈值 `minBytes`。通过运行中的启动器体检时，还会按每个运行实例的实际磁盘卷和沙箱重新检查，包括所选的 OCI 引擎。启动器原子替换各实例的私有 v2 就绪报告，记录检查时间、配置档就绪结果及所选能力包和部署方式对应的能力状态。快照过期后，发现工具会忽略其中的就绪结果，直至再次体检或启动实例。
 
+在 Linux Docker 上，物理 GPU 探测失败后，Doctor 可复用已审查训练器的设备映射，由 NVML 验证设备身份后重试。GPU 就绪要求在固定摘要的本地 GPU 镜像内关闭网络并成功执行 CUDA 运算。
+
 交互式 `gis-doctor` 可通过 `hints` 报告 `FAKE_IP_PROXY_DETECTED`、只读的容量与陈旧租约提示 `RESOURCE_BROKER_CAPACITY`，或 `RESOURCE_BROKER_INSPECTION_UNAVAILABLE`。桌面端将本地化提示追加到 `detail` 文本。提示不改变 `ready` 和 `degraded`。
 
 在 Linux 上显式使用 `--authorize-memory` 时，两类报告都跳过桌面钥匙串检查。启动和转发仍要求相应模型具备有效的宿主凭据。
