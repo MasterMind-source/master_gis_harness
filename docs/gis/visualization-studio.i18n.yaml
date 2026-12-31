@@ -6,8 +6,8 @@
   en: 7ae9870b02d37698
   zh: ba6cdc3abcaaa31f
 /data-visualization-interaction-and-cartography:
-  en: 5dbf9de605fbd16a
-  zh: aa91a311765df3c6
+  en: 1054c4e6e8bb1345
+  zh: e2aa75967061a078
 /data-visualization-interaction-and-cartography/prerequisites-and-integrated-packs:
   en: 8856e64637f5be60
   zh: 26bd9151f6081ea6
@@ -30,8 +30,11 @@
   en: 2c0f52c5f3771376
   zh: 35010258e16ed219
 /data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/visual-review-and-atlas-export:
-  en: 8495fd4912140c74
-  zh: 64ad4a4a43afdc0b
+  en: 89aac0227dfad39f
+  zh: a4659c91349ec923
+/data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/world-choropleth-from-geojson-and-csv:
+  en: e9eaaee93ab226f7
+  zh: dc9f35950c34ed6c
 /data-visualization-interaction-and-cartography/qgis-mode-b-cartography-and-geopdf-atlases/automatic-visual-qa-and-optional-model-review:
   en: 139d93494177ce30
   zh: b80019ca838418a6

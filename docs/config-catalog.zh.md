@@ -4887,7 +4887,7 @@ export interface EngineConfig {
 ## `@deepseek-ai/dsh-gis-workbench-policy`
 
 - `inject`: `tools` · `sandboxPolicy`
-- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:201`](../packages/preset/gis-workbench-policy/src/index.ts)
+- `source`: [`packages/preset/gis-workbench-policy/src/index.ts:215`](../packages/preset/gis-workbench-policy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment root and opt-in tools for Session workspaces. */

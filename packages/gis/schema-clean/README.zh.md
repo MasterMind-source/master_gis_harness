@@ -26,13 +26,19 @@ kind: package-bundle
 
 两个工具均要求空间 GeoJSON 或 GeoPackage 自带坐标参考系。`schema.crs` 只校验已有坐标参考系。校验时可用 `table` 指定 UTF-8 CSV，检查表头、行数及各列空白计数。传入 CSV 时，两种收据均包含其路径和摘要。
 
-确认一对一关联后，将 `onInvalid` 设为 `fail`，在 `join` 中指定 CSV 路径 `input`、空间图层键 `leftKey`、CSV 键 `rightKey` 和规范化方式 `normalize`（`exact` 或 `trim_upper`）。两侧键均为字符串。空间字段按原名映射，CSV 列用 `csv.Column`。经数据所有者确认后，可用 `repair` 在另一列 `field` 精确匹配 `equals` 且只匹配一行时，将该行的空白键补为 `key`。规范化后仍有重复、缺失或无法配对的键时不发布。
+对于单图层 GeoJSON，省略 `layer` 或填写不含扩展名的文件名，即可解析其内部图层名。回执会报告解析得到的名称。GeoPackage 须填写确切的图层名。`keepFields` 按给定顺序和确切名称选取空间字段，再检查 `maxFields`（整合包配置为 64，上限为 128）。请包含所有引用的空间字段，包括关联键。扫描的源字段最多 512 个。使用 `onInvalid: "quarantine"` 时，完整源字段结构也须符合 `maxFields`。
+
+关联 CSV 时，将 `onInvalid` 设为 `"fail"`，在 `join` 中指定 CSV 路径 `input`、空间图层键 `leftKey`、CSV 键 `rightKey` 和规范化方式 `normalize`（`exact` 或 `trim_upper`）。两侧键均为字符串。`columnAliases` 可在校验 63 字符表头上限前，将最多 128 个确切的 CSV 表头映射成简单名称，每个原表头长 1–512 个 UTF-8 字节。映射后的名称忽略大小写后须唯一。CSV 校验报告、`rightKey`、`repair.field` 和 `fieldMap` 中的 `csv.Column` 均使用映射后的名称。经数据所有者确认后，可用 `repair` 在另一列 `field` 精确匹配 `equals` 且只匹配一行时，将该行的空白键补为 `key`。
+
+默认 `joinMode: "strict"` 要求规范化后两侧键完整地一一匹配。设置 `joinMode: "left"` 可保留每个空间要素。空间键为空或未匹配时，包括重复出现且在 CSV 中无匹配的 `-99` 等标记，来自 CSV 的目标字段写为 SQL NULL。这些目标字段须允许空值。重复的空间键可使用同一匹配的 CSV 行。左连接将空白键行和未使用的 CSV 行计为额外行，并拒绝规范化后重复的非空 CSV 键。对于已匹配的 CSV 值，可用 `map_null` 和显式 `nullTokens`（如 `["", "NA"]`）在类型转换前置空。
+
+关联回执在 `matchRate` 中记录 `totalFeatures`、`matchedFeatures`、`validObservations`、`unmatchedFeatures`、`matchedNullFeatures`、`noDataFeatures` 和 `extraTableRows`。对于已匹配要素，除关联键外的所有已映射 CSV 值在转换后均非空，才计为有效观测。`noDataFeatures` 汇总未匹配要素和已匹配但至少有一个观测值为空的要素。`qc.matchRateMatches` 确认计数与独立回读一致。
 
 请在已提供 `tools` 和 Host `LocalSubprocessRuntime` 的 Host 组合中，以 function Plugin 方式挂载 `gis-schema-clean`。明确配置绝对 Python 可执行文件、GIS 授权根目录，以及正数的文件、输出、要素、字段和运行时限额。指定的解释器必须能导入 GDAL/OGR 3.11.5；本插件不会发现、下载、安装依赖，也不会切换后端。调用方必须提供真实 Session，并使用其工作区根目录。
 
-`dataset.schema_validate` 读取一个 Session 相对 `.geojson` 或 `.gpkg` 文件和显式图层。报告字段、声明的 CRS、坐标单位、几何类型、空值性、几何问题和有序值规则计数。可选字段类型仅包括 string、integer、real、boolean 和 date。值规则支持 `not_null`、有限数值 `range` 和类型匹配的 `allowed_values`；拒绝 pattern 规则、SQL 和规则表达式。源 CRS 缺失时报告错误，不推断 CRS。验证返回 `passed` 或 `failed`，失败检查不会修改源文件。
+`dataset.schema_validate` 从相对于会话工作区的 `.geojson` 或 `.gpkg` 文件读取一个图层，报告字段、声明的 CRS、坐标单位、几何类型、空值性、几何问题和有序值规则计数。校验和清洗接受仅含二维 Polygon 和 MultiPolygon 的面图层，报告几何类型为 MultiPolygon。清洗时将 Polygon 写为仅含一个面的 MultiPolygon。可选字段类型仅包括 string、integer、real、boolean 和 date。值规则支持 `not_null`、有限数值 `range` 和类型匹配的 `allowed_values`；拒绝 pattern 规则、SQL 和规则表达式。源 CRS 缺失时报告错误，不推断 CRS。验证返回 `passed` 或 `failed`，失败检查不会修改源文件。
 
-`dataset.attributes.clean` 要求非空的显式源字段到目标字段映射、每个目标字段的类型和空值性、有序的 `trim`、`change_case`、`replace_value` 或 `map_null` 操作，以及显式 `onInvalid` 策略。无法无损表示的类型转换会被拒绝。使用 `fail` 时，任何要素无效都不会发布成果。使用 `quarantine` 时，插件会将无效要素的完整原始属性和几何复制至 `quarantine` 图层，并返回计数和有界问题报告。主输出复制源几何和图层 CRS，不转换二者。字段与规则计数涵盖所有源记录中已尝试的操作，包括随后被隔离的记录；独立 QC 回放不增加计数。每项记录尝试、通过、失败、变化和置空数，并以未尝试数记录行失败后跳过的工作。规则 `applied` 等同于尝试数，字段 `converted` 等同于变化数；报告 `converted` 表示被接受的行数，报告 `nullified` 表示成功规则操作导致的置空次数。
+`dataset.attributes.clean` 要求非空的显式源字段到目标字段映射、每个目标字段的类型和空值性、有序的 `trim`、`change_case`、`replace_value` 或 `map_null` 操作，以及显式 `onInvalid` 策略。无法无损表示的类型转换会被拒绝。使用 `fail` 时，任何要素无效都不会发布成果。使用 `quarantine` 时，插件会将无效要素的完整原始属性和几何复制至 `quarantine` 图层，并返回计数和有界问题报告。主输出保留坐标和图层 CRS。质检比对提升为多面后的几何。字段与规则计数涵盖所有源记录中已尝试的操作，包括随后被隔离的记录；独立 QC 回放不增加计数。每项记录尝试、通过、失败、变化和置空数，并以未尝试数记录行失败后跳过的工作。规则 `applied` 等同于尝试数，字段 `converted` 等同于变化数；报告 `converted` 表示被接受的行数，报告 `nullified` 表示成功规则操作导致的置空次数。
 
 两个工具都会拒绝绝对路径、URI 语法、路径穿越、符号链接、含糊图层名、已存在输出文件、正在写入的 GeoPackage、不支持的驱动、缺失 CRS、不支持的几何、超限参数/字段/要素/文件字节数或运行时间。`maxFileBytes` 限制源快照；`maxOutputBytes` 独立限制清洗成果、交付及发布核验，可大于输入限额。调用前应关闭其他 GeoPackage 写入进程。发布结果不确定时不要重试；先核对报告中的输出路径和哈希。
 

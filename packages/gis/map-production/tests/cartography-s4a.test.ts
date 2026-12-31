@@ -17,9 +17,12 @@ import { verifiedCartographyLayout } from '@deepseek-ai/dsh-gis-plugin-catalog/c
 import { runCartographyJob } from '@deepseek-ai/dsh-gis-map-styling'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SandboxError, type SandboxDiagnostic } from '@deepseek-ai/dsh-gis-sandbox-runner'
-import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import {
+  validateJsonSchemaValue, valueSchemaSpecToJsonSchema, type InferValue, type ToolDefinition, type ToolRunContext,
+} from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { apply as applyProduction } from '../src/index.ts'
+import { manifestSchema } from '../src/pipeline-spec.ts'
 import { registerCartographyPipeline } from '../src/pipeline.ts'
 
 const signal = new AbortController().signal
@@ -466,6 +469,12 @@ void test('cartography reports a closed failure for a worker that exits without 
   assert.equal(existsSync(join(root, 'runs/map')), false)
 })
 
+function parseProductionManifest(bytes: Buffer): InferValue<typeof manifestSchema> {
+  const manifest: unknown = JSON.parse(bytes.toString('utf8'))
+  assert.deepEqual(validateJsonSchemaValue(valueSchemaSpecToJsonSchema(manifestSchema), manifest, 'manifest'), [])
+  return manifest as InferValue<typeof manifestSchema>
+}
+
 void test('field-driven quantile and manual styles render a metric Equal Earth map and its NULL legend', linuxOnly, async (t) => {
   const { base, root, config } = workspace(t)
   const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
@@ -487,7 +496,7 @@ void test('field-driven quantile and manual styles render a metric Equal Earth m
       const x = -161 + (i % 6) * 55
       const y = -58 + Math.floor(i / 6) * 47
       return {
-        type: 'Feature', properties: { growth: i === 16 ? null : i, name: 'Country ' + i },
+        type: 'Feature', properties: { growth: i === 16 ? null : i, name: `Country ${i}` },
         geometry: { type: 'Polygon', coordinates: [[[x, y], [x + 20, y], [x + 20, y + 19], [x, y + 19], [x, y]]] },
       }
     }),
@@ -500,7 +509,7 @@ with gdal.VectorTranslate("world.gpkg", "world.geojson", format="GPKG", layerNam
 `], { cwd: root })
   const palette = ['#023858', '#045a8d', '#0570b0', '#3690c0', '#3a8b36', '#a03e21', '#85346c', '#651750']
   const styles = { id: 'world', kind: 'graduated', geometry: 'polygon', field: 'growth' }
-  const extent = [-17_500_000, -8_600_000, 17_500_000, 8_600_000]
+  const extent = [-17_500_000, -8_600_000, 17_500_000, 8_600_000] as const
   const frame = { id: 'main', role: 'primary', x: 8, y: 29, width: 180, height: 88, layers: ['world'], crs: 'EPSG:8857', extent }
   const legendBox = { x: 193, y: 29, width: 58, height: 66, title: 'Growth' }
   const args = {
@@ -539,18 +548,23 @@ with gdal.VectorTranslate("world.gpkg", "world.geojson", format="GPKG", layerNam
     })
     assert.equal(result.isError, false, method + ': ' + JSON.stringify(result.content))
     const folder = join(root, output)
-    const receipt = JSON.parse(readFileSync(join(folder, 'receipt.json'), 'utf8'))
+    const receipt: unknown = JSON.parse(readFileSync(join(folder, 'receipt.json'), 'utf8'))
+    assert.ok(receipt && typeof receipt === 'object' && 'tool' in receipt)
     const production = readFileSync(join(folder, 'production.json'))
-    const manifest = JSON.parse(production.toString('utf8'))
+    const manifest = parseProductionManifest(production)
     assert.deepEqual(manifest.classifications, [{
       layerId: 'world', field: 'growth', method, breaks, classCounts, validCount: 16, nullCount: 1, nodataCount: 0,
     }])
     const visual = manifest.visualQa
-    const metrics = visual.rounds[visual.selectedRound - 1].metrics
+    const round = visual.rounds[visual.selectedRound - 1]
+    assert.ok(round)
+    const { metrics } = round
     for (const component of [metrics.legend, metrics.scaleBar]) {
       assert.deepEqual(component, { required: true, present: true, valid: true, clipped: false })
     }
-    assert.ok(metrics.mapExtents[0][0] <= extent[0] && metrics.mapExtents[0][2] >= extent[2])
+    const [minX, , maxX] = metrics.mapExtents[0] ?? []
+    assert.ok(minX !== undefined && maxX !== undefined)
+    assert.ok(minX <= extent[0] && maxX >= extent[2])
     assert.equal(metrics.mapExtentClipped, false)
     const qpt = readFileSync(join(folder, 'layout.qpt'), 'utf8')
     assert.match(qpt, /<authid>EPSG:8857<\/authid>/u)
@@ -586,7 +600,7 @@ for box in boxes:
   const explicit = await dispatch(tool, { ...args, output: 'runs/explicit',
     styles: [{ ...styles, method: 'jenks', k: 2, values: [0, 5, 10, 15], symbols: palette.slice(0, 2).map(color => ({ color })) }] })
   assert.equal(explicit.isError, false, JSON.stringify(explicit.content))
-  const explicitManifest = JSON.parse(readFileSync(join(root, 'runs/explicit/production.json'), 'utf8'))
+  const explicitManifest = parseProductionManifest(readFileSync(join(root, 'runs/explicit/production.json')))
   assert.equal(explicitManifest.classifications, undefined)
   assert.equal(explicitManifest.styledLayerCount, 1)
 })

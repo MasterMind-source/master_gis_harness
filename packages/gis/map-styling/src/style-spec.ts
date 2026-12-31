@@ -121,12 +121,12 @@ export function compileStyle(layers: readonly LayerStyle[]): { layers: Compiled[
         break
       case 'graduated': {
         requireStyle(literal(layer.field) && layer.symbols.length === layer.k, 'Supply a literal field and one symbol per requested class.')
-        requireStyle(layer.method === 'manual' || layer.values !== undefined, 'Supply observations for computed graduated breaks.')
-        const { noDataLabel, noDataColor } = layer
+        const { values, noDataLabel, noDataColor } = layer
+        requireStyle(values !== undefined || layer.method === 'manual', 'Supply observations for computed graduated breaks.')
         requireStyle(noDataLabel === undefined || literal(noDataLabel), 'Use a printable noDataLabel of up to 128 characters.')
         requireStyle(noDataColor === undefined || validColor(noDataColor), 'Use a #RRGGBB noDataColor.')
         layer.symbols.forEach(check)
-        const result = classifyNumericSeries(layer.values ?? [], layer)
+        const result = classifyNumericSeries(values ?? [], layer)
         const classes = result.classes.map(({ lower, upper, upperInclusive, count }, i) => {
           const symbol = layer.symbols[i]
           requireStyle(symbol, 'The palette is missing a class symbol.')

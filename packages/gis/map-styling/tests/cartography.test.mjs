@@ -6,13 +6,14 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { boot } from '@deepseek-ai/dsh-app-boot'
 import { classifyNumericSeries } from '@deepseek-ai/dsh-gis-map-statistics'
 import { compileStyle } from '../src/style-spec.ts'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const manualLayer = { id: 'growth', kind: 'graduated', geometry: 'polygon', field: 'growth_rate',
-  method: 'manual', k: 2, breaks: [0, 10, 20], symbols: [{ color: '#183550' }, { color: '#5a912c' }],
+  method: 'manual', k: 2, breaks: [-60, 10, 20], symbols: [{ color: '#183550' }, { color: '#5a912c' }],
   noDataLabel: '无数据', noDataColor: '#d9d9d9' }
 
 test('all four graduated methods preserve class and missing-value semantics', () => {
@@ -33,7 +34,7 @@ test('all four graduated methods preserve class and missing-value semantics', ()
 
 test('manual styles compile from breaks, validate their palette and normalize optional no-data styling', () => {
   const compiled = compileStyle([{ ...manualLayer, values: [null, 0, 10, 20] }]).layers[0]
-  assert.deepEqual(compiled.classes.map(({ label, count }) => [label, count]), [['[0, 10)', 1], ['[10, 20]', 2]])
+  assert.deepEqual(compiled.classes.map(({ label, count }) => [label, count]), [['[-60, 10)', 1], ['[10, 20]', 2]])
   assert.equal(compiled.noDataLabel, '无数据')
   assert.equal(compiled.noDataColor, '#d9d9d9')
   assert.equal(compileStyle([{ ...manualLayer, noDataLabel: undefined }]).layers[0].noDataLabel, 'No data')
@@ -137,33 +138,69 @@ test('Loader registers both plugins and publishes style and layout artifacts thr
     output: 'runs/no-style', assetSnapshotDigest: 'b'.repeat(64) }, /ASSET_SNAPSHOT_DRIFT/)
 
   execFileSync('/usr/bin/python3', ['-I', '-B', '-c', `
+from pathlib import Path
+import sys
 from xml.etree import ElementTree as ET
 
-qml = ET.parse('runs/style/growth.qml').find('renderer-v2')
+sys.path[:0] = sys.argv[1:]
+from print_worker import qml_document
+from safe_xml import Refusal
+
+exported = Path('runs/style/growth.qml')
+doc, qml, raster = qml_document(exported)
+assert doc.documentElement().tagName() == 'qgis' and raster is None
 assert qml.attrib['type'] == 'RuleRenderer'
 rules = qml.findall('rules/rule')
 assert [(r.attrib['label'], r.attrib['filter']) for r in rules] == [
-    ('[0, 10)', '"growth_rate" IS NOT NULL AND "growth_rate" >= 0 AND "growth_rate" < 10'),
+    ('[-60, 10)', '"growth_rate" IS NOT NULL AND "growth_rate" >= -60 AND "growth_rate" < 10'),
     ('[10, 20]', '"growth_rate" IS NOT NULL AND "growth_rate" >= 10 AND "growth_rate" <= 20'),
     ('无数据', '"growth_rate" IS NULL'),
 ]
 symbol = qml.find(f"symbols/symbol[@name='{rules[-1].attrib['symbol']}']")
 assert symbol.find("layer/Option/Option[@name='color']").attrib['value'].split(',')[:4] == ['217', '217', '217', '255']
 
+tree = ET.parse(exported)
+filter_rule = tree.find('renderer-v2/rules/rule')
+mutated = Path('modified.qml')
+filter_rule.set('filter', '''"growth_rate" >= 0 AND "zone" = 'Survey A' ''')
+tree.write(mutated, encoding='utf-8')
+qml_document(mutated)
+for condition in [
+    'growth_rate IS NULL',
+    'NULLANDTRUE = 1',
+    '"growth_rate" IS NOT 0',
+    '"growth_rate" IS TRUE',
+    'lower("growth_rate") IS NULL',
+    '"growth_rate" IS NULL OR "growth_rate" < 5',
+    '"growth_rate" IS NULL AND "growth_rate" < (SELECT 1)',
+    '"growth_rate" IS NULL AND "growth_rate" < -(2 + 3)',
+    '"growth_rate" IS NULL AND "growth_rate" < 1e999',
+    '"growth_rate" IS NULL -- "growth_rate" = 1',
+    '"growth_rate" IS NULL; "growth_rate" = 1',
+]:
+    filter_rule.set('filter', condition)
+    tree.write(mutated, encoding='utf-8')
+    try:
+        qml_document(mutated)
+    except Refusal as error:
+        assert error.code == 'INVALID_STYLE', (condition, error)
+    else:
+        raise AssertionError(f'Accepted unsafe QML rule: {condition}')
+
 ns = {'': 'http://www.opengis.net/sld', 'ogc': 'http://www.opengis.net/ogc'}
 sld = ET.parse('runs/style/style.sld')
 rules = sld.findall("NamedLayer[Name='growth']/UserStyle/FeatureTypeStyle/Rule", ns)
-assert [r.findtext('Title', namespaces=ns) for r in rules] == ['[0, 10)', '[10, 20]', '无数据']
+assert [r.findtext('Title', namespaces=ns) for r in rules] == ['[-60, 10)', '[10, 20]', '无数据']
 for rule in rules[:2]:
     assert rule.findtext('ogc:Filter/ogc:And/ogc:Not/ogc:PropertyIsNull/ogc:PropertyName', namespaces=ns) == 'growth_rate'
 test = rules[-1].find('ogc:Filter/ogc:PropertyIsNull', ns)
 assert len(test) == 1 and test.findtext('ogc:PropertyName', namespaces=ns) == 'growth_rate'
 assert rules[-1].findtext("PolygonSymbolizer/Fill/CssParameter[@name='fill']", namespaces=ns) == '#d9d9d9'
-`], { cwd: root })
+`, fileURLToPath(new URL('../../map-layout/src', import.meta.url)), fileURLToPath(new URL('../src', import.meta.url))], { cwd: root })
 
   writeFileSync(join(root, 'zones.geojson'), JSON.stringify({
     type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'EPSG:32631' } },
-    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon',
+    features: [{ type: 'Feature', properties: { growth_rate: -5 }, geometry: { type: 'Polygon',
       coordinates: [[[400050, 4800050], [401900, 4800050], [401900, 4801500], [400050, 4800050]]] } }],
   }))
   execFileSync('/usr/bin/python3', ['-I', '-B', '-c', `
@@ -185,7 +222,7 @@ dataset = None
     frames: [primary, { ...primary, id: 'inset', role: 'inset', x: 106, width: 65, height: 55 }],
   }
   const layers = [
-    { id: 'zones', title: 'Zones', source: 'zones.geojson', style: style.qmlFiles[0].path },
+    { id: 'zones', title: 'Zones', source: 'zones.geojson', style: style.qmlFiles[3].path },
     { id: 'image', title: 'RGB', source: 'image.tif', style: style.qmlFiles[2].path },
   ]
   const layout = await call('map.layout.render', { spec, layers, output: 'runs/layout' })

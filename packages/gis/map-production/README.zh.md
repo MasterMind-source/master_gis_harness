@@ -50,7 +50,13 @@ kind: package-bundle
 
 设置 `cartography: true` 可加载版式和图集流程并启用 `map.produce_cartography`。按绘制顺序绑定本地 GeoPackage、GeoJSON 和 GeoTIFF 图层，提供 `layout`、`atlas` 或两者，并指定新的 `runs/name` 目录。在 Linux 上，宿主会按需创建 `runs/`。任务失败后，已创建的父目录可能保留。版式输出 PNG 和可移植的多图框 QPT。覆盖图层驱动的图集可输出 PNG、TIFF、GeoTIFF、PDF、SVG 和 GeoPDF，具体取决于所配置的 GDAL 驱动能力。请使用已关闭且无活动事务附属文件的 GeoPackage。规划和导出核对相同的输入字节。
 
-使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。分级样式对提供的观测值执行等距、分位数、Jenks 或标准差分类。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
+使用 `styles` 定义矢量和栅格渲染器，也可在单个图层绑定中使用 QML。声明式样式输出可复用的 QML 和一份合并 SLD。点符号 SVG 可从 `registryRoot` 下的资产注册表或内置目录解析。提供 `assetSnapshotDigest` 可复现资产选择。工作流中交互选择符号时也使用该工作流固定的摘要。
+
+绘制按字段分级的矢量设色图时，将 `kind: "graduated"` 样式绑定到图层 ID，并指定其数值字段 `field`。省略 `values` 即可从冻结的源图层读取观测值。设置 `k`（1–12），并在 `symbols` 中为每个请求的等级提供一个符号。使用 `method: "quantile"` 或 `"equal"` 计算分级界限。使用 `"manual"` 时，`breaks` 须含 `k + 1` 个有限且严格递增的界限，覆盖 NoData 以外的观测值。直接提供 `values` 时还支持 Jenks 和标准差分级。单独调用 `map.styling.export` 时，计算分级需要具体的 `values`，手动分级需要显式的 `breaks`。
+
+源字段含 NULL 时，字段驱动的样式默认添加灰色的 `No data` 图例项。可用 `noDataLabel` 或 `noDataColor`（`#RRGGBB`）自定义。该规则通过 QML 的 `IS NULL` 和 SLD 的 `PropertyIsNull` 匹配空值。对于从源图层读取字段的样式，`production.json` 和回执清单中的 `classifications` 记录 `layerId`、`field`、`method`、`breaks`、`classCounts`、`validCount`、`nullCount` 和 `nodataCount`。
+
+渲染全球 `EPSG:4326` 矢量图层时，将 `layout.frames` 的首项设为 `role: "primary"` 和 `crs: "EPSG:8857"`（WGS 84 / Equal Earth Greenwich）。`extent` 使用米，例如 `[-17500000, -8600000, 17500000, 8600000]`。版式按图框的 CRS 渲染图层，所请求的 `layout.scaleBar` 使用千米。请为含 NULL 项的完整图例预留空间。
 
 可通过图层的 `styleAsset` 引用注册表 QML，通过 `layoutTemplate` 取代 `layout`，也可在提供 `atlas` 时设置 `atlasTemplate`。引用接受 `assetId` 或 `asset_id`，并可用 `version`、`snapshotDigest` 或 `snapshot_id` 固定版本及快照。打印模板将生产图层按指定顺序绑定至每个地图框。图集模板使用单页，包含名为 `main` 和 `index` 的地图框。如需展示页名，需包含名为 `nameFrame` 的标签。图集参数提供覆盖图层、地图框位置、比例尺和页面尺寸。`production.json` 中的 `boundAssets` 记录实际使用的资产及摘要。
 

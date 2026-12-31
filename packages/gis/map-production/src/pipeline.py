@@ -478,14 +478,24 @@ def revise_layout(layout, inputs, revision):
 
 
 def compact_thematic_legend(layout):
-    """Keep thematic legend text readable and reserve less space per swatch."""
+    """Separate the legend headings from the swatches without increasing each row's height."""
     from qgis.PyQt.QtGui import QFont
     from qgis.core import Qgis, QgsLegendStyle
 
     item = layout.itemById(ITEM_PREFIX + "legend")
-    label = Qgis.LegendComponent.SymbolLabel
-    item.setStyleFont(label, QFont("DejaVu Sans", 9))
-    item.setStyleMargin(Qgis.LegendComponent.Symbol, QgsLegendStyle.Side.Top, 1)
+    component, side = Qgis.LegendComponent, QgsLegendStyle.Side
+    for role, size in ((component.Title, 14), (component.Subgroup, 11), (component.SymbolLabel, 9)):
+        style = item.rstyle(role)
+        format_ = style.textFormat()
+        format_.setFont(QFont("DejaVu Sans", size))
+        format_.setSize(size)
+        style.setTextFormat(format_)
+    item.setStyleMargin(component.Title, side.Bottom, 2.5)
+    item.setStyleMargin(component.Subgroup, side.Top, 2)
+    # Fallback glyphs can extend below the height QGIS reserves for the subgroup.
+    item.setStyleMargin(component.Subgroup, side.Bottom, 3)
+    item.setStyleMargin(component.Symbol, side.Top, 1)
+    item.setStyleMargin(component.SymbolLabel, side.Top, 1)
     item.setSymbolHeight(3)
     item.adjustBoxSize()
 

@@ -15,6 +15,7 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 - [2D 选区联动与附图审阅](#map-selection-and-visual-review)
 - [WebGL2 三维地形拾取](#webgl2-3d-terrain-picking)
 - [QGIS Mode B 制图与 GeoPDF 图册](#qgis-mode-b-cartography)
+- [用 GeoJSON 和 CSV 绘制全球分级设色图](#world-choropleth)
 - [自动视觉质检与可选模型审阅](#cartography-visual-qa)
 - [可选 Mode A 桌面串流](#stream-the-optional-mode-a-desktop)
 - [故障排查](#recover-from-common-errors)
@@ -126,6 +127,15 @@ description: "附加二维选区、审阅地图附图、拾取 WebGL2 地形坐�
 **预期结果。** 三轮附图审阅覆盖初稿、修改稿与定稿，汶川和都江堰各有一份独立核验的单页 GeoPDF。
 
 ![修改后的岷江地图及两张 GeoPDF 的链接](../assets/manual/watershed-map-review.png)
+
+<a id="world-choropleth"></a>
+
+### 用 GeoJSON 和 CSV 绘制全球分级设色图
+
+1. 用 `dataset.schema_validate` 校验边界 GeoJSON。对于单图层文件，可省略 `layer` 或填写不含扩展名的文件名。用 `keepFields` 按确切名称保留所需字段，包括空间关联键。工具先选字段，再检查整合包配置的 64 字段上限，源字段最多 512 个。仅含二维 Polygon 和 MultiPolygon 要素的图层可按 MultiPolygon 读取。
+2. 用 `dataset.attributes.clean` 关联指标 CSV。通过 `columnAliases` 在校验 63 字符名称上限前缩短表头。各列名称忽略大小写后须唯一。设 `joinMode: "left"` 可保留未匹配的面要素，包括多次出现且未匹配到的 `-99` 等键值。将来自 CSV 的目标字段设为可空，以便为这些面要素写入 NULL。关联会拒绝规范化后重复的非空 CSV 键。省略 `joinMode` 时执行严格的一对一匹配。数值转换前用 `map_null` 将空白或 `NA` 等标记转为空值。在 `matchRate` 中核对未匹配面要素、匹配但缺值的要素，以及未使用的 CSV 行数。[数据读入与关联选项](../../packages/gis/schema-clean/README.zh.md#use-this-package)
+3. 将清洗后的矢量图层传给 `map.produce_cartography`。设 `styles[].kind` 为 `graduated`，将 `field` 设为数值指标字段。省略 `values` 可直接按图层字段分级。选择 `quantile`、`equal` 或 `manual`，指定 `k`，为每级提供一个符号，选用 `manual` 时再提供 `breaks`。用 `noDataLabel` 或 `noDataColor` 自定义 NULL 图例项。
+4. 对于全球 `EPSG:4326` 数据，将主图框设为 `EPSG:8857`（WGS 84 / Equal Earth Greenwich）。设置以米为单位的范围，例如 `[-17500000, -8600000, 17500000, 8600000]`，在版式中添加 `scaleBar` 以显示千米比例尺，并为完整图例预留空间。检查 `layout.png` 和 `production.json` 中 `classifications` 的分级界限及计数。[制图选项](../../packages/gis/map-production/README.zh.md#use-this-package)
 
 <a id="cartography-visual-qa"></a>
 

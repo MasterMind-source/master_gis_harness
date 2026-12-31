@@ -34,7 +34,11 @@ kind: package-bundle
 
 在包内插件条目的 `cartography` 下配置绝对路径 `qgisPrefix`、已安装的 `qgisVersion`，以及 `timeoutMs`、`memoryBytes` 和 `maxOutputBytes` 上限。沙箱默认使用系统 Python，也可以显式指定。要解析已安装的 SVG 符号，请将 `cartography.registryRoot` 指向资产注册表使用的私有目录。
 
-调用 `map.styling.export` 时提供按顺序排列的图层 ID 和渲染器规格，并指定新的 `runs/name`。在 Linux 上，宿主会按需创建 `runs/`。矢量样式支持单一符号、分类、分级和字段字面值规则。分级样式接收属性观测值及每个请求分级的色样，由统计包计算等距、分位数、Fisher–Jenks 或标准差断点。区间包含下界，只有最后一级包含上界。栅格样式支持伪彩色、山体阴影和 RGB 波段组合。
+调用 `map.styling.export` 时提供按顺序排列的图层 ID 和渲染器规格，并指定新的 `runs/name`。在 Linux 上，宿主会按需创建 `runs/`。矢量样式支持单一符号、分类、分级和字段字面值规则。栅格样式支持伪彩色、山体阴影和 RGB 波段组合。
+
+分级样式的每个分级需要一个色样。使用 `method: manual` 时，在 `breaks` 中提供 `k + 1` 个严格递增的数值，可省略 `values`。等距、分位数、Fisher–Jenks 和标准差方法都需要在 `values` 中提供字段观测值。区间包含下界，只有最后一级包含上界。
+
+设置 `noDataLabel` 或 `noDataColor` 可将空值属性显示为独立图例项。另一项使用默认设置，标签为 `No data`，颜色为 `#d9d9d9`。此图例项在 QML 中使用 `IS NULL`，在 SLD 中使用 `PropertyIsNull`。数值分级排除空值。
 
 SVG 点标记可以选择内置符号或 `pack-id:symbol`。导出工具将文件和哈希绑定到同一个 `assetSnapshotDigest`，并使用调用方或工作流指定的摘要。QML 内嵌核验过的 SVG 字节。SLD 引用同目录导出的 SVG 文件。v2 结果包含每个 QML 的路径和摘要，供版式工具使用。
 

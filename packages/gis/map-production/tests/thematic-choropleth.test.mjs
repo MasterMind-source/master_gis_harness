@@ -30,14 +30,14 @@ const missingGrowth = new Map([[3, '..'], [34, ''], [65, 'N/A'], [96, '..'], [12
 const sentinel = new Set([22, 87, 151])
 const countryCode = i => String.fromCharCode(65 + Math.floor(i / 26), 65 + i % 26, 88)
 
-const colors = ['#023858', '#045a8d', '#0570b0', '#3a8b36', '#a03e21', '#85346c']
+const colors = ['#023858', '#045a8d', '#0570b0', '#3a8b36', '#a03e21', '#85346c', '#675c24']
 const noDataColor = '#ceaa85'
-const noDataLabel = 'Unavailable'
-const breaks = [0, 26, 52, 78, 104, 130, 158]
-const page = { width: 260, height: 146, dpi: 110 }
+const noDataLabel = '无数据'
+const breaks = [0, 23, 46, 69, 92, 115, 138, 158]
+const page = { width: 260, height: 146, dpi: 180 }
 const extent = [-17_500_000, -8_600_000, 17_500_000, 8_600_000]
 const frame = { id: 'main', role: 'primary', x: 8, y: 29, width: 180, height: 88, layers: ['world'], crs: 'EPSG:8857', extent }
-const legend = { x: 193, y: 29, width: 58, height: 66, title: 'GDP growth' }
+const legend = { x: 193, y: 29, width: 66, height: 59, title: '实际GDP年增长率（%）' }
 const scaleBar = { x: 8, y: 120, width: 100, height: 20 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -143,10 +143,12 @@ with ogr.Open(input_file) as source, ogr.Open(output_file) as output:
 `, input, cleaned, layerName, JSON.stringify(expected))
 }
 
-function verifyLayoutPixels(root, path) {
+function verifyLayoutPixels(root, path, palette = colors) {
   runPython(root, `
 import json, sys
 from collections import Counter
+from itertools import groupby
+from math import ceil
 from PIL import Image, ImageColor
 
 path, spec = sys.argv[1:]
@@ -179,12 +181,24 @@ for color in colors:
     assert sum(map(dark, label.getdata())) >= 6, f'legend text missing beside {color}'
 assert swatch_rows == sorted(set(swatch_rows)), swatch_rows
 
+def ink_row(y):
+    return any(min(key.getpixel((x, y))) < 245 for x in range(key.width))
+
+# Occupied rows span the full legend width, including glyphs beyond the first swatch and label.
+bands = [list(rows) for ink, rows in groupby(range(key.height), key=ink_row) if ink]
+assert len(bands) >= 3, 'expected legend title, layer title and first class'
+heading, layer_title, first_class = bands[:3]
+assert swatch_rows[0] in first_class, f'first swatch shares a title row or band: {swatch_rows[0]}'
+gap = ceil(page['dpi'] / 25.4)
+assert layer_title[0] - heading[-1] - 1 >= gap, 'legend title overlaps the layer title'
+assert first_class[0] - layer_title[-1] - 1 >= gap, 'layer title overlaps the first class'
+
 bar = crop(scale)
 ink_per_row = [sum(dark(bar.getpixel((x, y))) for x in range(bar.width)) for y in range(bar.height)]
 baseline = max(range(bar.height), key=ink_per_row.__getitem__)
 assert ink_per_row[baseline] >= 30, 'scale bar has no visible segment'
 assert sum(ink_per_row[:max(0, baseline - 5)]) >= 20, 'scale bar has no visible labels'
-`, path, JSON.stringify([page, frame, legend, scaleBar, [...colors, noDataColor]]))
+`, path, JSON.stringify([page, frame, legend, scaleBar, [...palette, noDataColor]]))
 }
 
 test('177 country choropleth renders and delivers exactly the selected layout from its Session', {
@@ -270,7 +284,7 @@ test('177 country choropleth renders and delivers exactly the selected layout fr
   const callId = 'produce'
   const args = {
     output: 'runs/choropleth',
-    layers: [{ id: 'world', title: 'Countries', source: cleaned, layerName: cleaning.output.layer }],
+    layers: [{ id: 'world', title: '2024年实际GDP增长率（%）', source: cleaned, layerName: cleaning.output.layer }],
     styles: [{
       id: 'world', kind: 'graduated', geometry: 'polygon', field: 'growth', method: 'manual', k: colors.length,
       breaks, symbols: colors.map(color => ({ color })), noDataLabel, noDataColor,
@@ -292,7 +306,7 @@ test('177 country choropleth renders and delivers exactly the selected layout fr
     path: productionPath, sha256: sha256(productionBytes), sizeBytes: productionBytes.length, mediaType: 'application/json',
   })
   assert.deepEqual(manifest.classifications, [{
-    layerId: 'world', field: 'growth', method: 'manual', breaks, classCounts: [26, 26, 26, 26, 26, 29],
+    layerId: 'world', field: 'growth', method: 'manual', breaks, classCounts: [23, 23, 23, 23, 23, 23, 21],
     validCount: 159, nullCount: 18, nodataCount: 0,
   }])
   const { selectedArtifact, selectedRound, rounds } = manifest.visualQa
@@ -357,6 +371,19 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     sys.stdout.buffer.write(archive.read('map/map.png'))
 `, output, JSON.stringify(member))
   assert.equal(sha256(archivedPng), pngHash)
+
+  const latinColors = [...colors, '#493789']
+  const latin = await success(name, 'produce-latin', {
+    ...args,
+    output: 'runs/choropleth-latin',
+    layers: [{ ...args.layers[0], title: 'Annual GDP growth by country' }],
+    styles: [{ ...args.styles[0], k: latinColors.length, breaks: [0, 20, 40, 60, 80, 100, 120, 140, 158],
+      symbols: latinColors.map(color => ({ color })) }],
+    layout: { ...args.layout, legend: { ...legend, title: 'GDP growth' } },
+  })
+  assert.deepEqual(latin.value.manifest.visualQa.rounds[0].metrics.legend,
+    { required: true, present: true, valid: true, clipped: false })
+  verifyLayoutPixels(root, 'runs/choropleth-latin/layout.png', latinColors)
 
   const ogr = 'gis_ext_gdal_ogr.run'
   const hint = await invoke(ogr, 'geojson-hint', {

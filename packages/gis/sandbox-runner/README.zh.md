@@ -80,9 +80,11 @@ GPU 预留在写锁内测量实时显存基线。`ResourceBroker` 构造函数�
 
 确认退出后，`settle` 要求租用的 UUID 上没有计算进程，显存占用最多超出基线 16 MiB。检查失败或无法探测时隔离该 UUID，并继续占用 CPU 和内存。心跳超时或所属进程消失均不会释放容量。请检查容器并清理残留进程。如仍有监护器标记，`python3 -IB host/gpu.py --operator-unlock <UUID>` 会复查容器和 NVML，核验通过后才移除标记。只有 `reconcile(leaseId, generation)` 重新探测并通过两项检查后，才会释放隔离的 GPU 租约。纯 CPU 租约解除隔离需要可信的核验回调。
 
-资源账本检查使用 SQLite 文件的私有副本。Linux 租约恢复核对所属进程记录的确切 OCI 容器或 cgroup 目标。隔离方式或恢复目标缺少记录时，通过 `--runtime-evidence` 提供启动凭据。
+Doctor 和硬件建议共用 `readResourceBrokerSummary`。它读取已核验的 SQLite 快照，无需创建或迁移账本。可用内存大于零时摘要报告 `ready`。可用内存为零时，`busy` 对应 Doctor 和启动器中的 `BROKER_EXHAUSTED`，`quarantine_blocked` 对应 `BROKER_QUARANTINED`。两种错误码均阻止启动。`uninitialized` 表示账本不存在，`read_error` 表示读取失败。硬件建议的 `profile.broker` 包含 `status`、`active`、`quarantined`、`availableRamMiB` 和 `lockedRamMiB`。
 
-资源代理的结构化拒绝包含 `code: RESOURCE_BUSY`、`phase: admission`、`denial` 中的请求与可用容量，以及 `retryable: false`。`inspectResourceBroker` 从已核验的快照读取容量和未结算租约，无需创建或迁移账本。按照[操作员手册](../../../docs/gis/operations.zh.md#recover-broker-leases)检查、隔离及结算租约，并提供独立的退出和清理证据。结算由操作人员隔离的租约时，会重新核验同一 OCI 容器和 cgroup 目标。
+含 `code: RESOURCE_BUSY`、`phase: admission` 和 `retryable: false` 的结构化 `SandboxError` 表示操作尚未启动。`denial` 包含请求量和可用量。错误消息显示原因、以 MiB 计的可用及请求内存和隔离租约数。工作台在本轮阻止后续需要资源准入的调用。
+
+`inspectResourceBroker` 为离线 `broker-cli.ts` 流程读取详细容量和未结算租约。请保留数据库、WAL 和 SHM。要释放隔离租约占用的容量，请按 [Linux 恢复手册](../../../docs/gis/operations.zh.md#recover-broker-leases)核验独立的退出与清理证据，以及适用的 OCI 和 cgroup 目标。隔离方式或恢复目标缺少记录时，通过 `--runtime-evidence` 提供启动凭据。
 
 <a id="data-integrity"></a>
 ## 数据完整性

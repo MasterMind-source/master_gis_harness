@@ -15,6 +15,12 @@ from files import Refusal as LayerRefusal
 from safe_xml import Refusal, configure_qgis, parse_xml, read_xml, require
 
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+RULE_TOKEN = re.compile(r"""
+    "(?:[^"\r\n]|"")+" | '(?:[^'\\\r\n]|\\[^\r\n]|'')*'
+    | [+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?
+    | \b(?:AND|IS|NOT|NULL|TRUE|FALSE)\b
+    | [ \t\r\n]+ | [()] | != | [=<>]
+""", re.ASCII | re.IGNORECASE | re.VERBOSE)
 SPEC_TAG = "DshCartographySpec"
 RECT = {"x", "y", "width", "height"}
 FRAME = RECT | {"id", "role", "layers", "crs", "extent"}
@@ -204,9 +210,10 @@ def parse_qpt(path, layer_ids):
 
 
 def qml_document(path):
-    """Admit renderer-only QML and embedded SVG data before constructing a QGIS renderer."""
+    """Admit renderer-only QML with quoted-field literal comparisons and NULL tests."""
     from qgis.PyQt.QtXml import QDomDocument
-    from qgis.core import QgsExpression, QgsExpressionNodeBinaryOperator, QgsExpressionNodeColumnRef, QgsExpressionNodeLiteral
+    from qgis.core import (QgsExpression, QgsExpressionNodeBinaryOperator, QgsExpressionNodeColumnRef,
+                           QgsExpressionNodeLiteral, QgsExpressionNodeUnaryOperator)
 
     def predicate(node):
         binary = QgsExpressionNodeBinaryOperator
@@ -215,8 +222,19 @@ def qml_document(path):
         left, right = node.opLeft(), node.opRight()
         if node.op() == binary.boAnd:
             return predicate(left) and predicate(right)
-        return (node.op() in {binary.boEQ, binary.boNE, binary.boLT, binary.boLE, binary.boGT, binary.boGE}
-                and isinstance(left, QgsExpressionNodeColumnRef) and isinstance(right, QgsExpressionNodeLiteral))
+        if not isinstance(left, QgsExpressionNodeColumnRef):
+            return False
+        if node.op() in {binary.boIs, binary.boIsNot}:
+            return isinstance(right, QgsExpressionNodeLiteral) and right.value() is None
+        if node.op() not in {binary.boEQ, binary.boNE, binary.boLT, binary.boLE, binary.boGT, binary.boGE}:
+            return False
+        if isinstance(right, QgsExpressionNodeUnaryOperator):
+            operand = right.operand()
+            return (right.op() == QgsExpressionNodeUnaryOperator.uoMinus
+                    and isinstance(operand, QgsExpressionNodeLiteral)
+                    and type(operand.value()) in (int, float) and math.isfinite(operand.value()))
+        return isinstance(right, QgsExpressionNodeLiteral) and (
+            type(right.value()) is not float or math.isfinite(right.value()))
 
     root = read_xml(path, "qml")
     renderer = root.find("renderer-v2")
@@ -229,9 +247,12 @@ def qml_document(path):
             condition = rule.get("filter")
             if condition and condition != "ELSE":
                 require(len(condition) <= 1024, "INVALID_STYLE", "A QML rule filter exceeds the length limit.")
+                # The QGIS AST discards identifier quotes and comments.
+                require("".join(RULE_TOKEN.findall(condition)) == condition, "INVALID_STYLE",
+                        "QML rule filters must use quoted feature fields and literal values.")
                 expression = QgsExpression(condition)
-                require(predicate(expression.rootNode()),
-                        "INVALID_STYLE", "QML rule filters must compare literal feature fields.")
+                require(not expression.hasParserError() and predicate(expression.rootNode()),
+                        "INVALID_STYLE", "QML rule filters must compare feature fields with literals or test them for NULL.")
         for properties in renderer.iter("data_defined_properties"):
             require(all(node.get("value", "").lower() not in {"true", "1"} for node in properties.iter("Option")
                         if node.get("name") == "active"), "INVALID_STYLE", "QML data-defined symbol properties are unsupported.")

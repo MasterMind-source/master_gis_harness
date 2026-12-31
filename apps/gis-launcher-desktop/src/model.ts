@@ -936,7 +936,7 @@ const brokerStates: Record<BrokerStatus, { label: Copy; tone: string }> = {
 }
 
 function brokerBlockerCode(report: Doctor): 'BROKER_QUARANTINED' | 'BROKER_EXHAUSTED' | undefined {
-  const code = report.capabilities.core_vector_table?.reason.code
+  const code = lookup(report.capabilities, 'core_vector_table')?.reason.code
   if (code === 'BROKER_QUARANTINED' || code === 'BROKER_EXHAUSTED') return code
   if (report.broker?.status === 'quarantine_blocked') return 'BROKER_QUARANTINED'
   if (report.broker?.status === 'busy' || report.broker?.availableRamMiB === 0) return 'BROKER_EXHAUSTED'

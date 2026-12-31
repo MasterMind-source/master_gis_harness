@@ -32,7 +32,11 @@ Set `schemaVersion: 2` for two to eight classes and printable Unicode labels up 
 
 Set `cartography` on the bundled entry with an absolute `qgisPrefix`, the installed `qgisVersion`, and `timeoutMs`, `memoryBytes` and `maxOutputBytes` limits. The sandbox uses system Python unless configured otherwise. Set `cartography.registryRoot` to the private store used by the asset registry to resolve installed SVG symbols.
 
-Call `map.styling.export` with ordered layer IDs, renderer specs and a new `runs/name`. On Linux, the Host creates `runs/` if needed. Vector styles include single symbols, categories, graduated classes and literal field rules. Graduated styles take field observations and one swatch per requested class. They use the statistics package's equal interval, quantile, Fisher–Jenks or standard deviation breaks. Intervals include the lower limit and exclude the upper limit, except for the last class. Raster styles support pseudocolor, hillshade and RGB band selection.
+Call `map.styling.export` with ordered layer IDs, renderer specs and a new `runs/name`. On Linux, the Host creates `runs/` if needed. Vector styles include single symbols, categories, graduated classes and literal field rules. Raster styles support pseudocolor, hillshade and RGB band selection.
+
+Graduated styles take one swatch per class. With `method: manual`, supply `k + 1` strictly increasing numbers in `breaks`. You may omit `values`. Equal interval, quantile, Fisher–Jenks and standard deviation methods require field observations in `values`. Intervals include the lower limit and exclude the upper limit, except for the last class.
+
+Set `noDataLabel` or `noDataColor` to style null attributes as a separate legend entry. The default label is `No data` and the default color is `#d9d9d9`. QML uses `IS NULL` and SLD uses `PropertyIsNull` for this entry. Numeric classes exclude nulls.
 
 SVG point markers accept a builtin or a `pack-id:symbol` selector. The exporter binds files and hashes to one `assetSnapshotDigest`, matching an explicit or workflow pin when supplied. QML embeds the verified SVG bytes. SLD references the exported SVG files in the same directory. The v2 result includes each QML path and digest for layout consumers.
 

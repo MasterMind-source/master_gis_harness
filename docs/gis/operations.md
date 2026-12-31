@@ -237,7 +237,11 @@ With Clash `fake-ip`, public HTTPS fetches and downloads can use Cloudflare DNS 
 
 master_gis shows recovery hints in English or Simplified Chinese according to its UI language. If the OCI daemon is unavailable, start the selected engine in Linux container mode and rerun the check in **Settings → Diagnostics**. If selection is required, choose a verified release in **Models & Policy**. If the signature, digest or path check fails, restore a trusted installation and select it again.
 
-In a signed desktop installation, Doctor can read live Resource Broker capacity under **Environment check** details. When the ledger is available, the hint shows available and total CPU threads and RAM in MiB, plus the count of stale or orphaned leases when present. If inspection is unavailable or leases are stale, check the ledger before retrying a resource-intensive task. Capacity hints are advisory.
+Doctor and hardware advice use the read-only `readResourceBrokerSummary` view. Hardware advice includes `profile.broker`. In a signed desktop installation, the **Resource Broker** panel in **Settings → Diagnostics** shows available, locked and, when reported, total RAM in MiB, plus active, quarantined, stale and orphaned lease counts.
+
+When `availableRamMiB === 0`, Doctor marks `core_vector_table` as blocked and the launcher refuses to start the workbench. For `BROKER_EXHAUSTED`, wait for active work to release capacity and rerun the environment check. For `BROKER_QUARANTINED`, quarantined leases still hold capacity. Copy the inspection command from Diagnostics and follow [offline Broker recovery](#recover-broker-leases). An uninitialized or unreadable ledger leaves available RAM unknown.
+
+A sandbox `RESOURCE_BUSY` refusal means the operation did not start. For the rest of that agent's turn, the workbench blocks further sandbox calls, web fetches, public dataset downloads and workflow creation or runs. Calls already in progress can finish, and read-only diagnostics remain available. The agent reports the refusal and any verified partial results. A new user message clears the turn-level block.
 
 An HTTP 502 from the launcher's ordinary Messages proxy can carry a classified cause. Retry `UPSTREAM_DNS_ERROR`, `UPSTREAM_TIMEOUT`, or `UPSTREAM_HTTP_ERROR` when marked retryable. For `UPSTREAM_TLS_ERROR`, check the certificate or proxy settings. For `CLIENT_ABORTED`, `UPSTREAM_SSE_TRUNCATED`, or `USAGE_MISSING`, review the interrupted request and any recorded usage before resubmitting.
 
@@ -284,13 +288,13 @@ Run the commands from a trusted source checkout with its workspace dependencies 
 
 ### Recover a resource Broker lease
 
-1. On the Linux host, stop every instance and worker sharing the Broker database and prevent automatic restarts through both transitions. Identify the configured absolute database path and inspect the outstanding leases.
+1. On the Linux host, stop every instance and worker sharing the Broker database and prevent automatic restarts throughout recovery. Identify the configured absolute database path. Replace `<BROKER_DB>` in the inspection command provided by Diagnostics or shown below. The command invokes `broker-cli.ts`.
 
 ```sh
 pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json
 ```
 
-Inspection reports available and total CPU threads and RAM in MiB, plus each lease's state, generation, run, owner, heartbeat and confirmation token. Without `--db`, inspection uses `GIS_RESOURCE_BROKER_DB` or the default `~/.local/state/dsh-gis/resource-broker.sqlite`. On POSIX, the reader checks the ownership and identity of the database and WAL, opens a private copy read-only, and rejects a changed snapshot. Preserve the live database and its sidecars together. Copying the database alone can omit committed WAL entries.
+Inspection reports available and total CPU threads and RAM in MiB, plus each lease's state, generation, run, owner, heartbeat and confirmation token. Without `--db`, inspection uses `GIS_RESOURCE_BROKER_DB` or the default `~/.local/state/dsh-gis/resource-broker.sqlite`. On POSIX, the reader checks the ownership and identity of the database and WAL, opens a private copy read-only, and rejects a changed snapshot. Keep the Broker database, WAL and SHM together throughout recovery. Copying the database alone can omit committed WAL entries.
 
 2. Match the lease to the run's records. Record the maintenance fence, independent evidence of worker exit and separate evidence of completed scratch cleanup. A dead PID or stale heartbeat is insufficient, especially for older leases without a recorded boot ID and process start time. Use the isolation and any targets in the inspection output and the launch record.
 
@@ -321,7 +325,7 @@ pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker settle \
   --exit-evidence "<EXIT_REF>" --cleanup-evidence "<CLEANUP_REF>"
 ```
 
-The Broker rechecks the DB and WAL identities, the lease ID, generation, state, run, heartbeat and available owner start identity under a SQLite write lock. Each transition updates a single matching row and audits the prior lease state, including any quarantine details, together with the recovery evidence in the same transaction. Quarantine retains capacity. Settlement releases it. Inspect again after a refusal or uncertain result before taking another action. Resume instances only after verifying the committed state and resolving any separate publication lockout.
+Under a SQLite write lock, the Broker rechecks the database and WAL identities and the lease ID, generation, state, run, heartbeat and any recorded owner start identity. It commits a single matching transition with the prior state and recovery evidence. Quarantined leases retain capacity until verified settlement. Desktop diagnostics and `inspect` are read-only. Inspect again after settlement, a refusal or an uncertain result. Resume instances only after verifying the committed state and resolving any separate publication lockout.
 
 <a id="reconcile-search-usage"></a>
 

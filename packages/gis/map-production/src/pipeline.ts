@@ -317,7 +317,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
             memoryTierGiB: runtime.memoryBytes <= 2 ** 30 ? 1 : runtime.memoryBytes <= 2 ** 31 ? 2 : 4,
           } satisfies Pick<SandboxSpec, 'root' | 'worker' | 'resources' | 'python' | 'memoryBytes' | 'memoryTierGiB'>
           const fields = requestedStyles.flatMap((style) => {
-            if (style.kind !== 'graduated' || ('values' in style && style.values !== undefined)) return []
+            if (style.kind !== 'graduated' || ('values' in style && typeof style.values !== 'undefined')) return []
             const layer = planRequest.layers.find(row => row.id === style.id)
             if (!layer) return qc()
             return [{ ...layer, field: style.field }]
@@ -353,7 +353,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           }).catch(workerFailure) : undefined
           session.authorize(exec)
           const styles = requestedStyles.length ? compileStyle(requestedStyles.map((style) => {
-            if (style.kind !== 'graduated' || ('values' in style && style.values !== undefined)) return style
+            if (style.kind !== 'graduated' || ('values' in style && typeof style.values !== 'undefined')) return style
             const field = observed?.list.find(row => row.id === style.id) ?? qc()
             return { ...style, values: field.values,
               ...(field.nullCount > 0 && style.noDataLabel === undefined && style.noDataColor === undefined

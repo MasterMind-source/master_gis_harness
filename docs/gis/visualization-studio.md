@@ -15,6 +15,7 @@ Attach a map or table selection to the conversation, review a rendered map, or p
 - [2D map selections and visual review](#map-selection-and-visual-review)
 - [3D terrain picking with WebGL2](#webgl2-3d-terrain-picking)
 - [QGIS Mode B cartography and GeoPDF atlases](#qgis-mode-b-cartography)
+- [World choropleth from GeoJSON and CSV](#world-choropleth)
 - [Automatic visual QA and optional model review](#cartography-visual-qa)
 - [Optional Mode A desktop streaming](#stream-the-optional-mode-a-desktop)
 - [Troubleshooting](#recover-from-common-errors)
@@ -126,6 +127,15 @@ The embedded QGIS pane follows the active workbench theme, including the badges 
 **Expected result.** Three visual reviews cover the draft, revision, and final layout. Wenchuan and Dujiangyan each have an independently verified single-page GeoPDF.
 
 ![Revised Minjiang map and links to the two GeoPDF pages](../assets/manual/watershed-map-review.png)
+
+<a id="world-choropleth"></a>
+
+### World choropleth from GeoJSON and CSV
+
+1. Validate the boundary GeoJSON with `dataset.schema_validate`. For a single layer, omit `layer` or use the filename stem. Use `keepFields` to retain the exact fields you need, including the spatial join key. The tool selects fields before enforcing the configured 64-field pack limit, with up to 512 source fields. A layer containing only 2D Polygon and MultiPolygon features can be read as MultiPolygon.
+2. Join the indicator CSV with `dataset.attributes.clean`. Use `columnAliases` to shorten headers before the 63-character name check. Column names must be unique ignoring case. Choose `joinMode: "left"` to keep unmatched polygons, including those with repeated unmatched keys such as `-99`. Mark CSV-derived targets nullable to store NULL for those polygons. The join rejects duplicate nonblank CSV keys after normalization. Leave `joinMode` unset for a strict one-to-one match. Use `map_null` for blank or sentinel values such as `NA` before numeric conversion. Check the `matchRate` counts for unmatched polygons, matches with missing values and unused CSV rows. [Intake and join options](../../packages/gis/schema-clean/README.md#use-this-package)
+3. Pass the cleaned vector layer to `map.produce_cartography`. Set `styles[].kind` to `graduated` and `field` to the numeric indicator. Omit `values` to classify the layer field. Choose `quantile`, `equal` or `manual`, set `k` and one symbol per class, and provide `breaks` for `manual`. Use `noDataLabel` or `noDataColor` to customize the NULL legend entry.
+4. For global `EPSG:4326` data, use `EPSG:8857` (WGS 84 / Equal Earth Greenwich) in the primary layout frame. Set a metre extent such as `[-17500000, -8600000, 17500000, 8600000]`, add a `scaleBar` in the layout for a km scale, and leave room for the full legend. Check `layout.png` and the breaks and counts in `production.json` under `classifications`. [Cartography options](../../packages/gis/map-production/README.md#use-this-package)
 
 <a id="cartography-visual-qa"></a>
 

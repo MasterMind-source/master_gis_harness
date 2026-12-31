@@ -28,6 +28,8 @@ The launcher follows the system light or dark appearance. When the system suppli
 
 **Settings** opens four tabs. **Diagnostics** shows required checks and optional features such as the Xpra viewer. A failed check or policy setup blocks launch until you fix the issue and retry. **Models & Policy** shows usage, saved rates and the shared budget. You can edit timeouts, concurrency and minimum free disk space there. Close settings with **×**, `Escape` or a click outside the dialog.
 
+The read-only **Resource Broker** panel in **Diagnostics** shows available and locked RAM, total RAM when reported, and active, quarantined, stale and orphaned lease counts. At zero available RAM, the launcher blocks startup. For `BROKER_EXHAUSTED`, wait for active work to finish and rerun the environment check. For `BROKER_QUARANTINED`, copy the `broker-cli.ts` inspection command shown in the panel and follow the [offline lease recovery steps on the Linux host](../../docs/gis/operations.md#recover-broker-leases).
+
 To change a running workspace, preview the target in **Packs** and confirm the switch separately. Follow progress there. If startup fails, the launcher attempts to restore the previous packs. When recovery requires a fresh grant, **Authorize and restart GeoAI** starts the original saved configuration with a single-use grant. GeoAI development and plugin creation require a release staged with `--include-dev`.
 
 **Stop master_gis** stops the selected workspace. Quitting requests shutdown of every running workspace and waits for the launcher core to exit. **Workspaces** shows the directory relative to `GIS_LAUNCHER_ROOT`. **Delete workspace** permanently removes a stopped workspace, its home directory and logs.
