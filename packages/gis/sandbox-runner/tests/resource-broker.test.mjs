@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { linuxMemoryHeadroomMiB } from '../hardware/index.mjs'
+import { linuxMemoryHeadroomMiB, resourceDatabaseIdentity } from '../hardware/index.mjs'
 import {
-  estimateResources, EXCLUSIVE_RAM_RESERVE_MIB, ResourceBroker, resourceBrokerPath, resolveSandboxBudget,
+  estimateResources, EXCLUSIVE_RAM_RESERVE_MIB, readResourceBrokerSummary, ResourceBroker, resourceBrokerPath, resolveSandboxBudget,
   runStaged, SandboxError, SCIENTIFIC_RAM_MIB, superviseGpu, withSandbox, withWorkspace, withWorkflowSandbox,
 } from '../src/index.ts'
 
@@ -18,7 +19,7 @@ const host = {
 }
 
 function setup(t, probe, sample = () => host) {
-  const dir = mkdtempSync(join(import.meta.dirname, '.broker-'))
+  const dir = mkdtempSync(join(tmpdir(), 'gis-broker-'))
   const path = join(dir, 'leases.sqlite')
   const broker = new ResourceBroker(path, sample, probe)
   t.after(() => {
@@ -33,6 +34,65 @@ function reserve(broker, grant) {
   assert.equal(result.ok, true)
   return [result.leaseId, result.leaseGeneration]
 }
+
+test('missing and unreadable ledgers return distinct, path-free diagnostics without creating sidecars', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gis-broker-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'private.sqlite')
+  const missing = readResourceBrokerSummary(join(dir, 'absent', 'broker.sqlite'))
+  assert.deepEqual(missing, { status: 'uninitialized', active: 0, quarantined: 0, lockedRamMiB: 0,
+    availableRamMiB: null, totalRamMiB: null, totalCpuThreads: null, availableCpuThreads: null, leases: [] })
+  assert.deepEqual(readdirSync(dir), [])
+  writeFileSync(path, 'invalid database')
+  const before = resourceDatabaseIdentity(path)
+  assert.deepEqual(readResourceBrokerSummary(path), {
+    ...missing, status: 'read_error', active: null, quarantined: null, lockedRamMiB: null,
+  })
+  assert.deepEqual(resourceDatabaseIdentity(path), before)
+  assert.deepEqual(readdirSync(dir), ['private.sqlite'])
+})
+
+test('read-only summaries charge WAL reservations through quarantine and omit owner and recovery data', t => {
+  const sample = () => ({ ...host, ram: { totalMiB: 8192, availableMiB: 8192 } })
+  const { broker, path, dir } = setup(t, undefined, sample)
+  const summary = () => readResourceBrokerSummary(path, sample)
+  assert.deepEqual(summary(), { status: 'ready', active: 0, quarantined: 0, lockedRamMiB: 0, availableRamMiB: 6144,
+    totalRamMiB: 6144, totalCpuThreads: 4, availableCpuThreads: 4, leases: [] })
+  const grant = broker.estimate('standard', { ramMiB: 2048 })
+  const keys = [reserve(broker, grant), reserve(broker, grant), reserve(broker, grant)]
+  broker.start(...keys[0], path)
+  const busy = summary()
+  assert.equal(busy.status, 'busy')
+  assert.equal(busy.availableRamMiB, 0)
+  assert.equal(busy.leases[0].state, 'running')
+  assert.equal(busy.leases[1].state, 'reserved')
+  broker.settle(...keys[2], 'done')
+  broker.quarantine(...keys[0], 'CLEANUP_FAILED', { path })
+  const partial = summary()
+  assert.equal(partial.status, 'ready')
+  assert.equal(partial.quarantined, 1)
+  assert.equal(partial.active, 2)
+  assert.equal(partial.availableRamMiB, 2048)
+  keys[2] = reserve(broker, grant)
+  for (const key of keys.slice(1)) broker.quarantine(...key, path, { reason: path })
+  const before = resourceDatabaseIdentity(path)
+  const files = readdirSync(dir)
+  assert.ok(before.wal)
+  assert.deepEqual(summary(), { status: 'quarantine_blocked', active: 3, quarantined: 3, lockedRamMiB: 6144,
+    availableRamMiB: 0, totalRamMiB: 6144, totalCpuThreads: 4, availableCpuThreads: 1,
+    leases: keys.map(([, leaseGeneration]) => ({
+      leaseGeneration, state: 'quarantined', health: 'quarantined', cpuThreads: 1, ramMiB: 2048,
+    })) })
+  assert.deepEqual(resourceDatabaseIdentity(path), before)
+  assert.deepEqual(readdirSync(dir), files)
+  const denial = broker.reserve(grant)
+  assert.equal(denial.reason, undefined)
+  const error = new SandboxError(denial.code, denial)
+  assert.equal(error.name, 'SandboxError')
+  assert.ok(SandboxError.isResourceBusy(error))
+  assert.equal(error.message, 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. '
+    + 'reason=INSUFFICIENT_RAM, availableRamMiB=0, requestedRamMiB=2048, quarantined=3. Check active leases or reduce the request.')
+})
 
 test('workload estimates bound ordinary sizing and preserve explicit exclusive requests for admission', () => {
   for (const workload of ['geoai_train', 'geoai_eval', 'raster_heavy', 'vector_heavy',
@@ -88,6 +148,7 @@ test('exclusive grants block both sizes across connections through execution and
     const denial = peer.reserve(grant)
     assert.equal(denial.code, 'RESOURCE_BUSY')
     assert.equal(denial.reason, 'RAM_EXCLUSIVE')
+    assert.match(new SandboxError(denial.code, denial).message, /reason=RAM_EXCLUSIVE,/)
     assert.equal(denial.requested.ramMiB, grant.ramMiB)
     assert.equal(peer.getBrokerSnapshot().leases.length, 1)
   }
@@ -374,6 +435,7 @@ test('one-shot sandbox and both adapters pass only granted library limits to rea
     assert.deepEqual(lease.runtime, { mode, cgroup: mode === 'L1_OCI' })
     await assert.rejects(withSandbox(spec, signal, assert.fail), error => {
       assert.ok(SandboxError.isResourceBusy(error))
+      assert.match(error.message, /reason=INSUFFICIENT_CPU, availableRamMiB=2048, requestedRamMiB=2048, quarantined=0/)
       assert.equal(error.retryable, false)
       assert.equal(error.phase, 'admission')
       assert.deepEqual(error.denial.activeLeases, { reserved: 0, running: 1, quarantined: 0 })

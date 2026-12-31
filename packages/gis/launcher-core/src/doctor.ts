@@ -1,13 +1,14 @@
 /** Host prerequisites with replaceable command and storage probes. */
 import { spawnSync } from 'node:child_process'
-import { lstatSync, statfsSync } from 'node:fs'
+import { statfsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { BlockList } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  probeHardwareProfile, probeHostResources, resourceBrokerReadPath, type HardwareProbeHost, type HardwareProfile,
+  probeHardwareProfile, probeHostResources, readResourceBrokerSummary,
+  type HardwareProbeHost, type HardwareProfile, type ResourceBrokerSummary,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { hostEnv, Refusal, trustedPython } from './common.ts'
 import { probeContainers } from './containers.ts'
@@ -29,7 +30,10 @@ type Facts = {
   oci: OciProbe | undefined
   authoringAuthorized: boolean | undefined
   credential: CredentialStatus | undefined
+  broker: BrokerHealth
 }
+type BrokerHealth = Pick<ResourceBrokerSummary, 'status' | 'active' | 'quarantined' | 'availableRamMiB' | 'lockedRamMiB' | 'totalRamMiB'>
+  & { stale: number | null; orphaned: number | null }
 type Capability = {
   status: 'ready' | 'degraded' | 'blocked'
   affectedPacks: string[]
@@ -45,6 +49,7 @@ type Readiness = {
   ready: boolean
   degraded: boolean
   capabilities: Record<'core_vector_table' | 'qgis_cartography' | 'geoai_cpu' | 'geoai_gpu' | 'oci_sandbox' | 'dev_authoring', Capability>
+  broker: BrokerHealth
   credential?: Pick<CredentialStatus, 'status' | 'backend'>
 }
 type DoctorOptions = {
@@ -62,6 +67,7 @@ type MatrixModule = {
   ociReady(engine: Engine, probe: OciProbe | undefined): boolean
   ociCapability(engine: Engine, mode: Facts['mode'], probe: OciProbe | undefined): Capability
   capabilityMatrix(facts: Facts): Readiness
+  projectBrokerSummary(summary: ResourceBrokerSummary): BrokerHealth
   boundedProjection<R extends object>(required: R): R
 }
 
@@ -135,32 +141,24 @@ function suspectedFakeIp(interfaces: DoctorHost['interfaces']) {
     synthetic.check(address, family === 'IPv4' ? 'ipv4' : 'ipv6')))
 }
 
-type BrokerReader = {
-  inspectResourceBroker(this: void, path: string, sample: () => HardwareProfile): {
-    available: BrokerCapacity
-    total: BrokerCapacity
-    leases: { health: string }[]
-  } | undefined
+function brokerPython(host: DoctorHost) {
+  if (process.platform !== 'win32' || host.hostPython !== undefined) return host.hostPython
+  try {
+    return trustedPython()
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    // An empty interpreter lets the reader distinguish absent storage from an unreadable ledger.
+    return ''
+  }
 }
 
-function brokerHint(hardware: HardwareProfile): DoctorHint | undefined {
-  try {
-    const path = resourceBrokerReadPath()
-    if (!lstatSync(path, { throwIfNoEntry: false })) return undefined
-    const require = createRequire(import.meta.url)
-    const hardwareDir = dirname(require.resolve('@deepseek-ai/dsh-gis-sandbox-runner/hardware'))
-    // Trusted desktop builds ship a standalone reader beside the hardware directory.
-    const standalone = join(hardwareDir, '../lib/resource-broker.mjs')
-    const { inspectResourceBroker } = require(lstatSync(standalone, { throwIfNoEntry: false })
-      ? standalone : join(hardwareDir, '../lib/index.js')) as BrokerReader
-    const snapshot = inspectResourceBroker(path, () => hardware)
-    if (!snapshot) return undefined
-    const { available, total, leases } = snapshot
-    return { code: 'RESOURCE_BROKER_CAPACITY', available, total,
-      staleLeases: leases.filter(({ health }) => health === 'stale' || health === 'orphaned').length }
-  } catch {
-    return { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }
-  }
+function brokerHint(summary: ResourceBrokerSummary, broker: BrokerHealth): DoctorHint | undefined {
+  if (summary.status === 'read_error') return { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }
+  if (summary.status === 'uninitialized') return undefined
+  return { code: 'RESOURCE_BROKER_CAPACITY',
+    available: { cpuThreads: summary.availableCpuThreads, ramMiB: summary.availableRamMiB },
+    total: { cpuThreads: summary.totalCpuThreads, ramMiB: summary.totalRamMiB },
+    staleLeases: (broker.stale ?? 0) + (broker.orphaned ?? 0) }
 }
 
 function fixes(platform: NodeJS.Platform, commands: Record<string, string>): Remediation[] {
@@ -287,7 +285,7 @@ export function doctorHardware(mode: Facts['mode'], engine: Engine, oci: OciProb
  * @param memory - Explicit Linux opt-in to credentials held in memory.
  * @param options - Engine, pack selection, instance-bound OCI probe inputs and an optional cancellation checkpoint
  * that receives any unconfirmed cleanup reason.
- * @returns Bounded readiness and host diagnostics. Advisory hints do not affect readiness.
+ * @returns Bounded readiness and host diagnostics, including Broker counts. Zero Broker RAM blocks core readiness.
  * A launch check refuses unavailable required OCI before DSH spawns.
  * @throws If a checkpoint interrupts the diagnosis, an observed OCI cleanup failure takes precedence.
  */
@@ -312,6 +310,9 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
       throw error
     }
   }
+  checkpoint()
+  const summary = readResourceBrokerSummary(undefined, () => host.resources?.() ?? probeHostResources(), brokerPython(host))
+  const broker = readinessMatrix.projectBrokerSummary(summary)
   checkpoint()
   const sandboxReady = readinessMatrix.ociReady(engine, oci)
   if (options.forLaunch && mode === 'oci' && !sandboxReady) {
@@ -418,7 +419,7 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     nativeSandboxReady: hardware.sandbox.bwrap, qgisReady: backgroundRender === 'ready',
     qgisExtrasReady: modeAViewer === 'prerequisites-met',
     gpuReady: hardware.backends.cuda.runnableInSandbox, oci,
-    authoringAuthorized: options.authoringAuthorized, credential: options.credential,
+    authoringAuthorized: options.authoringAuthorized, credential: options.credential, broker,
   })
   const { cpu, ram, sandbox, backends } = hardware
   const facts = (backend: HardwareProfile['backends']['cpu']): HardwareProfile['backends']['cpu'] => ({
@@ -436,11 +437,9 @@ export function doctor(mode: 'native' | 'oci', root: string, minBytes: number, h
     } }
   const degraded = readiness.degraded || checks.some(row => !row.required && !row.ok)
   const hints: DoctorHint[] = []
-  if (!options.forLaunch) {
-    if (suspectedFakeIp(host.interfaces)) hints.push({ code: 'FAKE_IP_PROXY_DETECTED' })
-    const broker = brokerHint(hardware)
-    if (broker) hints.push(broker)
-  }
+  if (!options.forLaunch && suspectedFakeIp(host.interfaces)) hints.push({ code: 'FAKE_IP_PROXY_DETECTED' })
+  const hint = brokerHint(summary, broker)
+  if (hint) hints.push(hint)
   return readinessMatrix.boundedProjection({ ...readiness, degraded, observedAt: Date.now(),
     profiles: [{ name: 'gis-core' as const, ready: readiness.ready, degraded }],
     os, arch, node, freeBytes, minBytes, engines, wsl2, checks, hardwareProfile, qgis: { backgroundRender, modeAViewer },

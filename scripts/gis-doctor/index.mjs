@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { boundedProjection, capabilityMatrix, ociReady } from './matrix.mjs'
+import { readResourceBrokerSummary } from '../../packages/gis/sandbox-runner/hardware/index.mjs'
+import { boundedProjection, capabilityMatrix, ociReady, projectBrokerSummary } from './matrix.mjs'
 
 class ProbeFailure extends Error {}
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u
@@ -317,7 +318,7 @@ function mergeCapabilities(matrices) {
 
 /** Diagnose profiles and serialize only safe probe fields. In OCI mode the local engine proves CPU worker readiness.
  * @param options - Profile, deployment config, environment, optional probe adapters and cancellation.
- * @returns A bounded schema version 2 readiness report.
+ * @returns A bounded schema version 2 readiness report with read-only Broker health.
  */
 export async function diagnose({
   profile = 'all', config = {}, env = process.env, spec, signal, platform = process.platform,
@@ -346,6 +347,7 @@ export async function diagnose({
   signal?.throwIfAborted()
   const credential = config.checkCredential === true ? await probeCredential() : undefined
   signal?.throwIfAborted()
+  const broker = projectBrokerSummary(readResourceBrokerSummary(env.GIS_RESOURCE_BROKER_DB, undefined, env.GIS_HOST_PYTHON))
 
   const profiles = []
   const matrices = []
@@ -401,11 +403,11 @@ export async function diagnose({
       nativeSandboxReady: ok('userns'),
       qgisReady: ok('qgis'),
       qgisExtrasReady: ['xpra', 'xpra-html5'].every(id => !previous.has(id) || ok(id)),
-      gpuReady, oci, credential, authoringAuthorized: config.authorizeGeoaiDev === true,
+      gpuReady, oci, credential, broker, authoringAuthorized: config.authorizeGeoaiDev === true,
     })
     matrices.push(matrix)
     // Custom check-only profiles still use their declared exit semantics on Linux.
-    const profileReady = platform === 'linux' && mode === 'native' ? ready : matrix.ready
+    const profileReady = platform === 'linux' && mode === 'native' ? ready && broker.availableRamMiB !== 0 : matrix.ready
     const degraded = matrix.degraded || checks.some(check => !check.required && check.status !== 'ok')
     profiles.push({ name, ready: profileReady, degraded, checks })
   }
@@ -416,7 +418,7 @@ export async function diagnose({
     ...(packs === undefined ? {} : { packs: matrices[0].packs }),
     ...(matrices[0].credential ? { credential: matrices[0].credential } : {}),
     ready: profiles.every(entry => entry.ready), degraded: profiles.some(entry => entry.degraded),
-    capabilities: mergeCapabilities(matrices),
+    capabilities: mergeCapabilities(matrices), broker,
     profiles: profiles.map(({ name, ready, degraded }) => ({ name, ready, degraded })),
   }, { restart }, { profiles })
 }
@@ -440,5 +442,8 @@ export function formatHuman(report, platform = process.platform) {
   })
   const capabilities = Object.entries(report.capabilities).map(([id, entry]) =>
     `${id} — ${entry.status}. ${entry.reason.message} ${entry.remediation}`)
-  return [...lines, ...capabilities, report.truncated ? 'Additional probe detail exceeded the report limit.' : report.restart].join('\n')
+  const { status, availableRamMiB, lockedRamMiB, quarantined } = report.broker
+  const broker = availableRamMiB === null ? `Broker — ${status}`
+    : `Broker — ${status}, RAM ${availableRamMiB} MiB available and ${lockedRamMiB} MiB locked, ${quarantined} quarantined leases`
+  return [...lines, broker, ...capabilities, report.truncated ? 'Additional probe detail exceeded the report limit.' : report.restart].join('\n')
 }

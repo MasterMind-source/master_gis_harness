@@ -263,6 +263,11 @@ test('a mixed refusal reports exact names and pack ownership while preserving th
   assert.deepEqual(readSnapshot(agent), before)
   assert.equal((await run(name, next)).value, 'done')
   assert.equal(next.registration(modeling.tools[0]), undefined)
+
+  const conversion = await run(control, next, { names: ['gis_io_convert.batch'] })
+  assert.equal(conversion.value.status, 'UNAVAILABLE')
+  assert.match(conversion.value.guidance, /GeoJSON or GeoPackage geometry.*schema-clean directly.*dataset\.schema_validate and dataset\.attributes\.clean/u)
+  assert.deepEqual(readSnapshot(agent), before)
 })
 
 test('a route-denied name carries a reason and supplies no pack suggestion', async t => {
@@ -551,7 +556,8 @@ test('workbench rules fit the UTF-8 context cap and describe the next action in 
     /explain all three modes before or alongside.*首轮前选预设/u,
     /four-state key.*Xpra.*QGIS Mode B.*gis-pack-qgis/u,
     /raster\.quality_mask and raster\.change_detect together.*workbench-all.*qaMask.*runs\/name\.tif.*NDWI/u,
-    /GeoJSON\/GPKG plus CSV.*table.*join.*blank-key repair/u,
+    /GeoJSON\/GPKG plus CSV.*schema-clean directly.*table.*join.*blank-key repair.*csv\.entity.*onInvalid=fail.*map_null.*existing directory/u,
+    /vector cartography.*exact layer.*map\.produce_cartography.*primary layout frame.*metric scale bar.*verified layout artifact/u,
     /scope, time range, thresholds or deliverables.*one turn and never re-ask/u,
     /skill-geodata-intake.*dataset\.schema_validate and dataset\.attributes\.clean.*preserve the originals.*Never guess a missing CRS/u,
     /gis_set_active_tools and wait until the next step.*before the first turn.*switch it in Launcher and restart/u,
@@ -597,6 +603,22 @@ test('workspace context accounts for UTF-8 data paths within the complete messag
   assert.equal(files.length + omitted, entries.length)
   assert.ok(Buffer.byteLength(JSON.stringify(content)) <= 4096)
   assert.equal(bridgePlugin.gisContextBudgetSchema.safeParse({ maxBytes: 4097 }).success, false)
+})
+
+test('Doctor projection retains Broker admission codes for discovery and request context', async t => {
+  const f = await doctorFixture(t)
+  for (const code of ['BROKER_QUARANTINED', 'BROKER_EXHAUSTED', 'RESOURCE_BUSY']) {
+    const snapshot = degradedSnapshot()
+    snapshot.capabilities.core_vector_table.status = 'blocked'
+    snapshot.capabilities.core_vector_table.reason.code = code
+    await f.publish(snapshot)
+    const current = await f.discover([coreTool])
+    assert.equal(current.runtimeCapabilities.core_vector_table.reasonCode, code)
+    assert.equal(current.capabilityGaps[0].runtime.reasonCode, code)
+    await f.prepare()
+    const state = JSON.parse(f.project().text.split('\n')[1])
+    assert.equal(state.capabilities.core_vector_table.reasonCode, code)
+  }
 })
 
 test('discovery reads both Doctor versions and reports optional gaps while core stays available', async t => {

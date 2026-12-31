@@ -7,10 +7,12 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import {
   adviseHardware, gpuLeaseStatus, openResourceDatabase, probeHostResources, resourceBrokerReadPath,
-  resourceDatabaseIdentity, type GpuBackend, type HardwareProfile, type ResourceDatabaseIdentity,
+  resourceCapacity as capacity, resourceLeaseHealth as health, resourceDatabaseIdentity,
+  type GpuBackend, type HardwareProfile, type ResourceDatabaseIdentity,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 import { probeGpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
 
+export { readResourceBrokerSummary, type ResourceBrokerSummary } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 export { probeGpuDeviceTelemetry, type GpuDeviceTelemetry, type GpuDeviceTelemetryProbe } from './gpu-telemetry.ts'
 
 const vramToleranceMiB = 16
@@ -229,14 +231,6 @@ export class LeaseError extends Error {
   }
 }
 
-function capacity({ cpu, ram }: Host): Capacity {
-  return {
-    cpuThreads: Math.min(cpu.availableCores, cpu.logicalCores, cpu.physicalCores ?? cpu.logicalCores),
-    // Leave a quarter of physical RAM for the OS, host processes and native mappings.
-    ramMiB: Math.min(ram.availableMiB, Math.floor(ram.totalMiB * 0.75)),
-  }
-}
-
 function remaining(total: Capacity, used: Capacity): Capacity {
   return {
     cpuThreads: Math.max(0, total.cpuThreads - used.cpuThreads),
@@ -296,20 +290,6 @@ function measurements(json: string): Observation {
     if (typeof sample !== 'number' || !Number.isFinite(sample)) throw new Error('Invalid resource measurement')
     return [key, sample]
   }))
-}
-
-function health(row: Pick<ActiveLease, 'state' | 'heartbeatAt' | 'gpuBackend' | 'ownerPid'>, cutoff: number): ActiveLease['health'] {
-  if (row.state === 'quarantined') return 'quarantined'
-  if (row.heartbeatAt > cutoff) return 'current'
-  if (row.gpuBackend === null) {
-    try {
-      process.kill(row.ownerPid, 0)
-    } catch (error) {
-      // A missing owner cannot prove that its sandbox or container exited.
-      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return 'orphaned'
-    }
-  }
-  return 'stale'
 }
 
 /** Refuse partial measurements, including mismatched UUIDs from driver prefix matching. */

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Run the GIS environment diagnostic from the command line. */
 import { readFile } from 'node:fs/promises'
+import { serializeDoctorReport } from './evidence-schema.mjs'
 import { diagnose, formatHuman, loadEnvSpec } from './index.mjs'
 
 const stop = new AbortController()
@@ -31,8 +32,9 @@ try {
     }
   }
   const report = await diagnose(options)
-  console.log(json ? JSON.stringify(report) : formatHuman(report))
-  process.exitCode = report.profiles.every(profile => profile.ready) ? 0 : 1
+  if (json) process.stdout.write(serializeDoctorReport(report))
+  else console.log(formatHuman(report))
+  process.exitCode = report.ready ? 0 : 1
 } catch {
   console.error(stop.signal.aborted ? 'Doctor interrupted.'
     : 'Doctor could not produce a report. Check the command options, JSON config and environment specification.')

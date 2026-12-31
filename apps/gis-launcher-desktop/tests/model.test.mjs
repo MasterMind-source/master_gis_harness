@@ -160,6 +160,78 @@ test('Doctor localizes advisory hints in detail while leaving a healthy launch a
   }
 })
 
+const brokerRow = { id: 'maps', mode: 'native', engine: 'docker', packs: ['gis-pack-scenario-parcel-map'] }
+const brokerDoctor = { ...baseDoctor, os: 'linux', mode: brokerRow.mode, ready: true, engines: [], checks: [] }
+const brokerSummary = {
+  status: 'ready', availableRamMiB: 2048, lockedRamMiB: 4096, totalRamMiB: 6144,
+  active: 2, quarantined: 0, stale: 1, orphaned: 1,
+}
+
+test('Broker exhaustion blocks launch with the same localized explanation as a launch refusal', () => {
+  const privateDetail = '/private/broker.sqlite fixture-token'
+  for (const [code, status, quarantined, en, zh] of [
+    ['BROKER_QUARANTINED', 'quarantine_blocked', 2, /quarantined leases are holding capacity/u, /隔离租约仍占用容量/u],
+    ['BROKER_EXHAUSTED', 'busy', 0, /Wait for active work to release capacity/u, /等待运行中的任务释放容量/u],
+  ]) {
+    for (const [locale, explanation] of [['en', en], ['zh', zh]]) {
+      const refusal = launcherMessage(code, locale)
+      assert.match(refusal, explanation)
+      assert.doesNotMatch(launcherMessage(new Error(privateDetail), locale), /private|fixture-token/u)
+      for (const source of [
+        { capabilities: { core_vector_table: {
+          status: 'blocked', reason: { code, message: privateDetail }, remediation: privateDetail,
+        } } },
+        { broker: { ...brokerSummary, status, availableRamMiB: null, quarantined } },
+      ]) {
+        const card = doctorCard({ ...brokerDoctor, ...source }, brokerRow.engine, locale)
+        const blocker = doctorBlocker(card, brokerRow, undefined, locale)
+        assert.equal(card.status, 'blocked')
+        assert.equal(blocker.kind, 'details')
+        assert.equal(blocker.text, refusal)
+        assert.doesNotMatch(JSON.stringify(card), /private|fixture-token/u)
+      }
+    }
+  }
+})
+
+test('Doctor reports Broker RAM and lease counts without blocking for stale or orphaned leases when RAM is available', () => {
+  const hint = { code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 2, ramMiB: 2048 },
+    total: { cpuThreads: 4, ramMiB: 6144 }, staleLeases: 2 }
+  const card = doctorCard({ ...brokerDoctor, broker: brokerSummary, hints: [hint] }, brokerRow.engine, 'en')
+  assert.equal(doctorBlocker(card, brokerRow, undefined, 'en'), undefined)
+  assert.match(card.detail, /2\/4 CPU threads/u)
+  assert.doesNotMatch(card.detail, /stale leases \(2\)/u)
+  assert.equal(card.broker.statusLabel, 'Ready')
+  assert.deepEqual(Object.fromEntries(card.broker.metrics), {
+    'Available RAM': '2,048 MiB', 'Locked RAM': '4,096 MiB', 'Total RAM': '6,144 MiB',
+    'Active leases': '2', 'Quarantined leases': '0', 'Stale leases': '1', 'Orphaned leases': '1',
+  })
+  assert.match(card.broker.recovery.instruction, /offline lease recovery.*broker-cli\.ts/u)
+  assert.equal(card.broker.recovery.guide, 'docs/gis/operations.zh.md#recover-broker-leases')
+  assert.equal(card.broker.recovery.command, 'pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json')
+})
+
+test('Doctor distinguishes an uninitialized Broker from a read error and from an absent report', () => {
+  const unread = { availableRamMiB: null, lockedRamMiB: null, totalRamMiB: null, active: null,
+    quarantined: null, stale: null, orphaned: null }
+  const reports = [
+    [{ ...unread, status: 'uninitialized', lockedRamMiB: 0, active: 0, quarantined: 0, stale: 0, orphaned: 0 }, '未初始化', '0 MiB', '0'],
+    [{ ...unread, status: 'read_error' }, '无法读取资源代理状态', '未上报', '未上报'],
+    [{ ...unread, status: null, totalRamMiB: undefined }, '状态未上报', '未上报', '未上报'],
+  ]
+  for (const [broker, label, locked, active] of reports) {
+    const card = doctorCard({ ...brokerDoctor, broker }, brokerRow.engine)
+    assert.equal(card.broker.statusLabel, label)
+    const metrics = Object.fromEntries(card.broker.metrics)
+    assert.equal(metrics.可用内存, '未上报')
+    assert.equal(metrics.锁定内存, locked)
+    assert.equal(metrics.活动租约, active)
+    assert.equal(Object.hasOwn(metrics, '总内存'), false)
+    assert.equal(doctorBlocker(card, brokerRow, undefined), undefined)
+  }
+  assert.equal(doctorCard({ ...brokerDoctor, broker: null }, brokerRow.engine).broker, undefined)
+})
+
 test('required runtime fixes block readiness while optional Xpra loss permits workbench launch', () => {
   const xpra = { name: 'xpra', ok: false, required: false }
   const runtime = { ...baseDoctor, os: 'linux', mode: 'native', ready: true, engines: [], checks: [xpra] }

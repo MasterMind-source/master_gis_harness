@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import schema from '@deepseek-ai/schemastery'
 import {
-  adviseHardware, hardwareFacts, hardwareGuidance, probeHardwareProfileAsync, readGpuLeases,
+  adviseHardware, hardwareFacts, hardwareGuidance, probeHardwareProfileAsync, readHardwareLeases,
   type HardwareAdvisor, type HardwareProfile,
 } from '@deepseek-ai/dsh-gis-sandbox-runner/hardware'
 
@@ -52,7 +52,7 @@ function receipt(profile: HardwareProfile) {
   }
 }
 
-const liveProbes = { probeHardwareProfileAsync, readGpuLeases }
+const liveProbes = { probeHardwareProfileAsync, readHardwareLeases }
 
 /**
  * Publish the advisory service and register its point-in-time tool.
@@ -80,12 +80,17 @@ export function apply(ctx: Context, config: Config, probes = liveProbes): void {
     async guidance(signal) {
       signal.throwIfAborted()
       ended.signal.throwIfAborted()
-      const live = probes.readGpuLeases()
-      const cached = sample?.profile.gpuLeases
-      const unchanged = isDeepStrictEqual(live?.busyGpuUuids, cached?.busyGpuUuids)
-        && isDeepStrictEqual(live?.quarantinedGpuUuids, cached?.quarantinedGpuUuids)
-      const profile = sample && unchanged && performance.now() - sample.at < config.guidanceTtlMs
-        ? sample.profile : await this.probe(signal)
+      if (sample && performance.now() - sample.at < config.guidanceTtlMs) {
+        const { broker, gpuLeases } = probes.readHardwareLeases()
+        const cached = sample.profile
+        // CPU and RAM occupancy can refresh independently. Changed GPU eligibility requires new sandbox probes.
+        if ((broker.status === 'read_error') === (cached.broker?.status === 'read_error')
+          && isDeepStrictEqual(gpuLeases?.busyGpuUuids, cached.gpuLeases?.busyGpuUuids)
+          && isDeepStrictEqual(gpuLeases?.quarantinedGpuUuids, cached.gpuLeases?.quarantinedGpuUuids)) {
+          return hardwareGuidance({ ...cached, broker })
+        }
+      }
+      const profile = await this.probe(signal)
       return hardwareGuidance(profile)
     },
   }

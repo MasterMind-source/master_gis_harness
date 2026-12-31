@@ -57,7 +57,8 @@ export function apply(ctx: Context, config: Config): void {
   const decoder = new FormatDecoder(config)
   const tool = withComposite(ctx, defineTool({
     name: 'gis_io_convert.batch',
-    description: 'Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.',
+    description: 'Convert GeoJSON ↔ GeoPackage or ENVI ↔ GeoTIFF in strict mode. To join a CSV to existing GeoJSON or GeoPackage geometry, use schema-clean directly with dataset.schema_validate and dataset.attributes.clean. '
+      + 'Use raster_envi_remote_to_gtiff for multispectral .dat + .hdr to keep raw DN with default scale/offset and a hashed .envi.json companion (reflectance scale factor, wavelength, fwhm, bbl, description and band names). Use vector_shp_to_gpkg for .shp + .shx + .dbf + .prj and optional .cpg, including projected CRS. Rejects extra sidecars. Publishes a new workspace directory after full readback QC. Scientific validity remains unverified.',
     parameters: parameterSchema,
     output: { schema: outputSpec, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {

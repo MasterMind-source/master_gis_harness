@@ -9,14 +9,14 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, win32 } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
-import { ResourceBroker } from '@deepseek-ai/dsh-gis-sandbox-runner'
+import { after, before, test } from 'node:test'
+import { ResourceBroker } from '../../sandbox-runner/src/resource-broker.ts'
 import { reap } from '../src/containers.ts'
 import { credentials } from '../src/credentials.ts'
 import { doctor } from '../src/doctor.ts'
 import { instances, instanceId, settings } from '../src/instances.ts'
 import { launcher, testLauncher } from '../src/index.ts'
-import { supervise } from '../src/supervisor.ts'
+import { supervise, superviseReplacement } from '../src/supervisor.ts'
 import { fixture, installed, run, signer, switchHost } from './release-fixture.mjs'
 
 function temp(t) {
@@ -25,6 +25,18 @@ function temp(t) {
   return path
 }
 const config = { mode: 'native', packs: ['gis-pack-vector-data'] }
+
+const priorBrokerDb = process.env.GIS_RESOURCE_BROKER_DB
+let brokerDir
+before(() => {
+  brokerDir = mkdtempSync(join(process.platform === 'linux' ? '/var/tmp' : tmpdir(), 'gis-launcher-broker-'))
+  process.env.GIS_RESOURCE_BROKER_DB = join(brokerDir, 'broker.sqlite')
+})
+after(() => {
+  if (priorBrokerDb === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+  else process.env.GIS_RESOURCE_BROKER_DB = priorBrokerDb
+  if (brokerDir) rmSync(brokerDir, { recursive: true, force: true })
+})
 
 test('launcher Doctor forwards the explicit OCI engine and pack selection and rejects invalid settings', async t => {
   const app = await launcher(temp(t))
@@ -232,19 +244,24 @@ test('doctor reports suspected fake-IP and stale Broker capacity as private, rea
   const options = { packs: ['gis-pack-vector-data'] }
   const baseline = doctor('native', '/', 10, host, false, options)
   assert.equal(baseline.hints, undefined)
+  assert.equal(baseline.broker.status, 'uninitialized')
+  assert.equal(baseline.broker.availableRamMiB, null)
   assert.equal(existsSync(path), false)
   assert.equal(baseline.ready, true)
   assert.equal(baseline.degraded, false)
 
   const broker = new ResourceBroker(path, host.resources)
   try {
-    broker.reserve(broker.estimate('standard', { ramMiB: 512 }))
+    const grant = broker.estimate('standard', { ramMiB: 512 })
+    assert.equal(broker.reserve(grant).ok, true)
+    assert.equal(broker.reserve(grant).ok, true)
   } finally {
     broker.close()
   }
   const db = new DatabaseSync(path)
   try {
     db.exec('UPDATE resource_leases SET heartbeat_at=0')
+    db.exec('UPDATE resource_leases SET owner_pid=2147483647 WHERE lease_generation=2')
   } finally {
     db.close()
   }
@@ -254,9 +271,12 @@ test('doctor reports suspected fake-IP and stale Broker capacity as private, rea
   const report = doctor('native', '/', 10, host, false, options)
   assert.deepEqual(report.hints, [
     { code: 'FAKE_IP_PROXY_DETECTED' },
-    { code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 3, ramMiB: 3584 },
-      total: { cpuThreads: 4, ramMiB: 4096 }, staleLeases: 1 },
+    { code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 2, ramMiB: 3072 },
+      total: { cpuThreads: 4, ramMiB: 4096 }, staleLeases: 2 },
   ])
+  assert.deepEqual(report.broker, { status: 'ready', active: 2, quarantined: 0, availableRamMiB: 3072,
+    lockedRamMiB: 1024, totalRamMiB: 4096, stale: 1, orphaned: 1 })
+  assert.deepEqual(doctor('native', '/', 10, host, false, { ...options, forLaunch: true }).broker, report.broker)
   assert.deepEqual(report.checks, baseline.checks)
   assert.deepEqual(report.profiles, baseline.profiles)
   assert.equal(report.ready, true)
@@ -267,6 +287,8 @@ test('doctor reports suspected fake-IP and stale Broker capacity as private, rea
   writeFileSync(path, 'invalid database')
   const unreadable = doctor('native', '/', 10, host, false, options)
   assert.deepEqual(unreadable.hints, [{ code: 'FAKE_IP_PROXY_DETECTED' }, { code: 'RESOURCE_BROKER_INSPECTION_UNAVAILABLE' }])
+  assert.deepEqual(unreadable.broker, { status: 'read_error', active: null, quarantined: null, availableRamMiB: null,
+    lockedRamMiB: null, totalRamMiB: null, stale: null, orphaned: null })
   assert.equal(unreadable.ready, true)
   assert.equal(unreadable.degraded, false)
   assert.equal(readFileSync(path, 'utf8'), 'invalid database')
@@ -312,7 +334,73 @@ test('signed desktop Doctor reads live Broker capacity and keeps readiness when 
     const module = join(trusted, 'packages/gis/sandbox-runner/lib/resource-broker.mjs')
     chmodSync(dirname(module), 0o700)
     rmSync(module)
-    assert.deepEqual(diagnose(path), unavailable)
+    assert.deepEqual(diagnose(path), [{ code: 'RESOURCE_BROKER_CAPACITY', available: { cpuThreads: 3, ramMiB: 3584 },
+      total: { cpuThreads: 4, ramMiB: 4096 }, staleLeases: 0 }])
+  })
+
+test('supervisor projects Broker health and refuses both forms of RAM exhaustion before starting a Host',
+  { skip: process.platform !== 'linux' }, async t => {
+    const dir = temp(t)
+    const path = join(dir, 'broker.sqlite')
+    const previous = process.env.GIS_RESOURCE_BROKER_DB
+    const launch = { dir, ...installed(t, `
+      process.on('SIGTERM', () => process.exit(0))
+      console.log('dsh web: http://127.0.0.1:12345/?token=fixture')
+      process.stdin.resume()
+      process.stdin.ref()
+    `), config, defaultModel: 'deepseek-flash', minBytes: 1,
+    session: { token: 'mock', revoke: async () => {} }, url: 'http://127.0.0.1:1', graceMs: 100, readyMs: 3000 }
+    let host
+    process.env.GIS_RESOURCE_BROKER_DB = path
+    try {
+      host = supervise(launch)
+      await host.ready
+      const artifacts = () => readdirSync(dir).filter(name => name.endsWith('.doctor.json') || name.endsWith('.yml')).sort()
+      const original = artifacts()
+      const snapshot = join(dir, original.find(name => name.endsWith('.doctor.json')))
+      assert.equal(JSON.parse(readFileSync(snapshot, 'utf8')).broker.status, 'uninitialized')
+      assert.equal(existsSync(path), false)
+
+      const broker = new ResourceBroker(path, () => ({ cpu: { logicalCores: 4, availableCores: 4 },
+        ram: { totalMiB: 8192, availableMiB: 4096 } }))
+      try {
+        assert.equal(broker.reserve(broker.estimate('standard', { ramMiB: 512 })).ok, true)
+      } finally {
+        broker.close()
+      }
+      for (const [state, status, code] of [
+        ['reserved', 'busy', 'BROKER_EXHAUSTED'], ['quarantined', 'quarantine_blocked', 'BROKER_QUARANTINED'],
+      ]) {
+        const db = new DatabaseSync(path)
+        try {
+          db.prepare('UPDATE resource_leases SET state = ?, reconcile_state = ?, ram_mib = ?')
+            .run(state, state === 'quarantined' ? 'pending' : null, Number.MAX_SAFE_INTEGER)
+        } finally {
+          db.close()
+        }
+        const before = readFileSync(path)
+        const refusal = { code, status: 409, message: /docs\/gis\/operations\.zh\.md#recover-broker-leases.*offline broker-cli\.ts/u }
+        assert.throws(() => supervise(launch), refusal)
+        await assert.rejects(superviseReplacement(launch), refusal)
+        assert.equal(await host.refreshDoctor(), true)
+        const health = JSON.parse(readFileSync(snapshot, 'utf8'))
+        assert.equal(health.ready, false)
+        assert.equal(health.profiles[0].ready, false)
+        assert.equal(health.capabilities.core_vector_table.reason.code, code)
+        assert.equal(health.broker.status, status)
+        assert.equal(health.broker.availableRamMiB, 0)
+        assert.equal(health.broker.quarantined, Number(state === 'quarantined'))
+        assert.ok(!JSON.stringify(health).includes(path))
+        assert.deepEqual(readFileSync(path), before)
+        assert.deepEqual(artifacts(), original)
+      }
+    } finally {
+      try { await host?.stop() }
+      finally {
+        if (previous === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+        else process.env.GIS_RESOURCE_BROKER_DB = previous
+      }
+    }
   })
 
 test('host extras degrade diagnostics without blocking native or OCI launch', () => {

@@ -261,6 +261,26 @@ test('foundation cannot advertise chart activation or availability without its o
   assert.deepEqual((await discoverChart(f)).capabilityGaps, [forbidden])
 })
 
+test('Broker admission failures direct operators to offline lease recovery', async t => {
+  const f = await fixture(t)
+  f.state.packs.add(statistics.packId)
+  f.register(chart)
+  for (const mode of ['native', 'oci']) {
+    for (const code of ['BROKER_QUARANTINED', 'BROKER_EXHAUSTED', 'RESOURCE_BUSY', 'GPU_BUSY', 'GPU_QUARANTINED',
+      'GPU_IN_USE', 'GPU_TELEMETRY_FAILED']) {
+      const current = await discoverChart(f, { mode, capabilities: {
+        ...chartCapabilities, core_vector_table: blockedTier(code),
+      } })
+      const [gap] = current.capabilityGaps
+      assert.equal(gap.reason, 'backend-unready')
+      assert.equal(gap.runtime.reasonCode, code)
+      assert.match(gap.runtime.remediation, /quarantined and locked leases offline with broker-cli\.ts/u)
+      assert.match(gap.runtime.remediation, /docs\/gis\/operations\.zh\.md#recover-broker-leases/u)
+      assert.doesNotMatch(gap.runtime.remediation, /Python|GDAL/iu)
+    }
+  }
+})
+
 test('scientific image readiness for charts and explicit extensions is separate from CPU OCI readiness', async t => {
   const f = await fixture(t)
   const sci = { ...extension('scientific-operator'), image_profile: 'sci' }

@@ -80,6 +80,20 @@ function allowedPaths(value: unknown, root: string, ports: readonly string[], ke
 
 const downloadToolName = 'gis_public_dataset_download'
 const downloadMaxReasonLength = 500
+const brokerInspectionTools = new Set([
+  'gis_hardware_advise', 'gis_discover_capabilities', 'workspace.discover', 'gis.provenance.query',
+])
+const brokerRecovery = 'Report the Broker admission failure and any verified partial results in a final reply now. '
+  + 'Ask the operator to wait for active work to finish or follow docs/gis/operations.zh.md#recover-broker-leases '
+  + 'to inspect and recover quarantined leases offline with broker-cli.ts. '
+  + 'In offline maintenance, inspect with pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json.'
+const brokerBlocked = 'GIS Broker admission is blocked for this turn. ' + brokerRecovery
+
+function needsBrokerAdmission(name: string): boolean {
+  // A catalogued operation may use the sandbox even when it only reads data.
+  return !brokerInspectionTools.has(name)
+    && (name === 'web_fetch' || name === downloadToolName || gisCapability(name) !== undefined)
+}
 
 /** Independent authorization for the bounded public dataset tool. */
 export type PublicDatasetDownloadPolicy = 'bounded-auto' | 'ask'
@@ -212,7 +226,10 @@ export interface Config {
   }
 }
 
-/** @param ctx - Preset scope. @param config - Canonical workbench root and tool settings. */
+/** Enforce workspace admission and allow one diagnostic reply step after Broker exhaustion.
+ * @param ctx - Preset scope.
+ * @param config - Canonical workbench root and tool settings.
+ */
 export function apply(ctx: Context, config: Config): void {
   const { workspaceRoot, authoring, publicDatasetDownload } = config
   const downloadPolicy = resolveDownloadPolicy(config.publicDatasetDownloadPolicy)
@@ -226,6 +243,40 @@ export function apply(ctx: Context, config: Config): void {
       scope.effect(() => scope.gisExtensionAuthoring.bindWorkbench(scope))
     })
   }
+  const turns = new WeakMap<NonNullable<ToolExecution['agent']>, {
+    turn: number
+    blocked: boolean
+    replyStep?: number
+  }>()
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'idle') turns.delete(agent)
+  })
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next) => {
+    const current = turns.get(agent)
+    if (current?.turn === turn && current.replyStep !== undefined && current.replyStep < step
+      && !messages.some(message => message.source.kind === 'user')) return { kind: 'reject' }
+    const decision = await next()
+    if (decision.kind === 'reject' || signal.aborted) return decision
+    if (current?.turn !== turn || decision.messages.some(message => message.source.kind === 'user')) {
+      turns.set(agent, { turn, blocked: false })
+    } else if (current.blocked) {
+      if (current.replyStep !== undefined && current.replyStep < step) return { kind: 'reject' }
+      current.replyStep = step
+    }
+    return decision
+  })
+  const blocked = ({ agent, name }: ToolExecution) =>
+    agent !== undefined && turns.get(agent)?.blocked === true && needsBrokerAdmission(name)
+  ctx.on('tools/execute', async (exec, next) => {
+    if (blocked(exec)) throw new GisHarnessError(brokerBlocked, 'PERMISSION_DENIED')
+    const { agent } = exec
+    const turn = agent && turns.get(agent)
+    const result = await next()
+    if (!agent || !turn || turns.get(agent) !== turn || turn.blocked || !result.isError
+      || result.error.info?.name !== 'SandboxError' || result.error.info.code !== 'RESOURCE_BUSY') return result
+    turn.blocked = true
+    return { ...result, content: [...result.content, { type: 'text', text: brokerRecovery }] }
+  })
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     const sessionId = exec.agent?.session.id
@@ -269,6 +320,7 @@ export function apply(ctx: Context, config: Config): void {
     }))
   }
   ctx.effect(() => ctx.tools.guard((execution) => {
+    if (blocked(execution)) return brokerBlocked
     const session = execution.agent?.session
     if (session?.header.cwd === undefined) return 'GIS tools require a Session workspace.'
     const cwd = session.header.cwd

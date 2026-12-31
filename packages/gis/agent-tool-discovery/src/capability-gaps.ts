@@ -178,7 +178,14 @@ const tierIds = Object.keys(remediation) as TierId[]
 /** A host alternative to interactive viewing, subject to separate tool and runtime checks. */
 export const qgisAlternative = 'Check gis-pack-qgis for QGIS Mode B headless Host preview and Processing. Verify admission and runtime separately.'
 
+const brokerRecovery = 'Check Broker capacity and active leases. Wait for active work to finish or inspect quarantined and locked leases '
+  + 'offline with broker-cli.ts. Follow docs/gis/operations.zh.md#recover-broker-leases before recovering a lease.'
+const brokerAdmissionReasons = [
+  'BROKER_QUARANTINED', 'BROKER_EXHAUSTED', 'RESOURCE_BUSY', 'GPU_BUSY', 'GPU_QUARANTINED', 'GPU_IN_USE', 'GPU_TELEMETRY_FAILED',
+] as const
+
 const recoveryByReason = new Map([
+  ...brokerAdmissionReasons.map(code => [code, brokerRecovery] as const),
   ['PACK_NOT_SELECTED', 'Select an affected pack and rerun Doctor.'],
   ['QGIS_VIEWER_UNAVAILABLE', 'Install Xpra and its HTML5 client for interactive viewing and rerun Doctor. ' + qgisAlternative],
   ['OCI_NOT_PROBED', 'Select OCI and rerun Doctor to verify the local engine and CPU image.'],
@@ -223,8 +230,12 @@ function selectedTierBlocked(capability: DoctorCapability): boolean {
 export function runtimeIssue(doctor: Doctor | null, entryId: string, tools: readonly string[]): RuntimeHint | undefined {
   const tiers = doctor?.capabilities
   if (!tiers) return undefined
+  const core = tiers.core_vector_table
+  if (core.status !== 'ready' && brokerAdmissionReasons.some(code => code === core.reasonCode)) {
+    return runtimeHint('core_vector_table', core)
+  }
   if (doctor.mode === 'oci' && tiers.oci_sandbox.status !== 'ready') return runtimeHint('oci_sandbox', tiers.oci_sandbox)
-  if (tiers.core_vector_table.status !== 'ready') return runtimeHint('core_vector_table', tiers.core_vector_table)
+  if (core.status !== 'ready') return runtimeHint('core_vector_table', core)
   if (entryId === authoringId && selectedTierBlocked(tiers.dev_authoring)) return runtimeHint('dev_authoring', tiers.dev_authoring)
   if (entryId === 'gis-geoai-lab' && selectedTierBlocked(tiers.geoai_cpu)) return runtimeHint('geoai_cpu', tiers.geoai_cpu)
   const qgis = tiers.qgis_cartography

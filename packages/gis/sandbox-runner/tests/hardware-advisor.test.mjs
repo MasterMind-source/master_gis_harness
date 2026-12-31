@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import './isolated-broker.mjs'
+import { ResourceBroker } from '../src/resource-broker.ts'
+import { readHardwareLeases } from '../hardware/index.mjs'
 import * as plugin from '../src/hardware-advisor.ts'
 
 test('advisor registers a structured v2 receipt, validates workload arguments and disposes', async t => {
@@ -15,12 +18,17 @@ test('advisor registers a structured v2 receipt, validates workload arguments an
     backends: { cuda: unavailable, rocm: unavailable, mps: { ...unavailable, detected: true },
       cpu: { detected: true, runnableInSandbox: true, isolationTier: 'cpu_only', devices: [], runnableDevices: [] } },
   }
+  const ledger = new ResourceBroker(process.env.GIS_RESOURCE_BROKER_DB, () => profile)
+  t.after(() => ledger.close())
+  const grant = ledger.reserve(ledger.estimate('standard', { ramMiB: 1000 }))
+  assert.ok(grant.ok)
   let calls = 0
   const uuid = 'GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
   let gpuLeases
+  const occupancy = () => ({ ...readHardwareLeases(() => profile), ...gpuLeases && { gpuLeases } })
   const probes = {
-    readGpuLeases: () => gpuLeases,
-    probeHardwareProfileAsync: async () => { calls++; return { ...profile, ...gpuLeases && { gpuLeases } } },
+    readHardwareLeases: occupancy,
+    probeHardwareProfileAsync: async () => { calls++; return { ...profile, ...occupancy() } },
   }
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
@@ -38,6 +46,8 @@ test('advisor registers a structured v2 receipt, validates workload arguments an
   assert.equal(value.advice.recommendedBackend, 'cpu')
   assert.match(value.advice.fallbackReason, /No verified sandbox GPU/)
   assert.equal(value.profile.backends.mps.detected, true)
+  assert.deepEqual(value.profile.broker, { status: 'ready', active: 1, quarantined: 0, lockedRamMiB: 1000, availableRamMiB: 500 })
+  assert.ok(value.deliveryCard.includes('broker.availableRamMiB=500 MiB'))
   const hash = createHash('sha256').update(JSON.stringify(value.profile)).digest('hex')
   for (const fact of value.verifiedFacts) {
     const valueAtSource = fact.sourceField.split('.').reduce((row, key) => row[key], value)
@@ -47,6 +57,12 @@ test('advisor registers a structured v2 receipt, validates workload arguments an
   assert.ok(value.deliveryCard.includes('backends.mps.runnableInSandbox=false'))
   assert.deepEqual(JSON.parse(tool.output.render({}, value)[0].text), value)
   assert.equal((await ctx.get('gisHardwareAdvisor').guidance(exec.signal)).backends.mps.runnableInSandbox, false)
+  ledger.quarantine(grant.leaseId, grant.leaseGeneration, 'CLEANUP_FAILED', { path: process.env.GIS_RESOURCE_BROKER_DB })
+  assert.ok(ledger.reserve(ledger.estimate('standard', { ramMiB: 500 })).ok)
+  const refreshed = await ctx.get('gisHardwareAdvisor').guidance(exec.signal)
+  assert.deepEqual(refreshed.broker, {
+    status: 'quarantine_blocked', active: 2, quarantined: 1, lockedRamMiB: 1500, availableRamMiB: 0,
+  })
   assert.equal(calls, 1)
   gpuLeases = { busyGpuUuids: [], quarantinedGpuUuids: [uuid], exclusiveReadyGpuUuids: [] }
   const guidance = await ctx.get('gisHardwareAdvisor').guidance(exec.signal)

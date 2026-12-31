@@ -80,6 +80,8 @@ type ToolRefusal = {
 }
 
 const guidance = 'Check exact tool names and current availability with gis_discover_capabilities. Retry only after correcting the full list or after availability changes.'
+const spatialCsvGuidance = 'To join a CSV to existing GeoJSON or GeoPackage geometry, use schema-clean directly '
+  + 'with dataset.schema_validate and dataset.attributes.clean.'
 
 function unavailable(unavailableTools: ToolRefusal[] = [], suggestedPacks: string[] = [], nextAction = guidance) {
   return { status: 'UNAVAILABLE' as const, unavailableTools, suggestedPacks, guidance: nextAction }
@@ -191,7 +193,8 @@ export function installActivation(ctx: Context, names: readonly string[], config
   const control = defineTool({
     name: 'gis_set_active_tools',
     description: 'Replace the thematic selection for the next step. After reopening a Session, reselect deferred tools before calling them. '
-      + 'Use exact names. Select presets before the first turn of a new session. Switch packs in Launcher and restart. Immediate GIS tools stay active. Only [] explicitly clears all thematic tools.',
+      + 'Use exact names. Select presets before the first turn of a new session. Switch packs in Launcher and restart. Immediate GIS tools stay active. Only [] explicitly clears all thematic tools. '
+      + spatialCsvGuidance,
     parameters: { names: { type: 'array', items: { type: 'string' }, required: true, description: 'Complete desired selection.' } },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -229,7 +232,11 @@ export function installActivation(ctx: Context, names: readonly string[], config
           if (owner?.source === 'lib' && !owner.requiresSeparateAuthorization) packOwners.add(owner)
         }
       }
-      if (refusals.length) return unavailable(refusals, await readPackSuggestions(packOwners, signal))
+      if (refusals.length) {
+        const nextAction = refusals.some(refusal => refusal.name === 'gis_io_convert.batch')
+          ? spatialCsvGuidance + ' ' + guidance : guidance
+        return unavailable(refusals, await readPackSuggestions(packOwners, signal), nextAction)
+      }
       try {
         if (selection.length) {
           const active = await mount.stage(selection, signal, () => {

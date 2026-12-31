@@ -138,6 +138,65 @@ type ResourceConnection = {
 export function openResourceDatabase(path: string, readOnly: false): ResourceConnection
 export function openResourceDatabase(path: string, readOnly: true, python?: string): ResourceConnection | undefined
 
+type ResourceSample = () => Pick<HardwareProfile, 'cpu' | 'ram'>
+
+/** @param host - Live host inventory.
+ * @returns Thread and RAM capacity before charging outstanding leases. A quarter of physical RAM stays outside the broker.
+ */
+export function resourceCapacity(host: ReturnType<ResourceSample>): { cpuThreads: number; ramMiB: number }
+
+/** Public lease diagnostics omit identifiers other than the ledger generation and exclude recovery evidence. */
+export type ResourceLeaseSummary = {
+  leaseGeneration: number
+  state: 'reserved' | 'running' | 'quarantined'
+  health: 'current' | 'stale' | 'orphaned' | 'quarantined'
+  cpuThreads: number
+  ramMiB: number
+}
+
+/** @param row - Outstanding reservation and owner observations.
+ * @param cutoff - Heartbeat cutoff in epoch milliseconds.
+ * @returns Diagnostic health only. No state authorizes release.
+ */
+export function resourceLeaseHealth(row: {
+  state: ResourceLeaseSummary['state']; heartbeatAt: number; ownerPid: number; gpuBackend: string | null
+}, cutoff: number): ResourceLeaseSummary['health']
+
+type MeasuredBroker = {
+  status: 'ready' | 'busy' | 'quarantine_blocked'
+  active: number
+  quarantined: number
+  availableRamMiB: number
+  lockedRamMiB: number
+}
+
+/** Active includes quarantine. Missing storage has zero reservations. Failed reads leave all counts unknown. */
+export type HardwareBroker = MeasuredBroker
+  | { status: 'uninitialized'; active: 0; quarantined: 0; availableRamMiB: null; lockedRamMiB: 0 }
+  | { status: 'read_error'; active: null; quarantined: null; availableRamMiB: null; lockedRamMiB: null }
+
+/** Ready means positive RAM remains. At zero RAM, quarantine_blocked indicates at least one quarantined lease.
+ * Busy covers other RAM exhaustion. Neither state predicts admission for a particular CPU or exclusive request.
+ */
+export type ResourceBrokerSummary =
+  | (MeasuredBroker & { totalRamMiB: number; totalCpuThreads: number; availableCpuThreads: number; leases: ResourceLeaseSummary[] })
+  | (Exclude<HardwareBroker, MeasuredBroker> & { totalRamMiB: null; totalCpuThreads: null; availableCpuThreads: null; leases: [] })
+
+/** Inspect a checked private snapshot without initializing, migrating or releasing any broker resources.
+ * @param path - Absolute ledger path, defaulting to the configured shared ledger.
+ * @param sample - Live host capacity sampler, defaulting to probeHostResources.
+ * @param python - Trusted Windows interpreter, defaulting to GIS_HOST_PYTHON.
+ * @returns Path-free capacity and outstanding leases in generation order. Missing storage is uninitialized.
+ * Unsafe, changing or unreadable storage yields read_error without partial results.
+ */
+export function readResourceBrokerSummary(path?: string, sample?: ResourceSample, python?: string): ResourceBrokerSummary
+
+/** @param sample - Host inventory sampler, defaulting to probeHostResources.
+ * @param python - Trusted Windows interpreter, defaulting to GIS_HOST_PYTHON.
+ * @returns Compact broker totals and GPU occupancy from one snapshot. GPU occupancy is absent on missing or failed reads.
+ */
+export function readHardwareLeases(sample?: ResourceSample, python?: string): { broker: HardwareBroker; gpuLeases?: GpuLeaseStatus }
+
 /** Read broker occupancy under the same private storage checks as the writer.
  * @param python - Trusted Windows interpreter, defaulting to GIS_HOST_PYTHON.
  * @returns Current occupancy, or undefined without an initialized broker.
@@ -146,6 +205,8 @@ export function readGpuLeases(python?: string): GpuLeaseStatus | undefined
 
 /** Point-in-time host observations and verified readiness for the selected sandbox mode. */
 export type HardwareProfile = {
+  /** Live probes include broker occupancy. Offline inventories may omit it. */
+  broker?: HardwareBroker
   gpuLeases?: GpuLeaseStatus
   cpu: { logicalCores: number; physicalCores?: number; availableCores: number; arch: string; platform: string }
   ram: { totalMiB: number; availableMiB: number }
@@ -155,6 +216,7 @@ export type HardwareProfile = {
 
 /** Host observations included in the hardware receipt facts. */
 export interface HardwareFactSource {
+  broker?: HardwareBroker | undefined
   cpu: Pick<HardwareProfile['cpu'], 'logicalCores'>
   ram: Pick<HardwareProfile['ram'], 'availableMiB'>
   sandbox: Pick<HardwareProfile['sandbox'], 'bwrap' | 'oci' | 'gpuPassthrough'>
@@ -247,6 +309,7 @@ export function adviseHardware(profile: HardwareProfile, request?: HardwareWorkl
 
 /** Compact model context with fixed backend count and a single recommended device. */
 export interface HardwareGuidance {
+  broker?: HardwareBroker
   backends: Record<HardwareBackend, Pick<HardwareCapability, 'detected' | 'runnableInSandbox' | 'isolationTier' | 'reason'>>
   logicalCores: number
   availableRamMiB: number

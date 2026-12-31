@@ -209,6 +209,14 @@ export function hardwareFacts(profile, readbackHash) {
   return [
     checked('cpu.logicalCores', profile.cpu.logicalCores, 'cores', 'Logical host CPU cores'),
     checked('ram.availableMiB', profile.ram.availableMiB, 'MiB', 'Available host memory at sampling'),
+    ...profile.broker && profile.broker.status !== 'read_error' ? [
+      checked('broker.active', profile.broker.active, 'leases', 'Unsettled resource leases including quarantine'),
+      checked('broker.quarantined', profile.broker.quarantined, 'leases', 'Leases retained for reconciliation'),
+      checked('broker.lockedRamMiB', profile.broker.lockedRamMiB, 'MiB', 'RAM reserved by unsettled leases'),
+      ...profile.broker.availableRamMiB === null ? [] : [
+        checked('broker.availableRamMiB', profile.broker.availableRamMiB, 'MiB', 'Remaining broker RAM at sampling'),
+      ],
+    ] : [],
     checked('sandbox.bwrap', profile.sandbox.bwrap, 'boolean', 'Passed the bwrap CPU probe'),
     checked('sandbox.oci', profile.sandbox.oci, 'boolean', 'Passed the local OCI CPU probe'),
     checked('sandbox.gpuPassthrough', profile.sandbox.gpuPassthrough, 'boolean', 'Passed the isolated CUDA probe'),
@@ -635,22 +643,102 @@ export function openResourceDatabase(path, readOnly, python = process.env.GIS_HO
   }
 }
 
-/** @type {typeof import('./index.d.mts').readGpuLeases} */
-export function readGpuLeases(python) {
-  const connection = openResourceDatabase(resourceBrokerReadPath(), true, python)
+/** @type {typeof import('./index.d.mts').resourceCapacity} */
+export function resourceCapacity({ cpu, ram }) {
+  return {
+    cpuThreads: Math.min(cpu.availableCores, cpu.logicalCores, cpu.physicalCores ?? cpu.logicalCores),
+    // Leave a quarter of physical RAM for the OS, host processes and native mappings.
+    ramMiB: Math.min(ram.availableMiB, Math.floor(ram.totalMiB * 0.75)),
+  }
+}
+
+/** @type {typeof import('./index.d.mts').resourceLeaseHealth} */
+export function resourceLeaseHealth(row, cutoff) {
+  if (row.state === 'quarantined') return 'quarantined'
+  if (row.heartbeatAt > cutoff) return 'current'
+  if (row.gpuBackend === null) {
+    try {
+      process.kill(row.ownerPid, 0)
+    } catch (error) {
+      // A missing owner cannot prove that its sandbox or container exited.
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return 'orphaned'
+    }
+  }
+  return 'stale'
+}
+
+function readLeaseRows(path, python) {
+  const connection = openResourceDatabase(path, true, python)
   if (!connection) return undefined
   const { db } = connection
   try {
-    const rows = db.prepare(`SELECT gpu_device_uuid AS gpuDeviceUuid, state FROM resource_leases
-      WHERE gpu_device_uuid IS NOT NULL AND state <> 'settled' ORDER BY lease_generation`).all()
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='exclusive_gpu_uuid'").get()) {
       throw new Error('Initialize the UUID resource broker before probing GPU availability.')
     }
+    const rows = db.prepare(`SELECT lease_generation AS leaseGeneration, state, cpu_threads AS cpuThreads,
+      ram_mib AS ramMiB, heartbeat_at AS heartbeatAt, owner_pid AS ownerPid, gpu_backend AS gpuBackend,
+      gpu_device_uuid AS gpuDeviceUuid FROM resource_leases WHERE state <> 'settled' ORDER BY lease_generation`).all()
     connection.check()
-    return gpuLeaseStatus(rows)
+    for (const row of rows) {
+      if (!['reserved', 'running', 'quarantined'].includes(row.state)
+        || ![row.leaseGeneration, row.cpuThreads, row.ramMiB, row.ownerPid].every(n => Number.isSafeInteger(n) && n > 0)
+        || !Number.isSafeInteger(row.heartbeatAt)
+        || (row.gpuDeviceUuid !== null && (typeof row.gpuDeviceUuid !== 'string' || !nvidiaId.test(row.gpuDeviceUuid)))) {
+        throw new Error('Invalid resource lease.')
+      }
+    }
+    return rows
   } finally {
     connection.close()
   }
+}
+
+/** @type {typeof import('./index.d.mts').readGpuLeases} */
+export function readGpuLeases(python) {
+  const rows = readLeaseRows(resourceBrokerReadPath(), python)
+  return rows && gpuLeaseStatus(rows)
+}
+
+function brokerState(path, sample, python) {
+  const unavailable = { availableRamMiB: null, totalRamMiB: null, totalCpuThreads: null, availableCpuThreads: null, leases: [] }
+  try {
+    const rows = readLeaseRows(path, python)
+    if (!rows) return { summary: { ...unavailable, status: 'uninitialized', active: 0, quarantined: 0, lockedRamMiB: 0 } }
+    const { cpuThreads: totalCpuThreads, ramMiB: totalRamMiB } = resourceCapacity(sample())
+    const cutoff = Date.now() - 60_000
+    let lockedRamMiB = 0
+    let threads = 0
+    let quarantined = 0
+    const leases = rows.map(row => {
+      const { leaseGeneration, state, cpuThreads, ramMiB } = row
+      lockedRamMiB += ramMiB
+      threads += cpuThreads
+      if (state === 'quarantined') quarantined++
+      return { leaseGeneration, state, cpuThreads, ramMiB, health: resourceLeaseHealth(row, cutoff) }
+    })
+    if (![lockedRamMiB, threads, totalRamMiB, totalCpuThreads].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('Invalid resource totals.')
+    }
+    const availableRamMiB = Math.max(0, totalRamMiB - lockedRamMiB)
+    const status = availableRamMiB > 0 ? 'ready' : quarantined ? 'quarantine_blocked' : 'busy'
+    return { summary: { status, active: leases.length, quarantined, availableRamMiB, lockedRamMiB, totalRamMiB,
+      availableCpuThreads: Math.max(0, totalCpuThreads - threads), totalCpuThreads, leases }, gpuLeases: gpuLeaseStatus(rows) }
+  } catch (error) {
+    // Neither capacity nor device availability is known. SQLite and filesystem errors can contain private paths.
+    return { summary: { ...unavailable, status: 'read_error', active: null, quarantined: null, lockedRamMiB: null } }
+  }
+}
+
+/** @type {typeof import('./index.d.mts').readResourceBrokerSummary} */
+export function readResourceBrokerSummary(path = resourceBrokerReadPath(), sample = probeHostResources, python) {
+  return brokerState(path, sample, python).summary
+}
+
+/** @type {typeof import('./index.d.mts').readHardwareLeases} */
+export function readHardwareLeases(sample = probeHostResources, python) {
+  const { summary, gpuLeases } = brokerState(resourceBrokerReadPath(), sample, python)
+  const { status, active, quarantined, availableRamMiB, lockedRamMiB } = summary
+  return { broker: { status, active, quarantined, availableRamMiB, lockedRamMiB }, ...gpuLeases && { gpuLeases } }
 }
 
 /** @type {typeof import('./index.d.mts').probeHardwareProfile} */
@@ -665,10 +753,11 @@ export function probeHardwareProfile(options = {}, host = local) {
   const runOci = ociCommand(engine, host)
   const oci = runOci?.(cpuImage, '/usr/bin/python3', cpuCode) === smoke
   const { detected, devices } = cudaInventory(host)
-  const gpuLeases = options.gpuLeases ?? readGpuLeases(host.hostPython)
+  const occupancy = readHardwareLeases(() => resources, host.hostPython)
+  const gpuLeases = options.gpuLeases ?? occupancy.gpuLeases
   const gpuImage = gpuImages.get(host.arch)
   const runnableDevices = []
-  if (mode === 'L1_OCI' && runOci && gpuImage) {
+  if (mode === 'L1_OCI' && runOci && gpuImage && occupancy.broker.status !== 'read_error') {
     const deadline = performance.now() + 5000
     for (const device of devices) {
       if (performance.now() >= deadline) break
@@ -690,7 +779,7 @@ export function probeHardwareProfile(options = {}, host = local) {
   return {
     ...gpuLeases ? { gpuLeases: { ...gpuLeases, exclusiveReadyGpuUuids: runnableDevices
       .filter(row => row.isolationTier === 'exclusive_uuid').map(row => row.uuid) } } : {},
-    ...resources, sandbox: { mode, bwrap, oci, gpuPassthrough: runnableDevices.length > 0 },
+    ...resources, broker: occupancy.broker, sandbox: { mode, bwrap, oci, gpuPassthrough: runnableDevices.length > 0 },
     backends: {
       cuda: gpuCapability(detected, devices, runnableDevices, mode === 'L1_BWRAP'
         ? 'The GIS bwrap worker exposes no GPU devices.'
@@ -767,6 +856,7 @@ export function hardwareGuidance(profile) {
   return {
     backends: { cuda: state(profile.backends.cuda), rocm: state(profile.backends.rocm),
       mps: state(profile.backends.mps), cpu: state(profile.backends.cpu) },
+    ...profile.broker && { broker: profile.broker },
     logicalCores: profile.cpu.logicalCores, availableRamMiB: profile.ram.availableMiB,
     reviewedWorkload: adviseHardware(profile, { workload: 'reviewed-gpu' }),
   }

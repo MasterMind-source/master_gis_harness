@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import './isolated-broker.mjs'
 import {
   adviseHardware, hardwareGuidance, linuxMemoryHeadroomMiB, probeHardwareProfile, probeHardwareProfileAsync,
-  probeHostResources,
+  probeHostResources, readResourceBrokerSummary,
 } from '../hardware/index.mjs'
 import { probeOci, withSandbox } from '../src/index.ts'
 import { doctorHardware } from '../../launcher-core/src/doctor.ts'
@@ -430,6 +430,26 @@ test('the asynchronous probe stops on cancellation and reports invalid deploymen
     if (previousMode === undefined) delete process.env.GIS_SANDBOX_MODE
     else process.env.GIS_SANDBOX_MODE = previousMode
   }
+})
+
+test('hardware reports missing and corrupt brokers without treating unknown GPU occupancy as free', () => {
+  const vm = host('linux', { oci: true, cuda: true, shared: true })
+  const options = { mode: 'L1_OCI', engine: 'docker' }
+  const path = process.env.GIS_RESOURCE_BROKER_DB
+  const profile = probeHardwareProfile(options, vm)
+  assert.deepEqual(profile.broker, { status: 'uninitialized', active: 0, quarantined: 0,
+    availableRamMiB: null, lockedRamMiB: 0 })
+  assert.equal(readResourceBrokerSummary().status, 'uninitialized')
+  assert.equal(fs.existsSync(path), false)
+  fs.writeFileSync(path, 'invalid database')
+  vm.calls.length = 0
+  const failed = probeHardwareProfile(options, vm)
+  assert.deepEqual(failed.broker, { status: 'read_error', active: null, quarantined: null,
+    availableRamMiB: null, lockedRamMiB: null })
+  assert.deepEqual(hardwareGuidance(failed).broker, failed.broker)
+  assert.equal(failed.sandbox.gpuPassthrough, false)
+  assert.ok(!vm.calls.flat().some(arg => arg.startsWith('--gpus=')))
+  assert.equal(fs.readFileSync(path, 'utf8'), 'invalid database')
 })
 
 test('broker-backed CUDA advice excludes busy and quarantined UUIDs before launching probes', () => {

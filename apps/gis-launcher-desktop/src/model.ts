@@ -61,6 +61,17 @@ export type Snapshot = Status & {
 type Remediation = { platform: string; label: string; command: string }
 type Readiness = 'ready' | 'degraded' | 'blocked'
 type BrokerCapacity = { cpuThreads: number; ramMiB: number }
+type BrokerStatus = 'ready' | 'busy' | 'quarantine_blocked' | 'uninitialized' | 'read_error'
+type BrokerHealth = {
+  status: BrokerStatus | null
+  availableRamMiB: number | null
+  lockedRamMiB: number | null
+  totalRamMiB?: number | null
+  active: number | null
+  quarantined: number | null
+  stale: number | null
+  orphaned: number | null
+}
 type DoctorHint =
   | { code: 'FAKE_IP_PROXY_DETECTED' }
   | { code: 'RESOURCE_BROKER_CAPACITY'; available: BrokerCapacity; total: BrokerCapacity; staleLeases: number }
@@ -75,6 +86,7 @@ export type Doctor = {
   freeBytes: number
   ready: boolean
   degraded: boolean
+  broker?: BrokerHealth | null
   capabilities: Record<string, { status: Readiness; reason: { code: string } }>
   checks: { name: string; ok: boolean; action: string; required?: boolean; remediation?: Remediation[] }[]
   hints?: DoctorHint[]
@@ -364,6 +376,10 @@ export function installStatus(status: keyof typeof installText, locale: Launcher
 }
 
 const messages = {
+  BROKER_QUARANTINED: ['No Broker RAM is available and quarantined leases are holding capacity. See offline lease recovery in Diagnostics.',
+    '资源代理没有可用内存，隔离租约仍占用容量。请在环境体检中查看离线租约恢复步骤'],
+  BROKER_EXHAUSTED: ['No Broker RAM is available. Wait for active work to release capacity, then rerun the environment check.',
+    '资源代理可用内存已耗尽。请等待运行中的任务释放容量，再重新检查'],
   INVALID_INSTANCE: ['Start the instance ID with a lowercase letter or digit. Use lowercase letters, digits, hyphens or underscores, and avoid reserved device names.',
     'ID 用小写字母或数字开头，可含短横线和下划线，请避开设备名'],
   DUPLICATE_ID: ['This instance ID is already in use. Choose another name.', '此 ID 已存在，请使用其他名称'],
@@ -839,9 +855,9 @@ export function pollOperation(operation: SwitchOperation): Promise<SwitchOperati
     : Promise.resolve(operation)
 }
 
-function count(value: number | undefined, locale: LauncherLocale) {
+function count(value: number | null | undefined, locale: LauncherLocale, suffix = '') {
   return value != null && Number.isSafeInteger(value) && value >= 0
-    ? value.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')
+    ? value.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN') + suffix
     : localize(locale, ['Not reported', '未上报'])
 }
 
@@ -911,7 +927,48 @@ const fixLabels: Readonly<Record<string, string>> = {
   'Credential Manager': '凭据管理器', Keychain: '钥匙串', 'Create Linux VM': '创建 Linux 虚拟机',
 }
 
-function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale) {
+const brokerStates: Record<BrokerStatus, { label: Copy; tone: string }> = {
+  ready: { label: ['Ready', '就绪'], tone: 'ok' },
+  busy: { label: ['Capacity exhausted', '容量耗尽'], tone: 'danger' },
+  quarantine_blocked: { label: ['Blocked by quarantined leases', '隔离租约阻止启动'], tone: 'danger' },
+  uninitialized: { label: ['Uninitialized', '未初始化'], tone: 'warn' },
+  read_error: { label: ['Could not read Broker status', '无法读取资源代理状态'], tone: 'warn' },
+}
+
+function brokerBlockerCode(report: Doctor): 'BROKER_QUARANTINED' | 'BROKER_EXHAUSTED' | undefined {
+  const code = report.capabilities.core_vector_table?.reason.code
+  if (code === 'BROKER_QUARANTINED' || code === 'BROKER_EXHAUSTED') return code
+  if (report.broker?.status === 'quarantine_blocked') return 'BROKER_QUARANTINED'
+  if (report.broker?.status === 'busy' || report.broker?.availableRamMiB === 0) return 'BROKER_EXHAUSTED'
+}
+
+function brokerCard(broker: BrokerHealth, locale: LauncherLocale) {
+  const state = broker.status && lookup(brokerStates, broker.status)
+  const metrics: [Copy, number | null, string?][] = [
+    [['Available RAM', '可用内存'], broker.availableRamMiB, ' MiB'],
+    [['Locked RAM', '锁定内存'], broker.lockedRamMiB, ' MiB'],
+    [['Active leases', '活动租约'], broker.active],
+    [['Quarantined leases', '隔离租约'], broker.quarantined],
+    [['Stale leases', '陈旧租约'], broker.stale],
+    [['Orphaned leases', '孤立租约'], broker.orphaned],
+  ]
+  if (broker.totalRamMiB != null) metrics.splice(2, 0, [['Total RAM', '总内存'], broker.totalRamMiB, ' MiB'])
+  return {
+    statusLabel: localize(locale, state ? state.label : ['Status unavailable', '状态未上报']),
+    tone: state ? state.tone : 'warn',
+    metrics: metrics.map(([label, value, unit]) => [localize(locale, label), count(value, locale, unit)]),
+    recovery: {
+      instruction: localize(locale, [
+        'For offline lease recovery, follow the operator guide on the Linux host. From a trusted source checkout, use broker-cli.ts to inspect leases after replacing <BROKER_DB> with the configured database path.',
+        '请在 Linux 宿主上按操作手册离线恢复租约。将 <BROKER_DB> 替换为实际配置的数据库路径，再从可信源码工作区使用 broker-cli.ts 检查租约',
+      ]),
+      guide: 'docs/gis/operations.zh.md#recover-broker-leases',
+      command: 'pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json',
+    },
+  }
+}
+
+function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale, hasBroker: boolean) {
   switch (hint.code) {
     case 'FAKE_IP_PROXY_DETECTED':
       return localize(locale, ['Suspected proxy synthetic address. Stop retrying until the proxy DNS configuration is corrected.',
@@ -922,7 +979,7 @@ function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale) {
       const ram = `${count(available.ramMiB, locale)}/${count(total.ramMiB, locale)} MiB`
       const capacity = localize(locale, [`The broker has ${cpu} CPU threads and ${ram} RAM available.`,
         `资源代理可用容量为 ${cpu} 个 CPU 线程、${ram} 内存。`])
-      return staleLeases === 0 ? capacity : capacity + localize(locale, [
+      return hasBroker || staleLeases === 0 ? capacity : capacity + localize(locale, [
         ` Review stale leases (${count(staleLeases, locale)}) before retrying resource-intensive tasks.`,
         ` 陈旧租约数为 ${count(staleLeases, locale)}。请先核查租约，再重试资源密集型任务。`,
       ])
@@ -937,7 +994,7 @@ function doctorHintDetail(hint: DoctorHint, locale: LauncherLocale) {
  * @param report - Live gis-doctor result.
  * @param engine - Selected OCI runtime.
  * @param locale - Renderer language.
- * @returns Localized readiness, capability and check badges with host detail and remediation.
+ * @returns Localized readiness, checks, read-only Broker metrics and remediation.
  */
 export function doctorCard(report: Doctor, engine: Instance['engine'], locale: LauncherLocale = 'zh') {
   const { checks, os, arch, mode, node, freeBytes, engines } = report
@@ -969,11 +1026,14 @@ export function doctorCard(report: Doctor, engine: Instance['engine'], locale: L
     const remediation = selected?.remediation ?? checks.find(check => check.name === 'vm')?.remediation
     issues.push({ required: true, hint, remediation: fixCommands(remediation) })
   }
-  const ready = report.ready && issues.every(issue => !issue.required)
+  const brokerBlocker = brokerBlockerCode(report)
+  const ready = report.ready && !brokerBlocker && issues.every(issue => !issue.required)
   const degraded = report.degraded || issues.some(issue => !issue.required)
   const status: Readiness = ready ? degraded ? 'degraded' : 'ready' : 'blocked'
   return {
     ready, degraded, ...readinessBadge(status, locale),
+    brokerBlocker,
+    broker: report.broker ? brokerCard(report.broker, locale) : undefined,
     capabilities: Object.entries(report.capabilities).map(([id, { status, reason }]) => ({
       id, label: capabilityName(id, locale), ...readinessBadge(status, locale),
       remediation: status === 'ready' ? '' : localize(locale,
@@ -983,7 +1043,7 @@ export function doctorCard(report: Doctor, engine: Instance['engine'], locale: L
     detail: [os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : os, arch,
       mode === 'oci' ? 'OCI' : localize(locale, ['Native', '原生']), 'Node.js ' + node,
       (freeBytes / 2 ** 30).toFixed(1) + localize(locale, [' GiB available', ' GiB 可用']),
-      ...(report.hints ?? []).map(hint => doctorHintDetail(hint, locale))].join(' · '),
+      ...(report.hints ?? []).map(hint => doctorHintDetail(hint, locale, report.broker != null))].join(' · '),
     actions: [...new Set(issues.map(issue => issue.hint))],
     issues,
   }
@@ -1006,6 +1066,11 @@ export function doctorBlocker(card: ReturnType<typeof doctorCard> | undefined, r
     kind: 'retry' as const,
     text: localize(locale, ['Check this configuration before launch.', '启动前请检查当前配置']),
     action: localize(locale, ['Retry environment check', '重试环境体检']),
+  }
+  if (card.brokerBlocker) return {
+    kind: 'details' as const,
+    text: localize(locale, messages[card.brokerBlocker]),
+    action: localize(locale, ['View environment check', '查看环境体检']),
   }
   const requiredCapability = card.capabilities.find(tier => tier.status === 'blocked' && (tier.id === 'core_vector_table'
     || (row.mode === 'oci' && tier.id === 'oci_sandbox') || (row.packs.includes('gis-pack-geoai-dev') && tier.id === 'geoai_cpu')))

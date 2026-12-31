@@ -178,6 +178,16 @@ const hardwareReadback = z.strictObject({
   profile: z.object({
     cpu: z.object({ logicalCores: positive }),
     ram: z.object({ availableMiB: count }),
+    broker: z.union([
+      z.strictObject({ status: z.enum(['ready', 'busy', 'quarantine_blocked']),
+        active: count, quarantined: count, availableRamMiB: count, lockedRamMiB: count })
+        .refine(row => row.quarantined <= row.active && (row.active === 0) === (row.lockedRamMiB === 0)
+          && row.status === (row.availableRamMiB > 0 ? 'ready' : row.quarantined ? 'quarantine_blocked' : 'busy')),
+      z.strictObject({ status: z.literal('uninitialized'), active: z.literal(0), quarantined: z.literal(0),
+        availableRamMiB: z.null(), lockedRamMiB: z.literal(0) }),
+      z.strictObject({ status: z.literal('read_error'), active: z.null(), quarantined: z.null(),
+        availableRamMiB: z.null(), lockedRamMiB: z.null() }),
+    ]).optional(), // Earlier v2 receipts predate broker measurements.
     sandbox: z.object({ bwrap: z.boolean(), oci: z.boolean(), gpuPassthrough: z.boolean() }),
     backends: z.record(z.enum(['cuda', 'rocm', 'mps', 'cpu']),
       z.object({ detected: z.boolean(), runnableInSandbox: z.boolean() })),

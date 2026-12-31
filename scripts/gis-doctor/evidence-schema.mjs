@@ -1,4 +1,5 @@
 /** Verification evidence for one environment and commit. Doctor readiness has its own schema. */
+import { DOCTOR_REPORT_LIMIT_BYTES } from './matrix.mjs'
 
 /** Schema version of the verification evidence manifest. */
 export const EVIDENCE_SCHEMA_VERSION = 1
@@ -12,6 +13,17 @@ export const EVIDENCE_STATUSES = Object.freeze(['PASS', 'FAIL', 'LIMITED', 'PEND
 const manifestFields = ['schemaVersion', 'tier', 'os', 'arch', 'engine', 'commit', 'checks', 'missingReason', 'artifactDigest']
 const checkFields = ['id', 'status', 'label', 'reason']
 const sha256 = /^(?:sha256:)?[0-9a-f]{64}$/u
+
+/** @param {object} report - Projected Doctor readiness, including Broker health.
+ * @returns {string} Doctor JSON evidence, including its newline within the 64 KiB limit.
+ */
+export function serializeDoctorReport(report) {
+  const json = JSON.stringify(report) + '\n'
+  if (Buffer.byteLength(json, 'utf8') > DOCTOR_REPORT_LIMIT_BYTES) {
+    throw new Error('Doctor readiness exceeds the 64 KiB report limit.')
+  }
+  return json
+}
 
 const text = value => typeof value === 'string' && value.trim().length > 0
 const nullableText = value => value === null || text(value)

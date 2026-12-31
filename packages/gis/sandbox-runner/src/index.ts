@@ -308,6 +308,14 @@ export function formatSandboxDiagnostic(value: unknown): string {
   return SandboxError.fromDiagnostic(value).message
 }
 
+function admissionMessage({ available, requested, activeLeases, reason }: ResourceBusy): string {
+  const diagnosis = reason === 'RAM_EXCLUSIVE' || reason === 'RAM_HEADROOM' || reason === 'RAM_UNVERIFIED'
+    ? reason : requested.ramMiB > available.ramMiB ? 'INSUFFICIENT_RAM' : 'INSUFFICIENT_CPU'
+  return 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. '
+    + `reason=${diagnosis}, availableRamMiB=${available.ramMiB}, requestedRamMiB=${requested.ramMiB}, `
+    + `quarantined=${activeLeases.quarantined}. Check active leases or reduce the request.`
+}
+
 /** Host refusal. Unknown publication or failed cleanup requires operator inspection. */
 export class SandboxError extends HarnessError {
   /** Only a broker refusal before execution carries this phase. */
@@ -334,7 +342,7 @@ export class SandboxError extends HarnessError {
       : code === 'OCI_NON_ROOT_REQUIRED' ? code + ' — Run the GIS host with a non-root user and primary group.'
         : code === 'APPROVAL_DIGEST_MISMATCH'
           ? code + ' — Input bytes or directory members differ from the approved digest. Check the dataset and approve it again.'
-          : denial?.code === 'RESOURCE_BUSY' ? 'RESOURCE_BUSY — Execution did not start. Do not retry automatically. Check active leases or reduce the request.'
+          : denial?.code === 'RESOURCE_BUSY' ? admissionMessage(denial)
             : denial ? code + ' — Check the device lease and host telemetry before retrying.'
               : code + ' — GIS sandbox transaction failed. Check the dataset, destination and runtime before retrying.', code, { cause })
     this.diagnostic = diagnostic

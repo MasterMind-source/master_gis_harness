@@ -162,12 +162,19 @@ function report(launch: DoctorInputs, dir: string, workspace: string, forLaunch:
   const { config } = launch
   // The oldest checks in the report share its freshness limit.
   const observedAt = Date.now()
-  const { schemaVersion, profiles, capabilities, ready, degraded, mode, engine, packs } =
+  const { schemaVersion, profiles, capabilities, ready, degraded, mode, engine, packs, broker } =
     doctor(config.mode, dir, launch.minBytes, undefined, launch.memory, {
       engine: config.engine, packs: config.packs, workspace, authoringAuthorized: launch.authorize, forLaunch, credential,
       ...(checkpoint && { checkpoint }),
     })
-  return { schemaVersion, observedAt, ttlMs: doctorTtlMs, profiles, capabilities, ready, degraded, mode, engine, packs }
+  return { schemaVersion, observedAt, ttlMs: doctorTtlMs, profiles, capabilities, ready, degraded, mode, engine, packs, broker }
+}
+
+class BrokerLaunchRefusal extends Refusal {
+  constructor(code: string, message: string) {
+    super(code, 409)
+    this.message = message
+  }
 }
 
 function plan(launch: Inputs) {
@@ -179,12 +186,22 @@ function plan(launch: Inputs) {
   const dir = realpathSync(launch.dir)
   const { workspace, home, logs, assets, imports } = instancePaths(dir, devExtensions)
   const initial = report(launch, dir, workspace, true, launch.credential)
+  const { reason, remediation } = initial.capabilities.core_vector_table
+  if (reason.code === 'BROKER_QUARANTINED' || reason.code === 'BROKER_EXHAUSTED') {
+    throw new BrokerLaunchRefusal(reason.code, `${reason.message} ${remediation}`)
+  }
   return { deployment, overlay, verified, dir, workspace, home, logs, assets, imports, initial }
 }
 
 type Job = { action: 'plan'; inputs: Inputs } | { action: 'reap'; engine: string; workspace: string }
   | { action: 'doctor'; inputs: DoctorInputs; dir: string; workspace: string; cancelled: Int32Array }
-type Result = { plan?: ReturnType<typeof plan>; doctor?: ReturnType<typeof report>; ociProbeCleanupFailure?: string; error?: string }
+type Result = {
+  plan?: ReturnType<typeof plan>
+  doctor?: ReturnType<typeof report>
+  ociProbeCleanupFailure?: string
+  error?: string
+  brokerMessage?: string
+}
 
 async function runJob(data: unknown): Promise<Result> {
   const { action, inputs, engine, dir, workspace, cancelled } = record(data)
@@ -221,7 +238,8 @@ if (port && data && typeof data === 'object' && 'gisSupervisor' in data) {
   void runJob(data.gisSupervisor).then((result) => {
     port.postMessage(result)
   }, (error: unknown) => {
-    port.postMessage({ error: error instanceof Refusal ? error.code : 'CHECK_SUPERVISOR' })
+    port.postMessage({ error: error instanceof Refusal ? error.code : 'CHECK_SUPERVISOR',
+      ...(error instanceof BrokerLaunchRefusal && { brokerMessage: error.message }) })
   })
 }
 
@@ -239,7 +257,8 @@ function background(job: Job): Promise<Result> {
     worker.once('error', () => { failed = true })
     worker.once('exit', (code) => {
       if (failed || code || !result || result.error) {
-        reject(new Refusal(result?.ociProbeCleanupFailure ?? result?.error ?? 'CHECK_SUPERVISOR'))
+        const reason = result?.ociProbeCleanupFailure ?? result?.error ?? 'CHECK_SUPERVISOR'
+        reject(result?.brokerMessage ? new BrokerLaunchRefusal(reason, result.brokerMessage) : new Refusal(reason))
       } else resolve(result)
     })
   })
@@ -274,6 +293,7 @@ export async function superviseReplacement(launch: Launch): Promise<ReturnType<t
  * Failed refreshes leave the last observation to expire. Exit invalidates the report and cancels the probe.
  * The Host starts with the isolated workspace registered as its durable default.
  * OCI launch requires a successful probe on the same engine binding the worker will use.
+ * Zero Broker RAM refuses launch before the Host starts, with an offline recovery reference.
  * Only accept a complete DSH readiness line. Arbitrary stdout and stderr never enter the archive.
  * @param launch - Trusted paths and ephemeral session grant.
  * @returns Readiness, loopback health exchange, one-use native handoff, live Doctor refresh, signed inventory and exit notification.

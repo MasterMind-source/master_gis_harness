@@ -2,7 +2,9 @@
 import spec from './capability-spec.json' with { type: 'json' }
 
 const { schemaVersion, capabilities: definitions } = spec
-const limit = 64 * 1024
+/** Maximum UTF-8 size of a Doctor report, including the output newline. */
+export const DOCTOR_REPORT_LIMIT_BYTES = 64 * 1024
+const brokerRecovery = 'See docs/gis/operations.zh.md#recover-broker-leases for offline broker-cli.ts inspection and recovery.'
 const ociFailures = new Map([
   ['OCI_ENGINE_MISSING', 'The selected OCI engine is not installed.'],
   ['OCI_ENDPOINT_NOT_LOCAL', 'The selected engine does not use a local connection.'],
@@ -54,13 +56,27 @@ export function ociCapability(engine, mode, probe) {
   return capability
 }
 
+/** @param {import('../../packages/gis/sandbox-runner/hardware/index.mjs').ResourceBrokerSummary} summary - Read-only Broker observation.
+ * @returns Path-free Broker health. A failed read leaves lease counts unknown.
+ */
+export function projectBrokerSummary({ status, active, quarantined, availableRamMiB, lockedRamMiB, totalRamMiB, leases }) {
+  let stale = 0
+  let orphaned = 0
+  for (const { health } of leases) {
+    if (health === 'stale') stale++
+    if (health === 'orphaned') orphaned++
+  }
+  return { status, active, quarantined, availableRamMiB, lockedRamMiB, totalRamMiB,
+    stale: status === 'read_error' ? null : stale, orphaned: status === 'read_error' ? null : orphaned }
+}
+
 /** Project six capabilities from measured facts. Probe text, paths and device identities stay private.
  * @param facts - Observations for a single profile and its selected deployment.
  * @returns Versioned readiness, with a safe reason and remediation for every capability.
  */
 export function capabilityMatrix({
   platform, mode, engine, packs, coreReady, cpuRuntimeReady, nativeSandboxReady, qgisReady, qgisExtrasReady = true,
-  gpuReady, oci, authoringAuthorized = false, credential,
+  gpuReady, oci, authoringAuthorized = false, credential, broker,
 }) {
   const sandboxReady = ociReady(engine, oci)
   const nativeAllowed = platform === 'linux' && mode === 'native'
@@ -71,9 +87,15 @@ export function capabilityMatrix({
   const devSelected = packs?.includes('gis-pack-geoai-dev') === true
   const allowedDev = devSelected && !packs.includes('gis-pack-workbench-all') && authoringAuthorized === true
 
+  const brokerBlocked = broker?.availableRamMiB === 0
+  const quarantineBlocked = brokerBlocked && broker.status === 'quarantine_blocked'
   const capabilities = {
-    core_vector_table: tier('core_vector_table', core,
-      workerReady ? 'CORE_RUNTIME_UNAVAILABLE' : 'SANDBOX_UNAVAILABLE'),
+    core_vector_table: brokerBlocked ? entry('core_vector_table', 'blocked',
+      quarantineBlocked ? 'BROKER_QUARANTINED' : 'BROKER_EXHAUSTED',
+      quarantineBlocked ? 'No Broker RAM is available and quarantined leases are holding capacity.'
+        : 'No Broker RAM is available.',
+      (quarantineBlocked ? '' : 'Wait for active work to release capacity. ') + brokerRecovery)
+      : tier('core_vector_table', core, workerReady ? 'CORE_RUNTIME_UNAVAILABLE' : 'SANDBOX_UNAVAILABLE'),
     qgis_cartography: !matches('qgis_cartography') ? unselected('qgis_cartography')
       : tier('qgis_cartography', workerReady && qgisReady === true && qgisExtrasReady === true,
         qgisReady === true ? 'QGIS_VIEWER_UNAVAILABLE' : 'QGIS_RUNTIME_UNAVAILABLE', undefined,
@@ -92,7 +114,8 @@ export function capabilityMatrix({
     && capability.reason.code !== 'PACK_NOT_SELECTED')
   return {
     schemaVersion, mode, engine, ...(packs === undefined ? {} : { packs: [...new Set(packs)].filter(pack => spec.packs.includes(pack)) }),
-    ready: core, degraded, capabilities,
+    ready: core && !brokerBlocked, degraded, capabilities,
+    ...(broker && { broker }),
     ...(credentialStates.has(credential?.status) ? { credential: {
       status: credential.status,
       backend: credentialBackends.has(credential.backend) ? credential.backend : null,
@@ -107,7 +130,7 @@ export function capabilityMatrix({
  * @returns The bounded report, with truncated set when optional detail was omitted.
  */
 export function boundedProjection(required, detail = {}, expanded = {}) {
-  const fits = value => Buffer.byteLength(JSON.stringify(value), 'utf8') + 1 <= limit
+  const fits = value => Buffer.byteLength(JSON.stringify(value), 'utf8') + 1 <= DOCTOR_REPORT_LIMIT_BYTES
   const full = { ...required, ...detail, ...expanded }
   if (fits(full)) return full
   const reduced = { ...required, truncated: true }

@@ -5,12 +5,15 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { test } from 'node:test'
+import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { doctor, doctorHardware } from '../../packages/gis/launcher-core/src/doctor.ts'
 import { fixture as releaseFixture, signer } from '../../packages/gis/launcher-core/tests/release-fixture.mjs'
+import { ResourceBroker } from '../../packages/gis/sandbox-runner/src/resource-broker.ts'
+import { serializeDoctorReport } from './evidence-schema.mjs'
 import { diagnose, formatHuman, loadEnvSpec } from './index.mjs'
 import { boundedProjection, capabilityMatrix } from './matrix.mjs'
 
@@ -20,6 +23,18 @@ const python = '/usr/bin/python3'
 const bwrap = '/usr/bin/bwrap'
 const linux = process.platform === 'linux'
 const checks = report => Object.fromEntries(report.profiles[0].checks.map(check => [check.id, check]))
+
+const priorBrokerDb = process.env.GIS_RESOURCE_BROKER_DB
+let brokerDir
+before(async () => {
+  brokerDir = await mkdtemp(join(linux ? '/var/tmp' : tmpdir(), 'gis-doctor-broker-'))
+  process.env.GIS_RESOURCE_BROKER_DB = join(brokerDir, 'broker.sqlite')
+})
+after(async () => {
+  if (priorBrokerDb === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+  else process.env.GIS_RESOURCE_BROKER_DB = priorBrokerDb
+  if (brokerDir) await rm(brokerDir, { recursive: true, force: true })
+})
 
 async function fixture(t) {
   const path = await mkdtemp(join(tmpdir(), 'gis-doctor-test-'))
@@ -467,7 +482,8 @@ test('JSON cap counts UTF-8 and newline and preserves mandatory readiness', () =
   const empty = { ...required, detail: '' }
   const available = 64 * 1024 - Buffer.byteLength(JSON.stringify(empty) + '\n')
   const exact = boundedProjection(required, { detail: 'x'.repeat(available) })
-  assert.equal(Buffer.byteLength(JSON.stringify(exact) + '\n'), 64 * 1024)
+  assert.equal(Buffer.byteLength(serializeDoctorReport(exact)), 64 * 1024)
+  assert.throws(() => serializeDoctorReport({ ...exact, detail: exact.detail + '界' }), /64 KiB/u)
   const truncated = boundedProjection(required, { detail: '界'.repeat(Math.floor(available / 3) + 1) })
   assert.deepEqual(truncated, { ...required, truncated: true })
   assert.equal(truncated.capabilities.oci_sandbox.reason.code, 'OCI_IMAGE_UNAVAILABLE')
@@ -482,11 +498,16 @@ test('CLI retains its flags and ready, blocked and invalid exit codes', { skip: 
   const specPath = join(dir, 'spec.json')
   await writeFile(specPath, JSON.stringify(spec))
   const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url))
+  const path = join(dir, 'broker.sqlite')
   const invoke = (...options) => run(process.execPath, [cli, '--profile', 'task', '--env-spec', specPath, ...options],
-    { env: { PATH: process.env.PATH } })
+    { env: { PATH: process.env.PATH, TMPDIR: '/var/tmp', GIS_RESOURCE_BROKER_DB: path } })
   const { stdout } = await invoke('--json')
-  assert.equal(JSON.parse(stdout).schemaVersion, 2)
-  assert.equal(JSON.parse(stdout).profiles[0].ready, true)
+  const missing = JSON.parse(stdout)
+  assert.equal(missing.schemaVersion, 2)
+  assert.equal(missing.profiles[0].ready, true)
+  assert.deepEqual(missing.broker, { status: 'uninitialized', active: 0, quarantined: 0, availableRamMiB: null,
+    lockedRamMiB: 0, totalRamMiB: null, stale: 0, orphaned: 0 })
+  assert.deepEqual(await readdir(dir), ['spec.json'])
   assert.ok(Buffer.byteLength(stdout) <= 64 * 1024)
   await assert.rejects(invoke('--json', '--config', JSON.stringify({ pythonPath: join(dir, secret) })), error => {
     assert.equal(error.code, 1)
@@ -502,6 +523,55 @@ test('CLI retains its flags and ready, blocked and invalid exit codes', { skip: 
     assert.ok(!error.stderr.includes(secret))
     return true
   })
+
+  await writeFile(path, 'invalid database')
+  const unreadable = JSON.parse((await invoke('--json')).stdout)
+  assert.equal(unreadable.ready, true)
+  assert.deepEqual(unreadable.broker, { status: 'read_error', active: null, quarantined: null, availableRamMiB: null,
+    lockedRamMiB: null, totalRamMiB: null, stale: null, orphaned: null })
+  assert.equal(await readFile(path, 'utf8'), 'invalid database')
+  await rm(path)
+
+  const broker = new ResourceBroker(path, () => ({ cpu: { logicalCores: 4, availableCores: 4 },
+    ram: { totalMiB: 8192, availableMiB: 4096 } }))
+  try {
+    assert.equal(broker.reserve(broker.estimate('standard', { ramMiB: 512 })).ok, true)
+  } finally {
+    broker.close()
+  }
+  for (const [state, status, code] of [
+    ['reserved', 'busy', 'BROKER_EXHAUSTED'], ['quarantined', 'quarantine_blocked', 'BROKER_QUARANTINED'],
+  ]) {
+    const db = new DatabaseSync(path)
+    try {
+      db.prepare('UPDATE resource_leases SET state = ?, reconcile_state = ?, ram_mib = ?, heartbeat_at = 0')
+        .run(state, state === 'quarantined' ? 'pending' : null, Number.MAX_SAFE_INTEGER)
+    } finally {
+      db.close()
+    }
+    const names = (await readdir(dir)).sort()
+    const files = await Promise.all(names.map(name => readFile(join(dir, name))))
+    await assert.rejects(invoke('--json'), error => {
+      assert.equal(error.code, 1)
+      assert.ok(Buffer.byteLength(error.stdout) <= 64 * 1024)
+      const report = JSON.parse(error.stdout)
+      assert.equal(report.ready, false)
+      assert.equal(report.profiles[0].ready, false)
+      assert.equal(report.profiles[0].checks[0].status, 'ok')
+      assert.deepEqual(report.broker, { status, active: 1, quarantined: Number(state === 'quarantined'),
+        availableRamMiB: 0, lockedRamMiB: Number.MAX_SAFE_INTEGER, totalRamMiB: report.broker.totalRamMiB,
+        stale: Number(state === 'reserved'), orphaned: 0 })
+      assert.ok(Number.isSafeInteger(report.broker.totalRamMiB))
+      assert.equal(report.capabilities.core_vector_table.status, 'blocked')
+      assert.equal(report.capabilities.core_vector_table.reason.code, code)
+      assert.match(report.capabilities.core_vector_table.remediation, /docs\/gis\/operations\.zh\.md#recover-broker-leases/u)
+      assert.ok(!error.stdout.includes(path))
+      return true
+    })
+    await assert.rejects(invoke('--human'), { code: 1, stdout: /Broker — (?:busy|quarantine_blocked).*0 MiB available/u })
+    assert.deepEqual((await readdir(dir)).sort(), names)
+    assert.deepEqual(await Promise.all(names.map(name => readFile(join(dir, name)))), files)
+  }
 })
 
 test('an OCI CLI report uses the selected engine GPU evidence', async () => {

@@ -466,6 +466,24 @@ function controls() {
   renderLaunchNote(running, changedPacks, tracked)
 }
 
+function renderBroker(broker: NonNullable<ReturnType<typeof doctorCard>['broker']>) {
+  const panel = part('div', '', 'health-broker')
+  const heading = part('div', '', 'health-row')
+  heading.append(part('h4', copy('Resource Broker', '资源代理')), part('span', broker.statusLabel, 'badge ' + broker.tone))
+  const metrics = part('dl', '', 'metrics')
+  for (const [label, value] of broker.metrics) {
+    const metric = part('div', '')
+    metric.append(part('dt', label), part('dd', value))
+    metrics.append(metric)
+  }
+  const guide = part('p', broker.recovery.instruction + ' ')
+  guide.append(part('code', broker.recovery.guide))
+  const command = part('pre', '')
+  command.append(part('code', broker.recovery.command))
+  panel.append(heading, metrics, guide, command)
+  return panel
+}
+
 function renderHealth() {
   if (diagnosis) {
     const card = doctorCard(diagnosis.report, diagnosis.selection.engine, locale)
@@ -518,7 +536,8 @@ function renderHealth() {
       }
       return entry
     })
-    el('health').replaceChildren(summary, ...issues, capabilities, checks)
+    const broker = card.broker ? [renderBroker(card.broker)] : []
+    el('health').replaceChildren(summary, ...broker, ...issues, capabilities, checks)
   } else {
     el('health').textContent = diagnosisFailure ? message(diagnosisFailure.error)
       : copy('Waiting for the environment check', '等待体检结果')

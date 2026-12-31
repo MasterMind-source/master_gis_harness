@@ -203,7 +203,7 @@ html[lang=en] #language [lang=en], html[lang=zh-CN] #language [lang=zh] { color:
 .strip button[aria-pressed=true] { background: var(--selected); border-color: var(--accent); border-block-end-width: 3px; }
 .strip button[aria-pressed=true] .icon { color: var(--accent); }
 .shortcut-caption { display: grid; gap: 2px; line-height: 1.35; }
-.shortcut-caption strong, .pack-card-content strong, .health-row strong { font-weight: 500; }
+.shortcut-caption strong, .pack-card-content strong, .health-row :is(strong, h4) { font-weight: 500; }
 .shortcut-caption small { font-size: 12px; }
 #more-packs { justify-content: center; align-items: center; min-width: 68px; }
 #more-packs span { letter-spacing: 2px; color: var(--muted); }
@@ -280,8 +280,12 @@ input[type=checkbox] { margin: 2px 0 0; accent-color: var(--accent); height: 16p
 #panels > section > .row > span { color: var(--accent); }
 #health { display: grid; gap: 10px; margin-top: 12px; }
 #health code { min-width: 0; }
-.health-summary, .health-issue, #health details, .capabilities li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
-.health-summary p, .health-issue p, .capabilities p { margin-top: 6px; }
+.health-summary, .health-broker, .health-issue, #health details, .capabilities li { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.health-summary p, .health-broker p, .health-issue p, .capabilities p { margin-top: 6px; }
+.health-broker .metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); margin: 8px 0 0; }
+.health-broker dt { font-size: 12px; color: var(--muted); }
+.health-broker dd { margin: 0; }
+.health-broker pre { margin: 8px 0 0; padding: 8px; background: var(--control); border: 1px solid var(--line); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
 .health-issue .row { margin-top: 8px; justify-content: flex-start; }
 .health-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
 .subpanel { margin-top: var(--gap); padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }

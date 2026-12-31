@@ -27,7 +27,7 @@ const workspaceAndPolicyLabels = new Set([
 
 async function openMock(t, browser, packOptions, {
   configured = true, keyConfigured = configured, candidates = [release], saved, running = [],
-  doctor = () => ({}), operationStatus, beforeConfigure, beforeProbe,
+  doctor = () => ({}), operationStatus, beforeConfigure, beforeProbe, beforeStart,
 } = {}) {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 800 } })
   const errors = []
@@ -110,6 +110,7 @@ async function openMock(t, browser, packOptions, {
         return {}
       case 'verify': return { digest: 'd'.repeat(64) }
       case 'start':
+        beforeStart?.()
         snapshot.running.push(id)
         return { id }
       case 'stop':
@@ -666,6 +667,39 @@ test('Chromium IPC mock', async t => {
     assert.equal(await page.isDisabled('#start'), true)
     await page.getByRole('link', { name: '查看用量', exact: true }).click()
     await assertFocus(page, 'usage-title')
+  })
+
+  await t.test('Broker diagnostics block launch and display a copyable offline inspection command', async t => {
+    let broker = { status: 'quarantine_blocked', availableRamMiB: 0, lockedRamMiB: 6144, totalRamMiB: 6144,
+      active: 3, quarantined: 3, stale: 1, orphaned: 1 }
+    const { page, requests } = await openMock(t, browser, packOptions, {
+      saved: workspace, doctor: () => ({ broker }),
+      beforeStart: () => { throw 'BROKER_EXHAUSTED' },
+    })
+    assert.match(await page.innerText('#blockers'), /隔离租约仍占用容量/u)
+    assert.equal(await page.isDisabled('#start'), true)
+    assert.deepEqual(await page.locator('button.primary:visible').allTextContents(), ['启动 master_gis'])
+    await page.getByRole('link', { name: '查看环境体检', exact: true }).click()
+    await assertFocus(page, 'health-title')
+    const health = page.locator('#health')
+    assert.match(await health.innerText(), /隔离租约阻止启动.*可用内存\s+0 MiB.*锁定内存\s+6,144 MiB.*隔离租约\s+3/su)
+    assert.match(await health.innerText(), /docs\/gis\/operations\.zh\.md#recover-broker-leases/u)
+    assert.equal(await health.locator('pre code').textContent(),
+      'pnpm --filter @deepseek-ai/dsh-gis-sandbox-runner run broker inspect --db "<BROKER_DB>" --json')
+    assert.equal(await health.locator('input, button').count(), 0)
+    await assertNoKeyField(page)
+    assert.deepEqual(requests('start'), [])
+
+    broker = { ...broker, status: 'ready', availableRamMiB: 2048, lockedRamMiB: 4096, quarantined: 0 }
+    await page.click('#doctor')
+    await page.waitForSelector('#doctor:enabled')
+    await page.click('#settings-close')
+    await page.waitForSelector('#start:enabled')
+    assert.equal(await page.isVisible('#blockers'), false)
+    await page.click('#start')
+    await page.waitForSelector('#error:visible')
+    assert.match(await page.innerText('#error'), /启动 master_gis失败.*可用内存已耗尽/u)
+    assert.equal(requests('start').length, 1)
   })
 
   for (const [locale, capabilityHint, failureText, viewCheck, retry] of [
