@@ -10,6 +10,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } fr
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import type { Config, MapSemanticQaHost } from './index.ts'
 import type { manifestSchema, pipelineParameters, PlannedPages } from './pipeline-spec.ts'
 import type { SemanticQaInput, SemanticQaOutcome, SemanticQaTask } from './semantic-qa.ts'
@@ -24,6 +25,14 @@ const worker = fileURLToPath(new URL('./pipeline.py', import.meta.url))
 const manifestName = 'production.json'
 const receiptName = 'receipt.json'
 const manifestLimit = 128 * 1024
+const observationLimit = 100_000
+const observationFile = 'observations.json'
+const observationBytes = 3 * 1024 * 1024
+const observationSchema = { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+  id: { type: 'string', required: true },
+  values: { type: 'array', items: { type: 'number' }, required: true },
+  nullCount: { type: 'integer', required: true },
+} } } as const
 const layoutName = 'layout.qpt'
 const baselineLayoutName = 'baseline.qpt'
 const pipelineTool = 'map.produce_cartography'
@@ -50,7 +59,11 @@ function workerFailure(error: unknown): never {
   if (!error.diagnostic && error.code !== 'PROCESS_FAILED') throw error
   const failure = new SandboxError(error.diagnostic ?? { code: 'PROCESS_FAILED', phase: 'execute', reason: 'FAILED' })
   const diagnostic = failure.diagnostic
-  if (failure.code === 'PROCESS_FAILED' || failure.code === 'RESOURCE_LIMIT' || failure.code === 'RENDER_FAILED') {
+  if (diagnostic?.fieldRole === 'attribute') {
+    failure.message += failure.code === 'RESOURCE_LIMIT'
+      ? ' Limit the total to 100000 observations across styled fields, including NULLs.'
+      : ' Choose an existing numeric vector field with finite, representable values or NULL.'
+  } else if (failure.code === 'PROCESS_FAILED' || failure.code === 'RESOURCE_LIMIT' || failure.code === 'RENDER_FAILED') {
     failure.message += ' Check the QGIS runtime and memory grant. Reduce page dimensions or DPI for large exports.'
   } else if (diagnostic?.code === 'INVALID_LAYOUT' && diagnostic.reason === 'RULE_VIOLATION') {
     failure.message += ' Remove URI prefixes such as "data:" from title and metadata. Use plain text.'
@@ -109,6 +122,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
   const planCheck = valueSchemaSpecToJsonSchema(planSchema)
   const manifestCheck = valueSchemaSpecToJsonSchema(manifestSchema)
   const receiptCheck = valueSchemaSpecToJsonSchema(pipelineOutput)
+  const observationCheck = valueSchemaSpecToJsonSchema(observationSchema)
   const host = io ?? { withSandbox, runCartographyWorker, publishArtifacts, mkdtemp }
   const semanticTasks = new Map<string, SemanticQaTask>()
 
@@ -166,11 +180,12 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
     return pages
   }
 
-  async function readArtifact(folder: string, name: string, identity: FileIdentity, signal: AbortSignal) {
+  async function readArtifact(folder: string, name: string, identity: FileIdentity, signal: AbortSignal,
+    limit = runtime.maxOutputBytes) {
     const path = join(folder, name)
     try {
       const info = await lstat(path)
-      if (!info.isFile() || info.size !== identity.bytes || info.size > runtime.maxOutputBytes) return qc()
+      if (!info.isFile() || info.size !== identity.bytes || info.size > limit) return qc()
       const data = await readFile(path, { signal })
       if (data.length !== identity.bytes || identify(data).sha256 !== identity.sha256) return qc()
       return data
@@ -290,10 +305,70 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
             layers: layers.map(({ id, title, alias, layerName }) => ({ id, title, alias, layerName })), spec: args.atlas,
             atlasQaPolicy, qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion }
           const planBytes = Buffer.byteLength(JSON.stringify(planRequest))
-          const styles = args.styles?.length ? compileStyle(args.styles) : { layers: [], selectors: [] }
-          if (styles.layers.some(style => !layers.some(row => row.id === style.id && !row.styleAlias))) {
+          const requestedStyles = args.styles ?? []
+          if (requestedStyles.length > 32 || new Set(requestedStyles.map(row => row.id.toLowerCase())).size !== requestedStyles.length) {
+            throw new CartographyError('INVALID_STYLE', 'Supply at most 32 styles with distinct layer IDs.')
+          }
+          if (requestedStyles.some(style => !layers.some(row => row.id === style.id && !row.styleAlias))) {
             throw new CartographyError('INVALID_STYLE', 'Bind each renderer to a layer without an existing QML style.')
           }
+          const sandboxRuntime = {
+            root, worker, resources, python: runtime.python, memoryBytes: runtime.memoryBytes,
+            memoryTierGiB: runtime.memoryBytes <= 2 ** 30 ? 1 : runtime.memoryBytes <= 2 ** 31 ? 2 : 4,
+          } satisfies Pick<SandboxSpec, 'root' | 'worker' | 'resources' | 'python' | 'memoryBytes' | 'memoryTierGiB'>
+          const fields = requestedStyles.flatMap((style) => {
+            if (style.kind !== 'graduated' || ('values' in style && style.values !== undefined)) return []
+            const layer = planRequest.layers.find(row => row.id === style.id)
+            if (!layer) return qc()
+            return [{ ...layer, field: style.field }]
+          })
+          const fieldAliases = new Set(fields.map(row => row.alias))
+          const observationRequest = JSON.stringify({
+            operation: 'observe', fields, maxObservations: observationLimit,
+            qgisPrefix: runtime.qgisPrefix, qgisVersion: runtime.qgisVersion,
+          })
+          const observationRequestBytes = Buffer.byteLength(observationRequest)
+          if (observationRequestBytes > 64 * 1024) {
+            throw new CartographyError('INVALID_REQUEST', 'The field inspection request exceeds 64 KiB.')
+          }
+          const observed = fields.length ? await host.withSandbox({
+            ...sandboxRuntime,
+            inputs: staged.inputs.filter(input => fieldAliases.has(input.name)).map(input => ({ ...input, exactBytes: true })),
+            inputBytes: staged.inputBytes + observationRequestBytes, outputBytes: observationBytes, stdoutBytes: 64 * 1024,
+          }, signal, async (job) => {
+            await job.prepare('request.json', observationRequest)
+            const { stdout, outputs } = await job.run({})
+            parseCartographyReply(stdout)
+            const output = outputs[observationFile]
+            if (!output || Object.keys(outputs).length !== 1) return qc()
+            await job.readback()
+            const bytes = await readArtifact(job.output, observationFile, output, job.signal, observationBytes)
+            const value = parseCartographyReply(bytes.toString('utf8'))
+            if (validateJsonSchemaValue(observationCheck, value, 'observations').length) return qc()
+            const list = value as InferValue<typeof observationSchema>
+            if (list.length !== fields.length || list.some((row, i) => row.id !== fields[i]?.id
+              || row.nullCount < 0 || !row.values.every(Number.isFinite))
+              || list.reduce((count, row) => count + row.nullCount + row.values.length, 0) > observationLimit) return qc()
+            return { list, inputs: job.inputs }
+          }).catch(workerFailure) : undefined
+          session.authorize(exec)
+          const styles = requestedStyles.length ? compileStyle(requestedStyles.map((style) => {
+            if (style.kind !== 'graduated' || ('values' in style && style.values !== undefined)) return style
+            const field = observed?.list.find(row => row.id === style.id) ?? qc()
+            return { ...style, values: field.values,
+              ...(field.nullCount > 0 && style.noDataLabel === undefined && style.noDataColor === undefined
+                && { noDataLabel: 'No data' }) }
+          })) : { layers: [], selectors: [] }
+          const classifications = observed?.list.map((field) => {
+            const style = styles.layers.find(row => row.id === field.id)
+            if (!style || style.kind !== 'graduated' || style.method === 'jenks' || style.method === 'stddev') return qc()
+            const first = style.classes[0] ?? qc()
+            const classCounts = style.classes.map(row => row.count)
+            const validCount = classCounts.reduce((count, classCount) => count + classCount, 0)
+            const breaks = [first.lower, ...style.classes.map(row => row.upper)].map(value => value === 0 ? 0 : value)
+            return { layerId: style.id, field: style.field, method: style.method, validCount, nullCount: field.nullCount,
+              nodataCount: field.values.length - validCount, breaks, classCounts }
+          })
           const workflow = exec.toolSet && 'gisWorkflow' in exec.toolSet ? exec.toolSet.gisWorkflow : undefined
           const selected = resolveSymbolPin(args.assetSnapshotDigest, workflow)
           if (!selected) throw new CartographyError('ASSET_SNAPSHOT_DRIFT', 'Use the asset snapshot pinned by the workflow.')
@@ -308,6 +383,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
           const symbols = await freezeSymbols(registryRoot, args.assetSnapshotDigest, workflow, styles.selectors, signal)
           const request = { layers, styles: styles.layers, tweaks: changes, symbols: styles.selectors,
             assetSnapshotDigest: symbols.assetSnapshotDigest, layout: args.layout, atlas: args.atlas,
+            ...(classifications && { classifications }),
             ...(xml.length && { boundAssets, assetFiles: xml.map(({ name, metadata }) => ({ name, sha256: metadata.sha256 })),
               layoutTemplate: args.layoutTemplate ? 'registry-layout.qpt' : undefined,
               atlasTemplate: args.atlasTemplate ? 'registry-atlas.qpt' : undefined }),
@@ -319,13 +395,18 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
             throw new CartographyError('INVALID_REQUEST', 'The production request exceeds 64 KiB.')
           }
           const selectedAliases = new Set(layers.filter(row => changes.some(change => change.target === row.id)).map(row => row.alias))
-          // The export pins source bytes. Plan against the same bytes, including for SQLite layers.
-          const inputs = staged.inputs.map(input => args.atlas || selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input)
+          // Field observations, Atlas planning and export must see the same SQLite and GeoJSON bytes.
+          const inputs = staged.inputs.map((input) => {
+            if (fieldAliases.has(input.name)) {
+              const frozen = observed?.inputs[input.name] ?? qc()
+              return { ...input, sha256: frozen.sourceSha256 }
+            }
+            return args.atlas || selectedAliases.has(input.name) ? { ...input, exactBytes: true } : input
+          })
           // PyQGIS maps native libraries in addition to its working set. Keep the configured physical grant.
           const sandbox = {
-            root, worker, resources, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
-            memoryTierGiB: runtime.memoryBytes <= 2 ** 30 ? 1 : runtime.memoryBytes <= 2 ** 31 ? 2 : 4,
-            python: runtime.python, memoryBytes: runtime.memoryBytes, outputBytes: runtime.maxOutputBytes,
+            ...sandboxRuntime, inputs, inputBytes: staged.inputBytes + Math.max(requestBytes, planBytes),
+            outputBytes: runtime.maxOutputBytes,
           } satisfies Omit<SandboxSpec, 'stdoutBytes'>
           const planned = args.atlas ? await host.runCartographyWorker(sandbox, planRequest, signal, (value, outputs, frozen) => {
             if (Object.keys(outputs).length) return qc()
@@ -427,6 +508,7 @@ export async function registerCartographyPipeline(ctx: Context, config: Config,
               || (args.layoutTemplate ? manifest.frameCount < 1 : manifest.frameCount !== (args.layout?.frames.length ?? 0))
               || manifest.placedLabelCount < 0
               || !sameBindings(manifest.boundAssets, boundAssets)
+              || !isDeepStrictEqual(manifest.classifications, classifications)
               || manifest.selections.length !== changes.length
               || manifest.pages.length !== pages.length || manifest.files.length !== files.length
               || Object.keys(outputs).length !== files.length + 1) return qc()

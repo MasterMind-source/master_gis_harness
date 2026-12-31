@@ -1,7 +1,7 @@
-/** Classify finite numeric observations for a thematic legend. */
+/** Methods that derive thematic breaks from finite observations. */
 export const classificationMethods = ['equal', 'quantile', 'jenks', 'stddev'] as const
 /** Supported thematic classification methods. */
-export type ClassificationMethod = typeof classificationMethods[number]
+export type ClassificationMethod = typeof classificationMethods[number] | 'manual'
 
 /** Upper endpoints are exclusive except in the final class. */
 export type ThematicClass = {
@@ -105,35 +105,23 @@ function naturalBreaks(groups: Group[], normalized: Group[], k: number) {
   return { cuts: cuts.reverse(), gvf: total === 0 ? 1 : Math.max(0, Math.min(1, 1 - indexed(previous, n) / total)) }
 }
 
-/**
- * Classify a numeric series in input order. Missing observations have null assignments.
- * @param values - Observations, including nullable or non-finite values.
- * @param options - Method, requested class count and optional numeric nodata sentinel.
- * @returns Ordered intervals, counts, frequencies, assignments and Jenks GVF when applicable.
- */
-export function classifyNumericSeries(values: readonly (number | null | undefined)[],
-  options: { method: ClassificationMethod; k: number; nodata?: number }): {
-  method: ClassificationMethod
-  requestedClasses: number
-  actualClasses: number
-  observationCount: number
-  validCount: number
-  missingCount: number
-  breaks: number[]
-  classes: ThematicClass[]
-  assignments: (number | null)[]
-  gvf?: number
-} {
-  const { method, k, nodata } = options
-  if (!classificationMethods.includes(method) || !Number.isInteger(k) || k < 1 || k > classificationLimits.classes) {
-    throw new ClassificationError('INVALID_REQUEST', 'Choose equal, quantile, jenks or stddev and a class count from 1 to 12.')
+function manualBreaks(valid: number[], k: number, breaks: readonly number[] | undefined): number[] {
+  if (!breaks || breaks.length !== k + 1) {
+    throw new ClassificationError('INVALID_REQUEST', `Supply ${k + 1} manual break boundaries for ${k} classes.`)
   }
-  if (values.length > classificationLimits.observations) {
-    throw new ClassificationError('BUDGET_EXCEEDED', 'Submit at most 100000 observations.')
+  for (const [i, boundary] of breaks.entries()) {
+    if (!Number.isFinite(boundary) || boundary <= (breaks[i - 1] ?? -Infinity)) {
+      throw new ClassificationError('INVALID_REQUEST', 'Manual break boundaries must be finite and strictly increasing.')
+    }
   }
-  const eligible = (value: number | null | undefined): value is number =>
-    typeof value === 'number' && Number.isFinite(value) && value !== nodata
-  const valid = values.filter(eligible)
+  const min = indexed(breaks, 0), max = indexed(breaks, k)
+  if (valid.some(value => value < min || value > max)) {
+    throw new ClassificationError('INVALID_REQUEST', 'Manual break boundaries must cover all finite observations outside nodata.')
+  }
+  return [...breaks]
+}
+
+function computedBreaks(valid: number[], method: typeof classificationMethods[number], k: number) {
   if (!valid.length) throw new ClassificationError('NO_NUMERIC_VALUES', 'Supply at least one finite observation outside nodata.')
   const weights = new Map<number, number>()
   for (const value of valid) weights.set(value, (weights.get(value) ?? 0) + 1)
@@ -173,7 +161,53 @@ export function classifyNumericSeries(values: readonly (number | null | undefine
   }
   const discrete = method === 'jenks' || method === 'quantile'
   const internal = [...new Set(cuts.filter(value => value > min && (value < max || (discrete && value === max))))]
-  const breaks = [min, ...internal, max]
+  return { breaks: [min, ...internal, max], gvf }
+}
+
+/**
+ * Classify a numeric series in input order. Missing observations have null assignments.
+ * @param values - Observations, including nullable or non-finite values. Manual bounds also support an empty series.
+ * @param options - Method, requested class count from 1 to 12 and optional numeric nodata sentinel.
+ * Manual mode requires `k + 1` strictly increasing finite `breaks` whose endpoints cover the series.
+ * @returns Ordered intervals, counts, frequencies, assignments and Jenks GVF when applicable.
+ * Empty manual classes have zero frequency when the series contains no finite observations outside nodata.
+ * @throws ClassificationError for invalid options, observations outside manual bounds, missing data for computed breaks or exceeded limits.
+ */
+export function classifyNumericSeries(values: readonly (number | null | undefined)[],
+  options: { method: ClassificationMethod; k: number; nodata?: number; breaks?: readonly number[] }): {
+  method: ClassificationMethod
+  requestedClasses: number
+  actualClasses: number
+  observationCount: number
+  validCount: number
+  missingCount: number
+  breaks: number[]
+  classes: ThematicClass[]
+  assignments: (number | null)[]
+  gvf?: number
+} {
+  const { method, k, nodata } = options
+  if (!Number.isInteger(k) || k < 1 || k > classificationLimits.classes) {
+    throw new ClassificationError('INVALID_REQUEST', 'Choose a class count from 1 to 12.')
+  }
+  if (method !== 'manual') {
+    if (!classificationMethods.includes(method)) {
+      throw new ClassificationError('INVALID_REQUEST', 'Choose equal, quantile, jenks, stddev or manual.')
+    }
+    if (options.breaks !== undefined) {
+      throw new ClassificationError('INVALID_REQUEST', 'Choose manual to supply explicit break boundaries.')
+    }
+  }
+  if (values.length > classificationLimits.observations) {
+    throw new ClassificationError('BUDGET_EXCEEDED', 'Submit at most 100000 observations.')
+  }
+  const eligible = (value: number | null | undefined): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value !== nodata
+  const valid = values.filter(eligible)
+  const { breaks, gvf } = method === 'manual'
+    ? { breaks: manualBreaks(valid, k, options.breaks), gvf: undefined }
+    : computedBreaks(valid, method, k)
+  const internal = breaks.slice(1, -1)
   const classes: ThematicClass[] = breaks.slice(1).map((upper, i) => ({
     index: i + 1, lower: indexed(breaks, i), upper, upperInclusive: i === internal.length, count: 0, frequency: 0,
   }))
@@ -184,7 +218,7 @@ export function classifyNumericSeries(values: readonly (number | null | undefine
     bin.count++
     return bin.index
   })
-  for (const bin of classes) bin.frequency = bin.count / valid.length
+  if (valid.length) for (const bin of classes) bin.frequency = bin.count / valid.length
   return { method, requestedClasses: k, actualClasses: classes.length, observationCount: values.length,
     validCount: valid.length, missingCount: values.length - valid.length, breaks, classes, assignments,
     ...(gvf === undefined ? {} : { gvf }) }

@@ -11,6 +11,9 @@ import { classifyNumericSeries } from '@deepseek-ai/dsh-gis-map-statistics'
 import { compileStyle } from '../src/style-spec.ts'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const manualLayer = { id: 'growth', kind: 'graduated', geometry: 'polygon', field: 'growth_rate',
+  method: 'manual', k: 2, breaks: [0, 10, 20], symbols: [{ color: '#183550' }, { color: '#5a912c' }],
+  noDataLabel: '无数据', noDataColor: '#d9d9d9' }
 
 test('all four graduated methods preserve class and missing-value semantics', () => {
   const palette = ['#102030', '#304050', '#506070', '#708090'].map(color => ({ color }))
@@ -26,6 +29,19 @@ test('all four graduated methods preserve class and missing-value semantics', ()
     assert.equal(Object.hasOwn(compiled, 'values'), false)
   }
   assert.throws(() => compileStyle([{ id: 'a', kind: 'rgb', red: 0, green: 2, blue: 3 }]), { code: 'INVALID_STYLE' })
+})
+
+test('manual styles compile from breaks, validate their palette and normalize optional no-data styling', () => {
+  const compiled = compileStyle([{ ...manualLayer, values: [null, 0, 10, 20] }]).layers[0]
+  assert.deepEqual(compiled.classes.map(({ label, count }) => [label, count]), [['[0, 10)', 1], ['[10, 20]', 2]])
+  assert.equal(compiled.noDataLabel, '无数据')
+  assert.equal(compiled.noDataColor, '#d9d9d9')
+  assert.equal(compileStyle([{ ...manualLayer, noDataLabel: undefined }]).layers[0].noDataLabel, 'No data')
+  assert.equal(compileStyle([{ ...manualLayer, noDataColor: undefined }]).layers[0].noDataColor, '#d9d9d9')
+  assert.throws(() => compileStyle([{ ...manualLayer, symbols: manualLayer.symbols.slice(1) }]), /one symbol per requested class/)
+  assert.throws(() => compileStyle([{ ...manualLayer, breaks: [0, 0, 20] }]), /finite and strictly increasing/)
+  assert.throws(() => compileStyle([{ ...manualLayer, noDataColor: 'gray' }]), /#RRGGBB noDataColor/)
+  assert.throws(() => compileStyle([{ ...manualLayer, noDataLabel: ' ' }]), /printable noDataLabel/)
 })
 
 test('Loader registers both plugins and publishes style and layout artifacts through the GIS sandbox', async t => {
@@ -91,12 +107,17 @@ test('Loader registers both plugins and publishes style and layout artifacts thr
   const pack = await registry.installPack({ packId: 'markers', version: '1', kind: 'symbol-pack',
     sourceDirectory, files: ['marker.svg'] })
   const active = await registry.activatePack(pack.packId, pack.version)
+  const { breaks: _breaks, ...fieldOnly } = manualLayer
+  for (const method of ['quantile', 'equal', 'manual']) {
+    await call('map.styling.export', { layers: [{ ...fieldOnly, method }], output: 'runs/field-only' }, /oneOf branch \(matched 0\)/)
+  }
   const style = await call('map.styling.export', { layers: [
     { id: 'zone', kind: 'single', geometry: 'polygon', symbol: { color: '#bd2232' } },
     { id: 'poi', kind: 'single', geometry: 'point', symbol: { color: '#000000', svg: 'markers:marker' } },
     { id: 'image', kind: 'rgb', red: 3, green: 2, blue: 1 },
+    manualLayer,
   ], output: 'runs/style', assetSnapshotDigest: active.assetSnapshotDigest })
-  assert.equal(style.layerCount, 3)
+  assert.equal(style.layerCount, 4)
   assert.equal(style.qmlFiles[0].sha256, digest(readFileSync(join(root, 'runs/style/zone.qml'))))
   assert.equal(style.assetSnapshotDigest, active.assetSnapshotDigest)
   assert.equal(readFileSync(join(root, 'runs/style/symbol-0.svg'), 'utf8'), svg)
@@ -108,12 +129,37 @@ test('Loader registers both plugins and publishes style and layout artifacts thr
   assert.equal(pinned.assetSnapshotDigest, style.assetSnapshotDigest)
   assert.equal(readFileSync(join(root, 'runs/pinned/symbol-1.svg'), 'utf8'), svg)
   const inspection = await call('map.styling.inspect', { input: style.output.path })
-  assert.equal(inspection.layerCount, 3)
+  assert.equal(inspection.layerCount, 4)
   assert.equal(inspection.assetSnapshotDigest, style.assetSnapshotDigest)
   writeFileSync(join(root, 'unsafe.qml'), '<!DOCTYPE qgis><qgis/>')
-  await call('map.styling.inspect', { input: 'unsafe.qml' }, /UNSAFE_XML/)
+  await call('map.styling.inspect', { input: 'unsafe.qml' }, /INVALID_STYLE.*phase=input reason=INVALID/)
   await call('map.styling.export', { layers: [{ id: 'a', kind: 'rgb', red: 1, green: 2, blue: 3 }],
     output: 'runs/no-style', assetSnapshotDigest: 'b'.repeat(64) }, /ASSET_SNAPSHOT_DRIFT/)
+
+  execFileSync('/usr/bin/python3', ['-I', '-B', '-c', `
+from xml.etree import ElementTree as ET
+
+qml = ET.parse('runs/style/growth.qml').find('renderer-v2')
+assert qml.attrib['type'] == 'RuleRenderer'
+rules = qml.findall('rules/rule')
+assert [(r.attrib['label'], r.attrib['filter']) for r in rules] == [
+    ('[0, 10)', '"growth_rate" IS NOT NULL AND "growth_rate" >= 0 AND "growth_rate" < 10'),
+    ('[10, 20]', '"growth_rate" IS NOT NULL AND "growth_rate" >= 10 AND "growth_rate" <= 20'),
+    ('无数据', '"growth_rate" IS NULL'),
+]
+symbol = qml.find(f"symbols/symbol[@name='{rules[-1].attrib['symbol']}']")
+assert symbol.find("layer/Option/Option[@name='color']").attrib['value'].split(',')[:4] == ['217', '217', '217', '255']
+
+ns = {'': 'http://www.opengis.net/sld', 'ogc': 'http://www.opengis.net/ogc'}
+sld = ET.parse('runs/style/style.sld')
+rules = sld.findall("NamedLayer[Name='growth']/UserStyle/FeatureTypeStyle/Rule", ns)
+assert [r.findtext('Title', namespaces=ns) for r in rules] == ['[0, 10)', '[10, 20]', '无数据']
+for rule in rules[:2]:
+    assert rule.findtext('ogc:Filter/ogc:And/ogc:Not/ogc:PropertyIsNull/ogc:PropertyName', namespaces=ns) == 'growth_rate'
+test = rules[-1].find('ogc:Filter/ogc:PropertyIsNull', ns)
+assert len(test) == 1 and test.findtext('ogc:PropertyName', namespaces=ns) == 'growth_rate'
+assert rules[-1].findtext("PolygonSymbolizer/Fill/CssParameter[@name='fill']", namespaces=ns) == '#d9d9d9'
+`], { cwd: root })
 
   writeFileSync(join(root, 'zones.geojson'), JSON.stringify({
     type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'EPSG:32631' } },

@@ -17,6 +17,14 @@ const category = object({ value: scalar, label: text, symbol: symbolField })
 const predicate = object({ field, operator: { ...text, enum: ['eq', 'ne', 'lt', 'lte', 'gt', 'gte'] }, value: scalar })
 const rule = object({ label: text, filter: { ...predicate, required: true }, symbol: symbolField })
 const entry = object({ value: number, label: text, color: text })
+const observations = { type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+  description: 'Observations from the classification field. Null observations are omitted.' } as const
+const graduated = {
+  field, k: integer, nodata: { type: 'number' },
+  symbols: { type: 'array', items: symbol, required: true, description: 'One symbol for each requested class.' },
+  noDataLabel: { type: 'string', description: 'Legend label for null attributes. Defaults to No data when noDataColor is supplied.' },
+  noDataColor: { type: 'string', description: 'Null attribute color in #RRGGBB form. Defaults to #d9d9d9 when noDataLabel is supplied.' },
+} as const
 
 function vector<const K extends string, const P extends ParameterSchemaSpec>(kind: K, properties: P) {
   return object({ id: text, kind: { ...text, const: kind }, geometry, ...properties })
@@ -30,11 +38,12 @@ export const layerStyleSchema = { oneOf: [
   vector('single', { symbol: symbolField }),
   vector('categorized', { field, categories: { type: 'array', items: category, required: true } }),
   vector('graduated', {
-    field, method: { ...text, enum: classificationMethods }, k: integer,
-    values: { type: 'array', items: { oneOf: [{ type: 'number' }, { type: 'null' }] }, required: true,
-      description: 'Observations from the classification field. Null observations are omitted.' },
-    nodata: { type: 'number' },
-    symbols: { type: 'array', items: symbol, required: true, description: 'One symbol for each requested class.' },
+    ...graduated, method: { ...text, enum: classificationMethods }, values: { ...observations, required: true },
+  }),
+  vector('graduated', {
+    ...graduated, method: { ...text, const: 'manual' }, values: observations,
+    breaks: { type: 'array', items: { type: 'number' }, required: true,
+      description: 'k + 1 finite, strictly increasing boundaries including the lower and upper bounds.' },
   }),
   vector('rules', { rules: { type: 'array', items: rule, required: true } }),
   raster('pseudocolor', {
@@ -78,6 +87,7 @@ function bounded(value: number, min: number, max: number) {
 /** Validate layer renderers and collect their distinct SVG dependencies.
  * @param layers - Typed layer styles in display order.
  * @returns Normalized renderer specs and the SVG selectors that must be frozen before export.
+ * Compiled graduated specs carry both no-data fields when either one is supplied.
  */
 export function compileStyle(layers: readonly LayerStyle[]): { layers: Compiled[]; selectors: string[] } {
   requireStyle(layers.length >= 1 && layers.length <= 32, 'Supply 1 to 32 layers.')
@@ -111,15 +121,21 @@ export function compileStyle(layers: readonly LayerStyle[]): { layers: Compiled[
         break
       case 'graduated': {
         requireStyle(literal(layer.field) && layer.symbols.length === layer.k, 'Supply a literal field and one symbol per requested class.')
+        requireStyle(layer.method === 'manual' || layer.values !== undefined, 'Supply observations for computed graduated breaks.')
+        const { noDataLabel, noDataColor } = layer
+        requireStyle(noDataLabel === undefined || literal(noDataLabel), 'Use a printable noDataLabel of up to 128 characters.')
+        requireStyle(noDataColor === undefined || validColor(noDataColor), 'Use a #RRGGBB noDataColor.')
         layer.symbols.forEach(check)
-        const result = classifyNumericSeries(layer.values, layer)
+        const result = classifyNumericSeries(layer.values ?? [], layer)
         const classes = result.classes.map(({ lower, upper, upperInclusive, count }, i) => {
           const symbol = layer.symbols[i]
           requireStyle(symbol, 'The palette is missing a class symbol.')
           return { lower, upper, upperInclusive, count, label: `[${lower}, ${upper}${upperInclusive ? ']' : ')'}`, symbol }
         })
         return { id: layer.id, kind: layer.kind, geometry: layer.geometry, field: layer.field,
-          method: layer.method, classes, ...(layer.nodata !== undefined && { nodata: layer.nodata }) }
+          method: layer.method, classes, ...(layer.nodata !== undefined && { nodata: layer.nodata }),
+          ...(noDataLabel !== undefined || noDataColor !== undefined
+            ? { noDataLabel: noDataLabel ?? 'No data', noDataColor: noDataColor ?? '#d9d9d9' } : {}) }
       }
       case 'rules':
         requireStyle(bounded(layer.rules.length, 1, 64), 'Supply 1 to 64 symbol rules.')

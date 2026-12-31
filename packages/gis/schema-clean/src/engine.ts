@@ -40,6 +40,23 @@ function object(value: unknown): ObjectValue {
 }
 function childObject(value: ObjectValue, key: string): ObjectValue { return object(value[key]) }
 function inside(root: string, path: string): boolean { return path === root || path.startsWith(root + sep) }
+function validName(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(value) && !/^(gpkg|sqlite)_/i.test(value)
+}
+function checkProjection(fields: unknown, limit: number): void {
+  if (!Array.isArray(fields) || fields.length < 1 || fields.length > limit) {
+    fail('SCHEMA', `keepFields requires 1..${limit} spatial field names`)
+  }
+  const seen = new Set<string>()
+  for (const field of fields) {
+    if (!validName(field)) fail('SCHEMA', 'keepFields requires simple, non-reserved field names of up to 63 characters')
+    if (seen.has(field.toLowerCase())) fail('FIELD_CONFLICT', 'keepFields names must be unique ignoring case')
+    seen.add(field.toLowerCase())
+  }
+}
+
+const matchRateFields = ['totalFeatures', 'matchedFeatures', 'validObservations', 'unmatchedFeatures',
+  'matchedNullFeatures', 'noDataFeatures', 'extraTableRows'] as const
 
 /** One active operation per instance; teardown aborts and joins the complete operation. */
 export class SchemaCleanEngine {
@@ -78,6 +95,14 @@ export class SchemaCleanEngine {
       if (error instanceof SandboxError) {
         if (error.code === 'CRS_MISSING') {
           error.message += ' Use GeoJSON or GeoPackage with a source CRS. schema.crs only validates an existing CRS. Supply CSV attributes via table or join.'
+        }
+        if (error.code === 'FIELD_MISSING') {
+          error.message += error.diagnostic?.phase === 'input'
+            ? ' Use exact existing raw CSV headers as columnAliases keys.'
+            : ' Check exact field names. If using keepFields, include every referenced spatial field and the spatial join key.'
+        }
+        if (error.code === 'FIELD_CONFLICT' && error.diagnostic?.phase === 'input' && error.diagnostic.reason === 'DUPLICATE') {
+          error.message += ' CSV column names must be unique ignoring case after applying columnAliases.'
         }
         throw error
       }
@@ -125,27 +150,33 @@ export class SchemaCleanEngine {
    * Validate a private snapshot or clean attributes and publish after complete readback.
    * @param args - closed JSON parameters.
    * @param exec - Host-issued Session root, identities and cancellation.
-   * @returns native receipt with explicit parameters, versions, execution identity and input/output hashes.
+   * @returns native receipt with explicit parameters, versions, execution identity, hashes, and readback-verified join counts when joined.
    */
   private async operationCall(args: ObjectValue, exec: ExecutionContext, cleaning: boolean): Promise<ObjectValue> {
     return this.execute(exec, async (root, signal) => {
-      if (typeof args.layer !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(args.layer)) fail('LAYER', 'A simple explicit layer name is required')
-      const required = cleaning ? ['input','layer','output','fieldMap','valueRules','onInvalid'] : ['input','layer','schema']
-      const optional = cleaning ? ['outputLayer', 'join'] : ['table']
+      const required = cleaning ? ['input','output','fieldMap','valueRules','onInvalid'] : ['input','schema']
+      const optional = ['layer', 'keepFields', 'columnAliases', ...(cleaning ? ['outputLayer', 'join', 'joinMode'] : ['table'])]
+      if (Object.hasOwn(args, 'keepFields')) checkProjection(args.keepFields, this.config.maxFields)
       if (!required.every(key => Object.hasOwn(args, key))
         || Object.keys(args).some(key => !required.includes(key) && !optional.includes(key))
         || JSON.stringify(args).length > 131072) fail('SCHEMA', 'Strict bounded tool parameters required')
       if (typeof args.input !== 'string' || cleaning && typeof args.output !== 'string') fail('PATH', 'Relative input and output required')
-      const { input, layer } = args
+      const { input } = args
+      const geojson = /\.geojson$/i.test(input)
+      if ((!geojson || Object.hasOwn(args, 'layer')) && !validName(args.layer)) fail('LAYER', 'Use a simple layer name. Only single-layer GeoJSON allows omission.')
       await this.path(root, input, 'spatial')
       const stem = basename(input).replace(/\.geojson$/i, '')
-      const sourceName = /\.geojson$/i.test(input) ? (stem === layer ? layer : 'source') + '.geojson' : 'source.gpkg'
+      const sourceName = geojson ? (validName(stem) ? stem : 'source') + '.geojson' : 'source.gpkg'
       const spec = args.join
       if (spec !== undefined && (!spec || typeof spec !== 'object' || Array.isArray(spec) || typeof spec.input !== 'string')) {
         fail('SCHEMA', 'join requires a CSV input and explicit keys')
       }
       const table = spec?.input ?? args.table
       if (table !== undefined && typeof table !== 'string') fail('SCHEMA', 'Expected a CSV path')
+      if (Object.hasOwn(args, 'joinMode') && (!spec || (args.joinMode !== 'strict' && args.joinMode !== 'left'))) {
+        fail('SCHEMA', 'joinMode requires join and must be strict or left')
+      }
+      if (Object.hasOwn(args, 'columnAliases') && !table) fail('SCHEMA', 'columnAliases requires a CSV table or join')
       if (table !== undefined) await this.path(root, table, 'table')
       const started = new Date().toISOString(), outputValue = cleaning ? args.output as string : undefined
       if (outputValue !== undefined) await this.path(root, outputValue, 'output')
@@ -164,6 +195,8 @@ export class SchemaCleanEngine {
         const payload = { ...request, maxFields: this.config.maxFields, maxFeatures: this.config.maxFeatures }
         const first = await job.run(payload)
         const facts = object(JSON.parse(first.stdout))
+        const layer = childObject(facts, cleaning ? 'input' : 'source').layer
+        if (!validName(layer)) fail('QC_FAILED', 'Invalid resolved spatial layer')
         if (table) facts.table = { path: table, sha256: job.inputs['table.csv']?.sourceSha256 ?? fail('QC_FAILED', 'Missing staged CSV') }
         if (!cleaning) {
           if (facts.success !== true || facts.tool !== 'dataset.schema_validate' || (facts.validationStatus !== 'passed' && facts.validationStatus !== 'failed')) fail('QC', 'Invalid validation result')
@@ -176,10 +209,20 @@ export class SchemaCleanEngine {
         if (!outputValue || facts.success !== true || facts.tool !== 'dataset.attributes.clean') fail('QC', 'Invalid cleaning result')
         const resultSnapshot = first.outputs['result.gpkg']
         if (!resultSnapshot) fail('QC_FAILED', 'Missing staged GeoPackage')
-        const qcFacts = object(JSON.parse((await job.run({ ...payload, mode: 'qc' })).stdout))
+        const qcFacts = object(JSON.parse((await job.run({ ...payload, layer, mode: 'qc' })).stdout))
+        if (childObject(qcFacts, 'input').layer !== layer) fail('QC_FAILED', 'Readback resolved a different source layer')
 
         const qc = childObject(qcFacts, 'qc')
         if (qc.readbackPassed !== true || qc.fieldSchemaMatches !== true || qc.featureCountMatches !== true || qc.geometryPreserved !== true) fail('QC_FAILED', 'Full OGR readback QC failed')
+        if (spec) {
+          const matchRate = childObject(facts, 'matchRate')
+          const readback = childObject(qcFacts, 'matchRate')
+          if (matchRate.totalFeatures !== qc.sourceFeatures || matchRateFields.some((field) => {
+            const count = matchRate[field]
+            return typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count !== readback[field]
+          })) fail('QC_FAILED', 'Join match counts differ on independent readback')
+          qc.matchRateMatches = true
+        }
         return { ...facts, callId: exec.callId, sessionId: exec.sessionId, cleanupWarnings,
           input: { path: input, layer, sha256: source.sourceSha256 },
           output: { ...childObject(facts, 'output'), path: outputValue, sha256: resultSnapshot.sha256 },

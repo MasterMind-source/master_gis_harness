@@ -49,7 +49,7 @@ kind: package-reference
 宿主丢弃工作进程的原始消息，根据已识别的错误码提供提示。收到 `PATH_DENIED` 时，检查工作区权限和输入输出路径。路径示例均相对于当前会话的工作区。
 
 - **路径。** 使用已存在的输入文件，如 `data/input.gpkg`。写入时，在已存在的目录中选择未占用的输出路径，如 `out/result.tif`。
-- **格式。** 使用操作所需的数据集类型。配方输入使用单文件 GeoTIFF（`.tif` 或 `.tiff`）或 GeoPackage（`.gpkg`）。写入时使用操作指定的格式，并为配方输出选择匹配的扩展名。若 GeoJSON 明确声明了 WGS84 且图层名符合简单标识符规则，先确认可用 `gis_io_convert.batch`，再用 `vector_geojson_to_gpkg` 转换。若无权限，请对方提供已准备好的 GeoPackage 及其会话相对路径。
+- **格式。** 使用操作所需的数据集类型。配方输入使用单文件 GeoTIFF（`.tif` 或 `.tiff`）或 GeoPackage（`.gpkg`）。写入时使用操作指定的格式，并为配方输出选择匹配的扩展名。准备 GeoJSON 及可选的属性 CSV 时，使用 [schema-clean](../schema-clean/README.zh.md)。先运行 `dataset.schema_validate`，再用 `dataset.attributes.clean` 写入新的 GeoPackage。通过 `join` 附加 CSV 属性。
 - **图层。** 将 `layer` 设为已有矢量图层的确切名称。使用掩膜裁剪栅格时，将 `cutlineLayer` 设为 `data/mask.gpkg` 等文件中有已声明 CRS 的非空面图层。
 - **参数。** 按照配方定义的名称、类型和范围传参。设置裁剪边界时，确保 `west` 小于 `east`，且 `south` 小于 `north`。
 

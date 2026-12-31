@@ -53,6 +53,36 @@ void test('quantiles balance ordered ranks, preserve ties and allow a final sing
   assert.deepEqual(classifyNumericSeries([1, 2], { method: 'quantile', k: 12 }).breaks, [1, 2, 2])
 })
 
+void test('manual breaks preserve empty classes, exact boundary assignments and missing observations', () => {
+  const breaks = Object.freeze([-5, 0, 3, 6, 10])
+  const options = { method: 'manual', k: 4, breaks, nodata: -999 } as const
+  const result = classifyNumericSeries([null, undefined, NaN, Infinity, -999, -5, -1, 0, 6, 10], options)
+  assert.deepEqual(result.breaks, breaks)
+  assert.equal(result.actualClasses, 4)
+  assert.equal(result.missingCount, 5)
+  assert.deepEqual(result.assignments, [null, null, null, null, null, 1, 1, 2, 4, 4])
+  assert.deepEqual(result.classes.map(c => [c.count, c.frequency, c.upperInclusive]),
+    [[2, 0.4, false], [1, 0.2, false], [0, 0, false], [2, 0.4, true]])
+  assert.deepEqual(classifyNumericSeries([], options).classes.map(c => [c.count, c.frequency]),
+    [[0, 0], [0, 0], [0, 0], [0, 0]])
+})
+
+void test('manual breaks require one more finite ordered boundary than classes and cover all eligible values', () => {
+  const options = { method: 'manual', k: 2 } as const
+  assert.throws(() => classifyNumericSeries([1], options), /3 manual break boundaries/)
+  for (const breaks of [[], [0, 2], [0, 1, 2, 3]]) {
+    assert.throws(() => classifyNumericSeries([1], { ...options, breaks }), /3 manual break boundaries/)
+  }
+  for (const breaks of [[0, 0, 2], [0, 2, 1], [0, NaN, 2], [0, 1, Infinity]]) {
+    assert.throws(() => classifyNumericSeries([1], { ...options, breaks }), /finite and strictly increasing/)
+  }
+  for (const value of [-1, 3]) {
+    assert.throws(() => classifyNumericSeries([value], { ...options, breaks: [0, 1, 2] }), /cover all finite observations/)
+  }
+  assert.throws(() => classifyNumericSeries([], { ...options, k: 13, breaks: [] }), /class count from 1 to 12/)
+  assert.throws(() => classifyNumericSeries([1], { method: 'equal', k: 2, breaks: [0, 1, 2] }), /Choose manual/)
+})
+
 void test('Fisher–Jenks minimizes weighted within-class variance across every possible cut', () => {
   const values = [-3, -3, -3, 0, 2, 2, 5, 6, 15, 15, 20]
   const unique = [...new Set(values)]

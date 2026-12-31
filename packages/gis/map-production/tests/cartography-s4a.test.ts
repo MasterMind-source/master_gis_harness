@@ -1,5 +1,6 @@
-/** Exercise cartography publication guards and structured failures without a PyQGIS deployment. */
+/** Exercise cartography publication, structured refusals and offscreen thematic rendering. */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
@@ -12,6 +13,7 @@ import { apply as applyAtlas } from '@deepseek-ai/dsh-gis-map-atlas'
 import { apply as applyCompliance } from '@deepseek-ai/dsh-gis-map-compliance'
 import { runCartographyWorker, stageCartographyLayers } from '@deepseek-ai/dsh-gis-map-labeling'
 import { apply as applyLayout } from '@deepseek-ai/dsh-gis-map-layout'
+import { verifiedCartographyLayout } from '@deepseek-ai/dsh-gis-plugin-catalog/contracts'
 import { runCartographyJob } from '@deepseek-ai/dsh-gis-map-styling'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SandboxError, type SandboxDiagnostic } from '@deepseek-ai/dsh-gis-sandbox-runner'
@@ -462,4 +464,129 @@ void test('cartography reports a closed failure for a worker that exits without 
     await assert.rejects(run(), { diagnostic: error, message: hint })
   }
   assert.equal(existsSync(join(root, 'runs/map')), false)
+})
+
+void test('field-driven quantile and manual styles render a metric Equal Earth map and its NULL legend', linuxOnly, async (t) => {
+  const { base, root, config } = workspace(t)
+  const previousBroker = process.env.GIS_RESOURCE_BROKER_DB
+  process.env.GIS_RESOURCE_BROKER_DB = join(base, 'thematic-broker.sqlite')
+  t.after(() => {
+    if (previousBroker === undefined) delete process.env.GIS_RESOURCE_BROKER_DB
+    else process.env.GIS_RESOURCE_BROKER_DB = previousBroker
+  })
+  const qgisVersion = execFileSync(config.python, ['-I', '-B', '-c', 'from qgis.core import Qgis; print(Qgis.QGIS_VERSION)'],
+    { encoding: 'utf8' }).trim()
+  const { ctx, execute, dispatch } = toolHost(t, root)
+  await registerCartographyPipeline(ctx, {
+    ...config, qgisVersion, maxFileBytes: 1024 * 1024, maxOutputBytes: 2 * 1024 * 1024,
+  }, () => undefined)
+
+  writeFileSync(join(root, 'world.geojson'), JSON.stringify({
+    type: 'FeatureCollection',
+    features: Array.from({ length: 17 }, (_, i) => {
+      const x = -161 + (i % 6) * 55
+      const y = -58 + Math.floor(i / 6) * 47
+      return {
+        type: 'Feature', properties: { growth: i === 16 ? null : i, name: 'Country ' + i },
+        geometry: { type: 'Polygon', coordinates: [[[x, y], [x + 20, y], [x + 20, y + 19], [x, y + 19], [x, y]]] },
+      }
+    }),
+  }))
+  execFileSync(config.python, ['-I', '-B', '-c', `
+from osgeo import gdal
+gdal.UseExceptions()
+with gdal.VectorTranslate("world.gpkg", "world.geojson", format="GPKG", layerName="countries"):
+    pass
+`], { cwd: root })
+  const palette = ['#023858', '#045a8d', '#0570b0', '#3690c0', '#3a8b36', '#a03e21', '#85346c', '#651750']
+  const styles = { id: 'world', kind: 'graduated', geometry: 'polygon', field: 'growth' }
+  const extent = [-17_500_000, -8_600_000, 17_500_000, 8_600_000]
+  const frame = { id: 'main', role: 'primary', x: 8, y: 29, width: 180, height: 88, layers: ['world'], crs: 'EPSG:8857', extent }
+  const legendBox = { x: 193, y: 29, width: 58, height: 66, title: 'Growth' }
+  const args = {
+    layers: [{ id: 'world', title: 'Countries', source: 'world.geojson' }],
+    layout: {
+      page: { width: 260, height: 146, dpi: 110 }, frames: [frame],
+      title: { x: 8, y: 6, width: 180, height: 16, text: 'World growth', fontSize: 16 },
+      legend: legendBox, scaleBar: { x: 8, y: 120, width: 100, height: 20 },
+    },
+  }
+  const tool = 'map.produce_cartography'
+  const invalid = await dispatch(tool, { ...args, output: 'runs/invalid-schema',
+    styles: [{ ...styles, method: 'manual', k: 5, symbols: palette.slice(0, 5).map(color => ({ color })) }] })
+  assert.equal(invalid.isError, true)
+  assert.match(JSON.stringify(invalid.content), /styles\[0\].*matched 0/u)
+  await assert.rejects(execute(tool, { ...args, output: 'runs/invalid-field',
+    styles: [{ ...styles, field: 'name', method: 'equal', k: 5, symbols: palette.slice(0, 5).map(color => ({ color })) }] }),
+  { diagnostic: { code: 'INVALID_STYLE', phase: 'input', reason: 'TYPE_MISMATCH', fieldRole: 'attribute' } })
+  assert.equal(existsSync(join(root, 'runs/invalid-field')), false)
+
+  for (const scenario of [
+    { method: 'quantile', breaks: [0, 2, 4, 6, 8, 10, 12, 14, 15], classCounts: Array.from({ length: 8 }, () => 2),
+      noDataLabel: 'No data', noDataColor: '#d9d9d9', options: {} },
+    { method: 'manual', breaks: [0, 3, 6, 9, 12, 15], classCounts: [3, 3, 3, 3, 4],
+      noDataLabel: 'Unavailable', noDataColor: '#ceaa85',
+      options: { breaks: [0, 3, 6, 9, 12, 15], noDataLabel: 'Unavailable', noDataColor: '#ceaa85' } },
+  ]) {
+    const { method, breaks, classCounts, noDataLabel, noDataColor, options } = scenario
+    const colors = palette.slice(0, classCounts.length)
+    const output = 'runs/' + method
+    const layers = method === 'manual'
+      ? [{ ...args.layers[0], source: 'world.gpkg', layerName: 'countries' }] : args.layers
+    const result = await dispatch(tool, {
+      ...args, layers, output,
+      styles: [{ ...styles, method, k: colors.length, symbols: colors.map(color => ({ color })), ...options }],
+    })
+    assert.equal(result.isError, false, method + ': ' + JSON.stringify(result.content))
+    const folder = join(root, output)
+    const receipt = JSON.parse(readFileSync(join(folder, 'receipt.json'), 'utf8'))
+    const production = readFileSync(join(folder, 'production.json'))
+    const manifest = JSON.parse(production.toString('utf8'))
+    assert.deepEqual(manifest.classifications, [{
+      layerId: 'world', field: 'growth', method, breaks, classCounts, validCount: 16, nullCount: 1, nodataCount: 0,
+    }])
+    const visual = manifest.visualQa
+    const metrics = visual.rounds[visual.selectedRound - 1].metrics
+    for (const component of [metrics.legend, metrics.scaleBar]) {
+      assert.deepEqual(component, { required: true, present: true, valid: true, clipped: false })
+    }
+    assert.ok(metrics.mapExtents[0][0] <= extent[0] && metrics.mapExtents[0][2] >= extent[2])
+    assert.equal(metrics.mapExtentClipped, false)
+    const qpt = readFileSync(join(folder, 'layout.qpt'), 'utf8')
+    assert.match(qpt, /<authid>EPSG:8857<\/authid>/u)
+    assert.match(qpt, /id="dsh-legend"/u)
+    assert.match(qpt, /id="dsh-scaleBar"/u)
+    assert.match(qpt, /unitLabel="km"/u)
+    const qml = readFileSync(join(folder, 'world.qml'), 'utf8')
+    assert.match(qml, /&quot;growth&quot; IS NULL/u)
+    assert.ok(qml.includes(`label="${noDataLabel}"`))
+    assert.match(readFileSync(join(folder, 'style.sld'), 'utf8'), /PropertyIsNull/u)
+    const path = output + '/layout.png'
+    const selected = readFileSync(join(root, path))
+    const claim = { sessionId: 'session', callId: 'call', mode: 'single-v1', path }
+    assert.deepEqual(verifiedCartographyLayout(receipt, claim, production), {
+      path, mediaType: 'image/png', sha256: createHash('sha256').update(selected).digest('hex'), sizeBytes: selected.length,
+    })
+    assert.equal(verifiedCartographyLayout(receipt, { ...claim, callId: 'other-call' }, production), undefined)
+    assert.equal(verifiedCartographyLayout(receipt, { ...claim, sessionId: 'other-session' }, production), undefined)
+    execFileSync(config.python, ['-I', '-B', '-c', `
+import json, sys
+from qgis.PyQt.QtGui import QImage
+image = QImage("layout.png")
+assert not image.isNull()
+colors, *boxes = json.loads(sys.argv[1])
+for box in boxes:
+    px = lambda mm: round(mm * image.width() / 260)
+    observed = {image.pixelColor(x, y).name()
+                for y in range(px(box["y"]), px(box["y"] + box["height"]))
+                for x in range(px(box["x"]), px(box["x"] + box["width"]))}
+    assert set(colors) <= observed, (box, set(colors) - observed)
+`, JSON.stringify([[...colors, noDataColor], frame, legendBox])], { cwd: folder })
+  }
+  const explicit = await dispatch(tool, { ...args, output: 'runs/explicit',
+    styles: [{ ...styles, method: 'jenks', k: 2, values: [0, 5, 10, 15], symbols: palette.slice(0, 2).map(color => ({ color })) }] })
+  assert.equal(explicit.isError, false, JSON.stringify(explicit.content))
+  const explicitManifest = JSON.parse(readFileSync(join(root, 'runs/explicit/production.json'), 'utf8'))
+  assert.equal(explicitManifest.classifications, undefined)
+  assert.equal(explicitManifest.styledLayerCount, 1)
 })

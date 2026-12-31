@@ -69,7 +69,10 @@ export class GdalOgrRunner {
     const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(this.options.timeoutMs)])
     if (isAborted(signal)) throw new Failure(caller.aborted ? 'CANCELLED' : 'TIMEOUT', 'GDAL/OGR call was interrupted')
     if (request.algorithm_id === 'ogr.translate.vector' && /\.csv$/iu.test(request.input)) {
-      throw new Failure('PATH_DENIED', 'CSV is not a GeoPackage layer. For UTF-8 CSV with confirmed EPSG:4326 coordinates check gis_io_convert.batch and use only composite.inputs, composite.output and composite.options {longitude, latitude} or {wkt}. If blocked, request a prepared spatial GeoPackage. Preserve the original.')
+      throw new Failure('PATH_DENIED', 'Vector translation requires a GeoPackage layer. To attach an attribute CSV to GeoJSON or GeoPackage, '
+        + 'use schema-clean. Run dataset.schema_validate, then dataset.attributes.clean with join. For UTF-8 CSV with confirmed EPSG:4326 coordinates '
+        + 'check gis_io_convert.batch and use only composite.inputs, composite.output and composite.options {longitude, latitude} or {wkt}. '
+        + 'If blocked, request a prepared spatial GeoPackage. Preserve the original.')
     }
     if (hasRecipe(request) || request.cutline !== undefined || request.cutlineLayer !== undefined
       || !legacyAlgorithms.has(request.algorithm_id)) {

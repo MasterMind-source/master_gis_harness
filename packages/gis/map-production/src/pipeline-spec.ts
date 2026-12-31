@@ -19,6 +19,34 @@ const assetRef = { ...object, properties: {
   snapshotDigest: { type: 'string' }, snapshot_id: { type: 'string' },
 } } as const
 const file = { file: text, sha256: text, bytes: integer } as const
+const [single, categorized, graduated, manual, ...otherStyles] = layerStyleSchema.oneOf
+const { values, ...graduatedFields } = graduated.properties
+const sourceValues = 'Omit values to read the numeric field from the frozen vector layer. NULL attributes get a separate legend entry.'
+const productionStyle = { oneOf: [
+  single, categorized, graduated,
+  { ...graduated, properties: {
+    ...graduatedFields, method: { ...text, enum: ['quantile', 'equal'] },
+    field: { ...graduatedFields.field, description: sourceValues },
+  } },
+  { ...manual, properties: {
+    ...manual.properties, values: { ...manual.properties.values, description: values.description + ' ' + sourceValues },
+  } },
+  ...otherStyles,
+] } as const
+
+const layout = { ...layoutSpecSchema, properties: {
+  ...layoutSpecSchema.properties,
+  frames: { ...layoutSpecSchema.properties.frames, items: {
+    ...layoutSpecSchema.properties.frames.items, properties: {
+      ...layoutSpecSchema.properties.frames.items.properties,
+      crs: { ...text, description: 'Frame EPSG code. Use EPSG:8857 for an Equal Earth world map with a metric scale bar.' },
+      extent: { ...layoutSpecSchema.properties.frames.items.properties.extent,
+        description: '[xmin, ymin, xmax, ymax] in frame units. For EPSG:8857, an example world extent in metres is [-17500000, -8600000, 17500000, 8600000].' },
+    },
+  } },
+  legend: { ...layoutSpecSchema.properties.legend,
+    description: 'Reserve a box clear of other layout items. Allow space for every thematic class, the NULL entry and their labels.' },
+} } as const
 
 const semanticQaPolicy = { ...object, properties: {
   allowImageEgress: { type: 'boolean', const: true, required: true },
@@ -87,7 +115,7 @@ export const pipelineParameters = {
     obstacleWeight: { type: 'number', description: 'Optional feature obstacle weight from 0 to 2.' },
     snapshot: { ...object, properties: snapshot, description: 'Studio revision, layer ID and data digest for a selection target.' },
   } } },
-  styles: { type: 'array', items: layerStyleSchema, description: 'Declarative renderers keyed by the logical layer ID.' },
+  styles: { type: 'array', items: productionStyle, description: 'Declarative renderers keyed by the logical layer ID.' },
   tweaks: { type: 'array', items: { ...object, properties: {
     target: { ...text, description: 'Logical layer ID from layers.' },
     selection: { ...object, required: true, properties: {
@@ -99,7 +127,7 @@ export const pipelineParameters = {
     size: { type: 'number', description: 'Optional point diameter or line width in millimetres.' },
   } }, description: 'Up to one style tweak per vector layer.' },
   assetSnapshotDigest: { type: 'string', description: 'Pin the SVG registry generation by its full SHA-256.' },
-  layout: layoutSpecSchema,
+  layout,
   layoutTemplate: { ...assetRef, description: 'Approved registry QPT for the print layout. Omit layout when supplying a template.' },
   atlas,
   atlasTemplate: { ...assetRef, description: 'Approved registry QPT with map items named main and index.' },
@@ -135,6 +163,12 @@ export const manifestSchema = { ...object, properties: {
   } } },
   selectedFeatureCount: integer,
   styledLayerCount: integer,
+  classifications: { type: 'array', items: { ...object, properties: {
+    layerId: text, field: text, method: { ...text, enum: ['equal', 'quantile', 'manual'] },
+    validCount: integer, nullCount: integer, nodataCount: integer,
+    breaks: { type: 'array', required: true, items: { type: 'number' } },
+    classCounts: { type: 'array', required: true, items: { type: 'integer' } },
+  } }, description: 'Applied breaks and counts for graduated styles read from frozen layer fields.' },
   labeledLayerCount: integer,
   placedLabelCount: integer,
   frameCount: integer,

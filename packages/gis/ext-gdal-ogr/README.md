@@ -47,7 +47,7 @@ For an installed [Recipe pack](../asset-registry/README.md), set `assetRegistryR
 The Host discards worker messages and supplies guidance from recognized error codes. For `PATH_DENIED`, check workspace access and the input and output paths. Path examples are relative to your Session workspace.
 
 - **Path.** Use an existing input file such as `data/input.gpkg`. For a write, select an unused output such as `out/result.tif` in an existing directory.
-- **Format.** Use the dataset type the operation expects. Recipe inputs use single-file GeoTIFF (`.tif` or `.tiff`) or GeoPackage (`.gpkg`). For a write, use the operation's format and a matching recipe output extension. For a GeoJSON input with explicit WGS84 and a simple layer name, check access to `gis_io_convert.batch` and use `vector_geojson_to_gpkg`. If access is denied, request a prepared Session-relative GeoPackage.
+- **Format.** Use the dataset type the operation expects. Recipe inputs use single-file GeoTIFF (`.tif` or `.tiff`) or GeoPackage (`.gpkg`). For a write, use the operation's format and a matching recipe output extension. To prepare GeoJSON with an optional attribute CSV, use [schema-clean](../schema-clean/README.md). Run `dataset.schema_validate`, then write a fresh GeoPackage with `dataset.attributes.clean`. Pass `join` to attach CSV attributes.
 - **Layer.** Set `layer` to the exact name of an existing vector layer. For a raster cutline, set `cutlineLayer` to a nonempty polygon layer with a declared CRS in a file such as `data/mask.gpkg`.
 - **Parameters.** Use the names, types and bounds in the recipe definition. For clip bounds, set `west` below `east` and `south` below `north`.
 

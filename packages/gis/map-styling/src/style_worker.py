@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from safe_xml import OGC, SLD, XLINK, Refusal, configure_qgis, parse_xml, read_xml, require
 
 OPERATORS = {"eq": ("=", "EqualTo"), "ne": ("!=", "NotEqualTo"), "lt": ("<", "LessThan"),
-             "lte": ("<=", "LessThanOrEqualTo"), "gt": (">", "GreaterThan"), "gte": (">=", "GreaterThanOrEqualTo")}
+             "lte": ("<=", "LessThanOrEqualTo"), "gt": (">", "GreaterThan"), "gte": (">=", "GreaterThanOrEqualTo"),
+             "null": ("IS", "Null"), "not-null": ("IS NOT", "Null")}
 RASTER = {"pseudocolor": "singlebandpseudocolor", "hillshade": "hillshade", "rgb": "multibandcolor"}
 
 
@@ -26,9 +27,11 @@ def conditions(layer):
                 for row in layer["rules"]]
     field = layer["field"]
     extra = [(field, "ne", layer["nodata"])] if "nodata" in layer else []
-    return [(row["label"], row["symbol"],
-             [(field, "gte", row["lower"]), (field, "lte" if row["upperInclusive"] else "lt", row["upper"])] + extra)
-            for row in layer["classes"]]
+    rows = [(row["label"], row["symbol"], [(field, "not-null", None), (field, "gte", row["lower"]),
+             (field, "lte" if row["upperInclusive"] else "lt", row["upper"])] + extra) for row in layer["classes"]]
+    if "noDataColor" in layer:
+        rows.append((layer["noDataLabel"], {"color": layer["noDataColor"]}, [(field, "null", None)]))
+    return rows
 
 
 def make_symbol(geometry, spec, embedded):
@@ -193,9 +196,11 @@ def sld(layers, links, digest):
                 if len(predicates) > 1:
                     parent = element(parent, "And", ns=OGC)
                 for field, op, value in predicates:
-                    comparison = element(parent, "PropertyIs" + OPERATORS[op][1], ns=OGC)
+                    target = element(parent, "Not", ns=OGC) if op == "not-null" else parent
+                    comparison = element(target, "PropertyIs" + OPERATORS[op][1], ns=OGC)
                     element(comparison, "PropertyName", field, ns=OGC)
-                    element(comparison, "Literal", value, ns=OGC)
+                    if value is not None:
+                        element(comparison, "Literal", value, ns=OGC)
             sld_symbol(rule, layer["geometry"], spec, links)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 

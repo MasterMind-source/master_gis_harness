@@ -170,11 +170,38 @@ def export_styles(request, rows, inputs, output, scratch):
         xml = parse_xml(data, "qml")
         inspect_style(xml, "qml")
         (output / filename).write_bytes(portable_qml(xml))
-        by_id[style["id"]]["styleAlias"] = output / filename
+        if style["kind"] != "graduated":
+            by_id[style["id"]]["styleAlias"] = output / filename
     if request["styles"]:
         data = sld(request["styles"], links, digest)
         inspect_style(parse_xml(data, "sld"), "sld")
         (output / "style.sld").write_bytes(data)
+
+
+def apply_graduated_styles(styles, layers, output):
+    """Read back generated literal rules, including the NULL tests used in graduated styles."""
+    from qgis.PyQt.QtXml import QDomDocument
+    from qgis.core import QgsFeatureRenderer, QgsReadWriteContext, QgsVectorLayer
+
+    families = {"point": "Point", "line": "LineString", "polygon": "Polygon"}
+    for style in styles:
+        if style["kind"] != "graduated":
+            continue
+        layer = layers[style["id"]]
+        require(isinstance(layer, QgsVectorLayer), "INVALID_STYLE", "Graduated styles require a vector layer.")
+        geometry = int(layer.geometryType())
+        expected = families[style["geometry"]]
+        actual = tuple(families.values())[geometry] if 0 <= geometry < len(families) else "Unknown"
+        if actual != expected:
+            raise DiagnosticRefusal(dict(code="INVALID_STYLE", phase="input", reason="TYPE_MISMATCH",
+                                         fieldRole="geometry", expected=expected, actual=actual))
+        document = QDomDocument()
+        data = (output / (style["id"] + ".qml")).read_bytes()
+        require(document.setContent(data)[0], "OUTPUT_QC_FAILED", "Qt could not read the generated graduated QML.")
+        renderer = QgsFeatureRenderer.load(document.documentElement().firstChildElement("renderer-v2"), QgsReadWriteContext())
+        require(renderer is not None and renderer.type() == "RuleRenderer",
+                "OUTPUT_QC_FAILED", "QGIS could not recover the generated graduated renderer.")
+        layer.setRenderer(renderer)
 
 
 def checked_template(project, inputs, name):
@@ -273,6 +300,45 @@ def extent_bounds(frame):
     extent = frame.extent()
     bounds = [extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum()]
     return bounds if extent.isFinite() and not extent.isEmpty() else []
+
+
+def observe_fields(request, inputs, output):
+    """Read one numeric attribute per frozen layer without loading feature geometry."""
+    from qgis.core import QgsFeatureRequest, QgsProject, QgsVariantUtils, QgsVectorLayer
+
+    project = QgsProject()
+    layers = {}
+    remaining = request["maxObservations"]
+    result = []
+    try:
+        layers = load_layers(request["fields"], inputs, project)
+        for row in request["fields"]:
+            layer = layers[row["id"]]
+            index = layer.fields().indexFromName(row["field"]) if isinstance(layer, QgsVectorLayer) else -1
+            if index < 0 or not layer.fields()[index].isNumeric():
+                raise DiagnosticRefusal(dict(code="INVALID_STYLE", phase="input", reason="TYPE_MISMATCH",
+                                             fieldRole="attribute"))
+            query = QgsFeatureRequest().setFlags(QgsFeatureRequest.NoGeometry).setSubsetOfAttributes([index])
+            values, null_count = [], 0
+            for feature in layer.getFeatures(query):
+                if remaining == 0:
+                    raise DiagnosticRefusal(dict(code="RESOURCE_LIMIT", phase="input", reason="LIMIT_EXCEEDED",
+                                                 fieldRole="attribute"))
+                remaining -= 1
+                value = feature.attribute(index)
+                if QgsVariantUtils.isNull(value):
+                    null_count += 1
+                elif type(value) in (int, float) and math.isfinite(value) and (type(value) is float or float(value) == value):
+                    values.append(value)
+                else:
+                    raise DiagnosticRefusal(dict(code="INVALID_STYLE", phase="input", reason="INVALID",
+                                                 fieldRole="attribute"))
+            result.append({"id": row["id"], "values": values, "nullCount": null_count})
+        (output / "observations.json").write_bytes(json.dumps(result, separators=(",", ":"), allow_nan=False).encode())
+        return {}
+    finally:
+        layers.clear()
+        project.clear()
 
 
 def positive_size(*values):
@@ -411,7 +477,26 @@ def revise_layout(layout, inputs, revision):
         raise Refusal(error.code, str(error)) from error
 
 
-def print_layout(project, layers, spec, output, inputs=None, template=None, revision=None, bind_items=False):
+def compact_thematic_legend(layout):
+    """Keep thematic legend text readable and reserve less space per swatch."""
+    from qgis.PyQt.QtGui import QFont
+    from qgis.core import Qgis, QgsLegendStyle
+
+    item = layout.itemById(ITEM_PREFIX + "legend")
+    label = Qgis.LegendComponent.SymbolLabel
+    item.setStyleFont(label, QFont("DejaVu Sans", 9))
+    item.setStyleMargin(Qgis.LegendComponent.Symbol, QgsLegendStyle.Side.Top, 1)
+    item.setSymbolHeight(3)
+    item.adjustBoxSize()
+
+
+def print_layout(project, layers, spec, output, inputs=None, template=None, revision=None, bind_items=False,
+                 thematic_layers=()):
+    equal_earth = spec and spec["frames"] and spec["frames"][0]["crs"] == "EPSG:8857"
+    if equal_earth:
+        from qgis.core import QgsCoordinateReferenceSystem
+
+        project.setCrs(QgsCoordinateReferenceSystem("EPSG:8857"))
     if template or revision:
         layout = checked_template(project, inputs, BASELINE_LAYOUT_NAME if revision else template)
         frames = native_frames(layout)
@@ -448,6 +533,17 @@ def print_layout(project, layers, spec, output, inputs=None, template=None, revi
         if any(URI.search(re.sub(r"\s+", "", spec[key]["text"])) for key in ("title", "metadata") if key in spec):
             raise DiagnosticRefusal(dict(code="INVALID_LAYOUT", phase="layout", reason="RULE_VIOLATION"))
         layout, fitted = compose(project, spec, layers)
+        if "legend" in spec and any(key in thematic_layers for key in spec["frames"][0]["layers"]):
+            compact_thematic_legend(layout)
+        if equal_earth and "scaleBar" in spec:
+            from qgis.core import Qgis
+
+            scale_bar = layout.itemById(ITEM_PREFIX + "scaleBar")
+            scale_bar.applyDefaultSize(Qgis.DistanceUnit.Kilometers)
+            scale_bar.setUnits(Qgis.DistanceUnit.Kilometers)
+            scale_bar.setUnitLabel("km")
+            scale_bar.setHeight(2)
+            scale_bar.refresh()
         page = spec["page"]
         frame_count = len(spec["frames"])
     if revision:
@@ -789,6 +885,7 @@ def render(request, inputs, output, scratch):
                     "The staged QGIS asset differs from its approved bytes.")
         export_styles(request, rows, inputs, output, scratch)
         layers = load_layers(rows, inputs, project)
+        apply_graduated_styles(request["styles"], layers, output)
         tweaks = apply_tweaks(request["tweaks"], rows, layers, inputs, output, request["qgisVersion"],
                               request["assetSnapshotDigest"], selection_limit)
         labeled = [row for row in rows if row["labelRequested"]]
@@ -800,9 +897,12 @@ def render(request, inputs, output, scratch):
         if revision and layout:
             layout = parse_qpt(inputs / BASELINE_LAYOUT_NAME, set(layers))
         if layout or template:
+            thematic_layers = {row["layerId"] for row in request.get("classifications", [])
+                               if len(row["classCounts"]) >= 5}
             visual, _, placed, frame_count = visual_qa(
                 lambda spec, folder: print_layout(project, layers, spec, folder, inputs, template, revision,
-                                                  bind_items=request.get("revisionBaseline") and not revision),
+                                                  bind_items=request.get("revisionBaseline") and not revision,
+                                                  thematic_layers=thematic_layers),
                 layout, not template and revision is None, rounds, scratch, output, "layout.png")
         else:
             placed, frame_count = 0, 0
@@ -832,6 +932,8 @@ def render(request, inputs, output, scratch):
                     "frameCount": frame_count, "pages": pages, "files": files, "visualQa": visual}
         if request.get("boundAssets"):
             manifest["boundAssets"] = request["boundAssets"]
+        if request.get("classifications"):
+            manifest["classifications"] = request["classifications"]
         data = encode(manifest)
         if atlas:
             atlas_qa_budget(policy, len(data) + sum(page["artifact"]["bytes"] for page in atlas_evidence["pages"]))
@@ -848,7 +950,8 @@ def render(request, inputs, output, scratch):
 
 
 def run(request, inputs, output):
-    """Plan atlas pages or export both compositions in one offscreen QGIS process."""
+    """Inspect frozen attributes, plan atlas pages or export with offscreen QGIS."""
+    observing = request.get("operation") == "observe"
     planning = request.get("operation") == "plan"
     policy = atlas_qa_policy(request)
     if planning and policy["mode"] != "all":
@@ -858,7 +961,12 @@ def run(request, inputs, output):
         app = configure_qgis(scratch, request["qgisPrefix"], request["qgisVersion"])
         failure = None
         try:
-            result = plan_all_atlas_pages(request, inputs, policy) if planning else render(request, inputs, output, scratch)
+            if observing:
+                result = observe_fields(request, inputs, output)
+            elif planning:
+                result = plan_all_atlas_pages(request, inputs, policy)
+            else:
+                result = render(request, inputs, output, scratch)
         except DiagnosticRefusal as error:
             failure = DiagnosticRefusal(error.diagnostic)
         except (Refusal, LayerRefusal) as error:
